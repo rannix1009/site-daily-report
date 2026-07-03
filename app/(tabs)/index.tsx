@@ -6,6 +6,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Picker } from '@react-native-picker/picker';
 import Slider from '@react-native-community/slider';
+import * as Clipboard from 'expo-clipboard';
 
 type QuantityProgress = {
   completed: string;
@@ -32,6 +33,9 @@ type WorkItem = {
   labelCompletedDate: string;
   labelProgress: string;
   labelQuantityProgress: string;
+  delayDays: string;
+  countermeasure: string;
+  actualProgressDesc: string;
 };
 
 const STORAGE_KEY = 'workItemsProgress';
@@ -39,7 +43,7 @@ const STORAGE_KEY = 'workItemsProgress';
 const DEFAULT_LABELS = {
   todayWorkers: '1.出工人數',
   expectedDate: '2.預定進度',
-  completedDate: '3.實際進度',
+  completedDate: '3.實際進度日期',
   progress: '進度',
   quantityProgress: '4.數量進度',
 };
@@ -52,6 +56,13 @@ export default function ProgressScreen() {
   const [editingLabelId, setEditingLabelId] = useState<string | null>(null);
   const [editingLabelField, setEditingLabelField] = useState<string>('');
   const [editingLabelValue, setEditingLabelValue] = useState('');
+
+  const [reportTitle, setReportTitle] = useState('【C1棟帷幕工程】');
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [tempTitle, setTempTitle] = useState('');
+
+  const [notes, setNotes] = useState('');
+  const [todoItems, setTodoItems] = useState('');
 
   useEffect(() => {
     loadData();
@@ -78,6 +89,9 @@ export default function ProgressScreen() {
           labelCompletedDate: DEFAULT_LABELS.completedDate,
           labelProgress: DEFAULT_LABELS.progress,
           labelQuantityProgress: DEFAULT_LABELS.quantityProgress,
+          delayDays: '',
+          countermeasure: '',
+          actualProgressDesc: '',
         };
         setWorkItems([defaultItem]);
         await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify([defaultItem]));
@@ -177,7 +191,7 @@ export default function ProgressScreen() {
     updateProgress(id, item.progress + amount);
   };
 
-  // 日期
+  // 日期更新
   const updateDate = async (id: string, field: 'expectedDate' | 'completedDate', value: string) => {
     const updated = workItems.map(item =>
       item.id === id ? { ...item, [field]: value } : item
@@ -249,6 +263,30 @@ export default function ProgressScreen() {
     await saveWorkItems(updated);
   };
 
+  // 落後天數
+  const updateDelayDays = async (id: string, value: string) => {
+    const updated = workItems.map(item =>
+      item.id === id ? { ...item, delayDays: value } : item
+    );
+    await saveWorkItems(updated);
+  };
+
+  // 落後因應對策
+  const updateCountermeasure = async (id: string, value: string) => {
+    const updated = workItems.map(item =>
+      item.id === id ? { ...item, countermeasure: value } : item
+    );
+    await saveWorkItems(updated);
+  };
+
+  // 實際進度描述
+  const updateActualProgressDesc = async (id: string, value: string) => {
+    const updated = workItems.map(item =>
+      item.id === id ? { ...item, actualProgressDesc: value } : item
+    );
+    await saveWorkItems(updated);
+  };
+
   // 新增工項
   const addNewWorkItem = async () => {
     if (!newWorkItemName.trim()) return Alert.alert('請輸入工項名稱');
@@ -268,6 +306,9 @@ export default function ProgressScreen() {
       labelCompletedDate: DEFAULT_LABELS.completedDate,
       labelProgress: DEFAULT_LABELS.progress,
       labelQuantityProgress: DEFAULT_LABELS.quantityProgress,
+      delayDays: '',
+      countermeasure: '',
+      actualProgressDesc: '',
     };
     const updated = [...workItems, newItem];
     await saveWorkItems(updated);
@@ -280,39 +321,34 @@ export default function ProgressScreen() {
   };
 
   // 複製到 LINE
-  const copyToLINE = () => {
-  let text = '【C1棟帷幕工程】\n\n';
+  const copyToLINE = async () => {
+    let text = `${reportTitle}（實際現場出工）\n`;
+    text += `日期: ${new Date().toLocaleDateString('zh-TW')}\n\n`;
 
-  workItems.forEach((item, index) => {
-    text += `${index + 1}. ${item.name}\n`;
-    text += `   ${item.labelTodayWorkers}：${item.todayWorkers} 人\n`;
-    text += `   ${item.labelExpectedDate}：${item.expectedDate || '未設定'}\n`;
-    text += `   ${item.labelCompletedDate}：${item.completedDate || '未設定'}\n`;
+    text += `(一)出工人數:\n`;
+    text += `實際總出工: ${workItems.reduce((sum, item) => sum + item.todayWorkers, 0)}人\n\n`;
 
-    // 先顯示數量進度
-    item.quantityProgress.forEach((q, i) => {
-      if (q.completed || q.total || q.unit) {
-        text += `   ${item.labelQuantityProgress}：${q.completed}/${q.total} ${q.unit}\n`;
-      }
+    text += `(二)\n`;
+
+    workItems.forEach((item) => {
+      text += `工項: ${item.name}\n`;
+      text += `1.出工人數: ${item.todayWorkers}人\n`;
+      text += `2.預定進度: ${item.expectedDate}\n`;
+      text += `3.實際進度: ${item.completedDate}（${item.actualProgressDesc}）\n`;
+      text += `4.落後天數: ${item.delayDays || ''}\n`;
+      text += `5.落後因應對策: ${item.countermeasure || ''}\n\n`;
     });
 
-    // 最後再顯示進度（移到數量進度後面）
-    text += `   ${item.labelProgress}：${item.progress}%\n`;
+    if (notes.trim()) text += `備註:\n${notes}\n\n`;
+    if (todoItems.trim()) text += `待辦事項:\n${todoItems}\n`;
 
-    // 自訂項目
-    item.customFields.forEach(f => {
-      if (f.key || f.value) {
-        text += `   ${f.key || '項目'}：${f.value}\n`;
-      }
-    });
-
-    text += '\n';
-  });
-
-  if (navigator.clipboard) {
-    navigator.clipboard.writeText(text).then(() => Alert.alert('已複製到剪貼簿'));
-  }
-};
+    try {
+      await Clipboard.setStringAsync(text);
+      Alert.alert('已複製到剪貼簿', '請直接貼上到 LINE');
+    } catch (error) {
+      Alert.alert('複製失敗', '請稍後再試');
+    }
+  };
 
   const years = Array.from({ length: 12 }, (_, i) => (2024 + i).toString());
   const months = Array.from({ length: 12 }, (_, i) => (i + 1).toString().padStart(2, '0'));
@@ -320,8 +356,37 @@ export default function ProgressScreen() {
 
   return (
     <View style={styles.container}>
+      {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.title}>工程進度管理</Text>
+        <View style={{ flex: 1 }}>
+          {isEditingTitle ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <TextInput
+                style={[styles.title, { flex: 1, backgroundColor: '#334155', paddingHorizontal: 8, borderRadius: 6 }]}
+                value={tempTitle}
+                onChangeText={setTempTitle}
+                autoFocus
+              />
+              <TouchableOpacity onPress={() => {
+                if (tempTitle.trim()) setReportTitle(tempTitle.trim());
+                setIsEditingTitle(false);
+              }} style={{ marginLeft: 8 }}>
+                <Text style={{ color: '#22c55e', fontWeight: 'bold' }}>儲存</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Text style={styles.title}>{reportTitle}</Text>
+              <TouchableOpacity onPress={() => {
+                setTempTitle(reportTitle);
+                setIsEditingTitle(true);
+              }} style={{ marginLeft: 8 }}>
+                <Text style={{ fontSize: 18 }}>✏️</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+
         <TouchableOpacity style={styles.copyButton} onPress={copyToLINE}>
           <Text style={styles.copyButtonText}>複製到 LINE</Text>
         </TouchableOpacity>
@@ -368,28 +433,10 @@ export default function ProgressScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* ========== 今日出工數 ========== */}
+            {/* 今日出工數 */}
             <View style={styles.labelRow}>
-              {editingLabelId === item.id && editingLabelField === 'labelTodayWorkers' ? (
-                <View style={[styles.editContainer, { flex: 1 }]}>
-                  <TextInput style={[styles.editInput, { flex: 1 }]} value={editingLabelValue} onChangeText={setEditingLabelValue} autoFocus />
-                  <TouchableOpacity onPress={saveLabelEditing} style={styles.saveBtn}>
-                    <Text style={styles.saveText}>儲存</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={cancelLabelEditing} style={styles.cancelBtn}>
-                    <Text style={styles.cancelText}>取消</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <>
-                  <Text style={styles.sectionTitle}>{item.labelTodayWorkers}</Text>
-                  <TouchableOpacity onPress={() => startEditingLabel(item.id, 'labelTodayWorkers', item.labelTodayWorkers)}>
-                    <Text style={styles.editIconSmall}>✏️</Text>
-                  </TouchableOpacity>
-                </>
-              )}
+              <Text style={styles.sectionTitle}>{item.labelTodayWorkers}</Text>
             </View>
-
             <View style={styles.workersContainer}>
               <TextInput
                 style={[styles.progressInput, { width: 100 }]}
@@ -406,28 +453,10 @@ export default function ProgressScreen() {
               </View>
             </View>
 
-            {/* ========== 預計完成日期 ========== */}
+            {/* 預定進度日期 */}
             <View style={styles.labelRow}>
-              {editingLabelId === item.id && editingLabelField === 'labelExpectedDate' ? (
-                <View style={[styles.editContainer, { flex: 1 }]}>
-                  <TextInput style={[styles.editInput, { flex: 1 }]} value={editingLabelValue} onChangeText={setEditingLabelValue} autoFocus />
-                  <TouchableOpacity onPress={saveLabelEditing} style={styles.saveBtn}>
-                    <Text style={styles.saveText}>儲存</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={cancelLabelEditing} style={styles.cancelBtn}>
-                    <Text style={styles.cancelText}>取消</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <>
-                  <Text style={styles.sectionTitle}>{item.labelExpectedDate}</Text>
-                  <TouchableOpacity onPress={() => startEditingLabel(item.id, 'labelExpectedDate', item.labelExpectedDate)}>
-                    <Text style={styles.editIconSmall}>✏️</Text>
-                  </TouchableOpacity>
-                </>
-              )}
+              <Text style={styles.sectionTitle}>{item.labelExpectedDate}</Text>
             </View>
-
             <View style={styles.dateRow}>
               <View style={styles.pickerWrapper}>
                 <Picker selectedValue={item.expectedDate.split('-')[0] || ''} onValueChange={(y) => updateDate(item.id, 'expectedDate', `${y}-${item.expectedDate.split('-')[1] || '01'}-${item.expectedDate.split('-')[2] || '01'}`)} style={styles.picker}>
@@ -449,28 +478,10 @@ export default function ProgressScreen() {
               </View>
             </View>
 
-            {/* ========== 目前已完成進度日期 ========== */}
+            {/* 實際進度日期 */}
             <View style={styles.labelRow}>
-              {editingLabelId === item.id && editingLabelField === 'labelCompletedDate' ? (
-                <View style={[styles.editContainer, { flex: 1 }]}>
-                  <TextInput style={[styles.editInput, { flex: 1 }]} value={editingLabelValue} onChangeText={setEditingLabelValue} autoFocus />
-                  <TouchableOpacity onPress={saveLabelEditing} style={styles.saveBtn}>
-                    <Text style={styles.saveText}>儲存</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={cancelLabelEditing} style={styles.cancelBtn}>
-                    <Text style={styles.cancelText}>取消</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <>
-                  <Text style={styles.sectionTitle}>{item.labelCompletedDate}</Text>
-                  <TouchableOpacity onPress={() => startEditingLabel(item.id, 'labelCompletedDate', item.labelCompletedDate)}>
-                    <Text style={styles.editIconSmall}>✏️</Text>
-                  </TouchableOpacity>
-                </>
-              )}
+              <Text style={styles.sectionTitle}>3.實際進度日期</Text>
             </View>
-
             <View style={styles.dateRow}>
               <View style={styles.pickerWrapper}>
                 <Picker selectedValue={item.completedDate.split('-')[0] || ''} onValueChange={(y) => updateDate(item.id, 'completedDate', `${y}-${item.completedDate.split('-')[1] || '01'}-${item.completedDate.split('-')[2] || '01'}`)} style={styles.picker}>
@@ -492,89 +503,43 @@ export default function ProgressScreen() {
               </View>
             </View>
 
-            {/* ========== 數量進度 ========== */}
+            {/* 實際進度描述 */}
             <View style={styles.labelRow}>
-              {editingLabelId === item.id && editingLabelField === 'labelQuantityProgress' ? (
-                <View style={[styles.editContainer, { flex: 1 }]}>
-                  <TextInput style={[styles.editInput, { flex: 1 }]} value={editingLabelValue} onChangeText={setEditingLabelValue} autoFocus />
-                  <TouchableOpacity onPress={saveLabelEditing} style={styles.saveBtn}>
-                    <Text style={styles.saveText}>儲存</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={cancelLabelEditing} style={styles.cancelBtn}>
-                    <Text style={styles.cancelText}>取消</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <>
-                  <Text style={styles.sectionTitle}>{item.labelQuantityProgress}</Text>
-                  <TouchableOpacity onPress={() => startEditingLabel(item.id, 'labelQuantityProgress', item.labelQuantityProgress)}>
-                    <Text style={styles.editIconSmall}>✏️</Text>
-                  </TouchableOpacity>
-                </>
-              )}
+              <Text style={styles.sectionTitle}>實際進度描述</Text>
             </View>
-
-            {item.quantityProgress.map((q, index) => (
-              <View key={index} style={styles.customFieldRow}>
-                <TextInput style={styles.customKeyInput} placeholder="已完成" placeholderTextColor="#64748b" keyboardType="numeric" value={q.completed} onChangeText={(text) => updateQuantityProgress(item.id, index, 'completed', text)} />
-                <TextInput style={styles.customValueInput} placeholder="總量" placeholderTextColor="#64748b" keyboardType="numeric" value={q.total} onChangeText={(text) => updateQuantityProgress(item.id, index, 'total', text)} />
-                <TextInput style={[styles.customValueInput, { flex: 0.8 }]} placeholder="單位" placeholderTextColor="#64748b" value={q.unit} onChangeText={(text) => updateQuantityProgress(item.id, index, 'unit', text)} />
-                {item.quantityProgress.length > 1 && (
-                  <TouchableOpacity onPress={() => deleteQuantityProgress(item.id, index)}>
-                    <Text style={styles.deleteFieldText}>刪除</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            ))}
-            <TouchableOpacity style={styles.addFieldButton} onPress={() => addQuantityProgress(item.id)}>
-              <Text style={styles.addFieldText}>＋ 新增數量進度</Text>
-            </TouchableOpacity>
-
-            {/* ========== 進度 ========== */}
-            <View style={styles.labelRow}>
-              {editingLabelId === item.id && editingLabelField === 'labelProgress' ? (
-                <View style={[styles.editContainer, { flex: 1 }]}>
-                  <TextInput style={[styles.editInput, { flex: 1 }]} value={editingLabelValue} onChangeText={setEditingLabelValue} autoFocus />
-                  <TouchableOpacity onPress={saveLabelEditing} style={styles.saveBtn}>
-                    <Text style={styles.saveText}>儲存</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={cancelLabelEditing} style={styles.cancelBtn}>
-                    <Text style={styles.cancelText}>取消</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <>
-                  <Text style={styles.sectionTitle}>{item.labelProgress}</Text>
-                  <TouchableOpacity onPress={() => startEditingLabel(item.id, 'labelProgress', item.labelProgress)}>
-                    <Text style={styles.editIconSmall}>✏️</Text>
-                  </TouchableOpacity>
-                </>
-              )}
-            </View>
-
-            <View style={styles.progressContainer}>
-              <TextInput style={styles.progressInput} keyboardType="numeric" value={item.progress.toString()} onChangeText={(text) => updateProgressByInput(item.id, text)} />
-              <Text style={styles.progressUnit}>%</Text>
-            </View>
-
-            <Slider
-              style={{ width: '100%', height: 40 }}
-              minimumValue={0}
-              maximumValue={100}
-              step={5}
-              value={item.progress}
-              onValueChange={(value) => updateProgress(item.id, value)}
-              minimumTrackTintColor="#3b82f6"
-              maximumTrackTintColor="#475569"
+            <TextInput
+              style={[styles.input, { height: 60, textAlignVertical: 'top' }]}
+              placeholder="例如：安裝：1/2，滿焊：1/2"
+              placeholderTextColor="#64748b"
+              value={item.actualProgressDesc}
+              onChangeText={(text) => updateActualProgressDesc(item.id, text)}
+              multiline
             />
 
-            <View style={styles.adjustRow}>
-              {[-10, -5, -1, 1, 5, 10].map(amount => (
-                <TouchableOpacity key={amount} style={styles.adjustButton} onPress={() => adjustProgress(item.id, amount)}>
-                  <Text style={styles.adjustText}>{amount > 0 ? `+${amount}` : amount}%</Text>
-                </TouchableOpacity>
-              ))}
+            {/* 落後天數 */}
+            <View style={styles.labelRow}>
+              <Text style={styles.sectionTitle}>4.落後天數</Text>
             </View>
+            <TextInput
+              style={styles.input}
+              placeholder="請輸入落後天數"
+              placeholderTextColor="#64748b"
+              value={item.delayDays}
+              onChangeText={(text) => updateDelayDays(item.id, text)}
+            />
+
+            {/* 落後因應對策 */}
+            <View style={styles.labelRow}>
+              <Text style={styles.sectionTitle}>5.落後因應對策</Text>
+            </View>
+            <TextInput
+              style={[styles.input, { height: 60, textAlignVertical: 'top' }]}
+              placeholder="請輸入落後因應對策"
+              placeholderTextColor="#64748b"
+              value={item.countermeasure}
+              onChangeText={(text) => updateCountermeasure(item.id, text)}
+              multiline
+            />
 
             {/* 自訂項目 */}
             <Text style={styles.sectionTitle}>自訂項目</Text>
@@ -593,6 +558,29 @@ export default function ProgressScreen() {
           </View>
         ))}
       </ScrollView>
+
+      {/* 全域備註與待辦事項 */}
+      <View style={{ padding: 16, backgroundColor: '#1e293b', marginTop: 8 }}>
+        <Text style={styles.sectionTitle}>備註</Text>
+        <TextInput
+          style={[styles.input, { height: 70, textAlignVertical: 'top' }]}
+          placeholder="輸入備註..."
+          placeholderTextColor="#64748b"
+          value={notes}
+          onChangeText={setNotes}
+          multiline
+        />
+
+        <Text style={[styles.sectionTitle, { marginTop: 12 }]}>待辦事項</Text>
+        <TextInput
+          style={[styles.input, { height: 70, textAlignVertical: 'top' }]}
+          placeholder="輸入待辦事項..."
+          placeholderTextColor="#64748b"
+          value={todoItems}
+          onChangeText={setTodoItems}
+          multiline
+        />
+      </View>
     </View>
   );
 }
@@ -600,14 +588,14 @@ export default function ProgressScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#0f172a', padding: 16 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  title: { fontSize: 24, fontWeight: 'bold', color: '#f1f5f9' },
-  copyButton: { backgroundColor: '#22c55e', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8 },
+  title: { fontSize: 22, fontWeight: 'bold', color: '#f1f5f9' },
+  copyButton: { backgroundColor: '#22c55e', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8 },
   copyButtonText: { color: 'white', fontWeight: 'bold' },
-  addContainer: { flexDirection: 'row', marginBottom: 20 },
-  input: { flex: 1, backgroundColor: '#1e293b', color: '#f1f5f9', borderWidth: 1, borderColor: '#475569', borderRadius: 10, padding: 12, marginRight: 10 },
-  addButton: { backgroundColor: '#3b82f6', paddingHorizontal: 20, justifyContent: 'center', borderRadius: 10 },
+  addContainer: { flexDirection: 'row', marginBottom: 16 },
+  input: { flex: 1, backgroundColor: '#1e293b', color: '#f1f5f9', borderRadius: 8, padding: 12, fontSize: 16 },
+  addButton: { backgroundColor: '#3b82f6', paddingHorizontal: 18, justifyContent: 'center', borderRadius: 8, marginLeft: 8 },
   addButtonText: { color: 'white', fontWeight: 'bold' },
-  card: { backgroundColor: '#1e293b', padding: 16, borderRadius: 12, marginBottom: 20 },
+  card: { backgroundColor: '#1e293b', padding: 16, borderRadius: 12, marginBottom: 16 },
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   workName: { fontSize: 18, fontWeight: '600', color: '#f1f5f9' },
@@ -619,25 +607,19 @@ const styles = StyleSheet.create({
   cancelBtn: { backgroundColor: '#64748b', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6 },
   cancelText: { color: 'white', fontWeight: '600' },
   deleteText: { color: '#f87171', fontWeight: '600' },
-  labelRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 },
+  labelRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36 },
   sectionTitle: { fontSize: 15, fontWeight: '600', color: '#94a3b8' },
   editIconSmall: { fontSize: 14 },
   workersContainer: { marginBottom: 12 },
-  workersInput: { backgroundColor: '#334155', color: '#f1f5f9', borderRadius: 8, padding: 12, fontSize: 18, textAlign: 'center' },
   workersAdjustRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
   workersAdjustButton: { backgroundColor: '#475569', paddingVertical: 6, paddingHorizontal: 14, borderRadius: 6 },
   workersAdjustText: { color: '#e0f2fe', fontWeight: '600' },
   dateRow: { flexDirection: 'row', gap: 8, marginBottom: 8 },
   pickerWrapper: { flex: 1, backgroundColor: '#334155', borderRadius: 8, overflow: 'hidden' },
   picker: { color: '#f1f5f9', height: 50, backgroundColor: '#1e293b' },
-  quantityRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
-  quantityInput: { flex: 1, backgroundColor: '#334155', color: '#f1f5f9', borderRadius: 8, padding: 10, textAlign: 'center' },
-  quantitySlash: { color: '#e2e8f0', fontSize: 18, fontWeight: 'bold' },
-  quantityUnitInput: { flex: 1, backgroundColor: '#334155', color: '#f1f5f9', borderRadius: 8, padding: 10 },
   progressContainer: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
   progressInput: { backgroundColor: '#334155', color: '#f1f5f9', borderRadius: 8, padding: 10, fontSize: 18, width: 80, textAlign: 'center' },
   progressUnit: { color: '#e2e8f0', fontSize: 18, marginLeft: 8 },
-  progressText: { fontSize: 16, color: '#e2e8f0', marginBottom: 8 },
   adjustRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
   adjustButton: { backgroundColor: '#475569', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 6 },
   adjustText: { color: '#e0f2fe', fontWeight: '600' },
