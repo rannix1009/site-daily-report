@@ -1,29 +1,29 @@
 /**
- * Below are the colors that are used in the app. The colors are defined in the light and dark mode.
- * There are many other ways to style your app. For example, [Nativewind](https://www.nativewind.dev/), [Tamagui](https://tamagui.dev/), [unistyles](https://reactnativeunistyles.vercel.app), etc.
+ * Expo 預設 Colors 對齊全站深色咖啡主題（見 app-theme.ts）。
  */
 
 import { Platform } from 'react-native';
+import { AppTheme } from '@/constants/app-theme';
 
-const tintColorLight = '#0a7ea4';
-const tintColorDark = '#fff';
+const tintColorLight = AppTheme.accentStrong;
+const tintColorDark = AppTheme.accentSoft;
 
 export const Colors = {
   light: {
-    text: '#11181C',
-    background: '#fff',
+    text: '#2a1f18',
+    background: '#faf6f1',
     tint: tintColorLight,
-    icon: '#687076',
-    tabIconDefault: '#687076',
+    icon: '#6b5744',
+    tabIconDefault: '#9a8778',
     tabIconSelected: tintColorLight,
   },
   dark: {
-    text: '#ECEDEE',
-    background: '#151718',
+    text: AppTheme.text,
+    background: AppTheme.bg,
     tint: tintColorDark,
-    icon: '#9BA1A6',
-    tabIconDefault: '#9BA1A6',
-    tabIconSelected: tintColorDark,
+    icon: AppTheme.textSecondary,
+    tabIconDefault: AppTheme.textMuted,
+    tabIconSelected: AppTheme.accent,
   },
 };
 

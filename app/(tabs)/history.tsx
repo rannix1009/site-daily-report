@@ -1,18 +1,35 @@
+import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useFocusEffect } from '@react-navigation/native';
+import { File } from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   Alert,
+  Animated,
   FlatList,
   Image,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View
 } from 'react-native';
+import {
+  GestureHandlerRootView,
+  PinchGestureHandler,
+  State,
+} from 'react-native-gesture-handler';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 
 const REPORTS_STORAGE_KEY = 'dailyReports';
+
+type PhotoItem = {
+  uri: string;
+  text: string;
+};
 
 type Report = {
   id: string;
@@ -21,18 +38,120 @@ type Report = {
   description?: string;
   date: string;
   photoUri?: string;
+  photoItems?: PhotoItem[];
   floorNumber?: string;
   projectName?: string;
   floorWorkItem?: string;
+  category?: string;
 };
 
+const CATEGORIES = ['未分類', '缺失', '現場狀況', '材料到料', '其他'];
+
 export default function HistoryScreen() {
+  const insets = useSafeAreaInsets();
+  const bottomInset = useIosBottomInset(16);
   const [reports, setReports] = useState<Report[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
+  const [selectedFilter, setSelectedFilter] = useState<string>('全部');
 
-  const savePhotoToAlbum = async (photoUri: string) => {
-    if (!photoUri) {
+  const filteredReports = reports.filter(r => {
+    if (selectedFilter === '全部') return true;
+    if (selectedFilter === '未分類') return !r.category || r.category === '未分類';
+    return r.category === selectedFilter;
+  });
+
+  const scale = useRef(new Animated.Value(1)).current;
+  const baseScale = useRef(1);
+  const lastScale = useRef(1);
+
+  const loadReports = useCallback(async () => {
+    try {
+      const savedReports = await AsyncStorage.getItem(REPORTS_STORAGE_KEY);
+      if (savedReports) {
+        setReports(JSON.parse(savedReports));
+      } else {
+        setReports([]);
+      }
+    } catch (error) {
+      console.log('載入歷史紀錄失敗', error);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadReports();
+    }, [loadReports])
+  );
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await loadReports();
+    setRefreshing(false);
+  }, [loadReports]);
+
+  const deleteReport = (id: string) => {
+    const target = reports.find((r) => r.id === id);
+    const urisToDelete =
+      target?.photoItems && target.photoItems.length > 0
+        ? target.photoItems.map((p) => p.uri)
+        : target?.photoUri
+        ? [target.photoUri]
+        : [];
+    const photoCount = urisToDelete.length;
+
+    Alert.alert(
+      '刪除確認',
+      photoCount > 0
+        ? `確定要刪除這筆出工回報紀錄嗎？\n將同時刪除 ${photoCount} 張照片檔案，此動作無法復原。`
+        : '確定要刪除這筆出工回報紀錄嗎？此動作無法復原。',
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '刪除',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              for (const uri of urisToDelete) {
+                try {
+                  const f = new File(uri);
+                  if (f.exists) {
+                    f.delete();
+                  }
+                } catch (fileErr) {
+                  console.log(`刪除照片檔案失敗: ${uri}`, fileErr);
+                }
+              }
+
+              const updatedReports = reports.filter((report) => report.id !== id);
+              setReports(updatedReports);
+              await AsyncStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(updatedReports));
+            } catch (error) {
+              console.log('刪除紀錄失敗', error);
+              Alert.alert('錯誤', '無法刪除紀錄');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const updateReportCategory = async (id: string, newCategory: string) => {
+    try {
+      const updatedReports = reports.map(r => r.id === id ? { ...r, category: newCategory } : r);
+      setReports(updatedReports);
+      await AsyncStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(updatedReports));
+    } catch (error) {
+      console.log('更新分類失敗', error);
+    }
+  };
+
+  const saveAllPhotosToAlbum = async (report: Report) => {
+    const urisToSave = report.photoItems && report.photoItems.length > 0 
+      ? report.photoItems.map(p => p.uri) 
+      : (report.photoUri ? [report.photoUri] : []);
+
+    if (urisToSave.length === 0) {
       Alert.alert('沒有照片', '此筆紀錄沒有照片可以儲存');
       return;
     }
@@ -44,138 +163,240 @@ export default function HistoryScreen() {
         return;
       }
 
-      await MediaLibrary.saveToLibraryAsync(photoUri);
-      Alert.alert('儲存成功', '照片已儲存到相簿');
+      for (const uri of urisToSave) {
+        await MediaLibrary.saveToLibraryAsync(uri);
+      }
+      
+      Alert.alert('儲存成功', `已成功將 ${urisToSave.length} 張照片儲存到相簿！`);
     } catch (error) {
       console.log('儲存照片失敗', error);
       Alert.alert('儲存失敗', '無法儲存照片到相簿');
     }
   };
 
-  const loadReports = async () => {
-    try {
-      const savedReports = await AsyncStorage.getItem(REPORTS_STORAGE_KEY);
-      if (savedReports) {
-        setReports(JSON.parse(savedReports));
-      } else {
-        setReports([]);
-      }
-    } catch (error) {
-      console.log('載入歷史紀錄失敗', error);
-    }
+  const closePhotoModal = () => {
+    setSelectedPhoto(null);
+    scale.setValue(1);
+    baseScale.current = 1;
+    lastScale.current = 1;
   };
 
-  useEffect(() => {
-    loadReports();
-  }, []);
+  const onPinchEvent = Animated.event(
+    [{ nativeEvent: { scale: scale } }],
+    { useNativeDriver: true }
+  );
 
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await loadReports();
-    setRefreshing(false);
+  const onPinchStateChange = (event: any) => {
+    if (event.nativeEvent.state === State.ACTIVE) {
+      baseScale.current = lastScale.current;
+    } else if (event.nativeEvent.state === State.END) {
+      const finalScale = Math.max(1, Math.min(4, lastScale.current * event.nativeEvent.scale));
+      lastScale.current = finalScale;
+      scale.setValue(finalScale);
+    }
   };
 
   if (reports.length === 0) {
     return (
-      <View style={styles.emptyContainer}>
-        <Text style={styles.emptyText}>目前還沒有出工回報紀錄</Text>
-        <Text style={styles.emptySubText}>請到「今日回報」分頁送出第一筆紀錄</Text>
-      </View>
+      <IosScreen>
+        <IosNavBar
+          title="歷史紀錄"
+        />
+        <View style={styles.emptyContainer}>
+          <Ionicons name="time-outline" size={48} color="#6b5744" style={{ marginBottom: 12 }} />
+          <Text style={styles.emptyText}>目前還沒有出工回報紀錄</Text>
+          <Text style={styles.emptySubText}>請到「相機回報」分頁送出第一筆紀錄</Text>
+        </View>
+      </IosScreen>
     );
   }
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>出工歷史紀錄</Text>
+    <IosScreen>
+      <IosNavBar
+        title="歷史紀錄"
+        subtitle={`共 ${filteredReports.length} 筆`}
+      />
       
+      <View style={styles.filterContainer}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
+          {['全部', ...CATEGORIES].map(cat => (
+            <TouchableOpacity
+              key={cat}
+              style={[styles.filterChip, selectedFilter === cat && styles.filterChipActive]}
+              onPress={() => setSelectedFilter(cat)}
+            >
+              <Text style={[styles.filterChipText, selectedFilter === cat && styles.filterChipTextActive]}>{cat}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </View>
+
       <FlatList
-        data={reports}
+        data={filteredReports}
         keyExtractor={(item) => item.id}
+        contentContainerStyle={{ padding: 16, paddingBottom: bottomInset }}
+        contentInsetAdjustmentBehavior="automatic"
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#d4a25a" />
         }
         renderItem={({ item }) => (
           <View style={styles.card}>
-            {/* 頂部：專案 + 棟別 + 樓層 */}
             <View style={styles.topInfo}>
-              <Text style={styles.projectName}>
-                {item.projectName || '未填寫專案'}
-              </Text>
-              {(item.floorNumber || item.floorWorkItem) && (
-                <Text style={styles.floorInfo}>
-                  {item.floorWorkItem?.split(' ')[0] || ''}　{item.floorNumber ? `${item.floorNumber}F` : ''}
+              <View style={{ flex: 1 }}>
+                <Text style={styles.dateText}>{item.date || ''}</Text>
+                <Text style={styles.projectName}>
+                  {item.projectName || '未填寫專案'}
                 </Text>
-              )}
+              </View>
+              {(item.floorNumber || item.floorWorkItem) && (() => {
+                const firstSegment = item.floorWorkItem?.split(' ')[0] || '';
+                const hasFloorInSegment = /\d+\s*F/i.test(firstSegment);
+                const floorNumberText = item.floorNumber && !hasFloorInSegment
+                  ? `${item.floorNumber}F`
+                  : '';
+                return (
+                  <Text style={styles.floorInfo}>
+                    {firstSegment} {floorNumberText}
+                  </Text>
+                );
+              })()}
             </View>
 
-            {/* 工項內容 */}
             {(item.floorWorkItem || item.workItem) && (
               <Text style={styles.workContent}>
                 {item.floorWorkItem || item.workItem}
               </Text>
             )}
 
-            {/* 照片 */}
-            {item.photoUri && (
+            {item.photoItems && item.photoItems.length > 0 ? (
+              <View style={styles.photoContainer}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View style={{ flexDirection: 'row', gap: 12 }}>
+                    {item.photoItems.map((photo, index) => (
+                      <TouchableOpacity 
+                        key={index}
+                        onPress={() => setSelectedPhoto(photo.uri)}
+                      >
+                        <Image source={{ uri: photo.uri }} style={styles.multiPhoto} />
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </ScrollView>
+                <Text style={styles.photoHint}>左右滑動可查看 {item.photoItems.length} 張照片，點擊可放大</Text>
+              </View>
+            ) : item.photoUri ? (
               <TouchableOpacity 
                 onPress={() => setSelectedPhoto(item.photoUri!)}
                 style={styles.photoContainer}
               >
-                <Image 
-                  source={{ uri: item.photoUri }} 
-                  style={styles.photo} 
-                />
+                <Image source={{ uri: item.photoUri }} style={styles.singlePhoto} />
                 <Text style={styles.photoHint}>點擊查看大圖</Text>
               </TouchableOpacity>
-            )}
+            ) : null}
 
-            {/* 儲存到相簿按鈕 */}
-            {item.photoUri && (
+            <View style={styles.categoryRow}>
+              <Text style={styles.categoryLabel}>分類：</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {CATEGORIES.map(cat => {
+                    const isActive = (item.category === cat) || (!item.category && cat === '未分類');
+                    return (
+                      <TouchableOpacity
+                        key={cat}
+                        style={[styles.cardCatChip, isActive && styles.cardCatChipActive]}
+                        onPress={() => updateReportCategory(item.id, cat)}
+                      >
+                        <Text style={[styles.cardCatChipText, isActive && styles.cardCatChipTextActive]}>{cat}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+            </View>
+
+            <View style={styles.actionRow}>
+              {(item.photoItems?.length || item.photoUri) ? (
+                <TouchableOpacity 
+                  style={styles.saveButton}
+                  onPress={() => saveAllPhotosToAlbum(item)}
+                >
+                  <Text style={styles.saveButtonText}>儲存照片</Text>
+                </TouchableOpacity>
+              ) : <View style={{ flex: 1 }} />}
+
               <TouchableOpacity 
-                style={styles.saveButton}
-                onPress={() => savePhotoToAlbum(item.photoUri!)}
+                style={styles.deleteButton}
+                onPress={() => deleteReport(item.id)}
               >
-                <Text style={styles.saveButtonText}>儲存到相簿</Text>
+                <Text style={styles.deleteButtonText}>刪除紀錄</Text>
               </TouchableOpacity>
-            )}
+            </View>
           </View>
         )}
       />
 
-      {/* 照片放大預覽 */}
       {selectedPhoto && (
-        <TouchableOpacity 
-          style={styles.photoModal} 
-          onPress={() => setSelectedPhoto(null)}
-        >
-          <Image 
-            source={{ uri: selectedPhoto }} 
-            style={styles.fullPhoto} 
-          />
-          <Text style={styles.closeHint}>點擊關閉</Text>
-        </TouchableOpacity>
+        <GestureHandlerRootView style={StyleSheet.absoluteFill} pointerEvents="box-none">
+          <View style={styles.photoModal}>
+            <PinchGestureHandler
+              onGestureEvent={onPinchEvent}
+              onHandlerStateChange={onPinchStateChange}
+            >
+              <Animated.View
+                style={styles.photoModalInner}
+                collapsable={false}
+              >
+                <Animated.Image
+                  source={{ uri: selectedPhoto }}
+                  style={[
+                    styles.fullPhoto,
+                    { transform: [{ scale: scale }] },
+                  ]}
+                  resizeMode="contain"
+                />
+              </Animated.View>
+            </PinchGestureHandler>
+
+            {lastScale.current !== 1 && (
+              <TouchableOpacity
+                style={styles.resetZoomButton}
+                onPress={() => {
+                  Animated.spring(scale, {
+                    toValue: 1,
+                    useNativeDriver: true,
+                  }).start();
+                  lastScale.current = 1;
+                  baseScale.current = 1;
+                }}
+              >
+                <Text style={styles.resetZoomText}>重置縮放</Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={[styles.closeButton, { top: insets.top + 12 }]}
+              onPress={closePhotoModal}
+            >
+              <Text style={styles.closeButtonText}>✕</Text>
+            </TouchableOpacity>
+
+            <Text style={[styles.closeHint, { bottom: Math.max(insets.bottom, 16) }]}>雙指可縮放 · 點擊 ✕ 關閉</Text>
+          </View>
+        </GestureHandlerRootView>
       )}
-    </View>
+    </IosScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0f172a',      // 深色背景（跟 explore 一樣）
-    padding: 16,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    color: '#f1f5f9',                // 淺色文字
-    marginBottom: 16,
-  },
   card: {
-    backgroundColor: '#1e293b',      // 深色卡片
+    backgroundColor: '#2a1f18',
     padding: 16,
     borderRadius: 12,
-    marginBottom: 14,
+    marginBottom: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(84, 84, 88, 0.35)',
   },
   topInfo: {
     flexDirection: 'row',
@@ -183,48 +404,137 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     marginBottom: 8,
   },
+  dateText: {
+    color: '#c4b0a0',
+    fontSize: 13,
+    marginBottom: 4,
+  },
   projectName: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#f1f5f9',
-    flex: 1,
+    color: '#f7f0e8',
   },
   floorInfo: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#60a5fa',                // 藍色強調樓層
+    color: '#e0b27a',
     marginLeft: 8,
   },
   workContent: {
     fontSize: 16,
-    color: '#e0f2fe',
+    color: '#f7f0e8',
     lineHeight: 24,
     marginBottom: 12,
   },
   photoContainer: {
     marginTop: 8,
-    marginBottom: 8,
+    marginBottom: 12,
   },
-  photo: {
+  singlePhoto: {
     width: '100%',
     height: 180,
     borderRadius: 10,
   },
+  multiPhoto: {
+    width: 220,
+    height: 160,
+    borderRadius: 10,
+  },
   photoHint: {
-    textAlign: 'center',
-    color: '#64748b',
+    color: '#9a8778',
     fontSize: 12,
-    marginTop: 4,
+    marginTop: 8,
+  },
+  filterContainer: {
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#2a1f18',
+  },
+  filterScroll: {
+    paddingHorizontal: 16,
+    gap: 8,
+  },
+  filterChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: '#1c140f',
+    borderWidth: 1,
+    borderColor: '#3a2b21',
+  },
+  filterChipActive: {
+    backgroundColor: '#a8733d',
+    borderColor: '#a8733d',
+  },
+  filterChipText: {
+    color: '#9a8778',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  filterChipTextActive: {
+    color: '#fff',
+  },
+  categoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  categoryLabel: {
+    color: '#9a8778',
+    fontSize: 14,
+    fontWeight: '600',
+    marginRight: 8,
+  },
+  cardCatChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: '#1c140f',
+    borderWidth: 1,
+    borderColor: '#3a2b21',
+  },
+  cardCatChipActive: {
+    backgroundColor: '#e0b27a',
+    borderColor: '#e0b27a',
+  },
+  cardCatChipText: {
+    color: '#9a8778',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  cardCatChipTextActive: {
+    color: '#2a1f18',
+  },
+  actionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginTop: 8,
   },
   saveButton: {
-    backgroundColor: '#2563eb',
+    flex: 1,
+    backgroundColor: '#a8733d',
     paddingVertical: 10,
     borderRadius: 8,
-    marginTop: 8,
     alignItems: 'center',
   },
   saveButtonText: {
     color: 'white',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  deleteButton: {
+    flex: 1,
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: '#ef4444',
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  deleteButtonText: {
+    color: '#ef4444',
     fontSize: 15,
     fontWeight: '600',
   },
@@ -233,17 +543,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
-    backgroundColor: '#0f172a',
+    backgroundColor: '#17110d',
   },
   emptyText: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#94a3b8',
+    color: '#c4b0a0',
     marginBottom: 8,
   },
   emptySubText: {
     fontSize: 14,
-    color: '#64748b',
+    color: '#9a8778',
     textAlign: 'center',
   },
   photoModal: {
@@ -257,14 +567,54 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     zIndex: 100,
   },
+  photoModalInner: {
+    width: '100%',
+    height: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   fullPhoto: {
-    width: '92%',
-    height: '72%',
-    resizeMode: 'contain',
+    width: '96%',
+    height: '80%',
   },
   closeHint: {
-    color: '#94a3b8',
-    marginTop: 24,
+    color: '#c4b0a0',
+    marginTop: 16,
     fontSize: 15,
+    position: 'absolute',
+    bottom: 40,
+  },
+  closeButton: {
+    position: 'absolute',
+    top: 50,
+    right: 20,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 10,
+  },
+  closeButtonText: {
+    color: '#f7f0e8',
+    fontSize: 22,
+    fontWeight: '700',
+    lineHeight: 24,
+  },
+  resetZoomButton: {
+    position: 'absolute',
+    bottom: 80,
+    alignSelf: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    zIndex: 10,
+  },
+  resetZoomText: {
+    color: '#f7f0e8',
+    fontSize: 14,
+    fontWeight: '600',
   },
 });

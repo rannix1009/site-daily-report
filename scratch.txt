@@ -1,0 +1,504 @@
+﻿
+> export default function FastInputScreen() {
+    const bottomInset = useIosBottomInset(8);
+    const todayStr = useMemo(() => getLocalDateString(new Date()), []);
+  
+    const [reportDate, setReportDate] = useState(todayStr);
+    /** 璅惜韏瑁?嚗???芰?? */
+    const [floorNumber, setFloorNumber] = useState('');
+    /** 璅惜餈?嚗??芋撘? */
+    const [floorEnd, setFloorEnd] = useState('');
+    /** 璅惜嚗?????*/
+    const [floorRangeMode, setFloorRangeMode] = useState<'single' | 'range'>('single');
+    const [projectName, setProjectName] = useState('??');
+    const [textContent, setTextContent] = useState('');
+    const [currentBuilding, setCurrentBuilding] = useState('');
+    const [rememberLastFloor, setRememberLastFloor] = useState(true);
+    const [defaultFloor, setDefaultFloor] = useState('12');
+  
+    const [codeKind, setCodeKind] = useState<MaterialCodeKind>('embed');
+    const [codeRangeMode, setCodeRangeMode] = useState<'single' | 'range'>('single');
+    const [mlStart, setMlStart] = useState(1);
+    const [mlEnd, setMlEnd] = useState(1);
+    const [unitDir, setUnitDir] = useState<UnitDir>('N');
+    const [unitStart, setUnitStart] = useState(1);
+    const [unitEnd, setUnitEnd] = useState(1);
+  
+    const [showSettingsModal, setShowSettingsModal] = useState(false);
+    const [siteCategories, setSiteCategories] = useState<SitePresetCategory[]>([]);
+    const hydratedRef = useRef(false);
+    const lastPresetLoadRef = useRef(0);
+  
+    /** 敺拙???嚗??舀?蝐歹?璅惜嚗??伐?皜征?臬???*/
+    type UndoSnapshot = {
+      textContent: string;
+      currentBuilding: string;
+      floorNumber: string;
+    };
+    const undoStackRef = useRef<UndoSnapshot[]>([]);
+    const [canUndo, setCanUndo] = useState(false);
+    const typingUndoArmedRef = useRef(false);
+    const applyingUndoRef = useRef(false);
+    const uiStateRef = useRef({
+      textContent: '',
+      currentBuilding: '',
+      floorNumber: '',
+    });
+  
+    useEffect(() => {
+      uiStateRef.current = { textContent, currentBuilding, floorNumber };
+    }, [textContent, currentBuilding, floorNumber]);
+  
+    const pushUndo = useCallback(() => {
+      if (applyingUndoRef.current) return;
+      const s = uiStateRef.current;
+      const last = undoStackRef.current[undoStackRef.current.length - 1];
+      if (
+        last &&
+        last.textContent === s.textContent &&
+        last.currentBuilding === s.currentBuilding &&
+        last.floorNumber === s.floorNumber
+      ) {
+        return;
+      }
+      undoStackRef.current = [
+        ...undoStackRef.current.slice(-29),
+        {
+          textContent: s.textContent,
+          currentBuilding: s.currentBuilding,
+          floorNumber: s.floorNumber,
+        },
+      ];
+      setCanUndo(true);
+    }, []);
+  
+    const handleUndo = useCallback(() => {
+      const stack = undoStackRef.current;
+      if (stack.length === 0) return;
+      const prev = stack[stack.length - 1];
+      undoStackRef.current = stack.slice(0, -1);
+      setCanUndo(undoStackRef.current.length > 0);
+  
+      applyingUndoRef.current = true;
+      typingUndoArmedRef.current = false;
+      setTextContent(prev.textContent);
+      setCurrentBuilding(prev.currentBuilding);
+      setFloorNumber(prev.floorNumber);
+      requestAnimationFrame(() => {
+        applyingUndoRef.current = false;
+      });
+    }, []);
+  
+    /** ?怠歇?梯??????璅?瘞賊?憿舐內嚗?嗅?銝?嚗?*/
+    const projectPresets = useMemo(() => getProjectItemsAll(siteCategories), [siteCategories]);
+    const buildingPresets = useMemo(() => getBuildingItemsAll(siteCategories), [siteCategories]);
+    const projectCat = useMemo(() => getByRole(siteCategories, 'project'), [siteCategories]);
+    const buildingCat = useMemo(() => getByRole(siteCategories, 'building'), [siteCategories]);
+    const floorCat = useMemo(
+      () => siteCategories.find((c) => c.kind === 'floor' || c.id === 'floor'),
+      [siteCategories]
+    );
+    const quickTagCategories = useMemo(
+      () => getAllQuickTagCategories(siteCategories),
+      [siteCategories]
+    );
+  
+    /** ??蝺刻???摨怠?憿??冽璈????*/
+    const [materialBodyShown, setMaterialBodyShown] = useState(true);
+    /** ?辣敶Ｗ?嚗J- ??PMJ- */
+    const [embedForm, setEmbedForm] = useState<EmbedFormPrefix>('MJ');
+  
+    const embedTypeCat = useMemo(
+      () => getByRole(siteCategories, 'embedType') || siteCategories.find((c) => c.id === 'embedType'),
+      [siteCategories]
+    );
+    const embedTypeCodes = useMemo(() => getEmbedTypeCodes(siteCategories), [siteCategories]);
+  
+    const isCatBodyShown = (cat: SitePresetCategory | undefined) => categoryIsShown(cat);
+  
+    /** 璅?????? visible 銝血神?亙蝡?摨恬?璅??祈澈銝?憭梧? */
+    const toggleCategoryBody = useCallback(
+      (catId: string) => {
+        setSiteCategories((prev) => {
+          const next = prev.map((c) => {
+            if (c.id !== catId) return c;
+            const currentlyShown = c.visible !== false;
+            return { ...c, visible: !currentlyShown };
+          });
+          // ??甇亙神瑼?銝憛?UI
+          saveSitePresets(next).catch((e) => console.log('?脣?憿舐內??仃??, e));
+          return next;
+        });
+      },
+      []
+    );
+  
+    const selectProject = (name: string) => {
+      setProjectName(name);
+    };
+  
+    /** ?芰?潭?嚗?仿???摮?銝撥?嗆??亙?蝬湛?皜?憭?摮葡????炊?孵摰對? */
+    const appendPhraseAlways = useCallback(
+      (phrase: string) => {
+        const p = phrase.trim();
+        if (!p) return;
+        if (!applyingUndoRef.current) pushUndo();
+        setTextContent((prev) => (prev ? `${prev} ${p}` : p));
+        typingUndoArmedRef.current = false;
+      },
+      [pushUndo]
+    );
+  
+    const appendToText = (value: string) => {
+      // 閰澈璅惜嚗?銝閰?????
+      const words = textContent.split(/\s+/).filter(Boolean);
+      if (words.includes(value)) return;
+      appendPhraseAlways(value);
+    };
+  
+    const appendPhrase = (phrase: string) => {
+      const p = phrase.trim();
+      if (!p) return;
+      if (textContent.includes(p)) return;
+      appendPhraseAlways(p);
+    };
+  
+    /** 璅惜撖怠摮葡嚗??12F嚗???12F~24F */
+    const floorWritePhrase = useMemo(() => {
+      const s = parseInt(floorNumber, 10);
+      if (isNaN(s) || s < 1) return '';
+      const start = clampNum(s, 1, 50);
+      if (floorRangeMode === 'single') return `${start}F`;
+      const e = parseInt(floorEnd || floorNumber, 10);
+      if (isNaN(e) || e < 1) return `${start}F`;
+      const end = clampNum(e, 1, 50);
+      const a = Math.min(start, end);
+      const b = Math.max(start, end);
+      if (a === b) return `${a}F`;
+      return `${a}F~${b}F`;
+    }, [floorNumber, floorEnd, floorRangeMode]);
+  
+    /** 璅惜?詨?嚗odeStepper ?剁? */
+    const floorStartNum = clampNum(parseInt(floorNumber || '1', 10) || 1, 1, FLOOR_MAX);
+    const floorEndNum = clampNum(parseInt(floorEnd || floorNumber || '1', 10) || 1, 1, FLOOR_MAX);
+  
+    /** ?芣璅惜???銝?神?亥撓?交?嚗???蝺刻?? CodeStepper ?單?憿舐內 */
+    const setFloorStartOnly = (raw: string | number) => {
+      const n = typeof raw === 'number' ? raw : parseInt(String(raw).replace(/\D/g, ''), 10);
+      if (isNaN(n) || n < 1) {
+        setFloorNumber('');
+        return;
+      }
+      const clamped = clampNum(n, 1, FLOOR_MAX);
+      setFloorNumber(String(clamped));
+      if (floorRangeMode === 'single') setFloorEnd(String(clamped));
+    };
+  
+    const setFloorEndOnly = (raw: string | number) => {
+      const n = typeof raw === 'number' ? raw : parseInt(String(raw).replace(/\D/g, ''), 10);
+      if (isNaN(n) || n < 1) {
+        setFloorEnd('');
+        return;
+      }
+      setFloorEnd(String(clampNum(n, 1, FLOOR_MAX)));
+    };
+  
+    const nudgeFloorStart = (delta: number) => {
+      setFloorStartOnly(clampNum(floorStartNum + delta, 1, FLOOR_MAX));
+    };
+    const nudgeFloorEnd = (delta: number) => {
+      setFloorEndOnly(clampNum(floorEndNum + delta, 1, FLOOR_MAX));
+    };
+  
+    const setFloorRangeModeSafe = (mode: 'single' | 'range') => {
+      setFloorRangeMode(mode);
+      if (mode === 'range') {
+        setFloorEnd(floorNumber || floorEnd || '1');
+      }
+    };
+  
+    /** 暺?交?嚗神?交??僑?交?嚗?15.7.19嚗??舫?銴??詨?甈?*/
+    const handleSelectDate = (iso: string) => {
+      setReportDate(iso);
+      appendPhraseAlways(formatRocDate(iso));
+    };
+  
+    /** ???撅歹??株? 12F嚗???12F~24F嚗??頛詨獢?*/
+    const handleWriteFloor = () => {
+      if (!floorWritePhrase) {
+        Alert.alert('隢?閮剖?璅惜', '?豢??株????????神?乓?);
+        return;
+      }
+      appendPhrase(floorWritePhrase);
+    };
+  
+    /**
+     * 璉嚗?銝撖怠頛詨獢??舫?銴??詨?甈?   * 嚗?韏唳??亙?蝬湧?頛荔??踹?霈? C1-C1嚗?   */
+    const selectBuilding = (building: string) => {
+      setCurrentBuilding(building);
+      pushUndo();
+      setTextContent((prev) => (prev ? `${prev} ${building}` : building));
+      typingUndoArmedRef.current = false;
+    };
+  
+    const materialCodePreview = useMemo(() => {
+      if (codeKind === 'embed' || codeKind === 'secondary') {
+        const meta = MATERIAL_CODE_META[codeKind];
+        const s = clampNum(mlStart, 1, meta.max);
+        const e = codeRangeMode === 'single' ? s : clampNum(mlEnd, 1, meta.max);
+        return formatMLRange(meta.prefix as 'M' | 'L', s, e);
+      }
+      const floor = parseInt(floorNumber, 10);
+      if (isNaN(floor) || floor < 1) return '';
+      const s = clampNum(unitStart, 1, UNIT_SEQ_MAX);
+      const e = codeRangeMode === 'single' ? s : clampNum(unitEnd, 1, UNIT_SEQ_MAX);
+      return formatUnitCodes([unitDir], floor, s, e);
+    }, [codeKind, codeRangeMode, mlStart, mlEnd, unitDir, unitStart, unitEnd, floorNumber]);
+  
+    const setCodeRangeModeSafe = (mode: 'single' | 'range') => {
+      setCodeRangeMode(mode);
+      if (mode === 'range') {
+        setMlEnd(mlStart);
+        setUnitEnd(unitStart);
+      }
+    };
+  
+    const nudgeMlStart = (delta: number) => {
+      const max = MATERIAL_CODE_META[codeKind === 'secondary' ? 'secondary' : 'embed'].max;
+      setMlStart((v) => {
+        const next = clampNum(v + delta, 1, max);
+        if (codeRangeMode === 'single') setMlEnd(next);
+        return next;
+      });
+    };
+    const setMlStartSafe = (v: number) => {
+      const max = MATERIAL_CODE_META[codeKind === 'secondary' ? 'secondary' : 'embed'].max;
+      const next = clampNum(v, 1, max);
+      setMlStart(next);
+      if (codeRangeMode === 'single') setMlEnd(next);
+    };
+    const nudgeMlEnd = (delta: number) => {
+      const max = MATERIAL_CODE_META[codeKind === 'secondary' ? 'secondary' : 'embed'].max;
+      setMlEnd((v) => clampNum(v + delta, 1, max));
+    };
+    const nudgeUnitStart = (delta: number) => {
+      setUnitStart((v) => {
+        const next = clampNum(v + delta, 1, UNIT_SEQ_MAX);
+        if (codeRangeMode === 'single') setUnitEnd(next);
+        return next;
+      });
+    };
+    const setUnitStartSafe = (v: number) => {
+      const next = clampNum(v, 1, UNIT_SEQ_MAX);
+      setUnitStart(next);
+      if (codeRangeMode === 'single') setUnitEnd(next);
+    };
+    const nudgeUnitEnd = (delta: number) => setUnitEnd((v) => clampNum(v + delta, 1, UNIT_SEQ_MAX));
+  
+    const handleWriteMaterialCode = () => {
+      if (!materialCodePreview) {
+        if (codeKind === 'unit' && !floorNumber) {
+          Alert.alert('隢?閮剖?璅惜', '?桀?蝺刻??閬?撅歹?靘? TC1-N13-05嚗?);
+          return;
+        }
+        Alert.alert('蝺刻??⊥?', '隢炎?亥絲餈??嫣?');
+        return;
+      }
+      appendPhrase(materialCodePreview);
+    };
+  
+    // ??頛嚗?摨?+ ?璈??梁???末
+    useEffect(() => {
+      let cancelled = false;
+      (async () => {
+        try {
+          const [cats, prefs, lastFloor] = await Promise.all([
+            loadSitePresets(),
+            loadSiteInputPrefs(),
+            loadLastFloor(),
+          ]);
+          if (cancelled) return;
+          setSiteCategories(cats);
+          setProjectName(prefs.projectName);
+          setRememberLastFloor(prefs.rememberLastFloor);
+          setDefaultFloor(prefs.defaultFloor || '12');
+  
+          const building = prefs.preferredBuilding || '';
+          if (building) setCurrentBuilding(building);
+  
+          // 璅惜?芷???找辣???銝?憛怨撓?交?
+          const floorToUse = prefs.rememberLastFloor
+            ? lastFloor || prefs.defaultFloor || ''
+            : prefs.defaultFloor || '';
+          if (floorToUse) {
+            const n = parseInt(floorToUse, 10);
+            if (!isNaN(n) && n > 0) {
+              const f = String(Math.min(50, n));
+              setFloorNumber(f);
+              setFloorEnd(f);
+            }
+          }
+          // 頛詨獢??征?踝??曹蝙?刻銵皝?        setTextContent('');
+        } catch (e) {
+          console.log('敹恍撓?亥??亙仃??, e);
+        } finally {
+          hydratedRef.current = true;
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }, []);
+  
+    useFocusEffect(
+      useCallback(() => {
+        if (!hydratedRef.current) return;
+        const now = Date.now();
+        if (now - lastPresetLoadRef.current < 30000) return;
+        lastPresetLoadRef.current = now;
+        loadSitePresets()
+          .then(setSiteCategories)
+          .catch((e) => console.log('?郊?函? preset 憭望?', e));
+      }, [])
+    );
+  
+    // ?末?脫?撖怠嚗摰寞?霈?撖急?嚗?撠?蝵殷??鼓?? I/O
+    const prefsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastPrefsFpRef = useRef('');
+    useEffect(() => {
+      if (!hydratedRef.current) return;
+      const fp = `${projectName}\u0001${currentBuilding}\u0001${floorNumber}\u0001${rememberLastFloor ? 1 : 0}`;
+      if (fp === lastPrefsFpRef.current) return;
+      if (prefsTimerRef.current) clearTimeout(prefsTimerRef.current);
+      prefsTimerRef.current = setTimeout(() => {
+        lastPrefsFpRef.current = fp;
+        if (projectName.trim()) {
+          AsyncStorage.setItem(PROJECT_NAME_KEY, projectName.trim()).catch(() => {});
+        }
+        AsyncStorage.setItem(BUILDING_LAST_KEY, currentBuilding).catch(() => {});
+        if (rememberLastFloor && floorNumber) {
+          AsyncStorage.setItem(FLOOR_LAST_KEY, floorNumber).catch(() => {});
+        }
+      }, 1500);
+      return () => {
+        if (prefsTimerRef.current) clearTimeout(prefsTimerRef.current);
+      };
+    }, [projectName, currentBuilding, floorNumber, rememberLastFloor]);
+  
+    const handleCopyToLine = async () => {
+      const body = textContent.trim();
+      if (!body) {
+        Alert.alert('?內', '隢?暺???撓?亙摰?);
+        return;
+      }
+      // ?潔??交???獢??嫣噶鞎澆 LINE
+      const full = [`??{reportDate}??{projectName}`, body].filter(Boolean).join('\n');
+      try {
+        await Clipboard.setStringAsync(full);
+        const lineUrl = `line://msg/text/${encodeURIComponent(full)}`;
+        const canOpen = await Linking.canOpenURL(lineUrl);
+        if (canOpen) await Linking.openURL(lineUrl);
+        else Alert.alert('銴ˊ??', '??撌脰?鋆賢?芾票蝪踴n(?芸皜砍 LINE嚗????? App 鞎潔?)');
+      } catch {
+        Alert.alert('?潛??航炊', '銴ˊ?歲頧?LINE 憭望?嚗??岫??);
+      }
+    };
+  
+    const handleSaveSettings = async ({
+      categories,
+      prefs,
+    }: {
+      categories: SitePresetCategory[];
+      prefs: SiteInputPrefs;
+    }) => {
+      // ???函?ｇ???visible嚗??踹? reload 撱園?仃??隞＊蝷箏歇?梯???
+      const applied = categories.map((c) => ({
+        ...c,
+        items: [...c.items],
+        visible: c.visible === false ? false : true,
+      }));
+      setSiteCategories(applied);
+      try {
+        await saveSitePresets(applied);
+        const reloaded = await loadSitePresets();
+        setSiteCategories(reloaded);
+      } catch (e) {
+        console.log('?脣??函? preset 憭望?', e);
+        Alert.alert('?脣?霅血?', '?祆?撖怠?航憭望?嚗?Ｗ歇???刻身摰?);
+      }
+  
+      setProjectName(prefs.projectName);
+      setRememberLastFloor(prefs.rememberLastFloor);
+      setDefaultFloor(prefs.defaultFloor || '12');
+      // 璉?末?芣?圈?鈭桃???銝?撓?交??批捆
+      setCurrentBuilding(prefs.preferredBuilding || '');
+  
+      if (!prefs.rememberLastFloor && prefs.defaultFloor) {
+        setFloorStartOnly(prefs.defaultFloor);
+      } else if (prefs.rememberLastFloor && !floorNumber && prefs.defaultFloor) {
+        setFloorStartOnly(prefs.defaultFloor);
+      }
+  
+      await AsyncStorage.setItem(PROJECT_NAME_KEY, prefs.projectName);
+      await AsyncStorage.setItem(BUILDING_LAST_KEY, prefs.preferredBuilding);
+      await AsyncStorage.setItem(REMEMBER_FLOOR_KEY, prefs.rememberLastFloor ? '1' : '0');
+      await AsyncStorage.setItem(DEFAULT_FLOOR_KEY, prefs.defaultFloor || '12');
+      if (prefs.rememberLastFloor && floorNumber) {
+        await AsyncStorage.setItem(FLOOR_LAST_KEY, floorNumber);
+      }
+    };
+  
+    return (
+      <IosScreen>
+        <IosNavBar
+          title="敹恍撓??
+          subtitle="?璈??勗?刻?摨?繚 暺?潭???LINE"
+          right={
+            <IosNavIconButton
+              accessibilityLabel="閮剖??身閰?
+              onPress={() => setShowSettingsModal(true)}
+            >
+              <Ionicons name="settings-outline" size={22} color="#e0b27a" />
+            </IosNavIconButton>
+          }
+        />
+  
+        <ReportDateStrip
+          selectedDate={reportDate}
+          onSelectDate={handleSelectDate}
+          closeCalendarOnSelect={false}
+          footerText=""
+        />
+  
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <ScrollView
+            style={styles.content}
+            showsVerticalScrollIndicator={false}
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+            removeClippedSubviews={Platform.OS === 'android'}
+          >
+            <View style={styles.flowBlock}>
+              {/* 撠??迂嚗?憿虜擏?+ ?喳?潛?嚗??嗅?銝?? */}
+              {projectCat && (
+                <View style={styles.sectionBlock}>
+                  <View style={styles.fieldLabelRow}>
+                    <Text style={styles.fieldLabelInline}>{projectCat.title || '撠??迂'}</Text>
+                    <TouchableOpacity
+                      style={styles.sectionEyeBtn}
+                      onPress={() => toggleCategoryBody(projectCat.id)}
+                      accessibilityLabel={isCatBodyShown(projectCat) ? '?嗅?撠??賊?' : '撅?撠??賊?'}
+                    >
+                      <Ionicons
+                        name={isCatBodyShown(projectCat) ? 'eye-outline' : 'eye-off-outline'}
+                        size={20}
+                        color={isCatBodyShown(projectCat) ? '#e0b27a' : '#6b5744'}
+                      />
+                    </TouchableOpacity>
+                  </View>
+                  {isCatBodyShown(projectCat) && (
+                    <View style={styles.chipRow}>
+                      {projectPresets.length === 0 ? (
+                        <Text style={styles.floorHint}>撠?賊?嚗??唾身摰憓?/Text>
+
+
