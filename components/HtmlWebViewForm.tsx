@@ -3,13 +3,16 @@ import { View, StyleSheet, TouchableOpacity, Alert, ActivityIndicator, Text } fr
 import WebView, { WebViewMessageEvent } from 'react-native-webview';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import * as FileSystem from 'expo-file-system';
+import {
+  cacheDirectory,
+  writeAsStringAsync,
+  EncodingType,
+} from 'expo-file-system/legacy';
 import { Ionicons } from '@expo/vector-icons';
 import { IosNavBar, IosScreen } from '@/components/ios/IosNavBar';
 
-// This script overrides window.print() to serialize the DOM with current input values
-// and send it back to React Native for printing.
-const INJECTED_JAVASCRIPT = [
+// Override window.print() to capture the current DOM state and send it to RN for PDF generation
+const INJECTED_JS = [
   '(function() {',
   '  window.print = function() {',
   '    var inputs = document.querySelectorAll("input, select, textarea");',
@@ -52,18 +55,21 @@ export default function HtmlWebViewForm({
   const [loadError, setLoadError] = useState<string | null>(null);
   const webViewRef = useRef<WebView>(null);
 
-  // Write HTML to a temp file and load via file:// URI (most reliable for WebView)
+  // Write HTML to device temp file, then load via file:// URI (most reliable cross-platform)
   useEffect(() => {
     let cancelled = false;
-    const tmpPath = FileSystem.cacheDirectory + `form_${title.replace(/\s/g, '_')}.html`;
-    FileSystem.writeAsStringAsync(tmpPath, htmlSource, { encoding: FileSystem.EncodingType.UTF8 })
+    const safeTitle = title.replace(/[^a-zA-Z0-9]/g, '_');
+    const tmpPath = (cacheDirectory ?? '') + `webform_${safeTitle}.html`;
+    writeAsStringAsync(tmpPath, htmlSource, { encoding: EncodingType.UTF8 })
       .then(() => {
         if (!cancelled) setFileUri(tmpPath);
       })
-      .catch((e) => {
+      .catch((e: unknown) => {
         if (!cancelled) setLoadError(String(e));
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [htmlSource, title]);
 
   const handleMessage = async (event: WebViewMessageEvent) => {
@@ -72,10 +78,7 @@ export default function HtmlWebViewForm({
       if (data.type === 'print' && data.html) {
         setPrinting(true);
         try {
-          const { uri } = await Print.printToFileAsync({
-            html: data.html,
-            base64: false,
-          });
+          const { uri } = await Print.printToFileAsync({ html: data.html, base64: false });
           const canShare = await Sharing.isAvailableAsync();
           if (canShare) {
             await Sharing.shareAsync(uri, {
@@ -87,14 +90,13 @@ export default function HtmlWebViewForm({
             Alert.alert('已產生 PDF', `檔案已儲存於：\n${uri}`);
           }
         } catch (printError) {
-          console.error('Print Error:', printError);
           Alert.alert('產生 PDF 失敗', String(printError));
         } finally {
           setPrinting(false);
         }
       }
-    } catch (e) {
-      console.error('WebView message parse error:', e);
+    } catch (_) {
+      // ignore non-print messages
     }
   };
 
@@ -102,6 +104,7 @@ export default function HtmlWebViewForm({
     <IosScreen>
       <IosNavBar
         title={title}
+        showHome={false}
         leftExtra={
           <TouchableOpacity
             accessibilityLabel="返回表單列表"
@@ -114,13 +117,15 @@ export default function HtmlWebViewForm({
       />
       <View style={styles.container}>
         {loadError ? (
-          <View style={styles.errorBox}>
-            <Text style={styles.errorText}>載入失敗：{loadError}</Text>
+          <View style={styles.centerBox}>
+            <Ionicons name="alert-circle-outline" size={48} color="#ff6b6b" />
+            <Text style={styles.errorText}>載入失敗</Text>
+            <Text style={styles.errorDetail}>{loadError}</Text>
           </View>
         ) : !fileUri ? (
-          <View style={styles.loadingBox}>
+          <View style={styles.centerBox}>
             <ActivityIndicator size="large" color="#c9955a" />
-            <Text style={styles.loadingText}>正在載入表單…</Text>
+            <Text style={styles.hintText}>正在載入表單…</Text>
           </View>
         ) : (
           <WebView
@@ -128,18 +133,19 @@ export default function HtmlWebViewForm({
             source={{ uri: fileUri }}
             originWhitelist={['*', 'file://*']}
             allowFileAccess={true}
-            allowUniversalAccessFromFileURLs={true}
             allowFileAccessFromFileURLs={true}
-            injectedJavaScript={INJECTED_JAVASCRIPT}
+            allowUniversalAccessFromFileURLs={true}
+            injectedJavaScript={INJECTED_JS}
             onMessage={handleMessage}
             style={styles.webview}
             javaScriptEnabled={true}
             domStorageEnabled={true}
-            scalesPageToFit={false}
             bounces={false}
             showsVerticalScrollIndicator={true}
-            showsHorizontalScrollIndicator={false}
-            onError={(e) => setLoadError(e.nativeEvent.description)}
+            onError={(syntheticEvent) => {
+              const { description } = syntheticEvent.nativeEvent;
+              setLoadError(description);
+            }}
           />
         )}
       </View>
@@ -148,35 +154,17 @@ export default function HtmlWebViewForm({
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f8f8f8',
-  },
-  webview: {
-    flex: 1,
-    backgroundColor: '#f8f8f8',
-  },
-  loadingBox: {
+  container: { flex: 1, backgroundColor: '#f5f5f5' },
+  webview: { flex: 1 },
+  centerBox: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    gap: 16,
+    gap: 14,
     backgroundColor: '#120e0b',
-  },
-  loadingText: {
-    color: '#c4b0a0',
-    fontSize: 15,
-  },
-  errorBox: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
     padding: 24,
-    backgroundColor: '#120e0b',
   },
-  errorText: {
-    color: '#ff6b6b',
-    fontSize: 14,
-    textAlign: 'center',
-  },
+  hintText: { color: '#c4b0a0', fontSize: 15 },
+  errorText: { color: '#ff6b6b', fontSize: 18, fontWeight: '700' },
+  errorDetail: { color: '#c4b0a0', fontSize: 12, textAlign: 'center' },
 });
