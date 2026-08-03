@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>預埋件雙模式查驗表格生成系統</title>
+    <!-- 引入 SheetJS 解析 Excel -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+    :root {
+        --bg: #120e0b;
+        --card: #231a15;
+        --card-inner: #2e201a;
+        --accent: #b45309;
+        --accent-hover: #92400e;
+        --border: #5c3d2e;
+        --text-main: #f5ede6;
+        --text-muted: #b5977f;
+        --text-dim: #8b7355;
+        --danger: #9f1239;
+        --danger-hover: #e11d48;
+        --success: #065f46;
+        --panel-bg: #1c1511;
+    }
+
+        body { 
+            font-family: 'Times New Roman', 'Microsoft JhengHei', 'PingFang TC', sans-serif; 
+            margin: 0; 
+            padding: 20mm 0; 
+            background: var(--bg); /* 極致深咖啡色主題背景 */
+            -webkit-print-color-adjust: exact; 
+            print-color-adjust: exact; 
+        }
+        
+        .control-panel { 
+            background: var(--card); 
+            color: var(--text-main); 
+            padding: 30px; 
+            border-radius: 12px; 
+            box-shadow: 0 10px 25px rgba(0,0,0,0.8); 
+            margin-bottom: 20px; 
+            max-width: 950px; 
+            margin-left: auto; 
+            margin-right: auto; 
+            border: 1px solid var(--border);
+        }
+        .control-panel h2 { 
+            margin-top: 0; 
+            color: var(--accent); 
+            border-bottom: 2px solid var(--border); 
+            padding-bottom: 12px; 
+            font-family: sans-serif; 
+        }
+        
+        /* --- 模式切換標籤 (Tabs) --- */
+        .tab-container { display: flex; gap: 10px; margin-bottom: 20px; }
+        .tab-btn {
+            flex: 1; padding: 14px 20px; font-size: 16px; font-weight: bold;
+            cursor: pointer; border-radius: 8px; background: var(--card-inner);
+            color: var(--text-muted); border: 1px solid var(--border); transition: 0.2s;
+        }
+        .tab-btn.active {
+            background: var(--accent); color: white; border-color: white;
+            box-shadow: 0 0 10px rgba(255, 204, 128, 0.2);
+        }
+        .tab-btn:hover:not(.active) { background: var(--panel-bg); color: var(--text-main); }
+
+        .form-group { margin-bottom: 25px; font-family: sans-serif; }
+        label { font-weight: bold; display: block; margin-bottom: 10px; color: var(--accent); }
+        
+        input[type="text"], input[type="file"], select, input[type="number"] { 
+            width: 100%; padding: 12px; box-sizing: border-box; 
+            border: 1px solid var(--border); border-radius: 6px; font-size: 15px; 
+            background: var(--card-inner); color: var(--text-main);
+        }
+        input[type="text"]:focus, select:focus, input[type="number"]:focus { 
+            border-color: var(--text-muted); outline: none; box-shadow: 0 0 8px rgba(161, 136, 127, 0.4);
+        }
+        input::placeholder { color: var(--text-dim); }
+        
+        .btn-group { margin-top: 30px; display: flex; gap: 15px; font-family: sans-serif; }
+        button { flex: 1; border: none; padding: 14px 20px; font-size: 16px; font-weight: bold; cursor: pointer; border-radius: 6px; transition: 0.2s; }
+        .btn-generate { background: var(--accent); color: white; border: 1px solid var(--border); }
+        .btn-generate:hover { background: var(--accent-hover); box-shadow: 0 0 10px rgba(0,0,0,0.5); }
+        .btn-print { background: var(--card-inner); color: white; border: 1px solid var(--border); }
+        .btn-print:hover { background: var(--accent); box-shadow: 0 0 10px rgba(0,0,0,0.5); }
+        
+        .hint { font-size: 0.9em; color: var(--text-dim); margin-top: 8px; display: block; line-height: 1.5; }
+
+        /* --- 複合滑桿與數值輸入框樣式 --- */
+        .range-block {
+            background: var(--card-inner); border: 1px solid var(--border); border-radius: 8px;
+            padding: 15px; margin-bottom: 15px; position: relative;
+        }
+        .range-block-title { font-size: 0.9em; color: var(--text-muted); margin-bottom: 10px; font-weight: bold; }
+        .range-controls { display: flex; align-items: center; gap: 15px; flex-wrap: wrap; }
+        .slider-group { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 250px; }
+        
+        input[type="range"] { -webkit-appearance: none; width: 100%; background: transparent; }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none; height: 18px; width: 18px; border-radius: 50%;
+            background: #d4a373; cursor: pointer; margin-top: -6px;
+        }
+        input[type="range"]::-webkit-slider-runnable-track {
+            width: 100%; height: 6px; cursor: pointer; background: var(--accent-hover); border-radius: 3px;
+        }
+        
+        .step-btn {
+            background: var(--accent-hover); color: var(--text-main); border: 1px solid var(--border); border-radius: 4px;
+            width: 32px; height: 32px; font-size: 16px; cursor: pointer;
+            display: flex; align-items: center; justify-content: center; padding: 0; flex-shrink: 0;
+        }
+        .step-btn:hover { background: var(--accent); }
+        
+        .num-input { width: 70px !important; text-align: center; font-weight: bold; color: var(--accent) !important; padding: 6px !important; } /* */
+        .range-separator { color: var(--text-dim); font-weight: bold; font-size: 18px; }
+
+        .remove-btn {
+            position: absolute; top: 10px; right: 10px; background: transparent;
+            color: var(--text-dim); border: none; cursor: pointer; font-size: 14px; padding: 5px;
+        }
+        .remove-btn:hover { color: var(--danger-hover); }
+
+        .add-range-btn {
+            background: var(--panel-bg); color: var(--text-muted); border: 1px dashed var(--border); padding: 10px 15px;
+            font-size: 14px; display: inline-block; cursor: pointer; border-radius: 6px;
+            width: 100%; text-align: center; transition: 0.2s;
+        }
+        .add-range-btn:hover { background: var(--card-inner); color: var(--accent); border-color: var(--accent); }
+
+        /* --- 列印區樣式 --- */
+        #print-area { display: flex; flex-direction: column; align-items: center; gap: 20px; }
+        
+        .page { 
+            width: 297mm; height: 210mm; padding: 8mm 10mm; box-sizing: border-box; 
+            background: white; box-shadow: 0 2px 10px rgba(0,0,0,0.8); overflow: hidden; display: flex; 
+        }
+        
+        .report-table { 
+            width: 100%; height: 100%; border-collapse: collapse; text-align: center; 
+            border: 2px solid #000; table-layout: fixed; color: #000;
+        }
+        
+        /* 針對不同表格的列高設定 */
+        .table-coord tr { height: 2.38%; } /* 座標表 42列 */
+        .table-elev tr { height: 3.03%; }  /* 高程表 33列 */
+
+        .report-table th, .report-table td { 
+            border: 1px solid #000; padding: 0 2px; vertical-align: middle; 
+            font-size: 10pt; line-height: 1; font-weight: normal; overflow: hidden;
+            white-space: nowrap; box-sizing: border-box;
+        }
+        
+        .report-table thead th { font-weight: bold; }
+        .title-row { height: 12mm !important; } /* */
+        .title-row th { background-color: #ffe100 !important; font-size: 16pt; letter-spacing: 2px; border-bottom: 2px solid #000; }
+        .header-row { height: 7mm !important; } /* */
+        .header-row-elev { height: 12mm !important; } /* */ /* 高程表表頭較高容納折行 */
+        .header-row-elev th { font-size: 9pt; line-height: 1.2; }
+
+        /* 座標表欄寬 */
+        .col-id { width: 6%; font-weight: bold; }
+        .col-pt { width: 2%; }
+        .col-design { width: 8.5%; }
+        .col-actual { width: 9%; }
+        .col-diff { width: 4.5%; }
+
+        /* 高程表欄寬 (4組 x 4欄) */
+        .col-e-id { width: 6%; font-weight: bold; }
+        .col-e-val1 { width: 7.4%; }
+        .col-e-val2 { width: 6.5%; }
+        .col-e-err { width: 5.1%; }
+
+        .diff-col { background-color: #fff2cc !important; } /* */ 
+        .elev-bg { background-color: #fff8c5 !important; } /* */ /* 淺水藍色 */
+        
+        .actual-val { text-align: left; padding-left: 5px; } 
+        .design-val { text-align: center; font-family: 'Times New Roman', serif; }
+        .id-val { text-align: center; font-weight: bold; } 
+
+        @media print {
+            body { margin: 0; padding: 0; background: white; }
+            .control-panel { display: none; }
+            #print-area { gap: 0; display: block; }
+            .page { width: 297mm; height: 210mm; margin: 0; padding: 8mm 10mm; page-break-after: always; page-break-inside: avoid; box-shadow: none; border: none; }
+            @page { size: A4 landscape; margin: 0; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="control-panel no-print">
+    <h2>📐 預埋件雙模式查驗表格生成系統</h2>
+    
+    <!-- 模式切換 Tabs -->
+    <div class="tab-container">
+        <button id="tab-coord" class="tab-btn active" onclick="switchTab('coord')">📍 座標查驗表 (40顆/頁)</button>
+        <button id="tab-elev" class="tab-btn" onclick="switchTab('elev')">📏 高程、間隙查驗表 (124顆/頁)</button>
+    </div>
+
+    <p id="mode-hint" style="line-height: 1.6; color: white; margin-bottom: 25px; padding: 10px; background: var(--panel-bg); border-radius: 6px; border-left: 4px solid #d4a373;">
+        目前模式：<b>📍 座標查驗表</b> (A4 橫向，每頁 40 顆點位)。<br>需上傳總表以抓取設計座標。
+    </p>
+    
+    <div class="form-group" style="display: flex; gap: 20px;">
+        <div style="flex: 2;">
+            <label>1. 上傳座標總表 (Excel 格式 .xlsx)：<span id="upload-note" style="font-size:0.8em; color:#a1887f; display:none;">(高程模式無需上傳)</span></label>
+            <input type="file" id="fileInput" accept=".xlsx, .csv, .xls">
+        </div>
+        <div style="flex: 1;">
+            <label>編號前綴設定：</label>
+            <select id="prefixSelect">
+                <option value="M">M (例如: M001)</option>
+                <option value="L">L (例如: L001)</option>
+            </select>
+        </div>
+    </div>
+    
+    <div class="form-group">
+        <label>2. 設定本次查驗範圍 (最多 5 段)：</label>
+        <div id="rangeContainer">
+            <!-- 預設第一段範圍 -->
+            <div class="range-block" id="block-1">
+                <div class="range-block-title">查驗段落 1</div>
+                <div class="range-controls">
+                    <!-- 起始值控制 -->
+                    <div class="slider-group">
+                        <button class="step-btn" onclick="stepValue('start-1', -1)">-</button>
+                        <input type="range" id="slider-start-1" min="1" max="144" value="1" oninput="syncValue('slider-start-1', 'start-1')">
+                        <button class="step-btn" onclick="stepValue('start-1', 1)">+</button>
+                        <input type="number" id="start-1" class="num-input" min="1" max="144" value="1" oninput="syncValue('start-1', 'slider-start-1')">
+                    </div>
+                    
+                    <span class="range-separator">至</span>
+                    
+                    <!-- 結束值控制 -->
+                    <div class="slider-group">
+                        <button class="step-btn" onclick="stepValue('end-1', -1)">-</button>
+                        <input type="range" id="slider-end-1" min="1" max="144" value="40" oninput="syncValue('slider-end-1', 'end-1')">
+                        <button class="step-btn" onclick="stepValue('end-1', 1)">+</button>
+                        <input type="number" id="end-1" class="num-input" min="1" max="144" value="40" oninput="syncValue('end-1', 'slider-end-1')">
+                    </div>
+                </div>
+            </div>
+        </div>
+        <button class="add-range-btn" onclick="addRangeBlock()">➕ 新增一組查驗段落 (目前 1/5)</button>
+        <div style="margin-top: 15px;">
+            <label style="font-size: 0.9em; color: var(--text-muted);">例外/額外附加編號 (以逗號分隔，如 M045A, M100X)：</label>
+            <input type="text" id="extraIdsInput" placeholder="M045A, M045B (將自動排序並安插至表格中)">
+        </div>
+    </div>
+    
+    <div class="form-group" style="display: flex; gap: 20px; margin-top: 25px;">
+        <div style="flex: 1;">
+            <label>區別 (Title)：</label>
+            <input type="text" id="zoneInput" placeholder="例如：A, B, C (留白則顯示底線空白)">
+        </div>
+        <div style="flex: 1;">
+            <label>級別 (Title)：</label>
+            <input type="text" id="levelInput" placeholder="例如：初, 複 (留白則顯示底線空白)">
+        </div>
+    </div>
+    
+    <div class="btn-group">
+        <button class="btn-generate" onclick="generateReport()">⚙️ 產生查驗表</button>
+        <button class="btn-print" onclick="window.print()">🖨️ 預覽列印 / 匯出 PDF</button>
+    </div>
+</div>
+
+<div id="print-area">
+    <!-- 表格將在此處生成 -->
+</div>
+
+<script>
+    let masterData = {}; 
+    let blockCount = 1;
+    let currentTab = 'coord';
+
+    // --- 模式切換邏輯 ---
+    function switchTab(tabId) {
+        currentTab = tabId;
+        document.getElementById('tab-coord').classList.remove('active');
+        document.getElementById('tab-elev').classList.remove('active');
+        document.getElementById('tab-' + tabId).classList.add('active');
+        
+        const fileInput = document.getElementById('fileInput');
+        const uploadNote = document.getElementById('upload-note');
+        const hintBox = document.getElementById('mode-hint');
+
+        if(tabId === 'coord') {
+            hintBox.innerHTML = '目前模式：<b>📍 座標查驗表</b> (A4 橫向，每頁 40 顆點位)。<br>需上傳總表以抓取設計座標。';
+            fileInput.disabled = false;
+            fileInput.style.opacity = '1';
+            uploadNote.style.display = 'none';
+        } else {
+            hintBox.innerHTML = '目前模式：<b>📏 高程、間隙查驗表</b> (A4 橫向，每頁 124 顆點位)。<br>此模式僅產生空白填寫表格，無需上傳總表資料。';
+            fileInput.disabled = true;
+            fileInput.style.opacity = '0.4';
+            uploadNote.style.display = 'inline';
+        }
+        
+        document.getElementById('print-area').innerHTML = '';
+    }
+
+    // --- 滑桿與數值同步邏輯 ---
+    function syncValue(sourceId, targetId) {
+        const val = document.getElementById(sourceId).value;
+        document.getElementById(targetId).value = val;
+    }
+
+    function stepValue(inputId, step) {
+        const input = document.getElementById(inputId);
+        const sliderId = 'slider-' + inputId;
+        const slider = document.getElementById(sliderId);
+        
+        let currentVal = parseInt(input.value) || 1;
+        let newVal = currentVal + step;
+        
+        if (newVal >= 1 && newVal <= 144) {
+            input.value = newVal;
+            slider.value = newVal;
+        }
+    }
+
+    function removeBlock(id) {
+        const block = document.getElementById('block-' + id);
+        if(block) block.remove();
+        updateAddButtonState();
+    }
+
+    function updateAddButtonState() {
+        const currentBlocks = document.querySelectorAll('.range-block').length;
+        const btn = document.querySelector('.add-range-btn');
+        btn.innerText = `➕ 新增一組查驗段落 (目前 ${currentBlocks}/5)`;
+        if(currentBlocks >= 5) {
+            btn.style.opacity = '0.5';
+            btn.style.cursor = 'not-allowed';
+        } else {
+            btn.style.opacity = '1';
+            btn.style.cursor = 'pointer';
+        }
+    }
+
+    function addRangeBlock() {
+        const currentBlocks = document.querySelectorAll('.range-block').length;
+        if (currentBlocks >= 5) return;
+        
+        blockCount++;
+        const container = document.getElementById('rangeContainer');
+        const block = document.createElement('div');
+        block.className = 'range-block';
+        block.id = 'block-' + blockCount;
+        
+        block.innerHTML = `
+            <button class="remove-btn" onclick="removeBlock(${blockCount})">✖ 刪除</button>
+            <div class="range-block-title">查驗段落 (附加)</div>
+            <div class="range-controls">
+                <div class="slider-group">
+                    <button class="step-btn" onclick="stepValue('start-${blockCount}', -1)">-</button>
+                    <input type="range" id="slider-start-${blockCount}" min="1" max="144" value="1" oninput="syncValue('slider-start-${blockCount}', 'start-${blockCount}')">
+                    <button class="step-btn" onclick="stepValue('start-${blockCount}', 1)">+</button>
+                    <input type="number" id="start-${blockCount}" class="num-input" min="1" max="144" value="1" oninput="syncValue('start-${blockCount}', 'slider-start-${blockCount}')">
+                </div>
+                <span class="range-separator">至</span>
+                <div class="slider-group">
+                    <button class="step-btn" onclick="stepValue('end-${blockCount}', -1)">-</button>
+                    <input type="range" id="slider-end-${blockCount}" min="1" max="144" value="40" oninput="syncValue('slider-end-${blockCount}', 'end-${blockCount}')">
+                    <button class="step-btn" onclick="stepValue('end-${blockCount}', 1)">+</button>
+                    <input type="number" id="end-${blockCount}" class="num-input" min="1" max="144" value="40" oninput="syncValue('end-${blockCount}', 'slider-end-${blockCount}')">
+                </div>
+            </div>
+        `;
+        container.appendChild(block);
+        updateAddButtonState();
+    }
+
+    // --- 資料解析邏輯 (座標模式專用) ---
+    function formatNumber(num) {
+        if (num === '' || num === undefined || num === null) return '';
+        const parsed = parseFloat(num);
+        if (!isNaN(parsed)) {
+            return parsed.toFixed(3);
+        }
+        return num; 
+    }
+
+    document.getElementById('fileInput').addEventListener('change', function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            try {
+                const data = new Uint8Array(e.target.result);
+                const workbook = XLSX.read(data, {type: 'array', raw: true});
+                const firstSheetName = workbook.SheetNames[0];
+                const worksheet = workbook.Sheets[firstSheetName];
+                const jsonData = XLSX.utils.sheet_to_json(worksheet, {header: 1, raw: true});
+
+                masterData = {};
+                let count = 0;
+                let currentIds = {}; 
+
+                for (let r = 0; r < jsonData.length; r++) {
+                    const row = jsonData[r];
+                    if (!row || row.length === 0) continue;
+
+                    for (let c = 0; c < row.length; c++) {
+                        let cell = row[c];
+                        
+                        if (typeof cell === 'string' && (cell.trim().toUpperCase() === 'A' || cell.trim().toUpperCase() === 'B')) {
+                            let pt = cell.trim().toUpperCase();
+                            
+                            let id = '';
+                            if (c > 0 && row[c-1] && row[c-1].toString().trim() !== '') {
+                                 id = row[c-1].toString().trim().toUpperCase();
+                            } else if (currentIds[c-1]) {
+                                 id = currentIds[c-1];
+                            }
+
+                            if (id) {
+                                let nVal = '';
+                                let eVal = '';
+                                
+                                for (let k = c + 1; k < row.length && k < c + 6; k++) {
+                                    let num = parseFloat(row[k]);
+                                    if (!isNaN(num)) {
+                                        if (num > 1000000 && nVal === '') {
+                                            nVal = num; 
+                                        } else if (num > 100000 && num < 1000000 && eVal === '') {
+                                            eVal = num; 
+                                        }
+                                    }
+                                }
+
+                                if (!masterData[id]) {
+                                    masterData[id] = { A_N: '', A_E: '', B_N: '', B_E: '' };
+                                    count++;
+                                }
+                                
+                                if (pt === 'A') {
+                                    if (nVal !== '') masterData[id].A_N = formatNumber(nVal);
+                                    if (eVal !== '') masterData[id].A_E = formatNumber(eVal);
+                                    currentIds[c-1] = id; 
+                                } else {
+                                    if (nVal !== '') masterData[id].B_N = formatNumber(nVal);
+                                    if (eVal !== '') masterData[id].B_E = formatNumber(eVal);
+                                }
+                            }
+                        }
+                    }
+                }
+                
+                if(count === 0) {
+                    alert('讀取失敗。請確認您的 Excel 內有包含點位 A 與 B 的欄位。');
+                } else {
+                    alert(`✅ 總表上傳與解析成功！共成功讀取 ${count} 筆預埋件座標資料。`);
+                }
+            } catch (error) {
+                alert('檔案解析發生錯誤，請確保上傳的是正常的 Excel 檔案。');
+                console.error(error);
+            }
+        };
+        reader.readAsArrayBuffer(file);
+    });
+
+    function getTargetIds() {
+        let ids = [];
+        const prefix = document.getElementById('prefixSelect').value;
+        const blocks = document.querySelectorAll('.range-block');
+        
+        blocks.forEach(block => {
+            const inputs = block.querySelectorAll('.num-input');
+            if(inputs.length === 2) {
+                const startNum = parseInt(inputs[0].value);
+                const endNum = parseInt(inputs[1].value);
+                
+                if(!isNaN(startNum) && !isNaN(endNum)) {
+                    const min = Math.min(startNum, endNum);
+                    const max = Math.max(startNum, endNum);
+                    for(let i = min; i <= max; i++) {
+                        let numStr = i.toString().padStart(3, '0');
+                        ids.push(prefix + numStr);
+                    }
+                }
+            }
+        });
+        
+        // 解析額外附加編號
+        const extraInput = document.getElementById('extraIdsInput');
+        if (extraInput && extraInput.value.trim() !== '') {
+            const extras = extraInput.value.split(',').map(s => s.trim().toUpperCase()).filter(s => s !== '');
+            ids.push(...extras);
+        }
+        
+        // 過濾重複的 ID 並自動依字母順序排序
+        const uniqueIds = [...new Set(ids)];
+        uniqueIds.sort();
+        return uniqueIds;
+    }
+
+    function generateReport() {
+        const targetIds = getTargetIds();
+        let zone = document.getElementById('zoneInput').value.trim();
+        let level = document.getElementById('levelInput').value.trim();
+        
+        let titleZone = zone ? `&nbsp;&nbsp;&nbsp;${zone}&nbsp;&nbsp;&nbsp;` : `&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;`;
+        let titleLevel = level ? `&nbsp;&nbsp;&nbsp;${level}&nbsp;&nbsp;&nbsp;` : `&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;`;
+        
+        const printArea = document.getElementById('print-area');
+        
+        if (targetIds.length === 0) {
+            alert('請至少設定一組有效的查驗範圍！');
+            return;
+        }
+
+        printArea.innerHTML = ''; 
+        
+        if (currentTab === 'coord') {
+            // --- 座標表模式 (40顆/頁) ---
+            if (Object.keys(masterData).length === 0) {
+                const proceed = confirm('您尚未上傳座標總表，產出的表格座標將為空白。確定要繼續嗎？');
+                if(!proceed) return;
+            }
+
+            const itemsPerPage = 40; 
+            for (let pageIdx = 0; pageIdx < targetIds.length; pageIdx += itemsPerPage) {
+                const pageIds = targetIds.slice(pageIdx, pageIdx + itemsPerPage);
+                const pageDiv = document.createElement('div');
+                pageDiv.className = 'page';
+                
+                let tableHTML = `
+                    <table class="report-table table-coord">
+                        <colgroup>
+                            <col class="col-id"><col class="col-pt"><col class="col-design"><col class="col-actual"><col class="col-diff"><col class="col-design"><col class="col-actual"><col class="col-diff">
+                            <col class="col-id"><col class="col-pt"><col class="col-design"><col class="col-actual"><col class="col-diff"><col class="col-design"><col class="col-actual"><col class="col-diff">
+                        </colgroup>
+                        <thead>
+                            <tr class="title-row">
+                                <th colspan="16">預埋件 &nbsp;&nbsp;&nbsp;${titleZone}&nbsp;&nbsp;&nbsp; 區座標點位 &nbsp;&nbsp;&nbsp;${titleLevel}&nbsp;&nbsp;&nbsp; 級查驗表格</th>
+                            </tr>
+                            <tr class="header-row">
+                                <th colspan="2">編號</th>
+                                <th>設計座標N值</th><th>實際N值</th><th class="diff-col">差值</th>
+                                <th>設計座標E值</th><th>實際E值</th><th class="diff-col">差值</th>
+                                <th colspan="2">編號</th>
+                                <th>設計座標N值</th><th>實際N值</th><th class="diff-col">差值</th>
+                                <th>設計座標E值</th><th>實際E值</th><th class="diff-col">差值</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                `;
+
+                for (let rowIdx = 0; rowIdx < 20; rowIdx++) {
+                    const leftId = pageIds[rowIdx] || null;
+                    const rightId = pageIds[rowIdx + 20] || null;
+
+                    const leftData = leftId && masterData[leftId] ? masterData[leftId] : null;
+                    const rightData = rightId && masterData[rightId] ? masterData[rightId] : null;
+
+                    tableHTML += `<tr>`;
+                    if(leftId) {
+                        tableHTML += `
+                            <td rowspan="2" class="id-val">${leftId}</td>
+                            <td class="id-val">A</td>
+                            <td class="design-val">${leftData ? leftData.A_N : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
+                            <td class="design-val">${leftData ? leftData.A_E : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
+                        `;
+                    } else {
+                        tableHTML += `<td rowspan="2"></td><td></td><td></td><td class="actual-val"></td><td class="diff-col"></td><td></td><td class="actual-val"></td><td class="diff-col"></td>`;
+                    }
+                    
+                    if(rightId) {
+                        tableHTML += `
+                            <td rowspan="2" class="id-val">${rightId}</td>
+                            <td class="id-val">A</td>
+                            <td class="design-val">${rightData ? rightData.A_N : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
+                            <td class="design-val">${rightData ? rightData.A_E : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
+                        `;
+                    } else {
+                        tableHTML += `<td rowspan="2"></td><td></td><td></td><td class="actual-val"></td><td class="diff-col"></td><td></td><td class="actual-val"></td><td class="diff-col"></td>`;
+                    }
+                    tableHTML += `</tr><tr>`;
+                    
+                    if(leftId) {
+                        tableHTML += `
+                            <td class="id-val">B</td>
+                            <td class="design-val">${leftData ? leftData.B_N : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
+                            <td class="design-val">${leftData ? leftData.B_E : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
+                        `;
+                    } else {
+                        tableHTML += `<td></td><td></td><td class="actual-val"></td><td class="diff-col"></td><td></td><td class="actual-val"></td><td class="diff-col"></td>`;
+                    }
+
+                    if(rightId) {
+                        tableHTML += `
+                            <td class="id-val">B</td>
+                            <td class="design-val">${rightData ? rightData.B_N : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
+                            <td class="design-val">${rightData ? rightData.B_E : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
+                        `;
+                    } else {
+                        tableHTML += `<td></td><td></td><td class="actual-val"></td><td class="diff-col"></td><td></td><td class="actual-val"></td><td class="diff-col"></td>`;
+                    }
+                    tableHTML += `</tr>`;
+                }
+                tableHTML += `</tbody></table>`;
+                pageDiv.innerHTML = tableHTML;
+                printArea.appendChild(pageDiv);
+            }
+
+        } else if (currentTab === 'elev') {
+            // --- 高程間隙表模式 (124顆/頁) ---
+            const itemsPerPage = 124; // 31列 * 4組
+            for (let pageIdx = 0; pageIdx < targetIds.length; pageIdx += itemsPerPage) {
+                const pageIds = targetIds.slice(pageIdx, pageIdx + itemsPerPage);
+                const pageDiv = document.createElement('div');
+                pageDiv.className = 'page';
+                
+                let tableHTML = `
+                    <table class="report-table table-elev">
+                        <colgroup>
+                            <col class="col-e-id"><col class="col-e-val1"><col class="col-e-val2"><col class="col-e-err">
+                            <col class="col-e-id"><col class="col-e-val1"><col class="col-e-val2"><col class="col-e-err">
+                            <col class="col-e-id"><col class="col-e-val1"><col class="col-e-val2"><col class="col-e-err">
+                            <col class="col-e-id"><col class="col-e-val1"><col class="col-e-val2"><col class="col-e-err">
+                        </colgroup>
+                        <thead>
+                            <tr class="title-row">
+                                <th colspan="16">預埋件 &nbsp;&nbsp;&nbsp;${titleZone}&nbsp;&nbsp;&nbsp; 區高程、間隙 &nbsp;&nbsp;&nbsp;${titleLevel}&nbsp;&nbsp;&nbsp; 級查驗表格</th>
+                            </tr>
+                            <tr class="header-row-elev">
+                `;
+                for(let i=0; i<4; i++){
+                    tableHTML += `<th>編號</th><th class="elev-bg">自檢<br>高程<br>(0&plusmn;25mm)</th><th class="elev-bg">自檢間隙<br>(47mm&plusmn;25mm)</th><th>誤差值</th>`;
+                }
+                tableHTML += `
+                            </tr>
+                        </thead>
+                        <tbody>
+                `;
+
+                for (let rowIdx = 0; rowIdx < 31; rowIdx++) {
+                    tableHTML += `<tr>`;
+                    for (let colGroup = 0; colGroup < 4; colGroup++) {
+                        const idIndex = colGroup * 31 + rowIdx;
+                        const currentId = pageIds[idIndex] || null;
+
+                        if (currentId) {
+                            tableHTML += `
+                                <td class="id-val">${currentId}</td>
+                                <td class="elev-bg"></td>
+                                <td class="elev-bg"></td>
+                                <td></td>
+                            `;
+                        } else {
+                            tableHTML += `
+                                <td></td>
+                                <td class="elev-bg"></td>
+                                <td class="elev-bg"></td>
+                                <td></td>
+                            `;
+                        }
+                    }
+                    tableHTML += `</tr>`;
+                }
+                tableHTML += `</tbody></table>`;
+                pageDiv.innerHTML = tableHTML;
+                printArea.appendChild(pageDiv);
+            }
+        }
+    }
+</script>
+</body>
+</html>

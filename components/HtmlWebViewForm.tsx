@@ -1,18 +1,56 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { View, StyleSheet, TouchableOpacity, Alert, ActivityIndicator, Text } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import WebView, { WebViewMessageEvent } from 'react-native-webview';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import {
-  cacheDirectory,
-  writeAsStringAsync,
-  EncodingType,
-} from 'expo-file-system/legacy';
+import { Asset } from 'expo-asset';
+import { readAsStringAsync } from 'expo-file-system/legacy';
 import { Ionicons } from '@expo/vector-icons';
 import { IosNavBar, IosScreen } from '@/components/ios/IosNavBar';
 
-// Override window.print() to capture the current DOM state and send it to RN for PDF generation
+/**
+ * Disable double-tap / pinch zoom inside the WebView HTML page.
+ * (viewport + touch-action + double-tap preventDefault)
+ */
+const DISABLE_ZOOM_JS = [
+  '(function() {',
+  '  try {',
+  '    var meta = document.querySelector(\'meta[name="viewport"]\');',
+  '    if (!meta) {',
+  '      meta = document.createElement("meta");',
+  '      meta.setAttribute("name", "viewport");',
+  '      document.head.appendChild(meta);',
+  '    }',
+  '    meta.setAttribute("content", "width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover");',
+  '    var style = document.createElement("style");',
+  '    style.textContent = "html,body{-ms-touch-action:manipulation;touch-action:manipulation;}";',
+  '    document.head.appendChild(style);',
+  '    var lastTouchEnd = 0;',
+  '    document.addEventListener("touchend", function(e) {',
+  '      var now = Date.now();',
+  '      if (now - lastTouchEnd <= 300) { e.preventDefault(); }',
+  '      lastTouchEnd = now;',
+  '    }, { passive: false, capture: true });',
+  '    document.addEventListener("gesturestart", function(e) { e.preventDefault(); }, { passive: false });',
+  '    document.addEventListener("gesturechange", function(e) { e.preventDefault(); }, { passive: false });',
+  '    document.addEventListener("gestureend", function(e) { e.preventDefault(); }, { passive: false });',
+  '  } catch (err) {}',
+  '})();',
+].join('\n');
+
+/**
+ * Override window.print() so the HTML forms can hand the current DOM
+ * (including filled inputs) back to React Native for PDF generation.
+ */
 const INJECTED_JS = [
+  DISABLE_ZOOM_JS,
   '(function() {',
   '  window.print = function() {',
   '    var inputs = document.querySelectorAll("input, select, textarea");',
@@ -41,36 +79,63 @@ const INJECTED_JS = [
   'true;',
 ].join('\n');
 
+type Props = {
+  title: string;
+  /** Preferred: already-decoded HTML string (e.g. from @/lib/htmlAssets). */
+  htmlSource?: string;
+  /** Fallback: result of require('../../assets/html/xxx.html'). */
+  assetModule?: number;
+  onBack: () => void;
+};
+
 export default function HtmlWebViewForm({
   title,
   htmlSource,
+  assetModule,
   onBack,
-}: {
-  title: string;
-  htmlSource: string;
-  onBack: () => void;
-}) {
-  const [printing, setPrinting] = useState(false);
-  const [fileUri, setFileUri] = useState<string | null>(null);
+}: Props) {
+  const [htmlString, setHtmlString] = useState<string | null>(htmlSource ?? null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [printing, setPrinting] = useState(false);
   const webViewRef = useRef<WebView>(null);
 
-  // Write HTML to device temp file, then load via file:// URI (most reliable cross-platform)
   useEffect(() => {
+    // Direct string source: no async asset pipeline needed.
+    if (htmlSource) {
+      setHtmlString(htmlSource);
+      setLoadError(null);
+      return;
+    }
+
+    if (assetModule == null) {
+      setLoadError('未提供 htmlSource 或 assetModule');
+      return;
+    }
+
     let cancelled = false;
-    const safeTitle = title.replace(/[^a-zA-Z0-9]/g, '_');
-    const tmpPath = (cacheDirectory ?? '') + `webform_${safeTitle}.html`;
-    writeAsStringAsync(tmpPath, htmlSource, { encoding: EncodingType.UTF8 })
-      .then(() => {
-        if (!cancelled) setFileUri(tmpPath);
-      })
-      .catch((e: unknown) => {
+    (async () => {
+      try {
+        const asset = Asset.fromModule(assetModule);
+        // Ensures localUri is set for bundled assets on all platforms.
+        if (!asset.localUri) {
+          await asset.downloadAsync();
+        }
+        const uri = asset.localUri ?? asset.uri;
+        if (!uri) throw new Error('Asset URI is null after downloadAsync');
+        const html = await readAsStringAsync(uri, { encoding: 'utf8' as any });
+        if (!cancelled) {
+          setHtmlString(html);
+          setLoadError(null);
+        }
+      } catch (e: unknown) {
         if (!cancelled) setLoadError(String(e));
-      });
+      }
+    })();
+
     return () => {
       cancelled = true;
     };
-  }, [htmlSource, title]);
+  }, [htmlSource, assetModule]);
 
   const handleMessage = async (event: WebViewMessageEvent) => {
     try {
@@ -78,7 +143,10 @@ export default function HtmlWebViewForm({
       if (data.type === 'print' && data.html) {
         setPrinting(true);
         try {
-          const { uri } = await Print.printToFileAsync({ html: data.html, base64: false });
+          const { uri } = await Print.printToFileAsync({
+            html: data.html,
+            base64: false,
+          });
           const canShare = await Sharing.isAvailableAsync();
           if (canShare) {
             await Sharing.shareAsync(uri, {
@@ -89,14 +157,14 @@ export default function HtmlWebViewForm({
           } else {
             Alert.alert('已產生 PDF', `檔案已儲存於：\n${uri}`);
           }
-        } catch (printError) {
-          Alert.alert('產生 PDF 失敗', String(printError));
+        } catch (e) {
+          Alert.alert('產生 PDF 失敗', String(e));
         } finally {
           setPrinting(false);
         }
       }
-    } catch (_) {
-      // ignore non-print messages
+    } catch {
+      /* ignore non-print messages */
     }
   };
 
@@ -114,6 +182,11 @@ export default function HtmlWebViewForm({
             <Ionicons name="chevron-back" size={28} color="#f7f0e8" />
           </TouchableOpacity>
         }
+        right={
+          printing ? (
+            <ActivityIndicator color="#c9955a" style={{ marginRight: 8 }} />
+          ) : null
+        }
       />
       <View style={styles.container}>
         {loadError ? (
@@ -122,7 +195,7 @@ export default function HtmlWebViewForm({
             <Text style={styles.errorText}>載入失敗</Text>
             <Text style={styles.errorDetail}>{loadError}</Text>
           </View>
-        ) : !fileUri ? (
+        ) : !htmlString ? (
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color="#c9955a" />
             <Text style={styles.hintText}>正在載入表單…</Text>
@@ -130,22 +203,35 @@ export default function HtmlWebViewForm({
         ) : (
           <WebView
             ref={webViewRef}
-            source={{ uri: fileUri }}
-            originWhitelist={['*', 'file://*']}
-            allowFileAccess={true}
-            allowFileAccessFromFileURLs={true}
-            allowUniversalAccessFromFileURLs={true}
+            // baseUrl is required so CDN scripts (xlsx / tailwind) can load.
+            source={{ html: htmlString, baseUrl: 'https://localhost/' }}
+            originWhitelist={['*']}
+            mixedContentMode="always"
+            allowFileAccess
+            allowUniversalAccessFromFileURLs
+            // Disable double-tap / pinch zoom (iOS + Android WebView)
+            scalesPageToFit={false}
+            setBuiltInZoomControls={false}
+            setDisplayZoomControls={false}
+            injectedJavaScriptBeforeContentLoaded={DISABLE_ZOOM_JS + '\ntrue;'}
             injectedJavaScript={INJECTED_JS}
             onMessage={handleMessage}
             style={styles.webview}
-            javaScriptEnabled={true}
-            domStorageEnabled={true}
+            javaScriptEnabled
+            domStorageEnabled
             bounces={false}
-            showsVerticalScrollIndicator={true}
-            onError={(syntheticEvent) => {
-              const { description } = syntheticEvent.nativeEvent;
-              setLoadError(description);
+            showsVerticalScrollIndicator
+            setSupportMultipleWindows={false}
+            onError={(e) => setLoadError(e.nativeEvent.description)}
+            onHttpError={(e) => {
+              // CDN failures shouldn't blank the whole form; only log.
+              console.log('WebView HTTP error', e.nativeEvent);
             }}
+            {...({
+              // iOS WKWebView zoom caps (not always in TS typings)
+              maximumZoomScale: 1,
+              minimumZoomScale: 1,
+            } as object)}
           />
         )}
       </View>
@@ -166,5 +252,10 @@ const styles = StyleSheet.create({
   },
   hintText: { color: '#c4b0a0', fontSize: 15 },
   errorText: { color: '#ff6b6b', fontSize: 18, fontWeight: '700' },
-  errorDetail: { color: '#c4b0a0', fontSize: 12, textAlign: 'center' },
+  errorDetail: {
+    color: '#c4b0a0',
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
 });

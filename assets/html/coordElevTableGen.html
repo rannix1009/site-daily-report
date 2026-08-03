@@ -2,273 +2,824 @@
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
     <title>預埋件雙模式查驗表格生成系統</title>
     <!-- 引入 SheetJS 解析 Excel -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <style>
+    /* Disable double-tap zoom / accidental scale on mobile WebView */
+    html, body {
+      -ms-touch-action: manipulation;
+      touch-action: manipulation;
+      overscroll-behavior: contain;
+    }
+
     :root {
         --bg: #120e0b;
         --card: #231a15;
         --card-inner: #2e201a;
-        --accent: #b45309;
+        --accent: #c47a3a;
+        --accent-strong: #b45309;
         --accent-hover: #92400e;
         --border: #5c3d2e;
+        --border-soft: #3d2a20;
         --text-main: #f5ede6;
-        --text-muted: #b5977f;
+        --text-muted: #c4a78e;
         --text-dim: #8b7355;
         --danger: #9f1239;
         --danger-hover: #e11d48;
         --success: #065f46;
         --panel-bg: #1c1511;
+        --num-bg: #fff8f2;
+        --num-text: #1a100c;
+        --touch: 40px;
+        --radius: 12px;
+        --radius-sm: 8px;
+        --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC",
+                   "Noto Sans TC", "Microsoft JhengHei", sans-serif;
     }
 
-        body { 
-            font-family: 'Times New Roman', 'Microsoft JhengHei', 'PingFang TC', sans-serif; 
-            margin: 0; 
-            padding: 20mm 0; 
-            background: var(--bg); /* 極致深咖啡色主題背景 */
-            -webkit-print-color-adjust: exact; 
-            print-color-adjust: exact; 
-        }
-        
-        .control-panel { 
-            background: var(--card); 
-            color: var(--text-main); 
-            padding: 30px; 
-            border-radius: 12px; 
-            box-shadow: 0 10px 25px rgba(0,0,0,0.8); 
-            margin-bottom: 20px; 
-            max-width: 950px; 
-            margin-left: auto; 
-            margin-right: auto; 
-            border: 1px solid var(--border);
-        }
-        .control-panel h2 { 
-            margin-top: 0; 
-            color: var(--accent); 
-            border-bottom: 2px solid var(--border); 
-            padding-bottom: 12px; 
-            font-family: sans-serif; 
-        }
-        
-        /* --- 模式切換標籤 (Tabs) --- */
-        .tab-container { display: flex; gap: 10px; margin-bottom: 20px; }
-        .tab-btn {
-            flex: 1; padding: 14px 20px; font-size: 16px; font-weight: bold;
-            cursor: pointer; border-radius: 8px; background: var(--card-inner);
-            color: var(--text-muted); border: 1px solid var(--border); transition: 0.2s;
-        }
-        .tab-btn.active {
-            background: var(--accent); color: white; border-color: white;
-            box-shadow: 0 0 10px rgba(255, 204, 128, 0.2);
-        }
-        .tab-btn:hover:not(.active) { background: var(--panel-bg); color: var(--text-main); }
+    * { box-sizing: border-box; }
 
-        .form-group { margin-bottom: 25px; font-family: sans-serif; }
-        label { font-weight: bold; display: block; margin-bottom: 10px; color: var(--accent); }
-        
-        input[type="text"], input[type="file"], select, input[type="number"] { 
-            width: 100%; padding: 12px; box-sizing: border-box; 
-            border: 1px solid var(--border); border-radius: 6px; font-size: 15px; 
-            background: var(--card-inner); color: var(--text-main);
-        }
-        input[type="text"]:focus, select:focus, input[type="number"]:focus { 
-            border-color: var(--text-muted); outline: none; box-shadow: 0 0 8px rgba(161, 136, 127, 0.4);
-        }
-        input::placeholder { color: var(--text-dim); }
-        
-        .btn-group { margin-top: 30px; display: flex; gap: 15px; font-family: sans-serif; }
-        button { flex: 1; border: none; padding: 14px 20px; font-size: 16px; font-weight: bold; cursor: pointer; border-radius: 6px; transition: 0.2s; }
-        .btn-generate { background: var(--accent); color: white; border: 1px solid var(--border); }
-        .btn-generate:hover { background: var(--accent-hover); box-shadow: 0 0 10px rgba(0,0,0,0.5); }
-        .btn-print { background: var(--card-inner); color: white; border: 1px solid var(--border); }
-        .btn-print:hover { background: var(--accent); box-shadow: 0 0 10px rgba(0,0,0,0.5); }
-        
-        .hint { font-size: 0.9em; color: var(--text-dim); margin-top: 8px; display: block; line-height: 1.5; }
+    html, body {
+        margin: 0;
+        padding: 0;
+        -webkit-text-size-adjust: 100%;
+    }
 
-        /* --- 複合滑桿與數值輸入框樣式 --- */
-        .range-block {
-            background: var(--card-inner); border: 1px solid var(--border); border-radius: 8px;
-            padding: 15px; margin-bottom: 15px; position: relative;
-        }
-        .range-block-title { font-size: 0.9em; color: var(--text-muted); margin-bottom: 10px; font-weight: bold; }
-        .range-controls { display: flex; align-items: center; gap: 15px; flex-wrap: wrap; }
-        .slider-group { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 250px; }
-        
-        input[type="range"] { -webkit-appearance: none; width: 100%; background: transparent; }
-        input[type="range"]::-webkit-slider-thumb {
-            -webkit-appearance: none; height: 18px; width: 18px; border-radius: 50%;
-            background: #d4a373; cursor: pointer; margin-top: -6px;
-        }
-        input[type="range"]::-webkit-slider-runnable-track {
-            width: 100%; height: 6px; cursor: pointer; background: var(--accent-hover); border-radius: 3px;
-        }
-        
-        .step-btn {
-            background: var(--accent-hover); color: var(--text-main); border: 1px solid var(--border); border-radius: 4px;
-            width: 32px; height: 32px; font-size: 16px; cursor: pointer;
-            display: flex; align-items: center; justify-content: center; padding: 0; flex-shrink: 0;
-        }
-        .step-btn:hover { background: var(--accent); }
-        
-        .num-input { width: 70px !important; text-align: center; font-weight: bold; color: var(--accent) !important; padding: 6px !important; } /* */
-        .range-separator { color: var(--text-dim); font-weight: bold; font-size: 18px; }
+    body {
+        font-family: var(--ui-font);
+        background: var(--bg);
+        color: var(--text-main);
+        padding: 10px 8px 28px;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+        min-height: 100%;
+    }
 
-        .remove-btn {
-            position: absolute; top: 10px; right: 10px; background: transparent;
-            color: var(--text-dim); border: none; cursor: pointer; font-size: 14px; padding: 5px;
+    /* ========== Control panel ========== */
+    .control-panel {
+        background: linear-gradient(160deg, var(--card) 0%, #1a1210 100%);
+        color: var(--text-main);
+        padding: 14px;
+        border-radius: var(--radius);
+        box-shadow: 0 12px 28px rgba(0,0,0,0.55);
+        margin: 0 auto 14px;
+        max-width: 640px;
+        border: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+    }
+
+    .panel-header h2 {
+        margin: 0;
+        font-size: 1.15rem;
+        font-weight: 800;
+        color: var(--accent);
+        letter-spacing: 0.3px;
+        line-height: 1.3;
+        font-family: var(--ui-font);
+    }
+    .panel-header p {
+        margin: 4px 0 0;
+        font-size: 0.78rem;
+        color: var(--text-dim);
+        line-height: 1.4;
+    }
+
+    /* Tabs */
+    .tab-container {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 8px;
+    }
+    @media (min-width: 420px) {
+        .tab-container { grid-template-columns: 1fr 1fr; }
+    }
+    .tab-btn {
+        padding: 12px 10px;
+        min-height: 48px;
+        font-size: 0.88rem;
+        font-weight: 700;
+        font-family: var(--ui-font);
+        cursor: pointer;
+        border-radius: var(--radius-sm);
+        background: var(--card-inner);
+        color: var(--text-muted);
+        border: 1px solid var(--border);
+        transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+        line-height: 1.25;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .tab-btn .tab-sub {
+        display: block;
+        font-size: 0.68rem;
+        font-weight: 500;
+        opacity: 0.85;
+        margin-top: 2px;
+    }
+    .tab-btn.active {
+        background: linear-gradient(135deg, #92400e, #b45309);
+        color: #fff;
+        border-color: #e0b27a;
+        box-shadow: 0 4px 12px rgba(180, 83, 9, 0.35);
+    }
+
+    .mode-hint {
+        margin: 0;
+        line-height: 1.45;
+        color: var(--text-main);
+        padding: 10px 12px;
+        background: var(--panel-bg);
+        border-radius: var(--radius-sm);
+        border-left: 4px solid #d4a373;
+        font-size: 0.82rem;
+    }
+    .mode-hint b { color: #e0b27a; }
+
+    .settings-card {
+        background: var(--card-inner);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+    .field-label {
+        display: block;
+        font-weight: 700;
+        font-size: 0.78rem;
+        color: var(--text-muted);
+        margin-bottom: 6px;
+        letter-spacing: 0.3px;
+    }
+    .field-label .note {
+        font-weight: 500;
+        color: var(--text-dim);
+        font-size: 0.72rem;
+    }
+
+    .field-input,
+    select.field-input,
+    input[type="file"].field-input {
+        width: 100%;
+        padding: 11px 12px;
+        min-height: 44px;
+        box-sizing: border-box;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        font-size: 0.95rem;
+        font-weight: 600;
+        font-family: var(--ui-font);
+        background: var(--bg);
+        color: var(--text-main);
+        outline: none;
+    }
+    input[type="file"].field-input {
+        padding: 10px;
+        font-size: 0.82rem;
+        font-weight: 500;
+    }
+    .field-input:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 2px rgba(200, 151, 26, 0.2);
+    }
+    .field-input:disabled {
+        opacity: 0.4;
+    }
+    .field-input::placeholder { color: var(--text-dim); font-weight: 500; }
+
+    .settings-grid {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 10px;
+    }
+    @media (min-width: 480px) {
+        .settings-grid { grid-template-columns: 1fr 1fr; }
+        .settings-grid .span-2 { grid-column: 1 / -1; }
+    }
+
+    /* Range blocks */
+    #rangeContainer {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+    .range-block {
+        background: var(--panel-bg);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 12px;
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+    .range-block-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+    .range-block-title {
+        font-size: 0.82rem;
+        color: #e0b27a;
+        font-weight: 700;
+        margin: 0;
+    }
+    .remove-btn {
+        background: transparent;
+        color: #f0a0b0;
+        border: 1px solid rgba(225, 29, 72, 0.4);
+        border-radius: 999px;
+        cursor: pointer;
+        font-size: 0.72rem;
+        font-weight: 700;
+        font-family: var(--ui-font);
+        padding: 5px 10px;
+        flex: 0 0 auto;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .remove-btn:active { background: var(--danger); color: #fff; border-color: var(--danger); }
+
+    .range-controls {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+    .axis-value-row {
+        display: grid;
+        grid-template-columns: 28px auto 1fr;
+        align-items: center;
+        gap: 8px;
+    }
+    .axis-prefix {
+        font-size: 0.72rem;
+        font-weight: 700;
+        color: var(--text-dim);
+        text-align: center;
+    }
+
+    .num-ctrl {
+        display: inline-flex;
+        align-items: center;
+        background: var(--num-bg);
+        border-radius: 10px;
+        border: 1px solid #8a6348;
+        overflow: hidden;
+        height: var(--touch);
+        flex-shrink: 0;
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.5);
+    }
+    .step-btn {
+        background: #d4a574;
+        color: #2a160c;
+        border: none;
+        border-radius: 0;
+        width: var(--touch);
+        height: 100%;
+        font-size: 18px;
+        font-weight: 800;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        flex-shrink: 0;
+        font-family: var(--ui-font);
+        line-height: 1;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .step-btn:active { background: #b8864e; }
+
+    .num-input {
+        width: 52px !important;
+        min-height: var(--touch) !important;
+        text-align: center !important;
+        font-weight: 700 !important;
+        font-size: 16px !important;
+        color: var(--num-text) !important;
+        background: #fff !important;
+        border: none !important;
+        border-left: 1px solid #c9a07a !important;
+        border-right: 1px solid #c9a07a !important;
+        border-radius: 0 !important;
+        padding: 0 !important;
+        outline: none !important;
+        font-family: var(--ui-font) !important;
+        -moz-appearance: textfield;
+    }
+    .num-input::-webkit-outer-spin-button,
+    .num-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+    input[type="range"] {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 100%;
+        min-width: 0;
+        height: 28px;
+        background: transparent;
+        cursor: pointer;
+        accent-color: var(--accent);
+    }
+    input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        height: 20px;
+        width: 20px;
+        border-radius: 50%;
+        background: #d4a373;
+        cursor: pointer;
+        margin-top: -7px;
+        border: 2px solid #fff8f0;
+        box-shadow: 0 1px 4px rgba(0,0,0,0.35);
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+        width: 100%;
+        height: 6px;
+        cursor: pointer;
+        background: var(--accent-hover);
+        border-radius: 3px;
+    }
+
+    .add-range-btn {
+        background: transparent;
+        color: var(--text-muted);
+        border: 1.5px dashed var(--border);
+        padding: 12px;
+        min-height: 44px;
+        font-size: 0.85rem;
+        font-weight: 700;
+        font-family: var(--ui-font);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        border-radius: var(--radius-sm);
+        width: 100%;
+        transition: 0.15s;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .add-range-btn:hover:not(:disabled),
+    .add-range-btn:active:not(:disabled) {
+        background: rgba(196, 122, 58, 0.12);
+        color: #e0b27a;
+        border-color: var(--accent);
+    }
+    .add-range-btn.is-disabled,
+    .add-range-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    .hint {
+        font-size: 0.75rem;
+        color: var(--text-dim);
+        margin: 0;
+        line-height: 1.45;
+    }
+
+    /* Action buttons */
+    .btn-group {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 8px;
+        margin: 0;
+    }
+    @media (min-width: 420px) {
+        .btn-group { grid-template-columns: 1fr 1fr; }
+    }
+    .btn-generate, .btn-print {
+        flex: none;
+        border: none;
+        padding: 14px 16px;
+        min-height: 48px;
+        font-size: 0.95rem;
+        font-weight: 700;
+        font-family: var(--ui-font);
+        cursor: pointer;
+        border-radius: var(--radius-sm);
+        transition: filter 0.15s, transform 0.1s;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .btn-generate:active, .btn-print:active { transform: scale(0.99); }
+    .btn-generate {
+        background: linear-gradient(135deg, #92400e, #b45309);
+        color: #fff;
+        border: 1px solid #e0b27a;
+        box-shadow: 0 4px 12px rgba(180, 83, 9, 0.35);
+    }
+    .btn-print {
+        background: var(--card-inner);
+        color: var(--text-main);
+        border: 1px solid var(--border);
+    }
+
+    .screen-scroll-hint {
+        display: none;
+        text-align: center;
+        font-size: 0.72rem;
+        color: var(--text-dim);
+        margin: 0 auto 8px;
+        max-width: 640px;
+        font-family: var(--ui-font);
+    }
+
+    /* ========== Print area ========== */
+    @media screen {
+        .screen-scroll-hint { display: block; }
+        .print-scroll {
+            max-width: 100%;
+            margin: 0 auto;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            border-radius: 8px;
         }
-        .remove-btn:hover { color: var(--danger-hover); }
+    }
 
-        .add-range-btn {
-            background: var(--panel-bg); color: var(--text-muted); border: 1px dashed var(--border); padding: 10px 15px;
-            font-size: 14px; display: inline-block; cursor: pointer; border-radius: 6px;
-            width: 100%; text-align: center; transition: 0.2s;
+    #print-area {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 16px;
+        min-width: 297mm; /* keep landscape A4 width for scroll preview */
+    }
+
+    .page {
+        width: 297mm;
+        height: 210mm;
+        padding: 8mm 10mm;
+        box-sizing: border-box;
+        background: white;
+        box-shadow: 0 2px 10px rgba(0,0,0,0.45);
+        overflow: hidden;
+        display: flex;
+    }
+
+    .report-table {
+        width: 100%;
+        height: 100%;
+        border-collapse: collapse;
+        text-align: center;
+        border: 2px solid #000;
+        table-layout: fixed;
+        color: #000;
+        font-family: 'Times New Roman', 'Microsoft JhengHei', 'PingFang TC', serif;
+    }
+
+    .table-coord tr { height: 2.38%; }
+    .table-elev tr { height: 3.03%; }
+
+    .report-table th, .report-table td {
+        border: 1px solid #000;
+        padding: 0 2px;
+        vertical-align: middle;
+        font-size: 10pt;
+        line-height: 1;
+        font-weight: normal;
+        overflow: hidden;
+        white-space: nowrap;
+        box-sizing: border-box;
+    }
+
+    .report-table thead th { font-weight: bold; }
+    .title-row { height: 12mm !important; }
+    .title-row th {
+        background-color: #ffe100 !important;
+        font-size: 16pt;
+        letter-spacing: 2px;
+        border-bottom: 2px solid #000;
+    }
+    .header-row { height: 7mm !important; }
+    .header-row-elev { height: 12mm !important; }
+    .header-row-elev th { font-size: 9pt; line-height: 1.2; }
+
+    .col-id { width: 6%; font-weight: bold; }
+    .col-pt { width: 2%; }
+    .col-design { width: 8.5%; }
+    .col-actual { width: 9%; }
+    .col-diff { width: 4.5%; }
+
+    .col-e-id { width: 6%; font-weight: bold; }
+    .col-e-val1 { width: 7.4%; }
+    .col-e-val2 { width: 6.5%; }
+    .col-e-err { width: 5.1%; }
+
+    .diff-col { background-color: #fff2cc !important; }
+    .elev-bg { background-color: #fff8c5 !important; }
+
+    .actual-val { text-align: left; padding-left: 5px; }
+    .design-val { text-align: center; font-family: 'Times New Roman', serif; }
+    .id-val { text-align: center; font-weight: bold; }
+
+    @media print {
+        body { margin: 0; padding: 0; background: white; }
+        .control-panel, .screen-scroll-hint { display: none !important; }
+        .print-scroll { overflow: visible !important; max-width: none; }
+        #print-area {
+            gap: 0;
+            display: block;
+            min-width: 0;
         }
-        .add-range-btn:hover { background: var(--card-inner); color: var(--accent); border-color: var(--accent); }
-
-        /* --- 列印區樣式 --- */
-        #print-area { display: flex; flex-direction: column; align-items: center; gap: 20px; }
-        
-        .page { 
-            width: 297mm; height: 210mm; padding: 8mm 10mm; box-sizing: border-box; 
-            background: white; box-shadow: 0 2px 10px rgba(0,0,0,0.8); overflow: hidden; display: flex; 
+        .page {
+            width: 297mm;
+            height: 210mm;
+            margin: 0;
+            padding: 8mm 10mm;
+            page-break-after: always;
+            page-break-inside: avoid;
+            box-shadow: none;
+            border: none;
         }
-        
-        .report-table { 
-            width: 100%; height: 100%; border-collapse: collapse; text-align: center; 
-            border: 2px solid #000; table-layout: fixed; color: #000;
-        }
-        
-        /* 針對不同表格的列高設定 */
-        .table-coord tr { height: 2.38%; } /* 座標表 42列 */
-        .table-elev tr { height: 3.03%; }  /* 高程表 33列 */
+        @page { size: A4 landscape; margin: 0; }
+    }
+    
+    /* ===== Mini preview dock + fullscreen preview ===== */
+    .preview-dock {
+      margin: 0 auto 16px;
+      max-width: 720px;
+      background: #1a1210;
+      border: 1px solid #5c3d2e;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 8px 22px rgba(0,0,0,0.4);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+    }
+    .preview-dock-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 10px 12px;
+      background: linear-gradient(180deg, #2a1f18 0%, #231a15 100%);
+      border-bottom: 1px solid #5c3d2e;
+    }
+    .preview-dock-title {
+      font-size: 0.85rem;
+      font-weight: 800;
+      color: #e0b27a;
+      letter-spacing: 0.3px;
+    }
+    .preview-dock-sub {
+      display: block;
+      font-size: 0.68rem;
+      font-weight: 500;
+      color: #8b7355;
+      margin-top: 2px;
+    }
+    .preview-dock-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .preview-dock-actions button {
+      font-family: inherit;
+      font-weight: 700;
+      font-size: 0.8rem;
+      padding: 9px 12px;
+      min-height: 40px;
+      border-radius: 8px;
+      cursor: pointer;
+      border: 1px solid #5c3d2e;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .btn-fs-preview {
+      background: linear-gradient(135deg, #92400e, #b45309);
+      color: #fff;
+      border-color: #e0b27a !important;
+    }
+    .btn-fs-close {
+      background: #2e201a;
+      color: #f5ede6;
+    }
+    .btn-fs-print {
+      background: #2e201a;
+      color: #e0b27a;
+      border-color: #8a5a38 !important;
+    }
+    body:not(.preview-fs-open) .btn-fs-close { display: none; }
+    body.preview-fs-open .btn-fs-preview { display: none; }
 
-        .report-table th, .report-table td { 
-            border: 1px solid #000; padding: 0 2px; vertical-align: middle; 
-            font-size: 10pt; line-height: 1; font-weight: normal; overflow: hidden;
-            white-space: nowrap; box-sizing: border-box;
-        }
-        
-        .report-table thead th { font-weight: bold; }
-        .title-row { height: 12mm !important; } /* */
-        .title-row th { background-color: #ffe100 !important; font-size: 16pt; letter-spacing: 2px; border-bottom: 2px solid #000; }
-        .header-row { height: 7mm !important; } /* */
-        .header-row-elev { height: 12mm !important; } /* */ /* 高程表表頭較高容納折行 */
-        .header-row-elev th { font-size: 9pt; line-height: 1.2; }
+    .preview-clip {
+      width: 100%;
+      height: 210px;
+      overflow: hidden;
+      background: #3a322c;
+      position: relative;
+    }
+    .preview-clip::after {
+      content: "點「全螢幕預覽」可完整查看";
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      padding: 18px 10px 8px;
+      text-align: center;
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: #f5ede6;
+      background: linear-gradient(transparent, rgba(18,14,11,0.92));
+      pointer-events: none;
+    }
+    body.preview-fs-open .preview-clip::after { display: none; }
 
-        /* 座標表欄寬 */
-        .col-id { width: 6%; font-weight: bold; }
-        .col-pt { width: 2%; }
-        .col-design { width: 8.5%; }
-        .col-actual { width: 9%; }
-        .col-diff { width: 4.5%; }
+    .preview-sizer {
+      width: 100%;
+      position: relative;
+      overflow: hidden;
+    }
+    .preview-stage {
+      transform-origin: top left;
+      will-change: transform;
+    }
 
-        /* 高程表欄寬 (4組 x 4欄) */
-        .col-e-id { width: 6%; font-weight: bold; }
-        .col-e-val1 { width: 7.4%; }
-        .col-e-val2 { width: 6.5%; }
-        .col-e-err { width: 5.1%; }
+    body.preview-fs-open {
+      overflow: hidden !important;
+    }
+    body.preview-fs-open .control-panel,
+    body.preview-fs-open .screen-scroll-hint {
+      display: none !important;
+    }
+    body.preview-fs-open .preview-dock {
+      position: fixed;
+      inset: 0;
+      z-index: 10000;
+      max-width: none !important;
+      margin: 0;
+      border-radius: 0;
+      border: none;
+      display: flex;
+      flex-direction: column;
+      background: #120e0b;
+    }
+    body.preview-fs-open .preview-clip {
+      flex: 1;
+      height: auto !important;
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+      background: #2a2420;
+    }
+    body.preview-fs-open .preview-sizer {
+      overflow: visible;
+      margin: 0 auto;
+    }
 
-        .diff-col { background-color: #fff2cc !important; } /* */ 
-        .elev-bg { background-color: #fff8c5 !important; } /* */ /* 淺水藍色 */
-        
-        .actual-val { text-align: left; padding-left: 5px; } 
-        .design-val { text-align: center; font-family: 'Times New Roman', serif; }
-        .id-val { text-align: center; font-weight: bold; } 
+    @media print {
+      .preview-dock-bar,
+      .preview-clip::after,
+      .screen-scroll-hint { display: none !important; }
+      body.preview-fs-open .control-panel { display: none !important; }
+      .preview-dock {
+        position: static !important;
+        display: block !important;
+        max-width: none !important;
+        margin: 0 !important;
+        border: none !important;
+        box-shadow: none !important;
+        background: transparent !important;
+        border-radius: 0 !important;
+      }
+      .preview-clip,
+      .preview-sizer {
+        height: auto !important;
+        overflow: visible !important;
+        background: transparent !important;
+      }
+      .preview-stage {
+        transform: none !important;
+        width: auto !important;
+      }
+    }
 
-        @media print {
-            body { margin: 0; padding: 0; background: white; }
-            .control-panel { display: none; }
-            #print-area { gap: 0; display: block; }
-            .page { width: 297mm; height: 210mm; margin: 0; padding: 8mm 10mm; page-break-after: always; page-break-inside: avoid; box-shadow: none; border: none; }
-            @page { size: A4 landscape; margin: 0; }
-        }
     </style>
 </head>
 <body>
 
 <div class="control-panel no-print">
-    <h2>📐 預埋件雙模式查驗表格生成系統</h2>
-    
-    <!-- 模式切換 Tabs -->
-    <div class="tab-container">
-        <button id="tab-coord" class="tab-btn active" onclick="switchTab('coord')">📍 座標查驗表 (40顆/頁)</button>
-        <button id="tab-elev" class="tab-btn" onclick="switchTab('elev')">📏 高程、間隙查驗表 (124顆/頁)</button>
+    <div class="panel-header">
+        <h2>座標 / 高程表格生成</h2>
+        <p>選擇模式、設定編號範圍後產生查驗表，再輸出 PDF。</p>
     </div>
 
-    <p id="mode-hint" style="line-height: 1.6; color: white; margin-bottom: 25px; padding: 10px; background: var(--panel-bg); border-radius: 6px; border-left: 4px solid #d4a373;">
-        目前模式：<b>📍 座標查驗表</b> (A4 橫向，每頁 40 顆點位)。<br>需上傳總表以抓取設計座標。
+    <div class="tab-container">
+        <button type="button" id="tab-coord" class="tab-btn active" onclick="switchTab('coord')">
+            座標查驗表
+            <span class="tab-sub">A4 橫向 · 40 顆／頁</span>
+        </button>
+        <button type="button" id="tab-elev" class="tab-btn" onclick="switchTab('elev')">
+            高程、間隙查驗表
+            <span class="tab-sub">A4 橫向 · 124 顆／頁</span>
+        </button>
+    </div>
+
+    <p id="mode-hint" class="mode-hint">
+        目前模式：<b>座標查驗表</b>（A4 橫向，每頁 40 顆點位）。需上傳總表以帶入設計座標。
     </p>
-    
-    <div class="form-group" style="display: flex; gap: 20px;">
-        <div style="flex: 2;">
-            <label>1. 上傳座標總表 (Excel 格式 .xlsx)：<span id="upload-note" style="font-size:0.8em; color:#a1887f; display:none;">(高程模式無需上傳)</span></label>
-            <input type="file" id="fileInput" accept=".xlsx, .csv, .xls">
-        </div>
-        <div style="flex: 1;">
-            <label>編號前綴設定：</label>
-            <select id="prefixSelect">
-                <option value="M">M (例如: M001)</option>
-                <option value="L">L (例如: L001)</option>
-            </select>
+
+    <div class="settings-card">
+        <div class="settings-grid">
+            <div class="span-2" id="upload-field-wrap">
+                <label class="field-label" for="fileInput">
+                    上傳座標總表（Excel）
+                    <span id="upload-note" class="note" style="display:none;"> · 高程模式無需上傳</span>
+                </label>
+                <input type="file" id="fileInput" class="field-input" accept=".xlsx, .csv, .xls">
+            </div>
+            <div>
+                <label class="field-label" for="prefixSelect">編號前綴</label>
+                <select id="prefixSelect" class="field-input">
+                    <option value="M">M（例如 M001）</option>
+                    <option value="L">L（例如 L001）</option>
+                </select>
+            </div>
         </div>
     </div>
-    
-    <div class="form-group">
-        <label>2. 設定本次查驗範圍 (最多 5 段)：</label>
+
+    <div class="settings-card">
+        <div class="field-label">查驗範圍（最多 5 段）</div>
         <div id="rangeContainer">
-            <!-- 預設第一段範圍 -->
             <div class="range-block" id="block-1">
-                <div class="range-block-title">查驗段落 1</div>
+                <div class="range-block-head">
+                    <div class="range-block-title">查驗段落 1</div>
+                </div>
                 <div class="range-controls">
-                    <!-- 起始值控制 -->
-                    <div class="slider-group">
-                        <button class="step-btn" onclick="stepValue('start-1', -1)">-</button>
+                    <div class="axis-value-row">
+                        <span class="axis-prefix">起</span>
+                        <div class="num-ctrl">
+                            <button type="button" class="step-btn" onclick="stepValue('start-1', -1)">−</button>
+                            <input type="number" id="start-1" class="num-input" min="1" max="144" value="1" oninput="syncValue('start-1', 'slider-start-1')" inputmode="numeric">
+                            <button type="button" class="step-btn" onclick="stepValue('start-1', 1)">+</button>
+                        </div>
                         <input type="range" id="slider-start-1" min="1" max="144" value="1" oninput="syncValue('slider-start-1', 'start-1')">
-                        <button class="step-btn" onclick="stepValue('start-1', 1)">+</button>
-                        <input type="number" id="start-1" class="num-input" min="1" max="144" value="1" oninput="syncValue('start-1', 'slider-start-1')">
                     </div>
-                    
-                    <span class="range-separator">至</span>
-                    
-                    <!-- 結束值控制 -->
-                    <div class="slider-group">
-                        <button class="step-btn" onclick="stepValue('end-1', -1)">-</button>
+                    <div class="axis-value-row">
+                        <span class="axis-prefix">迄</span>
+                        <div class="num-ctrl">
+                            <button type="button" class="step-btn" onclick="stepValue('end-1', -1)">−</button>
+                            <input type="number" id="end-1" class="num-input" min="1" max="144" value="40" oninput="syncValue('end-1', 'slider-end-1')" inputmode="numeric">
+                            <button type="button" class="step-btn" onclick="stepValue('end-1', 1)">+</button>
+                        </div>
                         <input type="range" id="slider-end-1" min="1" max="144" value="40" oninput="syncValue('slider-end-1', 'end-1')">
-                        <button class="step-btn" onclick="stepValue('end-1', 1)">+</button>
-                        <input type="number" id="end-1" class="num-input" min="1" max="144" value="40" oninput="syncValue('end-1', 'slider-end-1')">
                     </div>
                 </div>
             </div>
         </div>
-        <button class="add-range-btn" onclick="addRangeBlock()">➕ 新增一組查驗段落 (目前 1/5)</button>
-        <div style="margin-top: 15px;">
-            <label style="font-size: 0.9em; color: var(--text-muted);">例外/額外附加編號 (以逗號分隔，如 M045A, M100X)：</label>
-            <input type="text" id="extraIdsInput" placeholder="M045A, M045B (將自動排序並安插至表格中)">
+        <button type="button" class="add-range-btn" onclick="addRangeBlock()">＋ 新增查驗段落（目前 1/5）</button>
+        <div>
+            <label class="field-label" for="extraIdsInput">例外／額外編號（逗號分隔）</label>
+            <input type="text" id="extraIdsInput" class="field-input" placeholder="例如 M045A, M100X（自動排序）">
+            <p class="hint">會與上方範圍合併、去重後再產生表格。</p>
         </div>
     </div>
-    
-    <div class="form-group" style="display: flex; gap: 20px; margin-top: 25px;">
-        <div style="flex: 1;">
-            <label>區別 (Title)：</label>
-            <input type="text" id="zoneInput" placeholder="例如：A, B, C (留白則顯示底線空白)">
-        </div>
-        <div style="flex: 1;">
-            <label>級別 (Title)：</label>
-            <input type="text" id="levelInput" placeholder="例如：初, 複 (留白則顯示底線空白)">
+
+    <div class="settings-card">
+        <div class="settings-grid">
+            <div>
+                <label class="field-label" for="zoneInput">區別（標題）</label>
+                <input type="text" id="zoneInput" class="field-input" placeholder="例如 A、B、C">
+            </div>
+            <div>
+                <label class="field-label" for="levelInput">級別（標題）</label>
+                <input type="text" id="levelInput" class="field-input" placeholder="例如 初、複">
+            </div>
         </div>
     </div>
-    
+
     <div class="btn-group">
-        <button class="btn-generate" onclick="generateReport()">⚙️ 產生查驗表</button>
-        <button class="btn-print" onclick="window.print()">🖨️ 預覽列印 / 匯出 PDF</button>
+        <button type="button" class="btn-generate" onclick="generateReport()">產生查驗表</button>
+        <button type="button" class="btn-print" onclick="openFullscreenPreview()">全螢幕預覽</button>
+        <button type="button" class="btn-print" onclick="window.print()">預覽列印 / 匯出 PDF</button>
     </div>
 </div>
 
+
+<div class="preview-dock no-print" id="previewDock">
+  <div class="preview-dock-bar">
+    <div>
+      <div class="preview-dock-title">表單預覽</div>
+      <span class="preview-dock-sub">縮圖示意 · 寬度已縮放以符合螢幕</span>
+    </div>
+    <div class="preview-dock-actions">
+      <button type="button" class="btn-fs-preview" onclick="openFullscreenPreview()">全螢幕預覽</button>
+      <button type="button" class="btn-fs-close" onclick="closeFullscreenPreview()">關閉預覽</button>
+      <button type="button" class="btn-fs-print" onclick="window.print()">列印 / PDF</button>
+    </div>
+  </div>
+  <div class="preview-clip" id="previewClip">
+    <div class="preview-sizer" id="previewSizer">
+      <div class="preview-stage" id="previewStage">
+<div class="print-scroll">
 <div id="print-area">
     <!-- 表格將在此處生成 -->
 </div>
+</div>
+      </div>
+    </div>
+  </div>
+</div>
+
 
 <script>
     let masterData = {}; 
@@ -281,23 +832,21 @@
         document.getElementById('tab-coord').classList.remove('active');
         document.getElementById('tab-elev').classList.remove('active');
         document.getElementById('tab-' + tabId).classList.add('active');
-        
+
         const fileInput = document.getElementById('fileInput');
         const uploadNote = document.getElementById('upload-note');
         const hintBox = document.getElementById('mode-hint');
 
-        if(tabId === 'coord') {
-            hintBox.innerHTML = '目前模式：<b>📍 座標查驗表</b> (A4 橫向，每頁 40 顆點位)。<br>需上傳總表以抓取設計座標。';
+        if (tabId === 'coord') {
+            hintBox.innerHTML = '目前模式：<b>座標查驗表</b>（A4 橫向，每頁 40 顆點位）。需上傳總表以帶入設計座標。';
             fileInput.disabled = false;
-            fileInput.style.opacity = '1';
             uploadNote.style.display = 'none';
         } else {
-            hintBox.innerHTML = '目前模式：<b>📏 高程、間隙查驗表</b> (A4 橫向，每頁 124 顆點位)。<br>此模式僅產生空白填寫表格，無需上傳總表資料。';
+            hintBox.innerHTML = '目前模式：<b>高程、間隙查驗表</b>（A4 橫向，每頁 124 顆點位）。僅產生空白填寫表，無需上傳總表。';
             fileInput.disabled = true;
-            fileInput.style.opacity = '0.4';
             uploadNote.style.display = 'inline';
         }
-        
+
         document.getElementById('print-area').innerHTML = '';
     }
 
@@ -330,42 +879,52 @@
     function updateAddButtonState() {
         const currentBlocks = document.querySelectorAll('.range-block').length;
         const btn = document.querySelector('.add-range-btn');
-        btn.innerText = `➕ 新增一組查驗段落 (目前 ${currentBlocks}/5)`;
-        if(currentBlocks >= 5) {
-            btn.style.opacity = '0.5';
-            btn.style.cursor = 'not-allowed';
-        } else {
-            btn.style.opacity = '1';
-            btn.style.cursor = 'pointer';
-        }
+        if (!btn) return;
+        btn.innerText = currentBlocks >= 5
+            ? `已達上限（5 段）`
+            : `＋ 新增查驗段落（目前 ${currentBlocks}/5）`;
+        btn.disabled = currentBlocks >= 5;
+        btn.classList.toggle('is-disabled', currentBlocks >= 5);
+        // renumber titles
+        document.querySelectorAll('.range-block').forEach((block, idx) => {
+            const title = block.querySelector('.range-block-title');
+            if (title) title.textContent = `查驗段落 ${idx + 1}`;
+        });
     }
 
     function addRangeBlock() {
         const currentBlocks = document.querySelectorAll('.range-block').length;
         if (currentBlocks >= 5) return;
-        
+
         blockCount++;
         const container = document.getElementById('rangeContainer');
         const block = document.createElement('div');
         block.className = 'range-block';
         block.id = 'block-' + blockCount;
-        
+
         block.innerHTML = `
-            <button class="remove-btn" onclick="removeBlock(${blockCount})">✖ 刪除</button>
-            <div class="range-block-title">查驗段落 (附加)</div>
+            <div class="range-block-head">
+                <div class="range-block-title">查驗段落 ${currentBlocks + 1}</div>
+                <button type="button" class="remove-btn" onclick="removeBlock(${blockCount})">刪除此段</button>
+            </div>
             <div class="range-controls">
-                <div class="slider-group">
-                    <button class="step-btn" onclick="stepValue('start-${blockCount}', -1)">-</button>
+                <div class="axis-value-row">
+                    <span class="axis-prefix">起</span>
+                    <div class="num-ctrl">
+                        <button type="button" class="step-btn" onclick="stepValue('start-${blockCount}', -1)">−</button>
+                        <input type="number" id="start-${blockCount}" class="num-input" min="1" max="144" value="1" oninput="syncValue('start-${blockCount}', 'slider-start-${blockCount}')" inputmode="numeric">
+                        <button type="button" class="step-btn" onclick="stepValue('start-${blockCount}', 1)">+</button>
+                    </div>
                     <input type="range" id="slider-start-${blockCount}" min="1" max="144" value="1" oninput="syncValue('slider-start-${blockCount}', 'start-${blockCount}')">
-                    <button class="step-btn" onclick="stepValue('start-${blockCount}', 1)">+</button>
-                    <input type="number" id="start-${blockCount}" class="num-input" min="1" max="144" value="1" oninput="syncValue('start-${blockCount}', 'slider-start-${blockCount}')">
                 </div>
-                <span class="range-separator">至</span>
-                <div class="slider-group">
-                    <button class="step-btn" onclick="stepValue('end-${blockCount}', -1)">-</button>
+                <div class="axis-value-row">
+                    <span class="axis-prefix">迄</span>
+                    <div class="num-ctrl">
+                        <button type="button" class="step-btn" onclick="stepValue('end-${blockCount}', -1)">−</button>
+                        <input type="number" id="end-${blockCount}" class="num-input" min="1" max="144" value="40" oninput="syncValue('end-${blockCount}', 'slider-end-${blockCount}')" inputmode="numeric">
+                        <button type="button" class="step-btn" onclick="stepValue('end-${blockCount}', 1)">+</button>
+                    </div>
                     <input type="range" id="slider-end-${blockCount}" min="1" max="144" value="40" oninput="syncValue('slider-end-${blockCount}', 'end-${blockCount}')">
-                    <button class="step-btn" onclick="stepValue('end-${blockCount}', 1)">+</button>
-                    <input type="number" id="end-${blockCount}" class="num-input" min="1" max="144" value="40" oninput="syncValue('end-${blockCount}', 'slider-end-${blockCount}')">
                 </div>
             </div>
         `;
@@ -668,6 +1227,86 @@
             }
         }
     }
+
+
+    // ===== Mini / fullscreen preview scaling =====
+    (function () {
+      function measureNatural(stage) {
+        var prevTransform = stage.style.transform;
+        var prevWidth = stage.style.width;
+        stage.style.transform = 'none';
+        stage.style.width = 'auto';
+        void stage.offsetWidth;
+        var w = Math.max(stage.scrollWidth, stage.offsetWidth, 1);
+        var h = Math.max(stage.scrollHeight, stage.offsetHeight, 1);
+        stage.style.transform = prevTransform;
+        stage.style.width = prevWidth;
+        return { w: w, h: h };
+      }
+
+      window.updatePreviewScale = function updatePreviewScale() {
+        var clip = document.getElementById('previewClip');
+        var sizer = document.getElementById('previewSizer');
+        var stage = document.getElementById('previewStage');
+        if (!clip || !sizer || !stage) return;
+
+        var natural = measureNatural(stage);
+        var availW = Math.max(clip.clientWidth - 2, 1);
+        var scale = availW / natural.w;
+        if (scale > 1) scale = 1;
+        if (!isFinite(scale) || scale <= 0) scale = 1;
+
+        stage.style.transform = 'scale(' + scale + ')';
+        stage.style.width = natural.w + 'px';
+        sizer.style.height = Math.ceil(natural.h * scale) + 'px';
+        sizer.style.width = Math.ceil(natural.w * scale) + 'px';
+        sizer.style.marginLeft = 'auto';
+        sizer.style.marginRight = 'auto';
+      };
+
+      window.openFullscreenPreview = function openFullscreenPreview() {
+        document.body.classList.add('preview-fs-open');
+        requestAnimationFrame(function () {
+          window.updatePreviewScale();
+          var clip = document.getElementById('previewClip');
+          if (clip) clip.scrollTop = 0;
+        });
+      };
+
+      window.closeFullscreenPreview = function closeFullscreenPreview() {
+        document.body.classList.remove('preview-fs-open');
+        requestAnimationFrame(function () {
+          window.updatePreviewScale();
+        });
+      };
+
+      function bindPreviewObservers() {
+        var stage = document.getElementById('previewStage');
+        if (!stage || stage.__previewObs) return;
+        var t = null;
+        var schedule = function () {
+          if (t) clearTimeout(t);
+          t = setTimeout(function () { window.updatePreviewScale(); }, 50);
+        };
+        var obs = new MutationObserver(schedule);
+        obs.observe(stage, { childList: true, subtree: true, characterData: true, attributes: true });
+        stage.__previewObs = obs;
+        stage.addEventListener('load', schedule, true);
+      }
+
+      window.addEventListener('resize', function () { window.updatePreviewScale(); });
+      document.addEventListener('DOMContentLoaded', function () {
+        bindPreviewObservers();
+        window.updatePreviewScale();
+        setTimeout(window.updatePreviewScale, 100);
+        setTimeout(window.updatePreviewScale, 400);
+      });
+      if (document.readyState !== 'loading') {
+        bindPreviewObservers();
+        window.updatePreviewScale();
+      }
+    })();
+
 </script>
 </body>
 </html>

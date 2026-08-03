@@ -36,6 +36,12 @@ import {
   getWeekDays,
 } from '@/lib/dateUtils';
 import InspectionPhotoForm from '../../components/InspectionPhotoForm';
+import HtmlWebViewForm from '../../components/HtmlWebViewForm';
+import {
+  inspectionFormPrintHtml,
+  measurementPhotoLayoutHtml,
+  coordElevTableGenHtml,
+} from '@/lib/htmlAssets';
 
 const SCREEN_W = Dimensions.get('window').width;
 const FORM_DEFAULTS_KEY = 'elevatorFormDefaults';

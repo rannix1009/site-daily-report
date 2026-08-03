@@ -1,0 +1,1208 @@
+﻿<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>帷幕牆工程施工品質自主檢查表</title>
+    <style>
+    :root {
+        --bg: #120e0b;
+        --card: #231a15;
+        --card-inner: #2e201a;
+        --accent: #b45309;
+        --accent-hover: #92400e;
+        --border: #5c3d2e;
+        --text-main: #f5ede6;
+        --text-muted: #b5977f;
+        --text-dim: #8b7355;
+        --danger: #9f1239;
+        --danger-hover: #e11d48;
+        --success: #065f46;
+        --panel-bg: #1c1511;
+    }
+
+        /* ================= 核心列印與畫布設定 ================= */
+        @page {
+            size: A4;
+            margin: 8mm 10mm 10mm 10mm;
+            background-color: #f4ede8;
+        }
+        
+        body {
+            font-family: 'BiauKai', 'DFKai-SB', 'KaiTi', '標楷體', serif; 
+            font-size: 11pt; 
+            background-color: var(--bg); 
+            margin: 0;
+            padding: 20px;
+            color: #000; 
+            line-height: 1.2; 
+        }
+
+        .container {
+            width: 100%;
+            max-width: 190mm; 
+            margin: 0 auto;
+            background: #fff; 
+            padding: 10mm 12mm;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.6); 
+            box-sizing: border-box;
+            border-radius: 0 0 4px 4px;
+        }
+
+        /* ================= 控制面板 (非列印區) ================= */
+        .control-panel {
+            max-width: 190mm;
+            margin: 0 auto 15px auto;
+            background: var(--card); 
+            padding: 15px;
+            border-radius: 8px;
+            color: var(--text-main);
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .tabs-nav {
+            display: flex;
+            gap: 8px; 
+        }
+        .tab-btn {
+            font-family: 'BiauKai', 'DFKai-SB', 'KaiTi', '標楷體', serif; 
+            flex: 1;
+            padding: 10px 4px; 
+            background-color: var(--card-inner); 
+            color: var(--text-muted);
+            border: none;
+            border-radius: 6px;
+            font-size: 12.5pt; 
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .tab-btn:hover { background-color: var(--card-inner); }
+        .tab-btn.active {
+            background-color: var(--accent); color: white;
+        }
+
+        .input-group-container {
+            background: var(--card-inner);
+            padding: 15px;
+            border-radius: 6px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        
+        .floor-row {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            background: var(--card);
+            padding: 10px 15px;
+            border-radius: 4px;
+            border: 1px solid var(--border);
+        }
+
+        .ranges-container {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .range-group {
+            background: var(--panel-bg);
+            padding: 10px 15px 15px 15px;
+            border-radius: 4px;
+            border: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+        }
+        
+        .range-header {
+            display: flex;
+            justify-content: flex-end;
+            margin-bottom: 8px;
+            min-height: 24px;
+        }
+        
+        .delete-range-btn {
+            background: var(--danger); 
+            color: var(--text-main);
+            border: none;
+            border-radius: 4px;
+            padding: 4px 10px;
+            cursor: pointer;
+            font-size: 10pt;
+            font-weight: bold;
+            transition: background 0.2s;
+        }
+        .delete-range-btn:hover { background: var(--danger-hover); }
+
+        .input-row {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            margin-bottom: 10px;
+        }
+        .input-row:last-child {
+            margin-bottom: 0;
+        }
+        
+        .label-group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            width: 110px;
+            flex-shrink: 0;
+        }
+        
+        .input-label {
+            font-weight: bold;
+            font-size: 12pt;
+            white-space: nowrap;
+            color: var(--text-main);
+        }
+        
+        .checkbox-label {
+            color: #bfa38f;
+            font-size: 10pt;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            user-select: none;
+        }
+
+        .add-range-btn {
+            background-color: #4a2e20;
+            color: var(--text-main);
+            border: 1px solid #633e2b;
+            padding: 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 12pt;
+            transition: background 0.2s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+        }
+        .add-range-btn:hover { background-color: #5c3a28; }
+        .add-range-btn:disabled {
+            background-color: #362218;
+            color: #8a7364;
+            cursor: not-allowed;
+            border-color: #4a2e20;
+        }
+
+        .number-control {
+            display: inline-flex;
+            align-items: center;
+            background: #fff;
+            border-radius: 4px;
+            border: 1px solid #633e2b;
+            overflow: hidden;
+            height: 28px;
+        }
+        
+        .num-btn {
+            background: #bfa38f;
+            border: none;
+            color: white;
+            font-weight: bold;
+            font-size: 14pt;
+            width: 28px;
+            height: 100%;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background 0.2s;
+            user-select: none;
+        }
+        .num-btn:hover { background: #d4bcab; }
+        .num-btn:active { background: #a88d79; }
+        
+        .num-input {
+            width: 40px;
+            border: none;
+            border-left: 1px solid #633e2b;
+            border-right: 1px solid #633e2b;
+            text-align: center;
+            font-family: inherit;
+            font-size: 11pt;
+            font-weight: bold;
+            height: 100%;
+            outline: none;
+            -moz-appearance: textfield; 
+            background: #fdfaf7;
+            color: white;
+        }
+        .num-input::-webkit-outer-spin-button,
+        .num-input::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+        
+        .slider-container {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex: 1;
+            min-width: 150px;
+        }
+        
+        input[type=range] {
+            flex: 1;
+            accent-color: #8c5535;
+        }
+        
+        .static-text {
+            font-size: 12pt;
+            font-weight: bold;
+            color: var(--text-main);
+        }
+        
+        .hidden {
+            display: none !important;
+        }
+
+        .print-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .preview-text {
+            font-size: 13pt;
+            font-weight: bold;
+            color: var(--text-main);
+            background: var(--bg);
+            padding: 8px 15px;
+            border-radius: 4px;
+            border: 1px dashed #633e2b;
+            flex: 1;
+            margin-right: 15px;
+            word-break: break-all;
+        }
+
+        .print-btn {
+            font-family: 'BiauKai', 'DFKai-SB', 'KaiTi', '標楷體', serif;
+            padding: 10px 20px;
+            background-color: #66361f; 
+            color: var(--text-main);
+            border: 1px solid #82472b;
+            border-radius: 6px;
+            font-size: 14pt;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.5);
+            transition: all 0.2s;
+            white-space: nowrap;
+        }
+        .print-btn:hover { background-color: #82472b; }
+
+        /* ================= 表單內容與表格 (列印區) ================= */
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+
+        h1 {
+            text-align: center;
+            font-size: 16pt;
+            margin: 0 0 8px 0; 
+            font-weight: bold;
+            letter-spacing: 1px;
+            color: #000; 
+        }
+        .doc-number {
+            text-align: right;
+            font-size: 10.5pt;
+            margin-bottom: 4px;
+            color: #000;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 2px solid #000; 
+            table-layout: fixed; 
+        }
+        th, td {
+            border: 1px solid #000; 
+            padding: 3px 5px; 
+            text-align: center;
+            vertical-align: middle;
+            color: #000; 
+        }
+
+        col:nth-child(1) { width: 4.5%; }  
+        col:nth-child(2) { width: 19.5%; } 
+        col:nth-child(3) { width: 29%; }   
+        col:nth-child(4) { width: 29%; }   
+        col:nth-child(5) { width: 9%; }    
+        col:nth-child(6) { width: 9%; }    
+
+        .text-left { text-align: left; padding-left: 6px; }
+        .text-top { vertical-align: top; text-align: left; padding: 6px 8px; }
+        
+        .vert-text {
+            width: 1em;
+            margin: 0 auto;
+            line-height: 1.1;
+        }
+
+        .fill-row td { height: 18px; }
+
+        .footer-signatures {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 10px; 
+            padding: 0 15px;
+            font-size: 11pt;
+            font-weight: bold;
+            color: #000;
+        }
+
+        .check-options {
+            display: flex;
+            justify-content: space-between; 
+            padding: 0 20px; 
+        }
+        .check-options span { flex: 1; text-align: left; }
+        .check-options span:nth-child(2) { text-align: center; }
+        .check-options span:nth-child(3) { text-align: right; padding-right: 40px; }
+
+        .dynamic-location {
+            font-weight: normal;
+            font-size: 11pt;
+            text-align: left;
+            padding-left: 4px;
+            white-space: nowrap; 
+            overflow: hidden;
+        }
+
+        @media print {
+            body { background: #fff; padding: 0; }
+            .control-panel { display: none !important; }
+            .container { 
+                box-shadow: none;
+                margin: 0;
+                padding: 0;
+                max-width: 100%;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="control-panel">
+        <div class="tabs-nav">
+            <button class="tab-btn active" onclick="openTab(event, 'tab-form1')">預埋件檢查表</button>
+            <button class="tab-btn" onclick="openTab(event, 'tab-form2')">一次鋁繫件檢查表</button>
+            <button class="tab-btn" onclick="openTab(event, 'tab-form3')">單元吊裝檢查表</button>
+            <button class="tab-btn" onclick="openTab(event, 'tab-form4')">試水檢查表</button>
+        </div>
+        
+        <div class="input-group-container">
+            <div class="floor-row">
+                <span class="input-label" style="width: 110px;">樓層設定：</span>
+                <span class="static-text">C1 - </span>
+                <div class="slider-container">
+                    <div class="number-control">
+                        <button class="num-btn" onclick="adjustValue('floor', -1)">-</button>
+                        <input type="number" id="floor" class="num-input" value="12" min="1" max="53" oninput="syncSlider('floor')">
+                        <button class="num-btn" onclick="adjustValue('floor', 1)">+</button>
+                    </div>
+                    <input type="range" id="floor-slider" min="1" max="53" value="12" oninput="syncInput('floor')">
+                </div>
+                <span class="static-text">F</span>
+            </div>
+            
+            <div id="ranges-container" class="ranges-container">
+                <div class="range-group" id="range-0">
+                    <div class="range-header">
+                        <!-- 第一組不顯示刪除按鈕，保留空間對齊 -->
+                    </div>
+                    <div class="input-row">
+                        <div class="label-group">
+                            <span class="input-label">第 1 段 X軸：</span>
+                            <label class="checkbox-label"><input type="checkbox" class="x-range-cb" checked onchange="toggleRangeUI(this, 'x', 0)"> 啟用區間</label>
+                        </div>
+                        <span class="static-text">X</span>
+                        <div class="slider-container">
+                            <div class="number-control">
+                                <button class="num-btn" onclick="adjustValue('x-start-0', -1)">-</button>
+                                <input type="number" id="x-start-0" class="num-input" value="18" min="18" max="37" oninput="syncSlider('x-start-0')">
+                                <button class="num-btn" onclick="adjustValue('x-start-0', 1)">+</button>
+                            </div>
+                            <input type="range" id="x-start-0-slider" min="18" max="37" value="18" oninput="syncInput('x-start-0')">
+                        </div>
+                        <span class="static-text end-ui-x-0"> ~ X</span>
+                        <div class="slider-container end-ui-x-0">
+                            <div class="number-control">
+                                <button class="num-btn" onclick="adjustValue('x-end-0', -1)">-</button>
+                                <input type="number" id="x-end-0" class="num-input" value="23" min="18" max="37" oninput="syncSlider('x-end-0')">
+                                <button class="num-btn" onclick="adjustValue('x-end-0', 1)">+</button>
+                            </div>
+                            <input type="range" id="x-end-0-slider" min="18" max="37" value="23" oninput="syncInput('x-end-0')">
+                        </div>
+                    </div>
+                    <div class="input-row">
+                        <div class="label-group">
+                            <span class="input-label">第 1 段 Y軸：</span>
+                            <label class="checkbox-label"><input type="checkbox" class="y-range-cb" checked onchange="toggleRangeUI(this, 'y', 0)"> 啟用區間</label>
+                        </div>
+                        <span class="static-text">Y</span>
+                        <div class="slider-container">
+                            <div class="number-control">
+                                <button class="num-btn" onclick="adjustValue('y-start-0', -1)">-</button>
+                                <input type="number" id="y-start-0" class="num-input" value="0" min="0" max="6" oninput="syncSlider('y-start-0')">
+                                <button class="num-btn" onclick="adjustValue('y-start-0', 1)">+</button>
+                            </div>
+                            <input type="range" id="y-start-0-slider" min="0" max="6" value="0" oninput="syncInput('y-start-0')">
+                        </div>
+                        <span class="static-text end-ui-y-0"> ~ Y</span>
+                        <div class="slider-container end-ui-y-0">
+                            <div class="number-control">
+                                <button class="num-btn" onclick="adjustValue('y-end-0', -1)">-</button>
+                                <input type="number" id="y-end-0" class="num-input" value="3" min="0" max="6" oninput="syncSlider('y-end-0')">
+                                <button class="num-btn" onclick="adjustValue('y-end-0', 1)">+</button>
+                            </div>
+                            <input type="range" id="y-end-0-slider" min="0" max="6" value="3" oninput="syncInput('y-end-0')">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <button id="add-range-btn" class="add-range-btn" onclick="addRange()">
+                <span>➕</span> 新增一組 X/Y 區間 (最多5段)
+            </button>
+
+            <div class="print-row">
+                <div id="preview-display" class="preview-text">C1-12F X18~X23/Y0~Y3</div>
+                <button class="print-btn" onclick="window.print()">🖨️ 一鍵列印當前表單</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 表單容器 -->
+    <div class="container">
+        
+        <!-- ==================== 第一個分頁：預埋件檢查表 ==================== -->
+        <div id="tab-form1" class="tab-content active">
+            <h1>帷幕牆工程(預埋件測量安裝檢查)施工品質自主檢查表</h1>
+            <div class="doc-number">文件編號：&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</div>
+            
+            <table>
+                <colgroup><col><col><col><col><col><col></colgroup>
+                <tr>
+                    <td colspan="2">工程名稱</td>
+                    <td colspan="4" class="text-left">臺北市西區門戶計畫臺北車站特定專用區 C1/D1(東半街廓)土地開發案新建工程</td>
+                </tr>
+                <tr>
+                    <td colspan="2">施工廠商</td>
+                    <td class="text-left">思源帷幕股份有限公司</td>
+                    <td>編 &nbsp;&nbsp;號</td>
+                    <td colspan="2" class="text-left">SY-QC-002</td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查位置</td>
+                    <td colspan="1" class="dynamic-location"></td> 
+                    <td>檢查日期</td>
+                    <td colspan="2"></td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查時機</td>
+                    <td colspan="4">
+                        <div class="check-options">
+                            <span>□施工前</span>
+                            <span>□施工中</span>
+                            <span>□施工後</span>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查結果符號說明</td>
+                    <td colspan="4">
+                        <div style="display: flex; justify-content: space-between; padding: 0 10px; text-align: left;">
+                            <span style="flex: 1;">○ 檢查合格</span>
+                            <span style="flex: 1; text-align: center;">╳ 有缺失需改正</span>
+                            <span style="flex: 1; text-align: right;">／ 無此檢查項目</span>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查項目</td>
+                    <td>設計圖說、規範之<br>檢查標準（定性定量）</td>
+                    <td>實際檢查情形<br>（載明檢查數值及單位）</td>
+                    <td>檢查結果</td>
+                    <td>備註</td>
+                </tr>
+                <tr class="fill-row">
+                    <td rowspan="3"><div class="vert-text">施工前</div></td>
+                    <td class="text-left">施工範圍確認</td>
+                    <td class="text-left">依核准施工圖</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">施工材料確認</td>
+                    <td class="text-left">依核准施工圖</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">&nbsp;</td>
+                    <td></td><td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td rowspan="4"><div class="vert-text">施工中</div></td>
+                    <td class="text-left">高程容許誤差值</td>
+                    <td class="text-left">±25mm</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">預埋件位置</td>
+                    <td class="text-left">依核准施工圖說</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">預埋件與收邊板之間隙</td>
+                    <td class="text-left">依核准施工圖說</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">預埋件焊道</td>
+                    <td class="text-left">依施工圖說</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td rowspan="3"><div class="vert-text">施工後</div></td>
+                    <td class="text-left">現場剩餘材料及垃圾是否清理乾淨</td>
+                    <td class="text-left">目視檢查</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row"><td class="text-left">&nbsp;</td><td></td><td></td><td></td><td></td></tr>
+                <tr class="fill-row"><td class="text-left">&nbsp;</td><td></td><td></td><td></td><td></td></tr>
+                <tr>
+                    <td colspan="6" class="text-top" style="height: 35px;">缺失矯正處理：<br></td>
+                </tr>
+                <tr>
+                    <td colspan="6" class="text-top" style="height: 60px;">
+                        缺失複查結果：<br>
+                        <div style="display: flex; justify-content: space-between; margin-top: 4px; padding-left: 2px;">
+                            <div>□已完成改善（檢附改善前中後照片）</div>
+                            <div style="width: 250px; text-align: left;">複查人簽名：</div>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; margin-top: 4px; padding-left: 2px;">
+                            <div>□未完成改善，填具「缺失改善追蹤表」進行追蹤改善</div>
+                            <div style="width: 250px; text-align: left;">複查日期：</div>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="6" class="text-top">
+                        備註：<br>
+                        1、檢查結果合格者註明「○」，不合格者註明「╳」，如無需檢查之項目則打「／」。<br>
+                        2、檢查標準及實際檢查情形應明確敘述量化尺寸。<br>
+                        3、嚴重缺失、缺失複查未完成改善，應填具「缺失改善追蹤表」進行追蹤改善。<br>
+                        4、檢查項目及檢查標準，請依契約書圖量化數據予以詳列。
+                    </td>
+                </tr>
+            </table>
+            <div class="footer-signatures">
+                <div>JV 工地主任：</div>
+                <div>JV 現場工程師：</div>
+                <div>思源工程師：</div>
+            </div>
+        </div>
+
+        <!-- ==================== 第二個分頁：一次鋁繫件檢查表 ==================== -->
+        <div id="tab-form2" class="tab-content">
+            <h1>帷幕牆工程(一次鋁繫件安裝檢查)施工品質自主檢查表</h1>
+            <div class="doc-number">文件編號：&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</div>
+            <table>
+                <colgroup><col><col><col><col><col><col></colgroup>
+                <tr>
+                    <td colspan="2">工程名稱</td>
+                    <td colspan="4" class="text-left">臺北市西區門戶計畫臺北車站特定專用區 C1/D1(東半街廓)土地開發案新建工程</td>
+                </tr>
+                <tr>
+                    <td colspan="2">施工廠商</td>
+                    <td class="text-left">思源帷幕股份有限公司</td>
+                    <td>編 &nbsp;&nbsp;號</td>
+                    <td colspan="2" class="text-left">SY-QC-004</td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查位置</td>
+                    <td colspan="1" class="dynamic-location"></td> 
+                    <td>檢查日期</td>
+                    <td colspan="2"></td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查時機</td>
+                    <td colspan="4">
+                        <div class="check-options">
+                            <span>□施工前</span>
+                            <span>□施工中</span>
+                            <span>□施工後</span>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查結果符號說明</td>
+                    <td colspan="4">
+                        <div style="display: flex; justify-content: space-between; padding: 0 10px; text-align: left;">
+                            <span style="flex: 1;">○ 檢查合格</span>
+                            <span style="flex: 1; text-align: center;">╳ 有缺失需改正</span>
+                            <span style="flex: 1; text-align: right;">／ 無此檢查項目</span>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查項目</td>
+                    <td>設計圖說、規範之<br>檢查標準（定性定量）</td>
+                    <td>實際檢查情形<br>（載明檢查數值及單位）</td>
+                    <td>檢查結果</td>
+                    <td>備註</td>
+                </tr>
+                <tr class="fill-row">
+                    <td rowspan="2"><div class="vert-text">施工前</div></td>
+                    <td class="text-left">由基準線檢核扣件放樣尺寸</td>
+                    <td class="text-left">依核准施工圖</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row"><td class="text-left">&nbsp;</td><td></td><td></td><td></td><td></td></tr>
+                <tr class="fill-row">
+                    <td rowspan="6"><div class="vert-text">施工中</div></td>
+                    <td class="text-left">扣件與扣件之距離</td>
+                    <td class="text-left">依核准施工圖</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">檢核所使用的一次鋁繫件型式</td>
+                    <td class="text-left">依核准施工圖</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">一次鋁繫件組裝是否依據圖說</td>
+                    <td class="text-left">依核准施工圖</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">一次鋁繫件是否由螺栓固定</td>
+                    <td class="text-left">正確螺栓/鎖固</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">不同金屬板的隔離</td>
+                    <td class="text-left">依核准施工圖</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row"><td class="text-left">&nbsp;</td><td></td><td></td><td></td><td></td></tr>
+                <tr class="fill-row">
+                    <td rowspan="3"><div class="vert-text">施工後</div></td>
+                    <td class="text-left">一次鋁繫件有無損害金屬板</td>
+                    <td class="text-left">目視檢查</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row"><td class="text-left">&nbsp;</td><td></td><td></td><td></td><td></td></tr>
+                <tr class="fill-row"><td class="text-left">&nbsp;</td><td></td><td></td><td></td><td></td></tr>
+                <tr><td colspan="6" class="text-top" style="height: 35px;">缺失矯正處理：<br></td></tr>
+                <tr>
+                    <td colspan="6" class="text-top" style="height: 60px;">
+                        缺失複查結果：<br>
+                        <div style="display: flex; justify-content: space-between; margin-top: 4px; padding-left: 2px;">
+                            <div>□已完成改善（檢附改善前中後照片）</div>
+                            <div style="width: 250px; text-align: left;">複查人簽名：</div>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; margin-top: 4px; padding-left: 2px;">
+                            <div>□未完成改善，填具「缺失改善追蹤表」進行追蹤改善</div>
+                            <div style="width: 250px; text-align: left;">複查日期：</div>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="6" class="text-top">
+                        備註：<br>
+                        1、檢查結果合格者註明「○」，不合格者註明「╳」，如無需檢查之項目則打「／」。<br>
+                        2、檢查標準及實際檢查情形應明確敘述量化尺寸。<br>
+                        3、嚴重缺失、缺失複查未完成改善，應填具「缺失改善追蹤表」進行追蹤改善。<br>
+                        4、檢查項目及檢查標準，請依契約書圖量化數據予以詳列。
+                    </td>
+                </tr>
+            </table>
+            <div class="footer-signatures">
+                <div>JV 工地主任：</div>
+                <div>JV 現場工程師：</div>
+                <div>思源工程師：</div>
+            </div>
+        </div>
+
+        <!-- ==================== 第三個分頁：單元工地吊裝檢查表 ==================== -->
+        <div id="tab-form3" class="tab-content">
+            <h1>帷幕牆工程(單元工地吊裝)施工品質自主檢查表</h1>
+            <div class="doc-number">文件編號：&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</div>
+            <table>
+                <colgroup><col><col><col><col><col><col></colgroup>
+                <tr>
+                    <td colspan="2">工程名稱</td>
+                    <td colspan="4" class="text-left">臺北市西區門戶計畫臺北車站特定專用區 C1/D1(東半街廓)土地開發案新建工程</td>
+                </tr>
+                <tr>
+                    <td colspan="2">施工廠商</td>
+                    <td class="text-left">思源帷幕股份有限公司</td>
+                    <td>編 &nbsp;&nbsp;號</td>
+                    <td colspan="2" class="text-left">SY-QC-005</td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查位置</td>
+                    <td colspan="1" class="dynamic-location"></td> 
+                    <td>檢查日期</td>
+                    <td colspan="2"></td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查時機</td>
+                    <td colspan="4">
+                        <div class="check-options">
+                            <span>□施工前</span>
+                            <span>□施工中</span>
+                            <span>□施工後</span>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查結果符號說明</td>
+                    <td colspan="4">
+                        <div style="display: flex; justify-content: space-between; padding: 0 10px; text-align: left;">
+                            <span style="flex: 1;">○ 檢查合格</span>
+                            <span style="flex: 1; text-align: center;">╳ 有缺失需改正</span>
+                            <span style="flex: 1; text-align: right;">／ 無此檢查項目</span>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查項目</td>
+                    <td>設計圖說、規範之<br>檢查標準（定性定量）</td>
+                    <td>實際檢查情形<br>（載明檢查數值及單位）</td>
+                    <td>檢查結果</td>
+                    <td>備註</td>
+                </tr>
+                <tr class="fill-row">
+                    <td rowspan="7"><div class="vert-text">施工中</div></td>
+                    <td class="text-left">單元平整度</td>
+                    <td class="text-left">± 2mm</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">水槽及防水施作</td>
+                    <td class="text-left">如圖示是否施作確實</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">帷幕接縫容許差(依帷幕規範 08911， 3.5.2項 (2) 總偏差不得超過+-2mm)</td>
+                    <td class="text-left">± 2mm</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">樓層基準線容許差</td>
+                    <td class="text-left">± 3.0mm</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">單元繫件</td>
+                    <td class="text-left">是否固定牢靠</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">十字接頭</td>
+                    <td class="text-left">防水矽膠是否施作</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">防側移角鋁</td>
+                    <td class="text-left">是否固定牢靠</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td rowspan="3"><div class="vert-text">施工後</div></td>
+                    <td class="text-left">工區環境清潔</td>
+                    <td class="text-left">現場包裝袋及垃圾清除</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row"><td class="text-left">&nbsp;</td><td></td><td></td><td></td><td></td></tr>
+                <tr class="fill-row"><td class="text-left">&nbsp;</td><td></td><td></td><td></td><td></td></tr>
+                <tr><td colspan="6" class="text-top" style="height: 35px;">缺失矯正處理：<br></td></tr>
+                <tr>
+                    <td colspan="6" class="text-top" style="height: 60px;">
+                        缺失複查結果：<br>
+                        <div style="display: flex; justify-content: space-between; margin-top: 4px; padding-left: 2px;">
+                            <div>□已完成改善（檢附改善前中後照片）</div>
+                            <div style="width: 250px; text-align: left;">複查人簽名：</div>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; margin-top: 4px; padding-left: 2px;">
+                            <div>□未完成改善，填具「缺失改善追蹤表」進行追蹤改善</div>
+                            <div style="width: 250px; text-align: left;">複查日期：</div>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="6" class="text-top">
+                        備註：<br>
+                        1、檢查結果合格者註明「○」，不合格者註明「╳」，如無需檢查之項目則打「／」。<br>
+                        2、檢查標準及實際檢查情形應明確敘述量化尺寸。<br>
+                        3、嚴重缺失、缺失複查未完成改善，應填具「缺失改善追蹤表」進行追蹤改善。<br>
+                        4、檢查項目及檢查標準，請依契約書圖量化數據予以詳列。
+                    </td>
+                </tr>
+            </table>
+            <div class="footer-signatures">
+                <div>JV 工地主任：</div>
+                <div>JV 現場工程師：</div>
+                <div>思源工程師：</div>
+            </div>
+        </div>
+
+        <!-- ==================== 第四個分頁：試水檢查表 ==================== -->
+        <div id="tab-form4" class="tab-content">
+            <h1>帷幕牆工程(現場水槽試水檢查)施工品質自主檢查表</h1>
+            <div class="doc-number">文件編號：&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</div>
+            <table>
+                <colgroup><col><col><col><col><col><col></colgroup>
+                <tr>
+                    <td colspan="2">工程名稱</td>
+                    <td colspan="4" class="text-left">臺北市西區門戶計畫臺北車站特定專用區 C1/D1(東半街廓)土地開發案新建工程</td>
+                </tr>
+                <tr>
+                    <td colspan="2">施工廠商</td>
+                    <td class="text-left">思源帷幕股份有限公司</td>
+                    <td>編 &nbsp;&nbsp;號</td>
+                    <td colspan="2" class="text-left">SY-QC-003</td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查位置</td>
+                    <td colspan="1" class="dynamic-location"></td> 
+                    <td>檢查日期</td>
+                    <td colspan="2"></td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查時機</td>
+                    <td colspan="4">
+                        <div class="check-options">
+                            <span>□施工前</span>
+                            <span>□施工中</span>
+                            <span>□施工後</span>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查結果符號說明</td>
+                    <td colspan="4">
+                        <div style="display: flex; justify-content: space-between; padding: 0 10px; text-align: left;">
+                            <span style="flex: 1;">○ 檢查合格</span>
+                            <span style="flex: 1; text-align: center;">╳ 有缺失需改正</span>
+                            <span style="flex: 1; text-align: right;">／ 無此檢查項目</span>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="2">檢查項目</td>
+                    <td>設計圖說、規範之<br>檢查標準（定性定量）</td>
+                    <td>實際檢查情形<br>（載明檢查數值及單位）</td>
+                    <td>檢查結果</td>
+                    <td>備註</td>
+                </tr>
+                <tr class="fill-row">
+                    <td rowspan="3"><div class="vert-text">施工前</div></td>
+                    <td class="text-left">測試長度是否合乎規定</td>
+                    <td class="text-left">20 公尺一段</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">試水所需器具</td>
+                    <td class="text-left">鋼尺</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">排水孔封閉</td>
+                    <td class="text-left">目視及觸摸</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td rowspan="4"><div class="vert-text">施工中</div></td>
+                    <td class="text-left">試水時間</td>
+                    <td class="text-left">2 小時(不得減少3mm)</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">注水深度</td>
+                    <td class="text-left">水槽室外側大於45mm高度</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row"><td class="text-left">&nbsp;</td><td class="text-left">&nbsp;</td><td></td><td></td><td></td></tr>
+                <tr class="fill-row"><td class="text-left">&nbsp;</td><td class="text-left">&nbsp;</td><td></td><td></td><td></td></tr>
+                <tr class="fill-row">
+                    <td rowspan="3"><div class="vert-text">施工後</div></td>
+                    <td class="text-left">排水孔清除</td>
+                    <td class="text-left">清除所有排水孔堵塞</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row">
+                    <td class="text-left">工區環境清潔</td>
+                    <td class="text-left">現場包裝袋及垃圾清除</td>
+                    <td></td><td></td><td></td>
+                </tr>
+                <tr class="fill-row"><td class="text-left">&nbsp;</td><td class="text-left">&nbsp;</td><td></td><td></td><td></td></tr>
+                <tr><td colspan="6" class="text-top" style="height: 35px;">缺失矯正處理：<br></td></tr>
+                <tr>
+                    <td colspan="6" class="text-top" style="height: 60px;">
+                        缺失複查結果：<br>
+                        <div style="display: flex; justify-content: space-between; margin-top: 4px; padding-left: 2px;">
+                            <div>□已完成改善（檢附改善前中後照片）</div>
+                            <div style="width: 250px; text-align: left;">複查人簽名：</div>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; margin-top: 4px; padding-left: 2px;">
+                            <div>□未完成改善，填具「缺失改善追蹤表」進行追蹤改善</div>
+                            <div style="width: 250px; text-align: left;">複查日期：</div>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="6" class="text-top">
+                        備註：<br>
+                        1、檢查結果合格者註明「○」，不合格者註明「╳」，如無需檢查之項目則打「／」。<br>
+                        2、檢查標準及實際檢查情形應明確敘述量化尺寸。<br>
+                        3、嚴重缺失、缺失複查未完成改善，應填具「缺失改善追蹤表」進行追蹤改善。<br>
+                        4、檢查項目及檢查標準，請依契約書圖量化數據予以詳列。
+                    </td>
+                </tr>
+            </table>
+            <div class="footer-signatures">
+                <div>JV 工地主任：</div>
+                <div>JV 現場工程師：</div>
+                <div>思源工程師：</div>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        let rangeCount = 1;
+        const maxRanges = 5;
+
+        document.addEventListener("DOMContentLoaded", function() {
+            updateLocationString();
+        });
+
+        function openTab(evt, tabId) {
+            var i, tabcontent, tablinks;
+            tabcontent = document.getElementsByClassName("tab-content");
+            for (i = 0; i < tabcontent.length; i++) {
+                tabcontent[i].style.display = "none";
+                tabcontent[i].classList.remove("active");
+            }
+            tablinks = document.getElementsByClassName("tab-btn");
+            for (i = 0; i < tablinks.length; i++) {
+                tablinks[i].classList.remove("active");
+            }
+            document.getElementById(tabId).style.display = "block";
+            document.getElementById(tabId).classList.add("active");
+            evt.currentTarget.classList.add("active");
+            
+            updateLocationString();
+        }
+
+        // 新增：處理單一數值與區間UI切換的函數
+        function toggleRangeUI(checkbox, axis, id) {
+            const elements = document.querySelectorAll(`.end-ui-${axis}-${id}`);
+            elements.forEach(el => {
+                if (checkbox.checked) {
+                    el.classList.remove('hidden');
+                } else {
+                    el.classList.add('hidden');
+                }
+            });
+            updateLocationString();
+        }
+
+        function addRange() {
+            if (rangeCount >= maxRanges) return;
+            
+            const container = document.getElementById('ranges-container');
+            const newId = Date.now(); 
+            
+            const rangeHtml = `
+                <div class="range-group" id="range-${newId}">
+                    <div class="range-header">
+                        <button class="delete-range-btn" onclick="removeRange('${newId}')">✕ 刪除此段</button>
+                    </div>
+                    <div class="input-row">
+                        <div class="label-group">
+                            <span class="input-label">第 X 段 X軸：</span>
+                            <label class="checkbox-label"><input type="checkbox" class="x-range-cb" checked onchange="toggleRangeUI(this, 'x', '${newId}')"> 啟用區間</label>
+                        </div>
+                        <span class="static-text">X</span>
+                        <div class="slider-container">
+                            <div class="number-control">
+                                <button class="num-btn" onclick="adjustValue('x-start-${newId}', -1)">-</button>
+                                <input type="number" id="x-start-${newId}" class="num-input" value="18" min="18" max="37" oninput="syncSlider('x-start-${newId}')">
+                                <button class="num-btn" onclick="adjustValue('x-start-${newId}', 1)">+</button>
+                            </div>
+                            <input type="range" id="x-start-${newId}-slider" min="18" max="37" value="18" oninput="syncInput('x-start-${newId}')">
+                        </div>
+                        <span class="static-text end-ui-x-${newId}"> ~ X</span>
+                        <div class="slider-container end-ui-x-${newId}">
+                            <div class="number-control">
+                                <button class="num-btn" onclick="adjustValue('x-end-${newId}', -1)">-</button>
+                                <input type="number" id="x-end-${newId}" class="num-input" value="23" min="18" max="37" oninput="syncSlider('x-end-${newId}')">
+                                <button class="num-btn" onclick="adjustValue('x-end-${newId}', 1)">+</button>
+                            </div>
+                            <input type="range" id="x-end-${newId}-slider" min="18" max="37" value="23" oninput="syncInput('x-end-${newId}')">
+                        </div>
+                    </div>
+                    <div class="input-row">
+                        <div class="label-group">
+                            <span class="input-label">第 X 段 Y軸：</span>
+                            <label class="checkbox-label"><input type="checkbox" class="y-range-cb" checked onchange="toggleRangeUI(this, 'y', '${newId}')"> 啟用區間</label>
+                        </div>
+                        <span class="static-text">Y</span>
+                        <div class="slider-container">
+                            <div class="number-control">
+                                <button class="num-btn" onclick="adjustValue('y-start-${newId}', -1)">-</button>
+                                <input type="number" id="y-start-${newId}" class="num-input" value="0" min="0" max="6" oninput="syncSlider('y-start-${newId}')">
+                                <button class="num-btn" onclick="adjustValue('y-start-${newId}', 1)">+</button>
+                            </div>
+                            <input type="range" id="y-start-${newId}-slider" min="0" max="6" value="0" oninput="syncInput('y-start-${newId}')">
+                        </div>
+                        <span class="static-text end-ui-y-${newId}"> ~ Y</span>
+                        <div class="slider-container end-ui-y-${newId}">
+                            <div class="number-control">
+                                <button class="num-btn" onclick="adjustValue('y-end-${newId}', -1)">-</button>
+                                <input type="number" id="y-end-${newId}" class="num-input" value="3" min="0" max="6" oninput="syncSlider('y-end-${newId}')">
+                                <button class="num-btn" onclick="adjustValue('y-end-${newId}', 1)">+</button>
+                            </div>
+                            <input type="range" id="y-end-${newId}-slider" min="0" max="6" value="3" oninput="syncInput('y-end-${newId}')">
+                        </div>
+                    </div>
+                </div>
+            `;
+            
+            container.insertAdjacentHTML('beforeend', rangeHtml);
+            rangeCount++;
+            
+            updateUIState();
+            updateLocationString();
+        }
+
+        function removeRange(id) {
+            const el = document.getElementById(`range-${id}`);
+            if (el) {
+                el.remove();
+                rangeCount--;
+                updateUIState();
+                updateLocationString();
+            }
+        }
+
+        function updateUIState() {
+            const addBtn = document.getElementById('add-range-btn');
+            if (rangeCount >= maxRanges) {
+                addBtn.disabled = true;
+                addBtn.innerHTML = `<span>⚠️</span> 已達上限 (${maxRanges}段)`;
+            } else {
+                addBtn.disabled = false;
+                addBtn.innerHTML = `<span>➕</span> 新增一組 X/Y 區間 (目前 ${rangeCount}/${maxRanges}段)`;
+            }
+
+            const groups = document.querySelectorAll('.range-group');
+            groups.forEach((group, index) => {
+                const labels = group.querySelectorAll('.input-label');
+                labels[0].innerText = `第 ${index + 1} 段 X軸：`;
+                labels[1].innerText = `第 ${index + 1} 段 Y軸：`;
+            });
+        }
+
+        function adjustValue(id, delta) {
+            var input = document.getElementById(id);
+            var slider = document.getElementById(id + '-slider');
+            var min = parseInt(input.min);
+            var max = parseInt(input.max);
+            var newVal = parseInt(input.value) + delta;
+            
+            if (newVal >= min && newVal <= max) {
+                input.value = newVal;
+                slider.value = newVal;
+                updateLocationString();
+            }
+        }
+
+        function syncInput(id) {
+            var input = document.getElementById(id);
+            var slider = document.getElementById(id + '-slider');
+            input.value = slider.value;
+            updateLocationString();
+        }
+
+        function syncSlider(id) {
+            var input = document.getElementById(id);
+            var slider = document.getElementById(id + '-slider');
+            var val = parseInt(input.value);
+            if (isNaN(val)) return; 
+            
+            var min = parseInt(input.min);
+            var max = parseInt(input.max);
+            if (val < min) input.value = min;
+            if (val > max) input.value = max;
+            
+            slider.value = input.value;
+            updateLocationString();
+        }
+
+        // 修改：更新字串合併邏輯以支援單一數值判定
+        function updateLocationString() {
+            var floor = document.getElementById('floor').value;
+            
+            var rangeStrings = [];
+            var groups = document.querySelectorAll('.range-group');
+            
+            groups.forEach(group => {
+                const inputs = group.querySelectorAll('.num-input');
+                const xs = inputs[0].value;
+                const xe = inputs[1].value;
+                const ys = inputs[2].value;
+                const ye = inputs[3].value;
+                
+                // 判斷該軸線是否啟用區間
+                const isXRange = group.querySelector('.x-range-cb').checked;
+                const isYRange = group.querySelector('.y-range-cb').checked;
+                
+                // 若取消勾選區間，則只抓取起始值。否則印出完整區間。
+                let xText = isXRange ? `X${xs}~X${xe}` : `X${xs}`;
+                let yText = isYRange ? `Y${ys}~Y${ye}` : `Y${ys}`;
+                
+                // 防呆機制：若勾選了區間，但使用者將起訖數值調成一致，系統也會自動優化為單一顯示
+                if (isXRange && xs === xe) xText = `X${xs}`;
+                if (isYRange && ys === ye) yText = `Y${ys}`;
+                
+                rangeStrings.push(`${xText}/${yText}`);
+            });
+            
+            var resultString = `C1-${floor}F ${rangeStrings.join('、')}`;
+            
+            document.getElementById('preview-display').innerText = resultString;
+            
+            var locationCells = document.getElementsByClassName("dynamic-location");
+            for (var i = 0; i < locationCells.length; i++) {
+                var cell = locationCells[i];
+                cell.innerText = resultString;
+                
+                let currentSize = 11;
+                cell.style.fontSize = currentSize + 'pt';
+                
+                while (cell.scrollWidth > cell.clientWidth && currentSize > 5) {
+                    currentSize -= 0.5;
+                    cell.style.fontSize = currentSize + 'pt';
+                }
+            }
+        }
+    </script>
+</body>
+</html>

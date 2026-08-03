@@ -27,7 +27,8 @@
         {
           "photosPermission": "需要存取相簿，以便匯入預埋件查驗表單所需的照片。"
         }
-      ]
+      ],
+      "expo-asset"
     ]
   }
 }
