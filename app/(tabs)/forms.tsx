@@ -1505,6 +1505,25 @@ export default function FormsScreen() {
             subtitle="拍照依序排版，自動產生查驗紀錄 PDF"
             onPress={() => setActiveView('inspection')}
           />
+
+          <FormListCard
+            icon="print"
+            title="各項查驗表格列印"
+            subtitle="產生表單供列印"
+            onPress={() => setActiveView('inspectionFormPrint')}
+          />
+          <FormListCard
+            icon="images-outline"
+            title="測量查驗照片排版"
+            subtitle="查驗照片快速排版生成"
+            onPress={() => setActiveView('measurementPhotoLayout')}
+          />
+          <FormListCard
+            icon="grid-outline"
+            title="座標/高程表格生成"
+            subtitle="座標與高程查驗表生成"
+            onPress={() => setActiveView('coordElevTableGen')}
+          />
         </ScrollView>
       </IosScreen>
     );
