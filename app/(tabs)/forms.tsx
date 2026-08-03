@@ -93,7 +93,7 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
         .logo-text { margin-left: 8px; }
         .logo-title-zh { font-size: 15px; font-weight: bold; letter-spacing: 2px; font-family: '微軟正黑體', sans-serif;}
         .logo-title-en { font-size: 7px; letter-spacing: 1px; color: #555; font-family: Arial, sans-serif;}
-        .title-area { text-align: center; font-size: 20px; letter-spacing: 4px; flex-grow: 1; margin-top: 20px; }
+        .title-area { text-align: center; font-size: 20px; letter-spacing: 4px; flex-grow: 1; margin-top: 10px; }
         .company-info { font-size: 9px; line-height: 1.3; text-align: left; font-family: '微軟正黑體', 'MingLiU', sans-serif; color: #333; }
         .meta-container { display: flex; justify-content: space-between; margin-bottom: 8px; padding: 0 10px; flex-shrink: 0; }
         .meta-group { display: flex; align-items: center; }
@@ -664,7 +664,7 @@ const buildEntryExitFormHtml = (data: EntryExitFormData) => {
       <head>
         <meta charset="utf-8">
         <style>
-          @page { size: A4; margin: 10mm; }
+          @page { size: A4; margin: 8mm; }
           * { box-sizing: border-box; }
           body {
             font-family: "DFKai-SB", "BiauKai", "標楷體", "Noto Sans CJK TC", "Microsoft JhengHei", sans-serif;
@@ -689,7 +689,7 @@ const buildEntryExitFormHtml = (data: EntryExitFormData) => {
           .header-left div {
             letter-spacing: 1px;
           }
-          .copy { padding: 0 0 5px; page-break-inside: avoid; }
+          .copy { padding: 0 0 2px; page-break-inside: avoid; }
           .title {
             text-align: left;
             font-size: 16px;
@@ -700,7 +700,7 @@ const buildEntryExitFormHtml = (data: EntryExitFormData) => {
           table { width: 100%; border-collapse: collapse; table-layout: fixed; }
           td {
             border: 1px solid #000;
-            padding: 4px 6px;
+            padding: 2px 4px;
             vertical-align: middle;
             font-size: 13px;
             line-height: 1.3;
@@ -709,11 +709,11 @@ const buildEntryExitFormHtml = (data: EntryExitFormData) => {
           .value-cell { text-align: center; width: 32%; }
           .center-text { text-align: center; }
           .vtop { vertical-align: top; }
-          .notice-cell { font-size: 12px; line-height: 1.5; text-align: left; padding: 4px 8px; vertical-align: top; }
-          .sign-cell { height: 32px; }
+          .notice-cell { font-size: 12px; line-height: 1.5; text-align: left; padding: 2px 4px; vertical-align: top; }
+          .sign-cell { height: 26px; }
           .cut-line {
             border-top: 1px dashed #000;
-            margin: 8px 0;
+            margin: 5px 0;
             text-align: center;
             position: relative;
             height: 1px;
@@ -735,7 +735,7 @@ const buildEntryExitFormHtml = (data: EntryExitFormData) => {
             text-align: center;
             font-size: 15px;
             font-weight: bold;
-            margin-top: 20px;
+            margin-top: 10px;
           }
     
           @media screen and (max-width: 768px) {
