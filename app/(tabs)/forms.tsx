@@ -998,27 +998,135 @@ const DateTimePickerBlock = ({
   );
 };
 
-const GateSelector = ({
+
+const PresetInput = ({
   label,
   value,
   onChange,
+  placeholder,
+  presetKey,
+  multiline = false,
+  keyboardType = 'default'
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
+  placeholder: string;
+  presetKey: string;
+  multiline?: boolean;
+  keyboardType?: any;
 }) => {
-  const isPreset = ENTRY_EXIT_GATE_PRESETS.includes(value);
+  const [presets, setPresets] = React.useState<string[]>([]);
+  
+  React.useEffect(() => {
+    AsyncStorage.getItem(presetKey).then(str => {
+      if (str) setPresets(JSON.parse(str));
+    });
+  }, [presetKey]);
+
+  const addPreset = async () => {
+    if (!value.trim()) return;
+    const newPresets = Array.from(new Set([value.trim(), ...presets])).slice(0, 10);
+    setPresets(newPresets);
+    await AsyncStorage.setItem(presetKey, JSON.stringify(newPresets));
+  };
+
+  const removePreset = async (pt: string) => {
+    const newPresets = presets.filter(p => p !== pt);
+    setPresets(newPresets);
+    await AsyncStorage.setItem(presetKey, JSON.stringify(newPresets));
+  };
+
   return (
     <View style={{ marginTop: 12 }}>
-      <Text style={styles.label}>{label}</Text>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 4 }}>
+        <Text style={styles.label}>{label}</Text>
+        <TouchableOpacity onPress={addPreset} style={{ backgroundColor: '#4a6b5d', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+          <Text style={{ color: '#fff', fontSize: 12 }}>加入預設</Text>
+        </TouchableOpacity>
+      </View>
+      {presets.length > 0 && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+          {presets.map(p => (
+            <TouchableOpacity 
+              key={p} 
+              onPress={() => onChange(p)} 
+              onLongPress={() => removePreset(p)} 
+              style={{ backgroundColor: '#2a201a', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: '#4a6b5d' }}
+            >
+              <Text style={{ color: '#f7f0e8', fontSize: 12 }}>{p}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+      <TextInput
+        style={[styles.input, multiline && styles.multilineInput]}
+        placeholder={placeholder}
+        placeholderTextColor="#9a8778"
+        value={value}
+        onChangeText={onChange}
+        multiline={multiline}
+        keyboardType={keyboardType}
+      />
+    </View>
+  );
+};
+
+
+const GateSelector = ({
+  label,
+  value,
+  onChange,
+  presetKey,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  presetKey: string;
+}) => {
+  const [customPresets, setCustomPresets] = React.useState<string[]>([]);
+  
+  React.useEffect(() => {
+    AsyncStorage.getItem(presetKey).then(str => {
+      if (str) setCustomPresets(JSON.parse(str));
+    });
+  }, [presetKey]);
+
+  const addPreset = async () => {
+    if (!value.trim() || ENTRY_EXIT_GATE_PRESETS.includes(value.trim())) return;
+    const newPresets = Array.from(new Set([value.trim(), ...customPresets])).slice(0, 10);
+    setCustomPresets(newPresets);
+    await AsyncStorage.setItem(presetKey, JSON.stringify(newPresets));
+  };
+  
+  const removePreset = async (pt: string) => {
+    const newPresets = customPresets.filter(p => p !== pt);
+    setCustomPresets(newPresets);
+    await AsyncStorage.setItem(presetKey, JSON.stringify(newPresets));
+  };
+
+  const allPresets = [...ENTRY_EXIT_GATE_PRESETS, ...customPresets];
+  const isPreset = allPresets.includes(value);
+
+  return (
+    <View style={{ marginTop: 12 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 4 }}>
+        <Text style={styles.label}>{label}</Text>
+        <TouchableOpacity onPress={addPreset} style={{ backgroundColor: '#4a6b5d', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+          <Text style={{ color: '#fff', fontSize: 12 }}>加入預設</Text>
+        </TouchableOpacity>
+      </View>
       <View style={styles.gateChipRow}>
-        {ENTRY_EXIT_GATE_PRESETS.map((opt) => {
+        {allPresets.map((opt) => {
           const active = value === opt;
           return (
             <TouchableOpacity
               key={opt}
               style={[styles.gateChip, active && styles.gateChipActive]}
               onPress={() => onChange(opt)}
+              onLongPress={() => {
+                if (!ENTRY_EXIT_GATE_PRESETS.includes(opt)) removePreset(opt);
+              }}
             >
               <Text style={[styles.gateChipText, active && styles.gateChipTextActive]}>{opt}</Text>
             </TouchableOpacity>
@@ -1032,7 +1140,7 @@ const GateSelector = ({
       </View>
       <TextInput
         style={[styles.input, { marginTop: 8 }]}
-        placeholder="或輸入自訂大門（例：A2）"
+        placeholder="或輸入自訂大門（如：A2）"
         placeholderTextColor="#9a8778"
         value={isPreset ? '' : value}
         onChangeText={onChange}
@@ -1104,6 +1212,11 @@ export default function FormsScreen() {
           if (parsed.entryUnit) setEntryUnit(parsed.entryUnit);
           if (parsed.entryInGate) setEntryInGate(parsed.entryInGate);
           if (parsed.entryOutGate) setEntryOutGate(parsed.entryOutGate);
+          if (parsed.entryVehicleNo) setEntryVehicleNo(parsed.entryVehicleNo);
+          if (parsed.entryItemName) setEntryItemName(parsed.entryItemName);
+          if (parsed.entryQuantity) setEntryQuantity(parsed.entryQuantity);
+          if (parsed.entryStorageLocation) setEntryStorageLocation(parsed.entryStorageLocation);
+
         }
       } catch (e) {
         console.log('載入表單預設值失敗', e);
@@ -1122,9 +1235,13 @@ export default function FormsScreen() {
         entryUnit,
         entryInGate,
         entryOutGate,
+        entryVehicleNo,
+        entryItemName,
+        entryQuantity,
+        entryStorageLocation,
       })
     ).catch((e) => console.log('儲存表單預設值失敗', e));
-  }, [company, elevatorLocation, applicant, entryUnit, entryInGate, entryOutGate]);
+  }, [company, elevatorLocation, applicant, entryUnit, entryInGate, entryOutGate, entryVehicleNo, entryItemName, entryQuantity, entryStorageLocation]);
 
   const handleGenerateElevatorPdf = async () => {
     if (!floor.trim()) {
@@ -1167,18 +1284,7 @@ export default function FormsScreen() {
   };
 
   const handleGenerateEntryExitPdf = async () => {
-    if (!entryVehicleNo.trim()) {
-      Alert.alert('請填寫車號', '至少要填寫車輛車號');
-      return;
-    }
-    if (!entryItemName.trim()) {
-      Alert.alert('請填寫名稱', '至少要填寫材料/機具名稱');
-      return;
-    }
-    if (!applicant.trim()) {
-      Alert.alert('請填寫申請人簽名', '請填寫申請人姓名（簽名欄）');
-      return;
-    }
+    
 
     const [y, m, d] = useDate.split('-').map(Number);
     const [sh, sm] = startTime.split(':').map(Number);
@@ -1376,8 +1482,8 @@ export default function FormsScreen() {
             onChangeText={setEntryItemName}
           />
 
-          <GateSelector label="進場大門" value={entryInGate} onChange={setEntryInGate} />
-          <GateSelector label="出場大門" value={entryOutGate} onChange={setEntryOutGate} />
+          <GateSelector label="進場大門" value={entryInGate} onChange={setEntryInGate} presetKey="@preset_entry_gate" />
+          <GateSelector label="出場大門" value={entryOutGate} onChange={setEntryOutGate} presetKey="@preset_entry_gate" />
 
           <Text style={styles.label}>數量</Text>
           <TextInput
