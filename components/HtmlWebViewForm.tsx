@@ -1,8 +1,9 @@
-import React, { useState, useRef } from 'react';
-import { View, StyleSheet, TouchableOpacity, Alert } from 'react-native';
+import React, { useState, useRef, useEffect } from 'react';
+import { View, StyleSheet, TouchableOpacity, Alert, ActivityIndicator, Text } from 'react-native';
 import WebView, { WebViewMessageEvent } from 'react-native-webview';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
+import * as FileSystem from 'expo-file-system';
 import { Ionicons } from '@expo/vector-icons';
 import { IosNavBar, IosScreen } from '@/components/ios/IosNavBar';
 
@@ -10,7 +11,6 @@ import { IosNavBar, IosScreen } from '@/components/ios/IosNavBar';
 // and send it back to React Native for printing.
 const INJECTED_JAVASCRIPT = [
   '(function() {',
-  '  var originalPrint = window.print;',
   '  window.print = function() {',
   '    var inputs = document.querySelectorAll("input, select, textarea");',
   '    for (var i = 0; i < inputs.length; i++) {',
@@ -23,7 +23,7 @@ const INJECTED_JAVASCRIPT = [
   '          el.setAttribute("value", el.value);',
   '        }',
   '      } else if (el.tagName === "TEXTAREA") {',
-  '        el.innerHTML = el.value;',
+  '        el.textContent = el.value;',
   '      } else if (el.tagName === "SELECT") {',
   '        for (var j = 0; j < el.options.length; j++) {',
   '          if (el.options[j].selected) el.options[j].setAttribute("selected", "selected");',
@@ -44,12 +44,27 @@ export default function HtmlWebViewForm({
   onBack,
 }: {
   title: string;
-  /** Either a data:text/html;base64,... URI or a plain HTML string */
   htmlSource: string;
   onBack: () => void;
 }) {
   const [printing, setPrinting] = useState(false);
+  const [fileUri, setFileUri] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const webViewRef = useRef<WebView>(null);
+
+  // Write HTML to a temp file and load via file:// URI (most reliable for WebView)
+  useEffect(() => {
+    let cancelled = false;
+    const tmpPath = FileSystem.cacheDirectory + `form_${title.replace(/\s/g, '_')}.html`;
+    FileSystem.writeAsStringAsync(tmpPath, htmlSource, { encoding: FileSystem.EncodingType.UTF8 })
+      .then(() => {
+        if (!cancelled) setFileUri(tmpPath);
+      })
+      .catch((e) => {
+        if (!cancelled) setLoadError(String(e));
+      });
+    return () => { cancelled = true; };
+  }, [htmlSource, title]);
 
   const handleMessage = async (event: WebViewMessageEvent) => {
     try {
@@ -98,20 +113,35 @@ export default function HtmlWebViewForm({
         }
       />
       <View style={styles.container}>
-        <WebView
-          ref={webViewRef}
-          source={htmlSource.startsWith('data:') ? { uri: htmlSource } : { html: htmlSource }}
-          originWhitelist={['*']}
-          injectedJavaScript={INJECTED_JAVASCRIPT}
-          onMessage={handleMessage}
-          style={styles.webview}
-          javaScriptEnabled={true}
-          domStorageEnabled={true}
-          scalesPageToFit={false}
-          bounces={false}
-          showsVerticalScrollIndicator={false}
-          showsHorizontalScrollIndicator={false}
-        />
+        {loadError ? (
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText}>載入失敗：{loadError}</Text>
+          </View>
+        ) : !fileUri ? (
+          <View style={styles.loadingBox}>
+            <ActivityIndicator size="large" color="#c9955a" />
+            <Text style={styles.loadingText}>正在載入表單…</Text>
+          </View>
+        ) : (
+          <WebView
+            ref={webViewRef}
+            source={{ uri: fileUri }}
+            originWhitelist={['*', 'file://*']}
+            allowFileAccess={true}
+            allowUniversalAccessFromFileURLs={true}
+            allowFileAccessFromFileURLs={true}
+            injectedJavaScript={INJECTED_JAVASCRIPT}
+            onMessage={handleMessage}
+            style={styles.webview}
+            javaScriptEnabled={true}
+            domStorageEnabled={true}
+            scalesPageToFit={false}
+            bounces={false}
+            showsVerticalScrollIndicator={true}
+            showsHorizontalScrollIndicator={false}
+            onError={(e) => setLoadError(e.nativeEvent.description)}
+          />
+        )}
       </View>
     </IosScreen>
   );
@@ -120,10 +150,33 @@ export default function HtmlWebViewForm({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#120e0b',
+    backgroundColor: '#f8f8f8',
   },
   webview: {
     flex: 1,
-    backgroundColor: 'transparent',
+    backgroundColor: '#f8f8f8',
+  },
+  loadingBox: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 16,
+    backgroundColor: '#120e0b',
+  },
+  loadingText: {
+    color: '#c4b0a0',
+    fontSize: 15,
+  },
+  errorBox: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+    backgroundColor: '#120e0b',
+  },
+  errorText: {
+    color: '#ff6b6b',
+    fontSize: 14,
+    textAlign: 'center',
   },
 });
