@@ -26,6 +26,7 @@ import {
 } from '@/components/ios/IosNavBar';
 import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsModal';
 import { FastInputPanel } from '@/components/FastInputPanel';
+import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { getLocalDateString } from '@/lib/dateUtils';
 import {
   PROJECT_NAME_KEY,
@@ -226,6 +227,7 @@ export default function FastInputScreen() {
         siteCategories={siteCategories}
         onAppend={handleAppend}
         onToggleCategory={handleToggleCategory}
+              currentText={textContent}
         reportDate={reportDate}
         onSelectDate={setReportDate}
         projectName={projectName}
@@ -240,7 +242,7 @@ export default function FastInputScreen() {
       >
         <View style={[styles.bottomDockedContainer, { paddingBottom: Math.max(bottomInset, 12) }]}>
           <View style={styles.dockedInputWrapper}>
-            <TextInput
+            <ClearableTextInput
               style={styles.dockedInput}
               value={textContent}
               onChangeText={(txt) => {

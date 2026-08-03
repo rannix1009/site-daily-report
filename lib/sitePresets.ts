@@ -31,6 +31,8 @@ export type PresetRole =
   | 'workType'
   | 'custom'
   | 'embedType'
+  | 'mjType'
+  | 'pmjType'
   | 'materialCode'
   | null;
 
@@ -174,13 +176,23 @@ export function createDefaultCategories(): SitePresetCategory[] {
       color: DEFAULT_COLORS[4],
     },
     {
-      id: 'embedType',
-      title: '埋件類型',
-      items: [...DEFAULT_ITEMS.embedType],
+      id: 'mjType',
+      title: 'MJ- 埋件編號',
+      items: [...DEFAULT_ITEMS.mjType],
       visible: true,
       system: true,
       kind: 'preset',
-      role: 'embedType',
+      role: 'mjType',
+      color: DEFAULT_COLORS[6],
+    },
+    {
+      id: 'pmjType',
+      title: 'PMJ- 埋件編號',
+      items: [...DEFAULT_ITEMS.pmjType],
+      visible: true,
+      system: true,
+      kind: 'preset',
+      role: 'pmjType',
       color: DEFAULT_COLORS[6],
     },
     {
@@ -199,51 +211,55 @@ export function createDefaultCategories(): SitePresetCategory[] {
 
 /** 確保舊資料也有系統「埋件類型」分類；代碼正規化為不含前綴 */
 export function ensureEmbedTypeCategory(cats: SitePresetCategory[]): SitePresetCategory[] {
-  const list = cats.map((c) => {
-    if (c.id !== 'embedType' && c.role !== 'embedType') return c;
-    const items = (c.items || []).map(normalizeEmbedTypeCode).filter(Boolean);
-    // 去重並保留順序
-    const seen = new Set<string>();
-    const uniq: string[] = [];
-    for (const it of items) {
-      if (seen.has(it)) continue;
-      seen.add(it);
-      uniq.push(it);
-    }
-    // 若舊資料是空的，補上預設代碼
-    const finalItems = uniq.length > 0 ? uniq : [...DEFAULT_EMBED_TYPE_CODES];
-    return {
-      ...c,
-      id: 'embedType',
-      title: c.title || '埋件類型',
-      role: 'embedType' as PresetRole,
-      system: true,
-      kind: 'preset' as const,
-      items: finalItems,
-    };
-  });
-
-  if (list.some((c) => c.role === 'embedType' || c.id === 'embedType')) {
-    return reindexOrders(list);
+  let list = [...cats];
+  const oldEmbedIdx = list.findIndex(c => c.role === 'embedType' || c.id === 'embedType');
+  let migratedItems: string[] = [];
+  
+  if (oldEmbedIdx >= 0) {
+    const oldCat = list[oldEmbedIdx];
+    migratedItems = (oldCat.items || []).map(normalizeEmbedTypeCode).filter(Boolean);
+    list.splice(oldEmbedIdx, 1);
   }
 
-  // 插入在工項類型之後
   const workIdx = list.findIndex((c) => c.role === 'workType' || c.id === 'workType');
-  const embed: SitePresetCategory = {
-    id: 'embedType',
-    title: '埋件類型',
-    items: [...DEFAULT_EMBED_TYPE_CODES],
-    order: workIdx >= 0 ? workIdx + 0.5 : list.length,
-    visible: true,
-    system: true,
-    kind: 'preset',
-    role: 'embedType',
-    color: DEFAULT_COLORS[6],
-  };
-  const next = [...list];
-  if (workIdx >= 0) next.splice(workIdx + 1, 0, embed);
-  else next.push(embed);
-  return reindexOrders(next);
+
+  const mjIdx = list.findIndex(c => c.role === 'mjType' || c.id === 'mjType');
+  if (mjIdx === -1) {
+    list.splice(workIdx >= 0 ? workIdx + 1 : list.length, 0, {
+      id: 'mjType',
+      title: 'MJ- 埋件編號',
+      items: migratedItems.length > 0 ? [...migratedItems] : [...DEFAULT_EMBED_TYPE_CODES],
+      order: 0,
+      visible: true,
+      system: true,
+      kind: 'preset',
+      role: 'mjType',
+      color: DEFAULT_COLORS[6],
+    });
+  } else {
+    const uniq = Array.from(new Set(list[mjIdx].items.map(normalizeEmbedTypeCode).filter(Boolean)));
+    list[mjIdx] = { ...list[mjIdx], system: true, role: 'mjType', items: uniq };
+  }
+
+  const pmjIdx = list.findIndex(c => c.role === 'pmjType' || c.id === 'pmjType');
+  if (pmjIdx === -1) {
+    list.splice(workIdx >= 0 ? workIdx + 2 : list.length, 0, {
+      id: 'pmjType',
+      title: 'PMJ- 埋件編號',
+      items: migratedItems.length > 0 ? [...migratedItems] : [...DEFAULT_EMBED_TYPE_CODES],
+      order: 0,
+      visible: true,
+      system: true,
+      kind: 'preset',
+      role: 'pmjType',
+      color: DEFAULT_COLORS[6],
+    });
+  } else {
+    const uniq = Array.from(new Set(list[pmjIdx].items.map(normalizeEmbedTypeCode).filter(Boolean)));
+    list[pmjIdx] = { ...list[pmjIdx], system: true, role: 'pmjType', items: uniq };
+  }
+
+  return reindexOrders(list);
 }
 
 /** 確保舊資料也有系統「材料編號」分類 */
@@ -338,8 +354,9 @@ export function getAllQuickTagCategories(cats: SitePresetCategory[]): SitePreset
 }
 
 /** 埋件類型代碼列表（不含前綴） */
-export function getEmbedTypeCodes(cats: SitePresetCategory[]): string[] {
-  const cat = getByRole(cats, 'embedType') || cats.find((c) => c.id === 'embedType');
+export function getEmbedTypeCodes(cats: SitePresetCategory[], type: 'MJ' | 'PMJ'): string[] {
+  const role = type === 'MJ' ? 'mjType' : 'pmjType';
+  const cat = getByRole(cats, role) || cats.find((c) => c.id === role);
   const items = (cat?.items || []).map(normalizeEmbedTypeCode).filter(Boolean);
   if (items.length === 0) return [...DEFAULT_EMBED_TYPE_CODES];
   return items;
@@ -555,7 +572,7 @@ export async function loadSitePresets(): Promise<SitePresetCategory[]> {
         const withEmbed = ensureEmbedTypeCategory(reindexOrders(normalized));
         const finalCats = ensureMaterialCodeCategory(withEmbed);
         // 若剛補上 embedType，靜默寫回
-        if (!normalized.some((c) => c.id === 'embedType' || c.role === 'embedType')) {
+        if (!normalized.some((c) => c.id === 'mjType' || c.role === 'mjType')) {
           saveSitePresets(finalCats).catch(() => {});
         }
         return finalCats;
@@ -577,7 +594,7 @@ export async function saveSitePresets(categories: SitePresetCategory[]): Promise
   // 正規化 visible 為嚴格 boolean；埋件類型代碼去掉 MJ-/PMJ- 前綴統一儲存
   const withVisible = categories.map((c) => {
     let items = Array.isArray(c.items) ? [...c.items] : [];
-    if (c.role === 'embedType' || c.id === 'embedType') {
+    if (c.role === 'embedType' || c.id === 'embedType' || c.role === 'mjType' || c.id === 'mjType' || c.role === 'pmjType' || c.id === 'pmjType') {
       const seen = new Set<string>();
       items = items
         .map(normalizeEmbedTypeCode)

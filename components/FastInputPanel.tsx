@@ -54,8 +54,6 @@ import {
 import {
   clampNum,
   MaterialCodeKind,
-  pad2,
-  pad3,
   UnitDir,
   UNIT_DIR_LABEL,
   UNIT_DIRS,
@@ -75,6 +73,9 @@ const MATERIAL_CODE_META: Record<
 
 const UNIT_SEQ_MAX = 50;
 const FLOOR_MAX = 50;
+
+const pad2 = (n: number) => n.toString().padStart(2, '0');
+const pad3 = (n: number) => n.toString().padStart(3, '0');
 
 const formatMLRange = (prefix: 'M' | 'L', start: number, end: number): string => {
   const a = Math.min(start, end);
@@ -175,6 +176,7 @@ export type FastInputPanelProps = {
   onToggleCategory?: (catId: string) => void;
   defaultFloor?: string;
   rememberLastFloor?: boolean;
+  currentText?: string;
 };
 
 export function FastInputPanel({
@@ -187,8 +189,25 @@ export function FastInputPanel({
   onToggleCategory,
   defaultFloor = '12',
   rememberLastFloor = true,
+  currentText,
 }: FastInputPanelProps) {
   const bottomInset = useIosBottomInset(8);
+  
+  const lastActionRef = useRef<'date' | 'other'>('other');
+  const lastDateYearRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!currentText) {
+      lastActionRef.current = 'other';
+      lastDateYearRef.current = null;
+    }
+  }, [currentText]);
+
+  const wrappedOnAppend = useCallback((val: string) => {
+    lastActionRef.current = 'other';
+    onAppend(val);
+  }, [onAppend]);
+
   const todayStr = useMemo(() => getLocalDateString(new Date()), []);
 
     /** 樓層起號（單號時只用這個） */
@@ -223,14 +242,18 @@ export function FastInputPanel({
 
   /** 材料編號非詞庫分類，用本機收合狀態 */
   const [materialBodyShown, setMaterialBodyShown] = useState(true);
+  const [progressNum, setProgressNum] = useState(1);
+  const [progressTotal, setProgressTotal] = useState(152);
+  const [progressBodyShown, setProgressBodyShown] = useState(true);
   /** 埋件形式：MJ- 或 PMJ- */
   const [embedForm, setEmbedForm] = useState<EmbedFormPrefix>('MJ');
+  const [customEmbedCode, setCustomEmbedCode] = useState('');
 
   const embedTypeCat = useMemo(
-    () => getByRole(siteCategories, 'embedType') || siteCategories.find((c) => c.id === 'embedType'),
-    [siteCategories]
+    () => getByRole(siteCategories, embedForm === 'MJ' ? 'mjType' : 'pmjType') || siteCategories.find((c) => c.id === (embedForm === 'MJ' ? 'mjType' : 'pmjType')),
+    [siteCategories, embedForm]
   );
-  const embedTypeCodes = useMemo(() => getEmbedTypeCodes(siteCategories), [siteCategories]);
+  const embedTypeCodes = useMemo(() => getEmbedTypeCodes(siteCategories, embedForm), [siteCategories, embedForm]);
 
   const isCatBodyShown = (cat: SitePresetCategory | undefined) => categoryIsShown(cat);
 
@@ -247,14 +270,14 @@ export function FastInputPanel({
     (phrase: string) => {
       const p = phrase.trim();
       if (!p) return;
-      onAppend(p);
+      wrappedOnAppend(p);
     },
     [onAppend]
   );
 
   const appendToText = (value: string) => {
     // 詞庫標籤：同一詞不重複疊加
-    onAppend(value); return;
+    wrappedOnAppend(value); return;
     if (words.includes(value)) return;
     appendPhraseAlways(value);
   };
@@ -262,7 +285,7 @@ export function FastInputPanel({
   const appendPhrase = (phrase: string) => {
     const p = phrase.trim();
     if (!p) return;
-    onAppend(p); return;
+    wrappedOnAppend(p); return;
     appendPhraseAlways(p);
   };
 
@@ -323,7 +346,21 @@ export function FastInputPanel({
   /** 點選日曆：寫入民國年日期（115.7.19），可重複點選多次 */
   const handleSelectDate = (iso: string) => {
     onSelectDate(iso);
-    appendPhraseAlways(formatRocDate(iso));
+    const roc = formatRocDate(iso);
+    const parts = roc.split('.');
+    
+    if (lastActionRef.current === 'date' && parts.length === 3 && parts[0] === lastDateYearRef.current) {
+      onAppend(`${parts[1]}.${parts[2]}`);
+    } else {
+      onAppend(roc);
+    }
+    
+    lastActionRef.current = 'date';
+    if (parts.length === 3) {
+      lastDateYearRef.current = parts[0];
+    } else {
+      lastDateYearRef.current = null;
+    }
   };
 
   /** 把目前樓層（單號 12F／區間 12F~24F）附加到輸入框 */
@@ -341,9 +378,7 @@ export function FastInputPanel({
    */
   const selectBuilding = (building: string) => {
     setCurrentBuilding(building);
-    pushUndo();
-    setTextContent((prev) => (prev ? `${prev} ${building}` : building));
-    typingUndoArmedRef.current = false;
+    wrappedOnAppend(building);
   };
 
   const materialCodePreview = useMemo(() => {
@@ -850,15 +885,47 @@ export function FastInputPanel({
                           PMJ-
                         </Text>
                       </TouchableOpacity>
-                    </View>
-                    <View style={styles.chipRow}>
+                      </View>
+                      <View style={[styles.codeModeRow, { alignItems: 'center', marginBottom: 8 }]}>
+                        <TextInput
+                          style={{
+                            flex: 1,
+                            backgroundColor: '#2a1f18',
+                            color: '#f7f0e8',
+                            borderColor: '#4a382c',
+                            borderWidth: 1,
+                            borderRadius: 8,
+                            paddingHorizontal: 12,
+                            paddingVertical: 8,
+                            fontSize: 14,
+                            marginRight: 8,
+                          }}
+                          value={customEmbedCode}
+                          onChangeText={setCustomEmbedCode}
+                          placeholder="輸入自訂編號 (如 80A)..."
+                          placeholderTextColor="#6b5744"
+                        />
+                        <TouchableOpacity
+                          style={[styles.titleWriteBtn, !customEmbedCode.trim() && styles.titleWriteBtnDisabled]}
+                          onPress={() => {
+                            const val = customEmbedCode.trim();
+                            if (!val) return;
+                            wrappedOnAppend(formatEmbedType(embedForm, val));
+                            setCustomEmbedCode('');
+                          }}
+                          disabled={!customEmbedCode.trim()}
+                        >
+                          <Text style={styles.titleWriteBtnText}>寫入</Text>
+                        </TouchableOpacity>
+                      </View>
+                      <View style={styles.chipRow}>
                       {embedTypeCodes.map((code) => {
                         const full = formatEmbedType(embedForm, code);
                         return (
                           <TouchableOpacity
                             key={`${embedForm}_${code}`}
                             style={styles.presetButton}
-                            onPress={() => onAppend(full)}
+                            onPress={() => wrappedOnAppend(full)}
                           >
                             <Text style={styles.presetButtonText}>{full}</Text>
                           </TouchableOpacity>
@@ -877,6 +944,65 @@ export function FastInputPanel({
           <View style={styles.flowDivider} />
 
           <View style={styles.flowBlock}>
+            {/* 完成進度 */}
+            <View style={styles.sectionBlock}>
+              <View style={styles.fieldLabelRow}>
+                <Text style={styles.fieldLabelInline}>完成進度</Text>
+                <View style={styles.titleRightActions}>
+                  {progressBodyShown && (
+                    <TouchableOpacity
+                      style={styles.titleWriteBtn}
+                      onPress={() => {
+                        const n = progressNum;
+                        const t = progressTotal;
+                        if (t === 0) {
+                          Alert.alert('進度無效', '總數不可為0');
+                          return;
+                        }
+                        const pct = Math.round((n / t) * 100);
+                        appendPhrase(`${n}/${t}完成${pct}%`);
+                      }}
+                    >
+                      <Text style={styles.titleWriteBtnText}>寫入</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity
+                    style={styles.sectionEyeBtn}
+                    onPress={() => setProgressBodyShown((v) => !v)}
+                  >
+                    <Ionicons
+                      name={progressBodyShown ? 'eye-outline' : 'eye-off-outline'}
+                      size={20}
+                      color={progressBodyShown ? '#e0b27a' : '#6b5744'}
+                    />
+                  </TouchableOpacity>
+                </View>
+              </View>
+              {progressBodyShown && (
+                <View style={{ marginBottom: 12, paddingHorizontal: 12 }}>
+                  <CodeStepper
+                    label="數量"
+                    value={progressNum}
+                    min={1}
+                    max={152}
+                    formatDisplay={(n) => n.toString()}
+                    onDelta={(d) => setProgressNum((v) => Math.min(Math.max(v + d, 1), 152))}
+                    onCommit={(v) => setProgressNum(v)}
+                  />
+                  <View style={{ height: 12 }} />
+                  <CodeStepper
+                    label="總數"
+                    value={progressTotal}
+                    min={1}
+                    max={152}
+                    formatDisplay={(n) => n.toString()}
+                    onDelta={(d) => setProgressTotal((v) => Math.min(Math.max(v + d, 1), 152))}
+                    onCommit={(v) => setProgressTotal(v)}
+                  />
+                </View>
+              )}
+            </View>
+
             {quickTagCategories.length === 0 ? (
               <Text style={styles.floorHint}>尚無標籤，請到右上角設定新增分類</Text>
             ) : (

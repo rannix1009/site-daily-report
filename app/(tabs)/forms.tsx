@@ -66,6 +66,8 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
         .textarea-wrapper:focus-within { border-color: var(--primary-color); box-shadow: 0 0 0 2px rgba(139, 90, 43, 0.3); }
         .textarea-wrapper textarea { width: 100%; border: none; background: transparent; color: var(--text-main); font-family: inherit; font-size: 14px; resize: none; outline: none; padding: 0; margin: 0; line-height: 1.4; overflow: hidden; text-align: left; }
         .textarea-wrapper textarea::placeholder { color: #665040; }
+        .clear-btn { background: transparent; border: none; color: #a06b35; font-size: 18px; cursor: pointer; padding: 0 4px; margin-left: 4px; display: flex; align-items: center; justify-content: center; height: 100%; }
+        .clear-btn:active { opacity: 0.5; }
         .btn { padding: 8px 16px; border: none; border-radius: 4px; font-size: 14px; font-weight: bold; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: all 0.2s; height: 38px; }
         .btn-primary { background-color: var(--primary-color); color: #fff; height: 50px; }
         .btn-success { background-color: var(--accent-color); color: #fff; height: 38px; }
@@ -129,13 +131,34 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
             .logo-area:hover::after { display: none; }
             .remark-photo-slot { border: none !important; background-color: transparent !important; }
         }
+
+        @media screen and (max-width: 768px) {
+            body { padding-bottom: 30px; }
+            .control-panel { margin: 10px; padding: 15px 12px; width: calc(100% - 20px); border-radius: 12px; }
+            .panel-header { flex-direction: column; align-items: flex-start; gap: 12px; }
+            .header-actions { flex-wrap: wrap; justify-content: flex-start; gap: 8px; width: 100%; }
+            .header-actions .btn { font-size: 13px; padding: 6px 12px; height: 34px !important; margin-top: 0 !important; flex: 1; min-width: 100px; text-align: center; }
+            .form-row { flex-direction: column; align-items: stretch; gap: 12px; }
+            .form-group, .form-group.small, .form-group.large { flex: none; width: 100%; min-width: unset; }
+            .form-group label { font-size: 14px; margin-bottom: 4px; }
+            .btn-primary { height: 44px; margin-top: 5px; }
+            .item-row { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 10px; position: relative; }
+            .item-row > div:first-child { position: absolute; top: 12px; left: 10px; width: auto !important; font-size: 16px !important; }
+            .item-row > div:nth-child(2), .item-row > div:nth-child(3) { margin-left: 25px; }
+            .item-row > div:last-child { display: flex; justify-content: flex-end; margin-top: 5px; }
+            .item-row > div[style*="flex: 1"], .item-row > div[style*="flex: 2"] { flex: none !important; width: auto !important; }
+            .preview-container { overflow: hidden; padding: 10px; display: block; position: relative; }
+            .page { transform-origin: top left; box-shadow: 0 0 10px rgba(0,0,0,0.3); }
+        }
     </style>
+
 </head>
 <body>
     <div class="control-panel no-print">
         <div class="panel-header">
             <div class="panel-title">📝 工作日誌即時編輯器</div>
             <div class="header-actions">
+                <button class="btn btn-danger" onclick="clearAllInputs()" style="height: 38px; font-size: 14px; margin-top: 0; padding: 8px 16px;">清除全部</button>
                 <button class="btn btn-warning" onclick="document.getElementById('batch-upload').click()">📁 批次匯入相片</button>
                 <input type="file" id="batch-upload" accept="image/*" multiple style="display:none;" onchange="handleBatchUpload(event)">
                 <button class="btn btn-success" onclick="exportPDF()">🖨️ 輸出成 PDF</button>
@@ -143,14 +166,14 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
         </div>
         <div class="panel-section">
             <div class="form-row">
-                <div class="form-group"><label>填表人</label><div class="textarea-wrapper small-wrapper"><textarea id="control-reporter" rows="1" oninput="autoExpand(this); updateHeaderMeta()">闕玄修</textarea></div></div>
-                <div class="form-group"><label>日期</label><div class="textarea-wrapper small-wrapper"><textarea id="control-date" rows="1" oninput="autoExpand(this); updateHeaderMeta()">2026 年 08 月 02 日</textarea></div></div>
+                <div class="form-group"><label>填表人</label><div class="textarea-wrapper small-wrapper"><textarea id="control-reporter" rows="1" oninput="autoExpand(this); updateHeaderMeta()">未填寫</textarea><button class="clear-btn" onclick="clearInput('control-reporter')">×</button></div></div>
+                <div class="form-group"><label>日期</label><div class="textarea-wrapper small-wrapper"><textarea id="control-date" rows="1" oninput="autoExpand(this); updateHeaderMeta()">2026 年 08 月 02 日</textarea><button class="clear-btn" onclick="clearInput('control-date')">×</button></div></div>
             </div>
         </div>
         <div class="panel-section">
             <div class="form-row">
-                <div class="form-group"><label>工作內容</label><div class="textarea-wrapper"><textarea id="new-work" rows="1" oninput="autoExpand(this)"></textarea></div></div>
-                <div class="form-group large"><label>說明</label><div class="textarea-wrapper"><textarea id="new-desc" rows="1" oninput="autoExpand(this)"></textarea></div></div>
+                <div class="form-group"><label>工作內容</label><div class="textarea-wrapper"><textarea id="new-work" rows="1" oninput="autoExpand(this)"></textarea><button class="clear-btn" onclick="clearInput('new-work')">×</button></div></div>
+                <div class="form-group large"><label>說明</label><div class="textarea-wrapper"><textarea id="new-desc" rows="1" oninput="autoExpand(this)"></textarea><button class="clear-btn" onclick="clearInput('new-desc')">×</button></div></div>
                 <button class="btn btn-primary" onclick="addNewRowFromTop()">＋ 新增<br>至表格</button>
             </div>
         </div>
@@ -203,6 +226,45 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
     </div>
 
     <script>
+        function clearInput(id) {
+            const el = document.getElementById(id);
+            if (el) {
+                el.value = '';
+                autoExpand(el);
+                if (id === 'control-reporter' || id === 'control-date') {
+                    updateHeaderMeta();
+                }
+            }
+        }
+        function clearAllInputs() {
+            clearInput('control-reporter');
+            clearInput('control-date');
+            clearInput('new-work');
+            clearInput('new-desc');
+            reportData.rows.forEach(row => {
+                clearRowInput(row.id, 'work');
+                clearRowInput(row.id, 'desc');
+            });
+        }
+
+        function adjustPreviewScale() {
+            const page = document.getElementById('print-page');
+            const container = document.querySelector('.preview-container');
+            if (page && container && window.innerWidth <= 768) {
+                const containerWidth = window.innerWidth - 20;
+                const scale = containerWidth / 794; // 210mm ~ 794px
+                page.style.transform = 'scale(' + scale + ')';
+                const scaledHeight = 1122 * scale; // 297mm ~ 1122px
+                container.style.height = scaledHeight + 20 + 'px';
+            } else if (page && container) {
+                page.style.transform = 'none';
+                container.style.height = 'auto';
+            }
+        }
+        window.addEventListener('resize', adjustPreviewScale);
+        window.addEventListener('DOMContentLoaded', adjustPreviewScale);
+        // Also call it initially in case DOMContentLoaded already fired
+        setTimeout(adjustPreviewScale, 100);
         let reportData = {
             reporter: "闕玄修", date: "2026 年 08 月 02 日",
             rows: [
@@ -238,13 +300,22 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
             return '工作日誌-' + (reporter.includes('玄修') ? '玄修' : reporter) + ymd;
         }
 
+        function clearRowInput(id, field) {
+            const elId = 'row-' + id + '-' + field;
+            const el = document.getElementById(elId);
+            if (el) {
+                el.value = '';
+                autoExpand(el);
+                updateRowField(id, field, '');
+            }
+        }
         function renderEditorList() {
             const container = document.getElementById('items-list-container');
             container.innerHTML = '';
             reportData.rows.forEach((row, index) => {
                 const rowDiv = document.createElement('div');
                 rowDiv.className = 'item-row';
-                rowDiv.innerHTML = '<div style="width: 40px; font-weight: bold; text-align: center; font-size: 18px; color: var(--primary-color);">' + (index + 1) + '</div><div style="flex: 1;"><div class="textarea-wrapper"><textarea rows="1" oninput="autoExpand(this); updateRowField(' + row.id + ', \\'work\\', this.value)" placeholder="工作內容">' + escapeHtml(row.work) + '</textarea></div></div><div style="flex: 2;"><div class="textarea-wrapper"><textarea rows="1" oninput="autoExpand(this); updateRowField(' + row.id + ', \\'desc\\', this.value)" placeholder="說明">' + escapeHtml(row.desc) + '</textarea></div></div><div><button class="btn btn-danger" onclick="deleteRow(' + row.id + ')">🗑️ 刪除</button></div>';
+                rowDiv.innerHTML = '<div style="width: 40px; font-weight: bold; text-align: center; font-size: 18px; color: var(--primary-color);">' + (index + 1) + '</div><div style="flex: 1;"><div class="textarea-wrapper"><textarea id="row-' + row.id + '-work" rows="1" oninput="autoExpand(this); updateRowField(' + row.id + ', \\'work\\', this.value)" placeholder="工作內容">' + escapeHtml(row.work) + '</textarea><button class="clear-btn" onclick="clearRowInput(' + row.id + ', \\'work\\')">×</button></div></div><div style="flex: 2;"><div class="textarea-wrapper"><textarea id="row-' + row.id + '-desc" rows="1" oninput="autoExpand(this); updateRowField(' + row.id + ', \\'desc\\', this.value)" placeholder="說明">' + escapeHtml(row.desc) + '</textarea><button class="clear-btn" onclick="clearRowInput(' + row.id + ', \\'desc\\')">×</button></div></div><div><button class="btn btn-danger" onclick="deleteRow(' + row.id + ')">🗑️ 刪除</button></div>';
                 container.appendChild(rowDiv);
             });
             triggerAutoExpandAll();
@@ -465,7 +536,8 @@ const buildElevatorFormHtml = (data: ElevatorFormData) => {
       <style>
         @page { size: A4; margin: 24px; }
         * { box-sizing: border-box; }
-        body { font-family: "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif; font-size: 12px; color: #111; margin: 0; }
+        body { font-family: "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif; font-size: 12px; color: #111; margin: 0;   background-color: #fff;
+          }
         .copy { padding: 6px 4px 14px; }
         .org1, .org2 { text-align: center; font-size: 12px; margin: 0; }
         .org2 { margin-bottom: 4px; }
@@ -481,7 +553,27 @@ const buildElevatorFormHtml = (data: ElevatorFormData) => {
         .sign-row { display: flex; font-size: 13px; margin-top: 10px; gap: 40px; }
         .cut-line { text-align: center; border-top: 1px dashed #000; margin: 4px 0; position: relative; height: 1px; }
         .cut-line span { position: relative; top: -9px; background: #fff; padding: 0 10px; font-size: 11px; color: #555; }
-      </style>
+  
+        @media screen and (max-width: 768px) {
+            body { padding-bottom: 30px; }
+            .control-panel { margin: 10px; padding: 15px 12px; width: calc(100% - 20px); border-radius: 12px; }
+            .panel-header { flex-direction: column; align-items: flex-start; gap: 12px; }
+            .header-actions { flex-wrap: wrap; justify-content: flex-start; gap: 8px; width: 100%; }
+            .header-actions .btn { font-size: 13px; padding: 6px 12px; height: 34px !important; margin-top: 0 !important; flex: 1; min-width: 100px; text-align: center; }
+            .form-row { flex-direction: column; align-items: stretch; gap: 12px; }
+            .form-group, .form-group.small, .form-group.large { flex: none; width: 100%; min-width: unset; }
+            .form-group label { font-size: 14px; margin-bottom: 4px; }
+            .btn-primary { height: 44px; margin-top: 5px; }
+            .item-row { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 10px; position: relative; }
+            .item-row > div:first-child { position: absolute; top: 12px; left: 10px; width: auto !important; font-size: 16px !important; }
+            .item-row > div:nth-child(2), .item-row > div:nth-child(3) { margin-left: 25px; }
+            .item-row > div:last-child { display: flex; justify-content: flex-end; margin-top: 5px; }
+            .item-row > div[style*="flex: 1"], .item-row > div[style*="flex: 2"] { flex: none !important; width: auto !important; }
+            .preview-container { overflow: hidden; padding: 10px; display: block; position: relative; }
+            .page { transform-origin: top left; box-shadow: 0 0 10px rgba(0,0,0,0.3); }
+        }
+    </style>
+
     </head>
     <body>
       ${copyBlock}
@@ -505,6 +597,8 @@ type EntryExitFormData = {
   applicant: string;
   storageLocation: string;
 };
+
+const ENTRY_EXIT_LOGO_BASE64 = 'data:image/png;base64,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';
 
 const buildEntryExitFormHtml = (data: EntryExitFormData) => {
   const tableBlock = `
@@ -577,6 +671,7 @@ const buildEntryExitFormHtml = (data: EntryExitFormData) => {
           font-size: 12px;
           color: #111;
           margin: 0;
+          background: #fff;
         }
         .copy { padding: 0 0 2px; page-break-inside: avoid; }
         .title {
@@ -620,7 +715,27 @@ const buildEntryExitFormHtml = (data: EntryExitFormData) => {
           color: #444;
           margin: 2px 0 0;
         }
-      </style>
+  
+        @media screen and (max-width: 768px) {
+            body { padding-bottom: 30px; }
+            .control-panel { margin: 10px; padding: 15px 12px; width: calc(100% - 20px); border-radius: 12px; }
+            .panel-header { flex-direction: column; align-items: flex-start; gap: 12px; }
+            .header-actions { flex-wrap: wrap; justify-content: flex-start; gap: 8px; width: 100%; }
+            .header-actions .btn { font-size: 13px; padding: 6px 12px; height: 34px !important; margin-top: 0 !important; flex: 1; min-width: 100px; text-align: center; }
+            .form-row { flex-direction: column; align-items: stretch; gap: 12px; }
+            .form-group, .form-group.small, .form-group.large { flex: none; width: 100%; min-width: unset; }
+            .form-group label { font-size: 14px; margin-bottom: 4px; }
+            .btn-primary { height: 44px; margin-top: 5px; }
+            .item-row { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 10px; position: relative; }
+            .item-row > div:first-child { position: absolute; top: 12px; left: 10px; width: auto !important; font-size: 16px !important; }
+            .item-row > div:nth-child(2), .item-row > div:nth-child(3) { margin-left: 25px; }
+            .item-row > div:last-child { display: flex; justify-content: flex-end; margin-top: 5px; }
+            .item-row > div[style*="flex: 1"], .item-row > div[style*="flex: 2"] { flex: none !important; width: auto !important; }
+            .preview-container { overflow: hidden; padding: 10px; display: block; position: relative; }
+            .page { transform-origin: top left; box-shadow: 0 0 10px rgba(0,0,0,0.3); }
+        }
+    </style>
+
     </head>
     <body>
       ${copyBlock('第一聯: 警衛室存查')}
@@ -955,6 +1070,7 @@ export default function FormsScreen() {
   const [endTime, setEndTime] = useState('11:00');
   const [items, setItems] = useState('');
   const [generating, setGenerating] = useState(false);
+  const [previewEntryExitVisible, setPreviewEntryExitVisible] = useState(false);
 
   useEffect(() => {
     const load = async () => {
@@ -1272,6 +1388,13 @@ export default function FormsScreen() {
           />
 
           <TouchableOpacity
+            style={[styles.generateButton, { backgroundColor: '#4a6b5d', marginBottom: 12 }]}
+            onPress={() => setPreviewEntryExitVisible(true)}
+          >
+            <Ionicons name="eye-outline" size={20} color="#fff" />
+            <Text style={styles.generateButtonText}>預覽報表</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
             style={[styles.generateButton, generating && { opacity: 0.6 }]}
             onPress={handleGenerateEntryExitPdf}
             disabled={generating}
@@ -1283,6 +1406,37 @@ export default function FormsScreen() {
             會產生一頁 A4，內含三份同樣的申請單（警衛室 / 承包商 / 安品環部），列印後可沿虛線剪開分送。
           </Text>
         </ScrollView>
+
+        <Modal visible={previewEntryExitVisible} animationType="slide" onRequestClose={() => setPreviewEntryExitVisible(false)}>
+          <IosScreen>
+            <IosNavBar
+              title="預覽報表"
+              leftExtra={
+                <IosNavIconButton accessibilityLabel="關閉預覽" onPress={() => setPreviewEntryExitVisible(false)}>
+                  <Ionicons name="close" size={28} color="#f7f0e8" />
+                </IosNavIconButton>
+              }
+            />
+            <View style={{ flex: 1 }}>
+              <WebView
+                originWhitelist={['*']}
+                source={{ html: buildEntryExitFormHtml({
+                  unit: entryUnit,
+                  vehicleNo: entryVehicleNo,
+                  dateTimeRange: ` ${useDate.split('-')[1]} 月 ${useDate.split('-')[2]} 日 ${startTime.split(':')[0]}時 ${startTime.split(':')[1]} 分 至 ${useDate.split('-')[1]} 月 ${useDate.split('-')[2]} 日 ${endTime.split(':')[0]} 時 ${endTime.split(':')[1]} 分`,
+                  itemName: entryItemName,
+                  inGate: entryInGate,
+                  outGate: entryOutGate,
+                  quantity: entryQuantity,
+                  applicant,
+                  storageLocation: entryStorageLocation,
+                }) }}
+                scalesPageToFit={true}
+                style={{ flex: 1, backgroundColor: '#1e130c' }}
+              />
+            </View>
+          </IosScreen>
+        </Modal>
       </KeyboardAvoidingView>
       </IosScreen>
     );

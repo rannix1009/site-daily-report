@@ -4,6 +4,7 @@ import { Picker } from '@react-native-picker/picker';
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from '@react-navigation/native';
 import { FastInputPanel } from '@/components/FastInputPanel';
+import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { getLocalDateString } from '@/lib/dateUtils';
 import React, { useEffect, useState, useCallback } from 'react';
 import {
@@ -744,7 +745,7 @@ const [editingLabelValue, setEditingLabelValue] = useState('');
         <View style={styles.cardHeader}>
           {editingLabelId === item.id && editingLabelField === '' ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
-              <TextInput style={styles.editInput} value={editingName} onChangeText={setEditingName} autoFocus />
+              <ClearableTextInput style={styles.editInput} value={editingName} onChangeText={setEditingName} autoFocus  />
               <TouchableOpacity onPress={() => saveEditing(item.id, isCompleted)} style={styles.saveBtn}>
                 <Text style={styles.saveText}>儲存</Text>
               </TouchableOpacity>
@@ -775,7 +776,7 @@ const [editingLabelValue, setEditingLabelValue] = useState('');
             <View style={styles.dynamicFieldHeader}>
               {editingFieldId === field.id ? (
                 <View style={styles.editContainer}>
-                  <TextInput style={styles.editInput} value={editingFieldLabel} onChangeText={setEditingFieldLabel} autoFocus />
+                  <ClearableTextInput style={styles.editInput} value={editingFieldLabel} onChangeText={setEditingFieldLabel} autoFocus  />
                   <TouchableOpacity onPress={() => saveEditingFieldLabel(item.id, field.id, isCompleted)} style={styles.saveBtn}><Text style={styles.saveText}>儲存</Text></TouchableOpacity>
                 </View>
               ) : (
@@ -795,7 +796,7 @@ const [editingLabelValue, setEditingLabelValue] = useState('');
             </View>
 
             {field.type === 'text' && (
-              <TextInput
+              <ClearableTextInput
                 style={[styles.input, { height: 60, textAlignVertical: 'top' }]}
                 value={field.value}
                 onChangeText={(text) => updateFieldValue(item.id, field.id, text, isCompleted)}
@@ -805,7 +806,7 @@ const [editingLabelValue, setEditingLabelValue] = useState('');
 
             {field.type === 'number' && (
               <View style={styles.workersContainer}>
-                <TextInput
+                <ClearableTextInput
                   style={[styles.progressInput, { width: 100 }]}
                   keyboardType="numeric"
                   value={field.value}
@@ -846,7 +847,7 @@ const [editingLabelValue, setEditingLabelValue] = useState('');
 
             {field.type === 'progress' && (
               <View style={styles.progressRow}>
-                <TextInput
+                <ClearableTextInput
                   style={styles.progressInput}
                   keyboardType="numeric"
                   placeholder="完成"
@@ -855,7 +856,7 @@ const [editingLabelValue, setEditingLabelValue] = useState('');
                   onChangeText={(t) => updateFieldValue(item.id, field.id, t.replace(/[^0-9]/g, '') + '/' + ((field.value || '').split('/')[1] || ''), isCompleted)}
                 />
                 <Text style={styles.progressSlash}>/</Text>
-                <TextInput
+                <ClearableTextInput
                   style={styles.progressInput}
                   keyboardType="numeric"
                   placeholder="總數"
@@ -941,7 +942,7 @@ const [editingLabelValue, setEditingLabelValue] = useState('');
       >
         {isEditingTitle ? (
           <View style={[styles.titleEditRow, { alignItems: 'center' }]}>
-            <TextInput
+            <ClearableTextInput
               style={[styles.titleEditInput, { flex: 1, marginRight: 8 }]}
               value={tempTitle}
               onChangeText={setTempTitle}
@@ -992,14 +993,14 @@ const [editingLabelValue, setEditingLabelValue] = useState('');
                     <Text style={styles.fieldLabelInline}>天氣</Text>
                     {renderFastInputTrigger('weather')}
                   </View>
-                  <TextInput style={[styles.input, { marginTop: 6, backgroundColor: '#17110d', color: '#f7f0e8' }]} value={weather} onChangeText={(t) => { setWeather(t); saveGlobalData({ reportTitle, weather: t, managerCount, managerNames, notes, todoItems }); }} />
+                  <ClearableTextInput style={[styles.input, { marginTop: 6, backgroundColor: '#17110d', color: '#f7f0e8' }]} value={weather} onChangeText={(t) => { setWeather(t); saveGlobalData({ reportTitle, weather: t, managerCount, managerNames, notes, todoItems }); }} />
                 </View>
                 <View style={{ flex: 3 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                     <Text style={styles.fieldLabelInline}>名單</Text>
                     {renderFastInputTrigger('managerNames')}
                   </View>
-                  <TextInput style={[styles.input, { marginTop: 6, backgroundColor: '#17110d', color: '#f7f0e8' }]} value={managerNames} onChangeText={(t) => { setManagerNames(t); saveGlobalData({ reportTitle, weather, managerCount, managerNames: t, notes, todoItems }); }} />
+                  <ClearableTextInput style={[styles.input, { marginTop: 6, backgroundColor: '#17110d', color: '#f7f0e8' }]} value={managerNames} onChangeText={(t) => { setManagerNames(t); saveGlobalData({ reportTitle, weather, managerCount, managerNames: t, notes, todoItems }); }} />
                 </View>
               </View>
               <View style={{ marginBottom: 12 }}>
@@ -1044,7 +1045,7 @@ const [editingLabelValue, setEditingLabelValue] = useState('');
                     <Text style={styles.workersAdjustText}>+1</Text>
                   </TouchableOpacity>
                   
-                  <TextInput 
+                  <ClearableTextInput 
                     style={[styles.input, { width: 55, textAlign: 'center', marginLeft: 12, backgroundColor: '#17110d', color: '#f7f0e8', padding: 8 }]} 
                     value={managerCount} 
                     keyboardType="numeric" 
@@ -1061,13 +1062,13 @@ const [editingLabelValue, setEditingLabelValue] = useState('');
 
         <Text style={[styles.sectionTitle, { fontSize: 18, color: '#e0b27a', marginLeft: 16, marginBottom: 8 }]}>(二) 今日工作分配 (工項)</Text>
         <View style={styles.addContainer}>
-          <TextInput
+          <ClearableTextInput
             style={[styles.input, { color: '#f7f0e8', flex: 1 }]}
             placeholder="輸入新的工項名稱"
             placeholderTextColor="#c4b0a0"
             value={newWorkItemName}
             onChangeText={setNewWorkItemName}
-          />
+           />
           {renderFastInputTrigger('new_work')}
           <TouchableOpacity style={styles.addButton} onPress={() => addNewWorkItem(false)}>
             <Text style={styles.addButtonText}>新增</Text>
@@ -1078,13 +1079,13 @@ const [editingLabelValue, setEditingLabelValue] = useState('');
 
         <Text style={[styles.sectionTitle, { fontSize: 18, color: '#e0b27a', marginLeft: 16, marginTop: 16, marginBottom: 8 }]}>(三) 已完成工作</Text>
         <View style={styles.addContainer}>
-          <TextInput
+          <ClearableTextInput
             style={[styles.input, { color: '#f7f0e8', flex: 1 }]}
             placeholder="輸入已完成工作名稱"
             placeholderTextColor="#c4b0a0"
             value={newCompletedWorkItemName}
             onChangeText={setNewCompletedWorkItemName}
-          />
+           />
           {renderFastInputTrigger('new_cwork')}
           <TouchableOpacity style={styles.addButton} onPress={() => addNewWorkItem(true)}>
             <Text style={styles.addButtonText}>新增</Text>
@@ -1100,7 +1101,7 @@ const [editingLabelValue, setEditingLabelValue] = useState('');
             {renderFastInputTrigger('notes')}
           </View>
           <View style={[styles.card, { marginBottom: 16 }]}>
-            <TextInput
+            <ClearableTextInput
               style={[styles.input, { flex: 1, minHeight: 120, textAlignVertical: 'top', backgroundColor: '#17110d', color: '#f7f0e8' }]}
               placeholder="輸入備註..."
               placeholderTextColor="#9a8778"
@@ -1115,7 +1116,7 @@ const [editingLabelValue, setEditingLabelValue] = useState('');
             {renderFastInputTrigger('todo')}
           </View>
           <View style={[styles.card, { marginBottom: 16 }]}>
-            <TextInput
+            <ClearableTextInput
               style={[styles.input, { flex: 1, minHeight: 120, textAlignVertical: 'top', backgroundColor: '#17110d', color: '#f7f0e8' }]}
               placeholder="輸入待辦事項..."
               placeholderTextColor="#9a8778"
@@ -1191,33 +1192,35 @@ const [editingLabelValue, setEditingLabelValue] = useState('');
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <TouchableOpacity 
-                onPress={undoFastInput} 
-                style={{ position: 'absolute', left: 16, opacity: fastInputHistory.length > 0 ? 1 : 0.4 }}
-                disabled={fastInputHistory.length === 0}
-              >
-                <Text style={{ color: '#e0b27a', fontWeight: '600', fontSize: 16 }}>上一動</Text>
-              </TouchableOpacity>
+                              <TouchableOpacity 
+                  onPress={undoFastInput} 
+                  style={{ position: 'absolute', right: 56, top: 14, padding: 4, opacity: fastInputHistory.length > 0 ? 1 : 0.4 }}
+                  disabled={fastInputHistory.length === 0}
+                  accessibilityLabel="上一動"
+                >
+                  <Ionicons name="arrow-undo" size={24} color="#e0b27a" />
+                </TouchableOpacity>
               <Text style={styles.modalTitle} numberOfLines={1}>⚡</Text>
               <TouchableOpacity onPress={() => setShowFastInputModal(false)} style={styles.modalCloseBtn}>
                 <Ionicons name="close" size={24} color="#f7f0e8" />
               </TouchableOpacity>
             </View>
             <View style={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: '#2a1f18' }}>
-              <TextInput
+              <ClearableTextInput
                 style={{ minHeight: 80, textAlignVertical: 'top', backgroundColor: '#17110d', color: '#f7f0e8', borderColor: '#4a382c', borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 16 }}
                 value={getFocusedInputValue()}
                 onChangeText={updateFocusedInputValue}
                 multiline
                 placeholder="點選下方標籤快速輸入..."
                 placeholderTextColor="#9a8778"
-              />
+               />
             </View>
             <View style={{ flex: 1 }}>
                 <FastInputPanel
                   siteCategories={siteCategories}
                   onAppend={appendFastInputText}
                   onToggleCategory={handleToggleCategory}
+                    currentText={getFocusedInputValue()}
                   reportDate={getLocalDateString(new Date())}
                   onSelectDate={() => {}}
                   projectName=""

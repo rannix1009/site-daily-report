@@ -47,6 +47,16 @@ type Report = {
 
 const CATEGORIES = ['未分類', '缺失', '現場狀況', '材料到料', '其他'];
 
+const CATEGORY_COLORS: Record<string, { bg: string, text: string, border: string }> = {
+  '未分類': { bg: '#2b3626', text: '#8bc371', border: '#405238' },
+  '安全': { bg: '#2b3626', text: '#8bc371', border: '#405238' },
+  '缺失': { bg: '#3d2626', text: '#e67373', border: '#5c3838' },
+  '現場狀況': { bg: '#4a382c', text: '#e0b27a', border: '#a8733d' },
+  '材料到料': { bg: '#26333d', text: '#73a7e6', border: '#384d5c' },
+  '其他': { bg: '#302d2b', text: '#a39991', border: '#474340' },
+  '全部': { bg: '#a8733d', text: '#fff', border: '#a8733d' }
+};
+
 export default function HistoryScreen() {
   const insets = useSafeAreaInsets();
   const bottomInset = useIosBottomInset(16);
@@ -54,6 +64,7 @@ export default function HistoryScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
   const [selectedFilter, setSelectedFilter] = useState<string>('全部');
+  const [viewMode, setViewMode] = useState<'detail' | 'list'>('detail');
 
   const filteredReports = reports.filter(r => {
     if (selectedFilter === '全部') return true;
@@ -200,7 +211,10 @@ export default function HistoryScreen() {
     return (
       <IosScreen>
         <IosNavBar
-          title="歷史紀錄"
+          title="歷史紀錄"
+
+
+
         />
         <View style={styles.emptyContainer}>
           <Ionicons name="time-outline" size={48} color="#6b5744" style={{ marginBottom: 12 }} />
@@ -220,16 +234,46 @@ export default function HistoryScreen() {
       
       <View style={styles.filterContainer}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
-          {['全部', ...CATEGORIES].map(cat => (
-            <TouchableOpacity
-              key={cat}
-              style={[styles.filterChip, selectedFilter === cat && styles.filterChipActive]}
-              onPress={() => setSelectedFilter(cat)}
-            >
-              <Text style={[styles.filterChipText, selectedFilter === cat && styles.filterChipTextActive]}>{cat}</Text>
-            </TouchableOpacity>
-          ))}
+          {['全部', ...CATEGORIES].map(cat => {
+            const isActive = selectedFilter === cat;
+            const catColors = CATEGORY_COLORS[cat] || CATEGORY_COLORS['其他'];
+            return (
+              <TouchableOpacity
+                key={cat}
+                style={[
+                  styles.filterChip, 
+                  isActive && { backgroundColor: catColors.bg, borderColor: catColors.border }
+                ]}
+                onPress={() => setSelectedFilter(cat)}
+              >
+                <Text style={[
+                  styles.filterChipText, 
+                  isActive && { color: catColors.text }
+                ]}>{cat}</Text>
+              </TouchableOpacity>
+            )
+          })}
         </ScrollView>
+      </View>
+
+      <View style={styles.viewModeRow}>
+        <View style={{ flex: 1 }} />
+        <View style={styles.viewModeToggleGroup}>
+          <TouchableOpacity
+            style={[styles.viewModeToggleBtn, viewMode === 'list' && styles.viewModeToggleBtnActive]}
+            onPress={() => setViewMode('list')}
+          >
+            <Ionicons name="list-outline" size={16} color={viewMode === 'list' ? '#f7f0e8' : '#9a8778'} />
+            <Text style={[styles.viewModeToggleText, viewMode === 'list' && styles.viewModeToggleTextActive]}>清單</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.viewModeToggleBtn, viewMode === 'detail' && styles.viewModeToggleBtnActive]}
+            onPress={() => setViewMode('detail')}
+          >
+            <Ionicons name="albums-outline" size={16} color={viewMode === 'detail' ? '#f7f0e8' : '#9a8778'} />
+            <Text style={[styles.viewModeToggleText, viewMode === 'detail' && styles.viewModeToggleTextActive]}>詳細</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <FlatList
@@ -240,7 +284,25 @@ export default function HistoryScreen() {
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#d4a25a" />
         }
-        renderItem={({ item }) => (
+        renderItem={({ item }) => {
+          if (viewMode === 'list') {
+            return (
+              <View style={styles.listCard}>
+                <View style={styles.listCardHeader}>
+                  <View style={[styles.listCardStatusBadge, { backgroundColor: (CATEGORY_COLORS[item.category || '安全'] || CATEGORY_COLORS['其他']).bg }]}>
+                    <Text style={[styles.listCardStatusText, { color: (CATEGORY_COLORS[item.category || '安全'] || CATEGORY_COLORS['其他']).text }]}>{item.category || '未分類'}</Text>
+                  </View>
+                  <Text style={styles.listCardDate}>{item.date || ''}</Text>
+                </View>
+                {(item.floorWorkItem || item.workItem || item.description) && (
+                  <Text style={styles.listCardDesc} numberOfLines={3}>
+                    {[item.floorWorkItem, item.workItem, item.description].filter(Boolean).join(' ')}
+                  </Text>
+                )}
+              </View>
+            );
+          }
+          return (
           <View style={styles.card}>
             <View style={styles.topInfo}>
               <View style={{ flex: 1 }}>
@@ -333,7 +395,8 @@ export default function HistoryScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        )}
+          );
+        }}
       />
 
       {selectedPhoto && (
@@ -616,5 +679,71 @@ const styles = StyleSheet.create({
     color: '#f7f0e8',
     fontSize: 14,
     fontWeight: '600',
+  },
+  viewModeRow: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    marginBottom: 8,
+    marginTop: 8,
+  },
+  viewModeToggleGroup: {
+    flexDirection: 'row',
+    backgroundColor: '#1c140f',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#3a2b21',
+    overflow: 'hidden',
+  },
+  viewModeToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    gap: 4,
+  },
+  viewModeToggleBtnActive: {
+    backgroundColor: '#3a2b21',
+  },
+  viewModeToggleText: {
+    color: '#9a8778',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  viewModeToggleTextActive: {
+    color: '#f7f0e8',
+  },
+  listCard: {
+    backgroundColor: '#2a1f18',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#4a382c',
+  },
+  listCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  listCardStatusBadge: {
+    backgroundColor: '#4a382c',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    marginRight: 8,
+  },
+  listCardStatusText: {
+    color: '#e0b27a',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  listCardDate: {
+    color: '#a39281',
+    fontSize: 12,
+  },
+  listCardDesc: {
+    color: '#f7f0e8',
+    fontSize: 14,
+    lineHeight: 20,
   },
 });

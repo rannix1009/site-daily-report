@@ -3,7 +3,15 @@
  * - 子分頁：帷幕單元｜預埋件｜二次件｜樑下件
  * - 帷幕單元：全樓層清單 → 進入樓層詳情（網格／可縮放圖面打點）
  */
+import { IosNavBar, IosNavIconButton, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
+import {
+  DraggablePin,
+  PIN_SIZE_DEFAULT,
+  pinMetrics,
+  type PinSizePx
+} from '@/components/material/MapMarkingStudio';
 import { Ionicons } from '@expo/vector-icons';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Slider from '@react-native-community/slider';
 import * as Clipboard from 'expo-clipboard';
@@ -28,18 +36,18 @@ import {
   View,
   type GestureResponderEvent,
 } from 'react-native';
-import ViewShot, { captureRef } from 'react-native-view-shot';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { IosNavBar, IosNavIconButton, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
-import {
-  DraggablePin,
-  MapMarkingStudio,
-  PIN_SIZE_DEFAULT,
-  pinMetrics,
-  type PinSizePx,
-} from '@/components/material/MapMarkingStudio';
+import ViewShot, { captureRef } from 'react-native-view-shot';
+
+// ==========================================
+// AI 參數設定區
+// ==========================================
+// 請將下方字串替換為你在 Google AI Studio 取得的 API Key
+const API_KEY = 'AQ.Ab8RN6KdCzkW0SdAcWhx3w-7znFvK8FdQB-j2x0Z9J9hp8n-Nw';
+const genAI = new GoogleGenerativeAI(API_KEY);
+// ==========================================
 
 const SCREEN_W = Dimensions.get('window').width;
 const SCREEN_H = Dimensions.get('window').height;
@@ -94,6 +102,54 @@ const A3_FIT_ZOOM = A3_VIEW_W / A3_PLAN_BASE_W;
  */
 const A3_EXPORT_W = 1680;
 const A3_EXPORT_H = Math.round(A3_EXPORT_W / A3_LANDSCAPE_RATIO);
+
+// ==========================================
+// AI 萃取邏輯
+// ==========================================
+const extractUnitsByAI = async (base64ImageData: string) => {
+  try {
+    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+
+    const prompt = `你是一個專業的帷幕牆識圖系統。請解析這張單元平面圖，萃取圖面上所有的帷幕單元編號。
+
+【資料萃取規則】
+1. 圖面上的文字格式為：DYT-XXXX(TC1-方位與樓層-序號)。例如：DYT-0381(TC1-N14-42)。
+2. 請忽略括號外的 DYT-XXXX。
+3. 我只需要括號內的完整字串，將其設為 \`id\`。例如：TC1-N14-42。
+4. 請從 \`id\` 中判斷方位，並將其設為 \`direction\`：
+   - 包含 N 轉換為「北」
+   - 包含 S 轉換為「南」
+   - 包含 E 轉換為「東」
+   - 包含 W 轉換為「西」
+5. 擷取 \`id\` 最後的兩位數字，將其設為 \`num\`。例如：42。
+6. 每個單元預設加入一個 \`status\` 欄位，值固定為 "pending"。
+
+【輸出格式要求】
+請務必只回傳純 JSON 格式的陣列，絕對不要包含任何 Markdown 標記（如 \`\`\`json）、不要有任何問候語或解釋文字。格式必須嚴格如下：
+[
+  { "id": "TC1-N14-42", "num": "42", "direction": "北", "status": "pending" },
+  { "id": "TC1-N14-43", "num": "43", "direction": "北", "status": "pending" }
+]`;
+
+    const result = await model.generateContent([
+      prompt,
+      {
+        inlineData: {
+          // 這裡直接使用相簿傳過來的 Base64
+          data: base64ImageData,
+          mimeType: 'image/jpeg',
+        },
+      },
+    ]);
+
+    const responseText = result.response.text();
+    const cleanedText = responseText.replace(/```json/gi, '').replace(/```/g, '').trim();
+    return JSON.parse(cleanedText);
+  } catch (error) {
+    console.error("AI 讀圖失敗:", error);
+    throw error;
+  }
+};
 
 /**
  * 逆時針橢圓佈點：E 右、N 上、W 左、S 下
@@ -901,6 +957,76 @@ export default function MaterialScreen() {
     ]);
   };
 
+// ==========================================
+  // AI 讀圖與自動建檔功能
+  // ==========================================
+  const handleAIUploadAndExtract = async () => {
+    if (!detailFloor) return;
+    const { status } = await MediaLibrary.requestPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('需要相簿權限', '請開啟權限以上傳底圖');
+      return;
+    }
+
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+        // 🌟 關鍵修改：直接請相簿回傳 Base64 密碼，繞過 FileSystem 的地雷
+        base64: true, 
+      });
+      if (result.canceled || !result.assets?.length) return;
+
+      const asset = result.assets[0];
+
+      // 防呆：確保真的有拿到 Base64
+      if (!asset.base64) {
+        Alert.alert('發生錯誤', '無法取得圖片編碼，請換一張圖試試。');
+        return;
+      }
+
+      Alert.alert("處理中", "AI 正在判讀施工圖紙，可能需要幾十秒，請稍候...");
+
+      // 1. 呼叫 Gemini AI 萃取單元 (直接傳入 base64)
+      const newUnits = await extractUnitsByAI(asset.base64);
+
+      // 2. 將圖片轉換為適合 A3 的比例格式
+      const normalized = await normalizeImageToA3(asset.uri);
+
+      // 3. 將圖片儲存為本樓層底圖
+      saveImages({
+        ...floorImages,
+        [detailFloor]: {
+          uri: normalized.uri,
+          ratio: A3_LANDSCAPE_RATIO,
+        },
+      });
+
+      // 4. 與現有的單元資料合併（防呆避免重複寫入）
+      const existingUnits = floorData[detailFloor] || [];
+      const mergedUnits = [...existingUnits];
+      let addedCount = 0;
+
+      newUnits.forEach((newUnit: any) => {
+        if (!mergedUnits.some((u) => u.id === newUnit.id)) {
+          mergedUnits.push(newUnit);
+          addedCount++;
+        }
+      });
+
+      saveData({ ...floorData, [detailFloor]: mergedUnits });
+
+      Alert.alert(
+        'AI 建檔成功',
+        `成功從圖紙中萃取並載入 ${addedCount} 片單元！\n請點擊上方的「自動佈點」按鈕來排列這些單元。`
+      );
+
+    } catch (e) {
+      console.log('AI 上傳萃取失敗', e);
+      Alert.alert('發生錯誤', 'AI 判讀失敗，請檢查網路、API Key 或是圖檔清晰度。');
+    }
+  };
+  
   const handleGenerateUnits = () => {
     if (!detailFloor) return;
     const start = parseGenNumInput(genStart);
@@ -2291,6 +2417,14 @@ export default function MaterialScreen() {
                     <TouchableOpacity style={styles.uploadMapBtn} onPress={handleAutoLayoutEllipse}>
                       <Text style={styles.uploadMapBtnText}>自動佈點（A3 空白橢圓）</Text>
                     </TouchableOpacity>
+                    
+                    <TouchableOpacity
+                      style={[styles.uploadMapBtn, { backgroundColor: '#4a7fb5', marginTop: 10 }]}
+                      onPress={handleAIUploadAndExtract}
+                    >
+                      <Text style={styles.uploadMapBtnText}>✨ AI 讀圖並自動建檔（需設定 API Key）</Text>
+                    </TouchableOpacity>
+
                     <TouchableOpacity
                       style={[styles.uploadMapBtn, { backgroundColor: '#4a382c', marginTop: 10 }]}
                       onPress={pickFloorImage}

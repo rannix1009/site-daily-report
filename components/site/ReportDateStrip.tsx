@@ -10,6 +10,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  PanResponder,
 } from 'react-native';
 import {
   addDays,
@@ -168,6 +169,24 @@ function ReportDateStripInner({
     setCurrentMonday((prev) => addDays(prev, dir * 7));
   }, []);
 
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (evt, gestureState) => {
+          return Math.abs(gestureState.dx) > 20;
+        },
+        onPanResponderRelease: (evt, gestureState) => {
+          if (gestureState.dx > 50) {
+            shiftWeek(-1);
+          } else if (gestureState.dx < -50) {
+            shiftWeek(1);
+          }
+        },
+      }),
+    [shiftWeek]
+  );
+
   const handleCalendarSelect = useCallback(
     (dateStr: string) => {
       onSelectDate(dateStr);
@@ -209,7 +228,7 @@ function ReportDateStripInner({
         </TouchableOpacity>
       </View>
 
-      <View style={styles.weekRow}>
+      <View style={styles.weekRow} {...panResponder.panHandlers}>
         {weekDays.map((d) => {
           const dateStr = getLocalDateString(d);
           const isSelected = dateStr === selectedDate;
