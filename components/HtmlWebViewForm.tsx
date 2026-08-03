@@ -44,6 +44,7 @@ export default function HtmlWebViewForm({
   onBack,
 }: {
   title: string;
+  /** Either a data:text/html;base64,... URI or a plain HTML string */
   htmlSource: string;
   onBack: () => void;
 }) {
@@ -99,7 +100,7 @@ export default function HtmlWebViewForm({
       <View style={styles.container}>
         <WebView
           ref={webViewRef}
-          source={{ html: htmlSource }}
+          source={htmlSource.startsWith('data:') ? { uri: htmlSource } : { html: htmlSource }}
           originWhitelist={['*']}
           injectedJavaScript={INJECTED_JAVASCRIPT}
           onMessage={handleMessage}
