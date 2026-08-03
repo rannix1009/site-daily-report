@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 // 請確認安裝了 webview: npx expo install react-native-webview
 import { WebView } from 'react-native-webview';
+import Slider from '@react-native-community/slider';
 
 import {
   IosNavBar,
@@ -1096,6 +1097,41 @@ const DateTimePickerBlock = ({
 };
 
 
+
+const QuantitySlider = ({ value, onChange }: { value: string, onChange: (v: string) => void }) => {
+  const numValue = parseInt(value, 10) || 1;
+  const updateValue = (newVal: number) => {
+    let v = Math.max(1, Math.min(30, newVal));
+    onChange(String(v));
+  };
+  return (
+    <View style={{ marginTop: 12 }}>
+      <Text style={styles.label}>數量</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#2a1f18', borderRadius: 8, padding: 12, marginTop: 8 }}>
+        <TouchableOpacity onPress={() => updateValue(numValue - 1)} style={{ backgroundColor: '#3d2618', width: 40, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 20 }}>
+          <Text style={{ color: '#fff', fontSize: 24, fontWeight: 'bold', lineHeight: 28 }}>-</Text>
+        </TouchableOpacity>
+        <Slider
+          style={{ flex: 1, height: 40, marginHorizontal: 10 }}
+          minimumValue={1}
+          maximumValue={30}
+          step={1}
+          value={numValue}
+          onValueChange={updateValue}
+          minimumTrackTintColor="#c9955a"
+          maximumTrackTintColor="#3d2618"
+          thumbTintColor="#e0b27a"
+        />
+        <TouchableOpacity onPress={() => updateValue(numValue + 1)} style={{ backgroundColor: '#3d2618', width: 40, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 20 }}>
+          <Text style={{ color: '#fff', fontSize: 24, fontWeight: 'bold', lineHeight: 28 }}>+</Text>
+        </TouchableOpacity>
+      </View>
+      <View style={{ alignItems: 'center', marginTop: 4 }}>
+        <Text style={{ color: '#c9955a', fontSize: 18, fontWeight: 'bold' }}>{numValue}</Text>
+      </View>
+    </View>
+  );
+};
 const PresetInput = ({
   label,
   value,
@@ -1543,23 +1579,9 @@ export default function FormsScreen() {
         />
 
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: bottomInset }} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
-          <Text style={styles.label}>申請單位</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="例如：思源帷幕"
-            placeholderTextColor="#9a8778"
-            value={entryUnit}
-            onChangeText={setEntryUnit}
-          />
+          <PresetInput label="申請單位" placeholder="例如：思源營造" value={entryUnit} onChange={setEntryUnit} presetKey="@preset_entry_unit" />
 
-          <Text style={styles.label}>車號</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="例如：ABC-1234"
-            placeholderTextColor="#9a8778"
-            value={entryVehicleNo}
-            onChangeText={setEntryVehicleNo}
-          />
+          <PresetInput label="車號" placeholder="例如：ABC-1234" value={entryVehicleNo} onChange={setEntryVehicleNo} presetKey="@preset_entry_vehicle" />
 
           <DateTimePickerBlock
             useDate={useDate}
@@ -1570,45 +1592,16 @@ export default function FormsScreen() {
             setEndTime={setEndTime}
           />
 
-          <Text style={styles.label}>名稱（材料/機具）</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="例如：保養堆高機、鋼筋、模板"
-            placeholderTextColor="#9a8778"
-            value={entryItemName}
-            onChangeText={setEntryItemName}
-          />
+          <PresetInput label="名稱（材料/機具）" placeholder="例如：保養高空車、鋼筋、模板" value={entryItemName} onChange={setEntryItemName} presetKey="@preset_entry_item" />
 
           <GateSelector label="進場大門" value={entryInGate} onChange={setEntryInGate} presetKey="@preset_entry_gate" />
           <GateSelector label="出場大門" value={entryOutGate} onChange={setEntryOutGate} presetKey="@preset_entry_gate" />
 
-          <Text style={styles.label}>數量</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="例如：1"
-            placeholderTextColor="#9a8778"
-            value={entryQuantity}
-            onChangeText={setEntryQuantity}
-            keyboardType="number-pad"
-          />
+          <QuantitySlider value={entryQuantity} onChange={setEntryQuantity} />
 
-          <Text style={styles.label}>申請人簽名（姓名）</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="例如：王小明"
-            placeholderTextColor="#9a8778"
-            value={applicant}
-            onChangeText={setApplicant}
-          />
+          <PresetInput label="申請人簽名（姓名）" placeholder="例如：陳小明" value={applicant} onChange={setApplicant} presetKey="@preset_applicant" />
 
-          <Text style={styles.label}>存放位置</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="例如：1F、B2F 物料堆置區"
-            placeholderTextColor="#9a8778"
-            value={entryStorageLocation}
-            onChangeText={setEntryStorageLocation}
-          />
+          <PresetInput label="存放位置" placeholder="例如：3F、B2F 鋼筋置放區" value={entryStorageLocation} onChange={setEntryStorageLocation} presetKey="@preset_entry_storage" />
 
           <TouchableOpacity
             style={[styles.generateButton, { backgroundColor: '#4a6b5d', marginBottom: 12 }]}
