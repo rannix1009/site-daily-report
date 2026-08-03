@@ -1388,13 +1388,10 @@ export default function FormsScreen() {
         entryStorageLocation,
       })
     ).catch((e) => console.log('儲存表單預設值失敗', e));
-  }, [company, elevatorLocation, applicant, entryUnit, entryInGate, entryOutGate, entryVehicleNo, entryItemName, entryQuantity, entryStorageLocation]);
+  }, [company, elevatorLocation, floor, items, applicant, entryUnit, entryInGate, entryOutGate, entryVehicleNo, entryItemName, entryQuantity, entryStorageLocation]);
 
   const handleGenerateElevatorPdf = async () => {
-    if (!floor.trim()) {
-      Alert.alert('請填寫載運樓層', '至少要填寫這次要載運到哪個樓層');
-      return;
-    }
+    
 
     const useDateRange = `${formatChineseDate(useDate)} ${startTime}〜${endTime}`;
     const fillDate = formatChineseDate(getLocalDateString(new Date()));
@@ -1691,32 +1688,11 @@ export default function FormsScreen() {
       />
 
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: bottomInset }} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
-        <Text style={styles.label}>申請廠商</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="例如：測試營造有限公司"
-          placeholderTextColor="#9a8778"
-          value={company}
-          onChangeText={setCompany}
-        />
+        <PresetInput label="申請廠商" placeholder="例如：測試營造有限公司" value={company} onChange={setCompany} presetKey="@preset_elevator_company" />
 
-        <Text style={styles.label}>電梯位置</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="例如：C棟EC-2"
-          placeholderTextColor="#9a8778"
-          value={elevatorLocation}
-          onChangeText={setElevatorLocation}
-        />
+        <PresetInput label="電梯位置" placeholder="例如：C棟EC-2" value={elevatorLocation} onChange={setElevatorLocation} presetKey="@preset_elevator_location" />
 
-        <Text style={styles.label}>載運樓層</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="例如：5F 或 5F〜8F"
-          placeholderTextColor="#9a8778"
-          value={floor}
-          onChangeText={setFloor}
-        />
+        <PresetInput label="載運樓層" placeholder="例如：5F 或 5F〜8F" value={floor} onChange={setFloor} presetKey="@preset_elevator_floor" />
 
         <DateTimePickerBlock
           useDate={useDate}
@@ -1727,24 +1703,9 @@ export default function FormsScreen() {
           setEndTime={setEndTime}
         />
 
-        <Text style={styles.label}>載運物品及數量</Text>
-        <TextInput
-          style={[styles.input, styles.multilineInput]}
-          placeholder="例如：鋼筋、模板材料，共 3 車次"
-          placeholderTextColor="#9a8778"
-          value={items}
-          onChangeText={setItems}
-          multiline
-        />
+        <PresetInput label="載運物品及數量" placeholder="例如：鋼筋、模板材料，共 3 車次" value={items} onChange={setItems} presetKey="@preset_elevator_items" multiline={true} />
 
-        <Text style={styles.label}>申請人姓名及電話</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="例如：王小明 0912-345-678"
-          placeholderTextColor="#9a8778"
-          value={applicant}
-          onChangeText={setApplicant}
-        />
+        <PresetInput label="申請人姓名及電話" placeholder="例如：王小明 0912-345-678" value={applicant} onChange={setApplicant} presetKey="@preset_applicant" />
 
         <TouchableOpacity
           style={[styles.generateButton, generating && { opacity: 0.6 }]}
