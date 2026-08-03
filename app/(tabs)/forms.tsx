@@ -1322,7 +1322,7 @@ const FormListCard = ({
 export default function FormsScreen() {
   const bottomInset = useIosBottomInset(24);
   // 新增 dailyReport 的狀態
-  const [activeView, setActiveView] = useState<'list' | 'elevator' | 'inspection' | 'entryExit' | 'dailyReport'>('list');
+  const [activeView, setActiveView] = useState<'list' | 'elevator' | 'inspection' | 'entryExit' | 'dailyReport' | 'inspectionFormPrint' | 'measurementPhotoLayout' | 'coordElevTableGen'>('list');
 
   const [company, setCompany] = useState('');
   const [elevatorLocation, setElevatorLocation] = useState('C棟EC-2');
@@ -1568,6 +1568,16 @@ export default function FormsScreen() {
 
   if (activeView === 'inspection') {
     return <InspectionPhotoForm onBack={() => setActiveView('list')} />;
+  }
+
+  if (activeView === 'inspectionFormPrint') {
+    return <HtmlWebViewForm title="各項查驗表格列印" htmlSource={inspectionFormPrintHtml} onBack={() => setActiveView('list')} />;
+  }
+  if (activeView === 'measurementPhotoLayout') {
+    return <HtmlWebViewForm title="測量查驗照片排版" htmlSource={measurementPhotoLayoutHtml} onBack={() => setActiveView('list')} />;
+  }
+  if (activeView === 'coordElevTableGen') {
+    return <HtmlWebViewForm title="座標/高程表格生成" htmlSource={coordElevTableGenHtml} onBack={() => setActiveView('list')} />;
   }
 
   if (activeView === 'entryExit') {

@@ -1,0 +1,1582 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>測量查驗照片排版系統 (深棕色主題完全版)</title>
+  
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap');
+
+    /* ===== 深焙咖啡主題 ===== */
+    :root {
+      --primary:      #b45309; /* 深焦糖棕 (amber-700) */
+      --primary-hover:#92400e; /* 深棕 (amber-800) */
+      --primary-light: #d97706; /* 亮琥珀 (amber-600) */
+      --accent:       #c8971a; /* 金銅色 */
+      --bg:           #120e0b; /* 極深焙黑咖啡 */
+      --bg2:          #1a1210; /* 次深背景 */
+      --panel-bg:     #231a15; /* 深焙面板 */
+      --card-bg:      #2e201a; /* 卡片底色 */
+      --card-inner:   #3a2820; /* 內嵌卡片 */
+      --border:       #5c3d2e; /* 咖啡邊框 */
+      --border-light: #7c5342; /* 淺咖啡邊框 */
+      --text-main:    #f5ede6; /* 奶白主文字 */
+      --text-muted:   #b5977f; /* 淡棕輔助文字 */
+      --text-dim:     #7a5540; /* 暗棕提示文字 */
+      --green:        #34d399;
+      --red:          #f87171;
+    }
+    body {
+      font-family: 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+      background: radial-gradient(ellipse at top, #1e1109 0%, var(--bg) 70%);
+      color: var(--text-main);
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+    }
+
+    .control-panel {
+      background: linear-gradient(160deg, var(--panel-bg) 0%, var(--bg2) 100%);
+      margin: 20px auto;
+      max-width: 1200px;
+      padding: 28px;
+      border-radius: 16px;
+      box-shadow: 0 16px 40px -8px rgba(0,0,0,0.8), inset 0 1px 0 rgba(200,151,26,0.08);
+      border: 1px solid var(--border);
+    }
+
+    /* 滑桿樣式 */
+    input[type="range"] {
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      background: var(--card-inner);
+      border-radius: 4px;
+    }
+
+    /* 按鈕通用樣式 */
+    .btn-step {
+      background: var(--card-inner);
+      color: var(--text-main);
+      border: 1px solid var(--border);
+      padding: 3px 10px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: bold;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      flex-shrink: 0;
+      line-height: 1.5;
+    }
+    .btn-step:hover {
+      background: var(--border-light);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-step-minus { color: #fca5a5; }
+    .btn-step-plus  { color: #6ee7b7; }
+    .btn-step-minus:hover { background: #7f1d1d55; border-color: #f87171; }
+    .btn-step-plus:hover  { background: #0652291a; border-color: #34d399; }
+
+    /* 數值顯示徽章 */
+    .val-badge {
+      font-size: 13px;
+      font-weight: 800;
+      min-width: 42px;
+      text-align: center;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      letter-spacing: 0.5px;
+    }
+
+    /* ===== 施工位置滑桿控制器 ===== */
+    .loc-num-ctrl {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg);
+      border-radius: 6px;
+      border: 1px solid var(--border-light);
+      overflow: hidden;
+      height: 30px;
+    }
+    .loc-num-btn {
+      background: var(--card-inner);
+      border: none;
+      color: var(--accent);
+      font-weight: 900;
+      font-size: 15px;
+      width: 28px;
+      height: 100%;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s;
+      user-select: none;
+      flex-shrink: 0;
+    }
+    .loc-num-btn:hover { background: var(--border); color: #fff; }
+    .loc-num-in {
+      width: 42px;
+      border: none;
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      text-align: center;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      height: 100%;
+      outline: none;
+      background: var(--bg);
+      color: var(--text-main);
+      -moz-appearance: textfield;
+    }
+    .loc-num-in::-webkit-outer-spin-button,
+    .loc-num-in::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    .loc-slider-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+    }
+    .loc-preview {
+      background: var(--bg);
+      border: 1px dashed var(--border-light);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--accent);
+      letter-spacing: 0.5px;
+      margin-top: 10px;
+      word-break: break-all;
+    }
+    .loc-cb-label {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+    .loc-range-group {
+      background: var(--card-inner);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px 8px;
+      margin-top: 8px;
+    }
+
+    /* 列印專屬設定 */
+
+    @media print {
+      body { background: white; color: black; }
+      .no-print { display: none !important; }
+      @page { 
+        margin: 0; 
+        size: A4 portrait; 
+      }
+    }
+
+    .print-area {
+      width: 210mm; 
+      margin: 0 auto;
+      background: white;
+    }
+    .a4-page {
+      width: 210mm;
+      min-height: 297mm;
+      height: 297mm;
+      padding: 10mm 12mm; 
+      box-sizing: border-box;
+      page-break-after: always;
+      page-break-inside: avoid;
+      background: white;
+      box-shadow: 0 0 8px rgba(0,0,0,0.1);
+      margin-bottom: 20px;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    @media print {
+      .print-area { width: 100%; }
+      .a4-page { 
+        box-shadow: none !important; 
+        margin-bottom: 0 !important; 
+        height: 297mm !important;
+        min-height: 297mm !important;
+      }
+      .a4-page:last-child {
+        page-break-after: avoid !important;
+        margin-bottom: 0 !important;
+      }
+    }
+
+    /* 標題與表格標楷體字型設定 */
+    .doc-header {
+      width: 100%;
+      text-align: center;
+      color: #000;
+      font-family: '標楷體', 'BiauKai', 'DFKai-SB', 'PMingLiU', 'MingLiU', serif; 
+      margin-bottom: 4px;
+    }
+    .doc-title {
+      font-size: 21px;
+      font-weight: bold;
+      letter-spacing: 1px;
+      line-height: 1.3;
+      outline: none;
+    }
+    .doc-subtitle {
+      font-size: 20px;
+      font-weight: bold;
+      letter-spacing: 2px;
+      line-height: 1.3;
+      margin-top: 4px;
+      margin-bottom: 12px;
+      outline: none;
+    }
+    .doc-info {
+      text-align: left;
+      font-size: 14px;
+      line-height: 1.6;
+      margin-bottom: 2px;
+    }
+
+    .word-table {
+      width: 100%;
+      flex: 1; 
+      border-collapse: collapse;
+      table-layout: fixed; 
+      margin-bottom: 0; 
+    }
+    
+    .word-table th, .word-table td {
+      border: 1px solid #000;
+      padding: 3px 6px;
+      vertical-align: middle;
+      text-align: center; 
+      font-size: 13px;
+      line-height: 1.3;
+      color: #000; 
+      font-family: '標楷體', 'BiauKai', 'DFKai-SB', 'PMingLiU', 'MingLiU', serif;
+    }
+    
+    /* 26px 緊緻高度，不破版 */
+    .text-row th, .text-row td {
+      height: 26px !important; 
+      max-height: 26px !important;
+      box-sizing: border-box;
+      overflow: hidden;
+    }
+
+    .word-table th {
+      width: 13%; 
+      font-weight: normal;
+      background-color: #fafafa;
+    }
+    .word-table td.val-col {
+      width: 37%; 
+      overflow: hidden; 
+    }
+
+    /* 讓照片自動填滿剩餘高度的黑科技 */
+    .img-cell {
+      padding: 0 !important;
+      text-align: center;
+      vertical-align: middle;
+      position: relative; 
+      height: auto; 
+    }
+    
+    .img-wrapper {
+      position: absolute; 
+      top: 3px; left: 3px; right: 3px; bottom: 3px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+    }
+    .img-wrapper img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain; 
+    }
+    
+    .empty-img {
+      color: #94a3b8;
+      font-size: 13px;
+      border: 1px dashed #cbd5e1;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background-color: #f8fafc;
+      font-family: 'Noto Sans TC', sans-serif;
+    }
+
+    .editable-field {
+      width: 100%;
+      outline: none;
+      color: #000; 
+    }
+    
+    /* 自動縮放機制 */
+    .auto-shrink-field {
+      white-space: nowrap !important;
+      overflow: hidden;
+      display: block;
+      width: 100%;
+    }
+
+    /* 靠左置中 */
+    .align-left {
+      text-align: left !important;
+      transform-origin: left center !important;
+      padding-left: 6px;
+    }
+
+    .editable-field:focus {
+      background-color: #f1f5f9;
+    }
+    
+    @media print {
+      .editable-field[placeholder]:empty:before { content: ""; }
+      .editable-field:focus { background-color: transparent; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="control-panel no-print">
+    <div style="border-bottom:2px solid var(--border); padding-bottom:16px; margin-bottom:24px;">
+      <h1 style="font-size:1.4rem; font-weight:800; color:var(--accent); display:flex; align-items:center; gap:10px; margin:0;">
+        <svg style="width:28px;height:28px; flex-shrink:0;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+        測量查驗照片排版系統
+        <span style="font-size:0.75rem; font-weight:500; color:var(--text-muted); background:var(--card-inner); padding:3px 12px; border-radius:20px; border:1px solid var(--border); margin-left:4px;">深焙咖啡主題</span>
+      </h1>
+      <p style="color:var(--text-dim); margin-top:8px; font-size:0.85rem;">深色護眼模式啟動。三種模式的照片已獨立分開，切換不影響資料。</p>
+    </div>
+
+    <!-- 模式切換頁籤 -->
+    <div class="flex flex-col md:flex-row gap-3 mb-6">
+      <button id="tabCoord" onclick="setMode('coord')" style="flex:1; padding:12px 16px; border-radius:10px; font-weight:700; font-size:0.95rem; background:linear-gradient(135deg,#92400e,#b45309); color:#fff; border:1px solid var(--accent); box-shadow:0 4px 12px rgba(180,83,9,0.35);">
+        📍 座標查驗 (4張/組)
+      </button>
+      <button id="tabElev" onclick="setMode('elev')" style="flex:1; padding:12px 16px; border-radius:10px; font-weight:700; font-size:0.95rem; background:var(--card-bg); color:var(--text-muted); border:1px solid var(--border);">
+        📏 高程與間隙查驗 (2張/組)
+      </button>
+      <button id="tabPull" onclick="setMode('pull')" style="flex:1; padding:12px 16px; border-radius:10px; font-weight:700; font-size:0.95rem; background:var(--card-bg); color:var(--text-muted); border:1px solid var(--border);">
+        🔗 拉拔試驗查驗 (12張/組, 最多10組)
+      </button>
+    </div>
+
+    <!-- 全域變數設定區 -->
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:20px; margin-bottom:20px; background:var(--card-bg); padding:20px; border-radius:12px; border:1px solid var(--border);">
+      <!-- ===== 施工位置 X/Y 滑桿介面 ===== -->
+      <div style="grid-column: 1 / -1;">
+        <label style="display:block; font-size:0.8rem; font-weight:700; color:var(--text-muted); margin-bottom:10px;">📍 預設施工位置</label>
+
+        <!-- 樓層 -->
+        <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
+          <span style="font-size:0.8rem; font-weight:700; color:var(--text-muted); width:60px; flex-shrink:0;">樓層</span>
+          <span style="font-size:0.85rem; font-weight:700; color:var(--text-dim);">C1 -</span>
+          <div class="loc-slider-row">
+            <div class="loc-num-ctrl">
+              <button class="loc-num-btn" onclick="locAdjust('loc-floor',-1)">−</button>
+              <input type="number" id="loc-floor" class="loc-num-in" value="12" min="1" max="53" oninput="locSyncSlider('loc-floor')">
+              <button class="loc-num-btn" onclick="locAdjust('loc-floor',1)">+</button>
+            </div>
+            <input type="range" id="loc-floor-slider" min="1" max="53" value="12" style="flex:1; height:5px;" oninput="locSyncInput('loc-floor')">
+          </div>
+          <span style="font-size:0.85rem; font-weight:700; color:var(--text-dim);">F</span>
+        </div>
+
+        <!-- X/Y 分段區域 -->
+        <div id="loc-ranges-container"></div>
+
+        <button id="loc-add-btn" onclick="locAddRange()" style="margin-top:8px; width:100%; background:var(--card-inner); border:1px dashed var(--border-light); color:var(--text-muted); border-radius:8px; padding:7px; font-size:0.8rem; font-weight:700; cursor:pointer; transition:background 0.15s;" onmouseover="this.style.background='var(--border)'" onmouseout="this.style.background='var(--card-inner)'">
+          ➕ 新增一組 X/Y 區間（最多5段）
+        </button>
+
+        <!-- 預覽 & 隱藏的 globalLocation -->
+        <div id="loc-preview" class="loc-preview">C1-12F X18~X23/Y0~Y3</div>
+        <input type="hidden" id="globalLocation" value="C1-12F X18~X23/Y0~Y3">
+      </div>
+
+      <div>
+        <label style="display:block; font-size:0.8rem; font-weight:700; color:var(--text-muted); margin-bottom:6px;">📅 預設施工日期</label>
+        <input type="text" id="globalDate" style="width:100%; padding:8px 10px; background:var(--bg); border:1px solid var(--border); border-radius:8px; color:var(--text-main); font-size:0.85rem; outline:none; box-sizing:border-box;" value="115.3.31">
+      </div>
+      <div>
+        <label style="display:block; font-size:0.8rem; font-weight:700; color:var(--text-muted); margin-bottom:6px;">🔤 埋件代號前綴</label>
+        <div style="display:flex; border-radius:8px; overflow:hidden; border:1px solid var(--border);">
+          <button id="prefixM" style="flex:1; padding:8px; font-size:0.85rem; font-weight:700; background:linear-gradient(135deg,#92400e,#b45309); color:#fff; border:none; cursor:pointer;" onclick="setGlobalPrefix('M')">M</button>
+          <button id="prefixL" style="flex:1; padding:8px; font-size:0.85rem; font-weight:700; background:var(--card-inner); color:var(--text-muted); border:none; cursor:pointer;" onclick="setGlobalPrefix('L')">L</button>
+        </div>
+        <input type="hidden" id="globalPrefix" value="M">
+      </div>
+    </div>
+
+    <!-- 高程與間隙專屬的全局設定 -->
+    <div id="mode2Globals" style="display:none; grid-template-columns:1fr 1fr; gap:20px; margin-bottom:20px; background:var(--card-bg); padding:20px; border-radius:12px; border:1px solid var(--border);">
+      <div>
+        <label style="display:block; font-size:0.8rem; font-weight:700; color:var(--text-muted); margin-bottom:6px;">📐 預設高程設計值 (mm)</label>
+        <input type="text" id="globalElevDesign" style="width:100%; padding:8px 10px; background:var(--bg); border:1px solid var(--border); border-radius:8px; color:var(--text-main); font-size:0.85rem; outline:none; box-sizing:border-box;" value="±25">
+      </div>
+      <div>
+        <label style="display:block; font-size:0.8rem; font-weight:700; color:var(--text-muted); margin-bottom:6px;">📏 預設與收邊版距離設計值 (mm)</label>
+        <input type="text" id="globalGapDesign" style="width:100%; padding:8px 10px; background:var(--bg); border:1px solid var(--border); border-radius:8px; color:var(--text-main); font-size:0.85rem; outline:none; box-sizing:border-box;" value="47">
+      </div>
+    </div>
+
+    <!-- 動態生成的高級控制器容器 -->
+    <div id="advanced-controls" class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+      <!-- 由 JS 動態注入控制面板 -->
+    </div>
+
+    <div style="margin-bottom:20px;">
+      <div id="dropZone" style="border:2px dashed var(--accent); background:var(--card-bg); border-radius:14px; padding:32px; text-align:center; cursor:pointer; transition:background 0.2s;" onclick="document.getElementById('fileInput').click()">
+        <svg style="display:block; margin:0 auto 10px; width:40px; height:40px; color:var(--accent); stroke:var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
+        <p style="color:var(--accent); font-weight:700; font-size:1rem; margin:0 0 4px;">點擊此處選擇照片，或將照片「一起拖曳」到這裡</p>
+        <p style="color:var(--text-dim); font-size:0.78rem; margin:0;">系統將強制按照「檔案名稱順序」排列，確保照片絕對不亂序</p>
+      </div>
+      <input type="file" id="fileInput" multiple accept="image/*" class="hidden" onchange="handleFiles(this.files)">
+    </div>
+
+    <!-- 隱藏的儀器照片上傳器 -->
+    <input type="file" id="instFileInput1" accept="image/*" class="hidden" onchange="handleInstFile(this.files, 1)">
+    <input type="file" id="instFileInput2" accept="image/*" class="hidden" onchange="handleInstFile(this.files, 2)">
+
+    <div style="display:flex; flex-wrap:wrap; gap:12px;">
+      <button onclick="handlePrint()" style="flex:1; min-width:180px; background:linear-gradient(135deg,#92400e,#b45309); color:#fff; font-weight:700; padding:12px 20px; border-radius:10px; border:1px solid var(--accent); cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px; box-shadow:0 4px 14px rgba(180,83,9,0.4);">
+        <svg style="width:20px;height:20px;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+        輸出 PDF / 列印查驗表
+      </button>
+      <button onclick="undoAction()" id="undoBtn" style="background:var(--card-inner); color:#fbbf24; font-weight:700; padding:12px 20px; border-radius:10px; border:1px solid #78350f; cursor:pointer; opacity:0.4;" title="上一動 (Ctrl+Z)">
+        ↩ 上一動
+      </button>
+      <button onclick="clearAllValues()" style="background:#1c1408; color:#d97706; font-weight:700; padding:12px 20px; border-radius:10px; border:1px solid #78350f; cursor:pointer;">
+        🧹 全部清空數值
+      </button>
+      <button onclick="reverseImages()" style="background:var(--card-inner); color:var(--text-main); font-weight:700; padding:12px 20px; border-radius:10px; border:1px solid var(--border); cursor:pointer;">
+        🔄 反轉照片順序
+      </button>
+      <button onclick="clearAll()" style="background:#450a0a88; color:#fca5a5; font-weight:700; padding:12px 20px; border-radius:10px; border:1px solid #7f1d1d; cursor:pointer;">
+        🗑️ 清除當前模式照片
+      </button>
+    </div>
+  </div>
+
+  <div class="print-area" id="printArea">
+    <!-- 將由 JS 動態生成 PDF 排版 -->
+  </div>
+
+  <div id="toastMessage" class="fixed bottom-10 left-1/2 transform -translate-x-1/2 bg-stone-800 text-white px-6 py-4 rounded-lg shadow-2xl opacity-0 pointer-events-none transition-opacity duration-300 z-50 flex items-center gap-3 no-print border border-stone-600">
+    <svg class="w-6 h-6 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+    <div>
+      <p class="font-bold">目前在預覽模式下無法彈出列印視窗</p>
+      <p class="text-sm text-stone-300">請按鍵盤 <kbd class="bg-stone-700 px-1 rounded">Ctrl</kbd> + <kbd class="bg-stone-700 px-1 rounded">P</kbd>，或將此檔案存為 .html 後在電腦上直接開啟。</p>
+    </div>
+  </div>
+
+  <script>
+    // =============================================
+    // 狀態管理：每個模式獨立保存
+    // =============================================
+    let uploadedImagesCoord = [];
+    let uploadedImagesElev = [];
+    let uploadedImagesPull = [];
+
+    let currentMode = 'coord';
+    let instrumentImg1 = null;
+    let instrumentImg2 = null;
+
+    // 每個模式的數值狀態存檔（切換頁籤時保存/還原）
+    const modeState = { coord: {}, elev: {}, pull: {} };
+
+    // Undo 堆疊（只存當前模式的快照）
+    let undoStack = [];
+    const MAX_UNDO = 30;
+
+    // =============================================
+    // 快照輔助
+    // =============================================
+    function captureCurrentState() {
+      const state = {};
+      document.querySelectorAll('#advanced-controls input, #advanced-controls select').forEach(el => {
+        if (el.id) state[el.id] = el.value;
+      });
+      return state;
+    }
+
+    function pushUndo() {
+      const snap = captureCurrentState();
+      undoStack.push(snap);
+      if (undoStack.length > MAX_UNDO) undoStack.shift();
+      updateUndoBtn();
+    }
+
+    function updateUndoBtn() {
+      const btn = document.getElementById('undoBtn');
+      if (!btn) return;
+      btn.style.opacity = undoStack.length > 0 ? '1' : '0.4';
+    }
+
+    function undoAction() {
+      if (undoStack.length === 0) return;
+      const snap = undoStack.pop();
+      updateUndoBtn();
+      // 還原快照到 DOM
+      Object.entries(snap).forEach(([id, val]) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.value = val;
+        // 同步 display badge
+        const parts = id.split('_');
+        if (id.startsWith('slider_')) {
+          const i = parts[1]; const pid = parts.slice(2).join('_');
+          syncDiffDragSilent(i, pid);
+        } else if (id.startsWith('m_slider_')) {
+          const i = parts[2];
+          syncMSilent(i);
+        }
+      });
+      renderPages();
+    }
+
+    // =============================================
+    // 模式切換：保存 / 還原數值
+    // =============================================
+    function saveStateForMode(mode) {
+      const state = {};
+      document.querySelectorAll('#advanced-controls input, #advanced-controls select').forEach(el => {
+        if (el.id) state[el.id] = el.value;
+      });
+      modeState[mode] = state;
+    }
+
+    function restoreStateForMode(mode) {
+      const state = modeState[mode] || {};
+      Object.entries(state).forEach(([id, val]) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.value = val;
+        if (id.startsWith('slider_')) {
+          const parts = id.split('_');
+          const i = parts[1]; const pid = parts.slice(2).join('_');
+          syncDiffDragSilent(i, pid);
+        } else if (id.startsWith('m_slider_')) {
+          const parts = id.split('_');
+          syncMSilent(parts[2]);
+        }
+      });
+    }
+
+    // =============================================
+    // 全部清空數值
+    // =============================================
+    function clearAllValues() {
+      pushUndo();
+      document.querySelectorAll('#advanced-controls input[type="number"], #advanced-controls input[type="hidden"]').forEach(el => {
+        el.value = '';
+      });
+      // 重置滑桿到中間/預設
+      document.querySelectorAll('#advanced-controls input[type="range"]').forEach(el => {
+        const id = el.id;
+        if (id.startsWith('m_slider_')) { el.value = 1; syncMSilent(id.split('_')[2]); }
+        else if (id.startsWith('slider_') && id.endsWith('_gap')) { el.value = el.min; }
+        else if (id.startsWith('slider_')) { el.value = 0; }
+        const parts = id.split('_');
+        if (id.startsWith('slider_')) {
+          const i = parts[1]; const pid = parts.slice(2).join('_');
+          syncDiffDragSilent(i, pid);
+        }
+      });
+      renderPages();
+    }
+
+    // =============================================
+    // 埋件拉拔試驗 標準值資料庫
+    // =============================================
+    const pullData = {
+      'MJ-01':  { s: 5487, t: 986,  s15: 8231, t15: 1480 },
+      'MJ-01B': { s: 5487, t: 986,  s15: 8231, t15: 1480 },
+      'MJ-02':  { s: 4235, t: 1350, s15: 6352, t15: 2026 },
+      'MJ-03':  { s: 4235, t: 1350, s15: 6352, t15: 2026 },
+      'MJ-04':  { s: 1226, t: 2008, s15: 1839, t15: 3012 },
+      'MJ-05':  { s: 1795, t: 2086, s15: 2692, t15: 3129 },
+      'MJ-06':  { s: 1212, t: 1350, s15: 1818, t15: 2026 },
+      'MJ-08':  { s: 1058, t: 1641, s15: 1588, t15: 2461 },
+      'MJ-20':  { s: 4886, t: 1135, s15: 7329, t15: 1703 }
+    };
+
+    function setMode(mode) {
+      // 切換前先儲存當前模式的數值
+      saveStateForMode(currentMode);
+      // 切換後清除 undo 堆疊（避免跨模式還原）
+      undoStack = [];
+      updateUndoBtn();
+
+      currentMode = mode;
+
+      const tabCoord = document.getElementById('tabCoord');
+      const tabElev = document.getElementById('tabElev');
+      const tabPull = document.getElementById('tabPull');
+      const mode2Globals = document.getElementById('mode2Globals');
+      const advControls = document.getElementById('advanced-controls');
+      
+      const activeStyle = 'flex:1; padding:12px 16px; border-radius:10px; font-weight:700; font-size:0.95rem; background:linear-gradient(135deg,#92400e,#b45309); color:#fff; border:1px solid var(--accent); box-shadow:0 4px 12px rgba(180,83,9,0.35); cursor:pointer;';
+      const inactiveStyle = 'flex:1; padding:12px 16px; border-radius:10px; font-weight:700; font-size:0.95rem; background:var(--card-bg); color:var(--text-muted); border:1px solid var(--border); cursor:pointer;';
+
+      tabCoord.style.cssText = mode === 'coord' ? activeStyle : inactiveStyle;
+      tabElev.style.cssText = mode === 'elev' ? activeStyle : inactiveStyle;
+      tabPull.style.cssText = mode === 'pull' ? activeStyle : inactiveStyle;
+      
+      if (mode === 'coord') {
+        mode2Globals.style.display = 'none';
+        advControls.className = "grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6"; 
+      } else if (mode === 'elev') {
+        mode2Globals.style.display = 'grid'; 
+        advControls.className = "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-6"; 
+      } else if (mode === 'pull') {
+        mode2Globals.style.display = 'none'; 
+        advControls.className = "grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6"; 
+      }
+      
+      buildControls();
+      // 建立控制器後還原此模式的數值
+      restoreStateForMode(currentMode);
+      renderPages();
+    }
+
+    function setGlobalPrefix(prefix) {
+      document.getElementById('globalPrefix').value = prefix;
+      const btnM = document.getElementById('prefixM');
+      const btnL = document.getElementById('prefixL');
+      const activeBtn = 'flex:1; padding:8px; font-size:0.85rem; font-weight:700; background:linear-gradient(135deg,#92400e,#b45309); color:#fff; border:none; cursor:pointer;';
+      const inactiveBtn = 'flex:1; padding:8px; font-size:0.85rem; font-weight:700; background:var(--card-inner); color:var(--text-muted); border:none; cursor:pointer;';
+      
+      if (prefix === 'M') {
+        btnM.style.cssText = activeBtn;
+        btnL.style.cssText = inactiveBtn;
+      } else {
+        btnL.style.cssText = activeBtn;
+        btnM.style.cssText = inactiveBtn;
+      }
+      
+      document.querySelectorAll('.prefix-label').forEach(el => el.innerText = prefix);
+      renderPages(); 
+    }
+
+    function buildControls() {
+      const container = document.getElementById('advanced-controls');
+      const currentPrefix = document.getElementById('globalPrefix').value;
+      let html = '';
+      
+      if (currentMode === 'coord') {
+        const points = [
+          { id: 'an', name: 'A點 N' }, { id: 'ae', name: 'A點 E' },
+          { id: 'bn', name: 'B點 N' }, { id: 'be', name: 'B點 E' }
+        ];
+
+        for(let i=0; i<6; i++) {
+          let pointHtml = points.map(p => `
+            <div style="background:var(--card-inner); padding:10px; border-radius:10px; border:1px solid var(--border);">
+              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+                <label style="font-size:0.75rem; font-weight:700; color:var(--text-muted);">${p.name} 差值</label>
+                <div style="display:flex; align-items:center; gap:4px;">
+                  <span class="val-badge" id="val_display_${i}_${p.id}" style="color:var(--accent);">0</span>
+                  <button class="btn-step" onclick="clearDiff(${i}, '${p.id}')" title="清空" style="padding:1px 6px; color:var(--text-dim); font-size:11px;">×</button>
+                </div>
+              </div>
+              <div style="display:flex; align-items:center; gap:6px; margin-bottom:6px;">
+                <button class="btn-step btn-step-minus" onclick="stepDiffDrag(${i}, '${p.id}', -1)">−1</button>
+                <input type="range" id="slider_${i}_${p.id}" min="-25" max="25" value="0" style="flex:1; height:6px;" oninput="syncDiffDrag(${i}, '${p.id}')" onchange="syncDiffDragCommit(${i}, '${p.id}')">
+                <button class="btn-step btn-step-plus" onclick="stepDiffDrag(${i}, '${p.id}', 1)">+1</button>
+              </div>
+              <input type="hidden" id="val_${i}_${p.id}" value="0">
+            </div>
+          `).join('');
+
+          html += `
+            <div style="background:var(--card-bg); padding:16px; border-radius:14px; border:1px solid var(--border); box-shadow:0 4px 12px rgba(0,0,0,0.4);">
+              <h3 style="color:var(--text-main); font-weight:800; margin:0 0 12px; padding-bottom:10px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; font-size:0.95rem;">
+                <span>第 ${i+1} 組 <span style="font-size:0.72rem; color:var(--text-dim); font-weight:400;">(照片 ${i*4+1}~${i*4+4})</span></span>
+              </h3>
+              <div style="display:flex; align-items:center; gap:8px; margin-bottom:14px; background:var(--card-inner); padding:10px; border-radius:10px; border:1px solid var(--border);">
+                <label style="font-size:0.85rem; font-weight:700; color:var(--accent); white-space:nowrap;"><span class="prefix-label">${currentPrefix}</span> 編號</label>
+                <button class="btn-step btn-step-minus" onclick="stepM(${i}, -1)">−1</button>
+                <input type="number" id="m_num_${i}" style="width:52px; background:var(--bg); border:1px solid var(--border); border-radius:6px; text-align:center; color:var(--text-main); padding:4px; outline:none; font-weight:700;" placeholder="空" oninput="syncM(${i}, 'input')">
+                <button class="btn-step btn-step-plus" onclick="stepM(${i}, 1)">+1</button>
+                <button class="btn-step" onclick="clearM(${i})" title="清空編號" style="padding:1px 6px; color:var(--text-dim); font-size:11px;">×</button>
+                <input type="range" id="m_slider_${i}" min="1" max="144" value="1" style="flex:1; height:6px;" oninput="syncMLive(${i})" onchange="syncMCommit(${i})">
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">${pointHtml}</div>
+            </div>
+          `;
+        }
+      } else if (currentMode === 'elev') {
+        for(let i=0; i<3; i++) {
+          html += `
+            <div style="background:var(--card-bg); padding:16px; border-radius:14px; border:1px solid var(--border); box-shadow:0 4px 12px rgba(0,0,0,0.4);">
+              <h3 style="color:var(--text-main); font-weight:800; margin:0 0 12px; padding-bottom:10px; border-bottom:1px solid var(--border); font-size:0.95rem;">
+                第 ${i+1} 組 <span style="font-size:0.72rem; color:var(--text-dim); font-weight:400;">(照片 ${i*2+1}~${i*2+2})</span>
+              </h3>
+              <div style="display:flex; align-items:center; gap:8px; margin-bottom:14px; background:var(--card-inner); padding:10px; border-radius:10px; border:1px solid var(--border);">
+                <label style="font-size:0.85rem; font-weight:700; color:var(--accent); white-space:nowrap;"><span class="prefix-label">${currentPrefix}</span> 編號</label>
+                <button class="btn-step btn-step-minus" onclick="stepM(${i}, -1)">−1</button>
+                <input type="number" id="m_num_${i}" style="width:52px; background:var(--bg); border:1px solid var(--border); border-radius:6px; text-align:center; color:var(--text-main); padding:4px; outline:none; font-weight:700;" placeholder="空" oninput="syncM(${i}, 'input')">
+                <button class="btn-step btn-step-plus" onclick="stepM(${i}, 1)">+1</button>
+                <button class="btn-step" onclick="clearM(${i})" title="清空編號" style="padding:1px 6px; color:var(--text-dim); font-size:11px;">×</button>
+                <input type="range" id="m_slider_${i}" min="1" max="144" value="1" style="flex:1; height:6px;" oninput="syncMLive(${i})" onchange="syncMCommit(${i})">
+              </div>
+              <div style="display:grid; gap:10px;">
+                <div style="background:var(--card-inner); padding:10px; border-radius:10px; border:1px solid var(--border);">
+                  <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+                    <label style="font-size:0.75rem; font-weight:700; color:var(--text-muted);">🔺 高程實際值 (-25~+25)</label>
+                    <div style="display:flex;align-items:center;gap:4px;">
+                      <span class="val-badge" id="val_display_${i}_elev" style="color:var(--accent);">0</span>
+                      <button class="btn-step" onclick="clearDiff(${i},'elev')" title="清空" style="padding:1px 6px; color:var(--text-dim); font-size:11px;">×</button>
+                    </div>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:6px; margin-bottom:4px;">
+                    <button class="btn-step btn-step-minus" onclick="stepDiffDrag(${i}, 'elev', -1)">−1</button>
+                    <input type="range" id="slider_${i}_elev" min="-25" max="25" value="0" style="flex:1; height:6px;" oninput="syncDiffDrag(${i}, 'elev')" onchange="syncDiffDragCommit(${i}, 'elev')">
+                    <button class="btn-step btn-step-plus" onclick="stepDiffDrag(${i}, 'elev', 1)">+1</button>
+                  </div>
+                  <input type="hidden" id="val_${i}_elev" value="0">
+                </div>
+                <div style="background:var(--card-inner); padding:10px; border-radius:10px; border:1px solid var(--border);">
+                  <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+                    <label style="font-size:0.75rem; font-weight:700; color:var(--text-muted);" id="gap_label_${i}">📐 間隙實際距離</label>
+                    <div style="display:flex;align-items:center;gap:4px;">
+                      <span class="val-badge" id="val_display_${i}_gap" style="color:var(--accent);">47</span>
+                      <button class="btn-step" onclick="clearDiff(${i},'gap')" title="清空" style="padding:1px 6px; color:var(--text-dim); font-size:11px;">×</button>
+                    </div>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:6px; margin-bottom:4px;">
+                    <button class="btn-step btn-step-minus" onclick="stepDiffDrag(${i}, 'gap', -1)">−1</button>
+                    <input type="range" id="slider_${i}_gap" min="22" max="72" value="47" style="flex:1; height:6px;" oninput="syncDiffDrag(${i}, 'gap')" onchange="syncDiffDragCommit(${i}, 'gap')">
+                    <button class="btn-step btn-step-plus" onclick="stepDiffDrag(${i}, 'gap', 1)">+1</button>
+                  </div>
+                  <input type="hidden" id="val_${i}_gap" value="47">
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      } else if (currentMode === 'pull') {
+        /* 擴充至10組 (120張照片) */
+        for(let i=0; i<10; i++) {
+          html += `
+            <div style="background:var(--card-bg); padding:16px; border-radius:14px; border:1px solid var(--border); box-shadow:0 4px 12px rgba(0,0,0,0.4);">
+              <h3 style="color:var(--text-main); font-weight:800; margin:0 0 12px; padding-bottom:10px; border-bottom:1px solid var(--border); font-size:0.95rem;">
+                第 ${i+1} 組 <span style="font-size:0.72rem; color:var(--text-dim); font-weight:400;">(照片 ${i*12+1}~${i*12+12})</span>
+              </h3>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
+                <div style="display:flex; align-items:center; gap:8px; background:var(--card-inner); padding:10px; border-radius:10px; border:1px solid var(--border);">
+                  <label style="font-size:0.85rem; font-weight:700; color:var(--accent); white-space:nowrap;"><span class="prefix-label">${currentPrefix}</span> 編號</label>
+                  <button class="btn-step btn-step-minus" onclick="stepM(${i}, -1)">−1</button>
+                  <input type="number" id="m_num_${i}" style="width:52px; background:var(--bg); border:1px solid var(--border); border-radius:6px; text-align:center; color:var(--text-main); padding:4px; outline:none; font-weight:700;" placeholder="空" oninput="syncM(${i}, 'input')">
+                  <button class="btn-step btn-step-plus" onclick="stepM(${i}, 1)">+1</button>
+                  <button class="btn-step" onclick="clearM(${i})" title="清空" style="padding:1px 6px; color:var(--text-dim); font-size:11px;">×</button>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px; background:var(--card-inner); padding:10px; border-radius:10px; border:1px solid var(--border);">
+                  <label style="font-size:0.85rem; font-weight:700; color:var(--accent);">型式</label>
+                  <select id="mj_type_${i}" style="flex:1; background:var(--bg); border:1px solid var(--border); border-radius:6px; color:var(--text-main); padding:4px 6px; outline:none; font-weight:700;" onchange="renderPages()">
+                    <option value="MJ-01">MJ-01</option>
+                    <option value="MJ-01B">MJ-01B</option>
+                    <option value="MJ-02">MJ-02</option>
+                    <option value="MJ-03">MJ-03</option>
+                    <option value="MJ-04">MJ-04</option>
+                    <option value="MJ-05">MJ-05</option>
+                    <option value="MJ-06">MJ-06</option>
+                    <option value="MJ-08">MJ-08</option>
+                    <option value="MJ-20">MJ-20</option>
+                  </select>
+                </div>
+              </div>
+              <input type="range" id="m_slider_${i}" min="1" max="144" value="1" style="width:100%; height:6px; margin-bottom:14px; display:block;" oninput="syncMLive(${i})" onchange="syncMCommit(${i})">
+              <div style="display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:10px;">
+                <div style="background:var(--card-inner); padding:8px; border-radius:8px; border:1px solid var(--border);">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                    <label style="font-size:0.72rem; font-weight:700; color:var(--text-muted);">剪力 實際值</label>
+                    <button class="btn-step" onclick="clearPullAct(${i}, 'act_s')" title="清空" style="padding:0px 4px; font-size:10px; color:var(--text-dim); background:transparent; border:none;">×</button>
+                  </div>
+                  <input type="number" id="val_${i}_act_s" style="width:100%; background:var(--bg); border:1px solid var(--border); border-radius:6px; text-align:center; color:var(--text-main); padding:4px; outline:none; box-sizing:border-box; font-weight:700;" placeholder="輸入" oninput="renderPages()">
+                </div>
+                <div style="background:var(--card-inner); padding:8px; border-radius:8px; border:1px solid var(--border);">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                    <label style="font-size:0.72rem; font-weight:700; color:var(--text-muted);">剪力 ×1.5</label>
+                    <button class="btn-step" onclick="clearPullAct(${i}, 'act_s15')" title="清空" style="padding:0px 4px; font-size:10px; color:var(--text-dim); background:transparent; border:none;">×</button>
+                  </div>
+                  <input type="number" id="val_${i}_act_s15" style="width:100%; background:var(--bg); border:1px solid var(--border); border-radius:6px; text-align:center; color:var(--text-main); padding:4px; outline:none; box-sizing:border-box; font-weight:700;" placeholder="輸入" oninput="renderPages()">
+                </div>
+                <div style="background:var(--card-inner); padding:8px; border-radius:8px; border:1px solid var(--border);">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                    <label style="font-size:0.72rem; font-weight:700; color:var(--text-muted);">拉力 實際值</label>
+                    <button class="btn-step" onclick="clearPullAct(${i}, 'act_t')" title="清空" style="padding:0px 4px; font-size:10px; color:var(--text-dim); background:transparent; border:none;">×</button>
+                  </div>
+                  <input type="number" id="val_${i}_act_t" style="width:100%; background:var(--bg); border:1px solid var(--border); border-radius:6px; text-align:center; color:var(--text-main); padding:4px; outline:none; box-sizing:border-box; font-weight:700;" placeholder="輸入" oninput="renderPages()">
+                </div>
+                <div style="background:var(--card-inner); padding:8px; border-radius:8px; border:1px solid var(--border);">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                    <label style="font-size:0.72rem; font-weight:700; color:var(--text-muted);">拉力 ×1.5</label>
+                    <button class="btn-step" onclick="clearPullAct(${i}, 'act_t15')" title="清空" style="padding:0px 4px; font-size:10px; color:var(--text-dim); background:transparent; border:none;">×</button>
+                  </div>
+                  <input type="number" id="val_${i}_act_t15" style="width:100%; background:var(--bg); border:1px solid var(--border); border-radius:6px; text-align:center; color:var(--text-main); padding:4px; outline:none; box-sizing:border-box; font-weight:700;" placeholder="輸入" oninput="renderPages()">
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      }
+      container.innerHTML = html;
+    }
+
+    buildControls();
+
+    function clearPullAct(i, type) {
+      pushUndo();
+      const input = document.getElementById(`val_${i}_${type}`);
+      if (input) input.value = '';
+      renderPages();
+    }
+
+    // 文字輸入筆記錄 undo；滑桿放開時由 syncMCommit 記錄
+    function syncM(i, source) {
+      if (source === 'input') pushUndo();
+      syncMSilent(i, source);
+      renderPages();
+    }
+
+    // 滑桿放開後記錄 undo
+    function syncMCommit(i) {
+      pushUndo();
+      syncMSilent(i, 'slider');
+      renderPages();
+    }
+
+    function syncMSilent(i, source) {
+      let numInput = document.getElementById(`m_num_${i}`);
+      let slider = document.getElementById(`m_slider_${i}`);
+      if (!numInput) return;
+      let val = parseInt(source === 'slider' ? (slider ? slider.value : '') : numInput.value);
+      if (isNaN(val)) {
+        // allow blank
+        if (slider) slider.value = 1;
+      } else {
+        if (val < 1) val = 1;
+        if (val > 144) val = 144;
+        numInput.value = val;
+        if (slider) slider.value = val;
+      }
+    }
+
+    function stepM(i, step) {
+      pushUndo();
+      let numInput = document.getElementById(`m_num_${i}`);
+      let current = parseInt(numInput.value);
+      if (isNaN(current)) current = 0;
+      current += step;
+      if (current < 1) current = 1;
+      if (current > 144) current = 144;
+      numInput.value = current;
+      syncMSilent(i, 'input');
+      renderPages();
+    }
+
+    function clearM(i) {
+      pushUndo();
+      const numInput = document.getElementById(`m_num_${i}`);
+      const slider = document.getElementById(`m_slider_${i}`);
+      if (numInput) numInput.value = '';
+      if (slider) slider.value = 1;
+      renderPages();
+    }
+
+    function setSign(i, pid, sign) {
+      let hiddenInput = document.getElementById(`sign_hidden_${i}_${pid}`);
+      if (!hiddenInput) return; 
+      hiddenInput.value = sign;
+      
+      let posBtn = document.getElementById(`sign_pos_${i}_${pid}`);
+      let negBtn = document.getElementById(`sign_neg_${i}_${pid}`);
+      
+      if (sign === '+') {
+        posBtn.className = "px-2 py-0.5 text-xs font-bold rounded-l bg-amber-700 text-white";
+        negBtn.className = "px-2 py-0.5 text-xs font-bold rounded-r bg-stone-700 text-stone-400 hover:bg-stone-600";
+      } else {
+        posBtn.className = "px-2 py-0.5 text-xs font-bold rounded-l bg-stone-700 text-stone-400 hover:bg-stone-600";
+        negBtn.className = "px-2 py-0.5 text-xs font-bold rounded-r bg-rose-600 text-white";
+      }
+      renderPages();
+    }
+
+    // 拖動中即時更新（不記錄 undo）
+    function syncDiffDrag(i, pid) {
+      syncDiffDragSilent(i, pid);
+      renderPages();
+    }
+
+    // 放開滑桿後才記錄 undo
+    function syncDiffDragCommit(i, pid) {
+      pushUndo();
+      syncDiffDragSilent(i, pid);
+      renderPages();
+    }
+
+    // 編號滑桿即時更新（不記錄 undo）
+    function syncMLive(i) {
+      syncMSilent(i, 'slider');
+      renderPages();
+    }
+
+    function syncDiffDragSilent(i, pid) {
+      const slider = document.getElementById(`slider_${i}_${pid}`);
+      const hiddenInput = document.getElementById(`val_${i}_${pid}`);
+      const displaySpan = document.getElementById(`val_display_${i}_${pid}`);
+      if (!slider) return;
+      const val = parseInt(slider.value);
+      if (hiddenInput) hiddenInput.value = isNaN(val) ? '' : val;
+      if (displaySpan) {
+        if (pid === 'gap') {
+          displaySpan.textContent = isNaN(val) ? '—' : val;
+          displaySpan.style.color = 'var(--accent)';
+        } else {
+          displaySpan.textContent = isNaN(val) ? '—' : (val > 0 ? '+' : '') + val;
+          displaySpan.style.color = isNaN(val) ? 'var(--text-dim)' : val < 0 ? 'var(--red)' : val > 0 ? 'var(--green)' : 'var(--accent)';
+        }
+      }
+    }
+
+    function stepDiffDrag(i, pid, step) {
+      pushUndo();
+      const slider = document.getElementById(`slider_${i}_${pid}`);
+      if (!slider) return;
+      let val = parseInt(slider.value);
+      if (isNaN(val)) val = parseInt(slider.min) + Math.floor((parseInt(slider.max) - parseInt(slider.min)) / 2);
+      val = Math.min(parseInt(slider.max), Math.max(parseInt(slider.min), val + step));
+      slider.value = val;
+      syncDiffDragSilent(i, pid);
+      renderPages();
+    }
+
+    function clearDiff(i, pid) {
+      pushUndo();
+      const slider = document.getElementById(`slider_${i}_${pid}`);
+      const hiddenInput = document.getElementById(`val_${i}_${pid}`);
+      const displaySpan = document.getElementById(`val_display_${i}_${pid}`);
+      if (hiddenInput) hiddenInput.value = '';
+      if (slider) { slider.value = pid === 'gap' ? parseInt(slider.min) : 0; }
+      if (displaySpan) { displaySpan.textContent = '—'; displaySpan.style.color = 'var(--text-dim)'; }
+      renderPages();
+    }
+
+    function updateGapSliders() {
+      const gapDesignRaw = document.getElementById('globalGapDesign').value;
+      const gapDesign = parseFloat(gapDesignRaw);
+      if (isNaN(gapDesign)) return;
+      const minVal = Math.round(gapDesign - 25);
+      const maxVal = Math.round(gapDesign + 25);
+      for (let i = 0; i < 3; i++) {
+        const slider = document.getElementById(`slider_${i}_gap`);
+        const hiddenInput = document.getElementById(`val_${i}_gap`);
+        const displaySpan = document.getElementById(`val_display_${i}_gap`);
+        const label = document.getElementById(`gap_label_${i}`);
+        if (!slider) continue;
+        slider.min = minVal;
+        slider.max = maxVal;
+        // clamp current value
+        let curVal = parseInt(slider.value);
+        if (isNaN(curVal) || curVal < minVal) curVal = minVal;
+        if (curVal > maxVal) curVal = maxVal;
+        slider.value = curVal;
+        if (hiddenInput) hiddenInput.value = curVal;
+        if (displaySpan) displaySpan.textContent = curVal;
+        if (label) label.textContent = `間隙實際距離 (${minVal}~${maxVal})`;
+      }
+      renderPages();
+    }
+
+    const dropZone = document.getElementById('dropZone');
+    dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('bg-amber-900/40'); });
+    dropZone.addEventListener('dragleave', (e) => { e.preventDefault(); dropZone.classList.remove('bg-amber-900/40'); });
+    dropZone.addEventListener('drop', (e) => { e.preventDefault(); dropZone.classList.remove('bg-amber-900/40'); handleFiles(e.dataTransfer.files); });
+
+    async function handleFiles(files) {
+      if (files.length === 0) return;
+      
+      const fileArray = Array.from(files).sort((a, b) => 
+        a.name.localeCompare(b.name, undefined, { numeric: true })
+      );
+      
+      const readPromises = fileArray.map(file => {
+        return new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = function(e) { resolve(e.target.result); }
+          reader.readAsDataURL(file);
+        });
+      });
+
+      const newImages = await Promise.all(readPromises);
+      
+      if (currentMode === 'coord') {
+        uploadedImagesCoord = [...uploadedImagesCoord, ...newImages];
+      } else if (currentMode === 'elev') {
+        uploadedImagesElev = [...uploadedImagesElev, ...newImages];
+      } else if (currentMode === 'pull') {
+        uploadedImagesPull = [...uploadedImagesPull, ...newImages];
+      }
+      
+      renderPages();
+      document.getElementById('fileInput').value = '';
+    }
+
+    async function handleInstFile(files, index) {
+      if (files.length === 0) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        if (index === 1) instrumentImg1 = e.target.result;
+        if (index === 2) instrumentImg2 = e.target.result;
+        renderPages(); 
+      }
+      reader.readAsDataURL(files[0]);
+    }
+
+    document.getElementById('globalDate').addEventListener('input', renderPages);
+    document.getElementById('globalElevDesign').addEventListener('input', renderPages);
+    document.getElementById('globalGapDesign').addEventListener('input', () => {
+      updateGapSliders();
+    });
+
+    // =============================================
+    // 施工位置 X/Y 滑桿介面
+    // =============================================
+    let locRangeCount = 1;
+    const LOC_MAX_RANGES = 5;
+
+    function locBuildRangeHTML(id, segNum) {
+      const isFirst = (id === 0);
+      const deleteBtn = isFirst ? '' : `<button onclick="locRemoveRange('${id}')" style="background:#6e2c25; color:#fca5a5; border:1px solid #4a1d18; border-radius:4px; padding:2px 8px; cursor:pointer; font-size:11px; font-weight:700;">✕ 刪除</button>`;
+      return `
+        <div class="loc-range-group" id="loc-range-${id}">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <span style="font-size:0.78rem; font-weight:700; color:var(--text-muted);" class="loc-seg-label">第 ${segNum} 段</span>
+            ${deleteBtn}
+          </div>
+          <!-- X 軸 -->
+          <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;">
+            <span style="font-size:0.8rem; font-weight:700; color:var(--accent); width:18px;">X</span>
+            <div class="loc-slider-row">
+              <div class="loc-num-ctrl">
+                <button class="loc-num-btn" onclick="locAdjust('lx-s-${id}',-1)">−</button>
+                <input type="number" id="lx-s-${id}" class="loc-num-in" value="18" min="1" max="60" oninput="locSyncSlider('lx-s-${id}')">
+                <button class="loc-num-btn" onclick="locAdjust('lx-s-${id}',1)">+</button>
+              </div>
+              <input type="range" id="lx-s-${id}-slider" min="1" max="60" value="18" style="flex:1; height:5px;" oninput="locSyncInput('lx-s-${id}')">
+            </div>
+            <span class="loc-end-x-${id}" style="font-size:0.8rem; color:var(--text-dim);">~X</span>
+            <div class="loc-slider-row loc-end-x-${id}">
+              <div class="loc-num-ctrl">
+                <button class="loc-num-btn" onclick="locAdjust('lx-e-${id}',-1)">−</button>
+                <input type="number" id="lx-e-${id}" class="loc-num-in" value="23" min="1" max="60" oninput="locSyncSlider('lx-e-${id}')">
+                <button class="loc-num-btn" onclick="locAdjust('lx-e-${id}',1)">+</button>
+              </div>
+              <input type="range" id="lx-e-${id}-slider" min="1" max="60" value="23" style="flex:1; height:5px;" oninput="locSyncInput('lx-e-${id}')">
+            </div>
+            <label class="loc-cb-label"><input type="checkbox" id="lx-cb-${id}" checked onchange="locToggleRange('x','${id}')"> 區間</label>
+          </div>
+          <!-- Y 軸 -->
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="font-size:0.8rem; font-weight:700; color:var(--accent); width:18px;">Y</span>
+            <div class="loc-slider-row">
+              <div class="loc-num-ctrl">
+                <button class="loc-num-btn" onclick="locAdjust('ly-s-${id}',-1)">−</button>
+                <input type="number" id="ly-s-${id}" class="loc-num-in" value="0" min="0" max="12" oninput="locSyncSlider('ly-s-${id}')">
+                <button class="loc-num-btn" onclick="locAdjust('ly-s-${id}',1)">+</button>
+              </div>
+              <input type="range" id="ly-s-${id}-slider" min="0" max="12" value="0" style="flex:1; height:5px;" oninput="locSyncInput('ly-s-${id}')">
+            </div>
+            <span class="loc-end-y-${id}" style="font-size:0.8rem; color:var(--text-dim);">~Y</span>
+            <div class="loc-slider-row loc-end-y-${id}">
+              <div class="loc-num-ctrl">
+                <button class="loc-num-btn" onclick="locAdjust('ly-e-${id}',-1)">−</button>
+                <input type="number" id="ly-e-${id}" class="loc-num-in" value="3" min="0" max="12" oninput="locSyncSlider('ly-e-${id}')">
+                <button class="loc-num-btn" onclick="locAdjust('ly-e-${id}',1)">+</button>
+              </div>
+              <input type="range" id="ly-e-${id}-slider" min="0" max="12" value="3" style="flex:1; height:5px;" oninput="locSyncInput('ly-e-${id}')">
+            </div>
+            <label class="loc-cb-label"><input type="checkbox" id="ly-cb-${id}" checked onchange="locToggleRange('y','${id}')"> 區間</label>
+          </div>
+        </div>
+      `;
+    }
+
+    function locToggleRange(axis, id) {
+      const els = document.querySelectorAll(`.loc-end-${axis}-${id}`);
+      const cb = document.getElementById(`l${axis}-cb-${id}`);
+      els.forEach(el => el.style.display = cb.checked ? '' : 'none');
+      updateLocString();
+    }
+
+    function locAdjust(id, delta) {
+      const input = document.getElementById(id);
+      const slider = document.getElementById(id + '-slider');
+      const min = parseInt(input.min), max = parseInt(input.max);
+      const newVal = parseInt(input.value || 0) + delta;
+      if (newVal >= min && newVal <= max) {
+        input.value = newVal;
+        if (slider) slider.value = newVal;
+      }
+      updateLocString();
+    }
+
+    function locSyncInput(id) {
+      const input = document.getElementById(id);
+      const slider = document.getElementById(id + '-slider');
+      if (input && slider) input.value = slider.value;
+      updateLocString();
+    }
+
+    function locSyncSlider(id) {
+      const input = document.getElementById(id);
+      const slider = document.getElementById(id + '-slider');
+      let val = parseInt(input.value);
+      if (isNaN(val)) return;
+      val = Math.max(parseInt(input.min), Math.min(parseInt(input.max), val));
+      input.value = val;
+      if (slider) slider.value = val;
+      updateLocString();
+    }
+
+    function locAddRange() {
+      if (locRangeCount >= LOC_MAX_RANGES) return;
+      const id = Date.now();
+      const container = document.getElementById('loc-ranges-container');
+      const div = document.createElement('div');
+      div.innerHTML = locBuildRangeHTML(id, locRangeCount + 1);
+      container.appendChild(div.firstElementChild);
+      locRangeCount++;
+      locUpdateAddBtn();
+      updateLocString();
+    }
+
+    function locRemoveRange(id) {
+      const el = document.getElementById(`loc-range-${id}`);
+      if (el) { el.remove(); locRangeCount--; }
+      locUpdateAddBtn();
+      // 重編段號
+      document.querySelectorAll('.loc-seg-label').forEach((el, idx) => el.textContent = `第 ${idx + 1} 段`);
+      updateLocString();
+    }
+
+    function locUpdateAddBtn() {
+      const btn = document.getElementById('loc-add-btn');
+      if (!btn) return;
+      if (locRangeCount >= LOC_MAX_RANGES) {
+        btn.disabled = true;
+        btn.textContent = `⚠️ 已達上限 (${LOC_MAX_RANGES}段)`;
+      } else {
+        btn.disabled = false;
+        btn.textContent = `➕ 新增一組 X/Y 區間（目前 ${locRangeCount}/${LOC_MAX_RANGES}段）`;
+      }
+    }
+
+    function updateLocString() {
+      const floor = document.getElementById('loc-floor').value || '?';
+      const groups = document.querySelectorAll('[id^="loc-range-"]');
+      const parts = [];
+      groups.forEach(group => {
+        const id = group.id.replace('loc-range-', '');
+        const xs = document.getElementById(`lx-s-${id}`)?.value ?? '?';
+        const xe = document.getElementById(`lx-e-${id}`)?.value ?? '?';
+        const ys = document.getElementById(`ly-s-${id}`)?.value ?? '?';
+        const ye = document.getElementById(`ly-e-${id}`)?.value ?? '?';
+        const xCb = document.getElementById(`lx-cb-${id}`)?.checked;
+        const yCb = document.getElementById(`ly-cb-${id}`)?.checked;
+        const xText = (!xCb || xs === xe) ? `X${xs}` : `X${xs}~X${xe}`;
+        const yText = (!yCb || ys === ye) ? `Y${ys}` : `Y${ys}~Y${ye}`;
+        parts.push(`${xText}/${yText}`);
+      });
+      const str = `C1-${floor}F ${parts.join('、')}`;
+      const preview = document.getElementById('loc-preview');
+      const hidden = document.getElementById('globalLocation');
+      if (preview) preview.textContent = str;
+      if (hidden) hidden.value = str;
+      renderPages();
+    }
+
+    // 初始化第一段
+    (function() {
+      const container = document.getElementById('loc-ranges-container');
+      if (container) {
+        const div = document.createElement('div');
+        div.innerHTML = locBuildRangeHTML(0, 1);
+        container.appendChild(div.firstElementChild);
+      }
+      updateLocString();
+    })();
+
+    function resizeAutoShrink(el) {
+      el.style.fontSize = '13px'; 
+      const parentWidth = el.parentElement.clientWidth - 12;
+      let currentSize = 13;
+      
+      while (el.scrollWidth > parentWidth && currentSize > 7) {
+        currentSize -= 0.5;
+        el.style.fontSize = currentSize + 'px';
+      }
+    }
+
+    function renderPages() {
+      const printArea = document.getElementById('printArea');
+      printArea.innerHTML = ''; 
+      
+      const defaultLoc = document.getElementById('globalLocation').value;
+      const defaultDate = document.getElementById('globalDate').value;
+      const prefix = document.getElementById('globalPrefix').value;
+
+      let currentImages = [];
+      let maxPhotos = 24; 
+      
+      if (currentMode === 'coord') {
+        currentImages = uploadedImagesCoord;
+        maxPhotos = 24;
+      } else if (currentMode === 'elev') {
+        currentImages = uploadedImagesElev;
+        maxPhotos = 6;
+      } else if (currentMode === 'pull') {
+        currentImages = uploadedImagesPull;
+        maxPhotos = 120; /* 10組 x 12張 = 120張 */
+      }
+      
+      const imagesToRender = currentImages.length > 0 ? currentImages.slice(0, maxPhotos) : Array(maxPhotos).fill(null);
+      const PHOTOS_PER_PAGE = 6;
+      const totalPages = Math.ceil(imagesToRender.length / PHOTOS_PER_PAGE);
+
+      for (let page = 0; page < totalPages; page++) {
+        const pageDiv = document.createElement('div');
+        pageDiv.className = 'a4-page';
+        
+        let tableHTML = `
+          <div class="doc-header">
+            <div class="doc-title" contenteditable="true">臺北市西區門戶計畫臺北車站特定專用區 C1/D1</div>
+            <div class="doc-title" contenteditable="true">(東半街廓)土地開發案新建工程</div>
+            <div class="doc-subtitle" contenteditable="true">查驗/取樣照片</div>
+            <div class="doc-info">
+              <div contenteditable="true">工程項目：帷幕牆工程</div>
+              <div contenteditable="true">廠商名稱：思源帷幕股份有限公司</div>
+            </div>
+          </div>
+          <table class="word-table"><tbody>
+        `;
+        
+        for (let i = 0; i < PHOTOS_PER_PAGE; i += 2) {
+          const leftImgIndex = page * PHOTOS_PER_PAGE + i;
+          const rightImgIndex = leftImgIndex + 1;
+          
+          const leftImg = leftImgIndex < imagesToRender.length ? imagesToRender[leftImgIndex] : null;
+          const rightImg = rightImgIndex < imagesToRender.length ? imagesToRender[rightImgIndex] : null;
+
+          if (leftImg !== undefined || rightImg !== undefined || imagesToRender.length === 0) {
+            
+            tableHTML += `
+              <tr class="text-row">
+                <th>施工位置</th>
+                <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)" placeholder="輸入位置">${defaultLoc}</div></td>
+                <th>施工位置</th>
+                <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)" placeholder="輸入位置">${defaultLoc}</div></td>
+              </tr>
+            `;
+
+            tableHTML += `
+              <tr class="text-row">
+                <th>施工日期</th>
+                <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)" placeholder="輸入日期">${defaultDate}</div></td>
+                <th>施工日期</th>
+                <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)" placeholder="輸入日期">${defaultDate}</div></td>
+              </tr>
+            `;
+
+            tableHTML += `
+              <tr>
+                <td colspan="2" class="img-cell">
+                  <div class="img-wrapper">
+                    ${leftImg ? `<img src="${leftImg}" alt="照片">` : `<div class="empty-img">（照片 ${leftImgIndex + 1}）</div>`}
+                  </div>
+                </td>
+                <td colspan="2" class="img-cell">
+                  <div class="img-wrapper">
+                    ${rightImg ? `<img src="${rightImg}" alt="照片">` : `<div class="empty-img">（照片 ${rightImgIndex + 1}）</div>`}
+                  </div>
+                </td>
+              </tr>
+            `;
+
+            const getDescText = (imgIndex) => {
+              if (currentMode === 'coord') {
+                const setIdx = Math.floor(imgIndex / 4);
+                if (setIdx > 5) return ""; 
+                const mInput = document.getElementById(`m_num_${setIdx}`);
+                if (!mInput || mInput.value === '') return "";
+                const mNum = mInput.value.padStart(3, '0');
+                const subIdx = imgIndex % 4;
+                const pointId = ['an', 'ae', 'bn', 'be'][subIdx];
+                const pointName = ['A座標N', 'A座標E', 'B座標N', 'B座標E'][subIdx];
+                const valInput = document.getElementById(`val_${setIdx}_${pointId}`);
+                if (!valInput || valInput.value === '') return `${prefix}${mNum}點${pointName}設計與實際差值:`;
+                let num = parseInt(valInput.value);
+                let diffStr = isNaN(num) ? "0" : (num === 0 ? "0" : (num > 0 ? `+${num}` : `${num}`));
+                return `${prefix}${mNum}點${pointName}設計與實際差值:${diffStr}`;
+              } 
+              else if (currentMode === 'elev') {
+                const setIdx = Math.floor(imgIndex / 2);
+                if (setIdx > 2) return ""; 
+                const mInput = document.getElementById(`m_num_${setIdx}`);
+                if (!mInput || mInput.value === '') return "";
+                const mNum = mInput.value.padStart(3, '0');
+                
+                if (imgIndex % 2 === 0) {
+                  const elevDesign = document.getElementById('globalElevDesign').value || "±25";
+                  const valInput = document.getElementById(`val_${setIdx}_elev`);
+                  if (!valInput || valInput.value === '') return `${prefix}${mNum}高程設計值 ${elevDesign}mm (實際值: )`;
+                  let num = parseInt(valInput.value);
+                  let diffStr = isNaN(num) ? "0" : (num === 0 ? "0" : (num > 0 ? `+${num}` : `${num}`));
+                  return `${prefix}${mNum}高程設計值 ${elevDesign}mm (實際值${diffStr}mm)`;
+                } else {
+                  const gapDesign = document.getElementById('globalGapDesign').value || "47";
+                  const valInput = document.getElementById(`val_${setIdx}_gap`);
+                  if (!valInput || valInput.value === '') return `${prefix}${mNum}與收邊版距離設計值 ${gapDesign}mm(實際值: )`;
+                  let num = parseInt(valInput.value);
+                  return `${prefix}${mNum}與收邊版距離設計值 ${gapDesign}mm(實際值 ${num}mm)`;
+                }
+              }
+              else if (currentMode === 'pull') {
+                const setIdx = Math.floor(imgIndex / 12);
+                if (setIdx > 9) return ""; /* 擴充支援到10組 (index 0~9) */
+                const mInput = document.getElementById(`m_num_${setIdx}`);
+                if (!mInput || mInput.value === '') return "";
+                const mNum = mInput.value.padStart(3, '0');
+                
+                const typeSelect = document.getElementById(`mj_type_${setIdx}`);
+                const mjType = typeSelect ? typeSelect.value : 'MJ-01';
+                const stdData = pullData[mjType];
+                
+                const getAct = (id) => {
+                  const el = document.getElementById(`val_${setIdx}_${id}`);
+                  return (el && el.value !== '') ? el.value : '';
+                };
+
+                const subIdx = imgIndex % 12;
+                switch(subIdx) {
+                  case 0:
+                  case 1:
+                    return `${prefix}${mNum}拉拔試驗歸零(剪力)`;
+                  case 2:
+                    return `${prefix}${mNum}剪力標準值:${stdData.s}(kgf)`;
+                  case 3:
+                    return `${prefix}${mNum}剪力實際值:${getAct('act_s')}(kgf)`;
+                  case 4:
+                    return `${prefix}${mNum}剪力標準值*1.5倍:${stdData.s15}(kgf)`;
+                  case 5:
+                    return `${prefix}${mNum}剪力實際值*1.5倍:${getAct('act_s15')}(kgf)`;
+                  case 6:
+                  case 7:
+                    return `${prefix}${mNum}拉拔試驗歸零(拉力)`;
+                  case 8:
+                    return `${prefix}${mNum}拉力標準值:${stdData.t}(kgf)`;
+                  case 9:
+                    return `${prefix}${mNum}拉力實際值:${getAct('act_t')}(kgf)`;
+                  case 10:
+                    return `${prefix}${mNum}拉力標準值*1.5倍:${stdData.t15}(kgf)`;
+                  case 11:
+                    return `${prefix}${mNum}拉力實際值*1.5倍:${getAct('act_t15')}(kgf)`;
+                  default:
+                    return "";
+                }
+              }
+            };
+
+            const leftDesc = getDescText(leftImgIndex);
+            const rightDesc = getDescText(rightImgIndex);
+
+            tableHTML += `
+              <tr class="text-row">
+                <th>施工說明</th>
+                <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)" placeholder="輸入施工說明">${leftDesc}</div></td>
+                <th>施工說明</th>
+                <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)" placeholder="輸入施工說明">${rightDesc}</div></td>
+              </tr>
+            `;
+          }
+        }
+        
+        tableHTML += `</tbody></table>`;
+        pageDiv.innerHTML = tableHTML;
+        printArea.appendChild(pageDiv);
+      }
+
+      const finalPageDiv = document.createElement('div');
+      finalPageDiv.className = 'a4-page';
+      
+      let finalTableHTML = `
+        <div class="doc-header">
+          <div class="doc-title" contenteditable="true">臺北市西區門戶計畫臺北車站特定專用區 C1/D1</div>
+          <div class="doc-title" contenteditable="true">(東半街廓)土地開發案新建工程</div>
+          <div class="doc-subtitle" contenteditable="true">查驗/取樣照片</div>
+          <div class="doc-info">
+            <div contenteditable="true">工程項目：帷幕牆工程</div>
+            <div contenteditable="true">廠商名稱：思源帷幕股份有限公司</div>
+          </div>
+        </div>
+        <table class="word-table"><tbody>
+      `;
+
+      finalTableHTML += `
+        <tr class="text-row">
+          <th>施工位置</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)" placeholder="輸入位置">${defaultLoc}</div></td>
+          <th>施工位置</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)" placeholder="輸入位置">${defaultLoc}</div></td>
+        </tr>
+        <tr class="text-row">
+          <th>施工日期</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)" placeholder="輸入日期">${defaultDate}</div></td>
+          <th>施工日期</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)" placeholder="輸入日期">${defaultDate}</div></td>
+        </tr>
+        <tr>
+          <td colspan="2" class="img-cell">
+            <div class="img-wrapper cursor-pointer" onclick="document.getElementById('instFileInput1').click()" title="點擊上傳儀器照片">
+              ${instrumentImg1 ? `<img src="${instrumentImg1}">` : `<div class="empty-img" style="border: 2px dashed #94a3b8; font-weight: bold;">點擊此處上傳<br>儀器照片 1</div>`}
+            </div>
+          </td>
+          <td colspan="2" class="img-cell">
+            <div class="img-wrapper cursor-pointer" onclick="document.getElementById('instFileInput2').click()" title="點擊上傳儀器合格證">
+              ${instrumentImg2 ? `<img src="${instrumentImg2}">` : `<div class="empty-img" style="border: 2px dashed #94a3b8; font-weight: bold;">點擊此處上傳<br>儀器檢驗合格證</div>`}
+            </div>
+          </td>
+        </tr>
+        <tr class="text-row">
+          <th>施工說明</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)">查驗儀器型號(檢附校正報告)</div></td>
+          <th>施工說明</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)">查驗儀器型號(檢附校正報告)</div></td>
+        </tr>
+      `;
+
+      finalTableHTML += `
+        <tr class="text-row">
+          <th>施工位置</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)"></div></td>
+          <th>施工位置</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)"></div></td>
+        </tr>
+        <tr class="text-row">
+          <th>施工日期</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)"></div></td>
+          <th>施工日期</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)"></div></td>
+        </tr>
+        <tr>
+          <td colspan="2" class="img-cell"><div class="img-wrapper"><div style="font-size: 20px; font-weight: bold; letter-spacing: 4px; color: #000;">以下空白</div></div></td>
+          <td colspan="2" class="img-cell"><div class="img-wrapper"><div style="font-size: 20px; font-weight: bold; letter-spacing: 4px; color: #000;">以下空白</div></div></td>
+        </tr>
+        <tr class="text-row">
+          <th>施工說明</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)"></div></td>
+          <th>施工說明</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)"></div></td>
+        </tr>
+      `;
+
+      finalTableHTML += `
+        <tr class="text-row">
+          <th>施工位置</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)"></div></td>
+          <th>施工位置</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)"></div></td>
+        </tr>
+        <tr class="text-row">
+          <th>施工日期</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)"></div></td>
+          <th>施工日期</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)"></div></td>
+        </tr>
+        <tr>
+          <td colspan="2" class="img-cell"></td>
+          <td colspan="2" class="img-cell"></td>
+        </tr>
+        <tr class="text-row">
+          <th>施工說明</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)"></div></td>
+          <th>施工說明</th>
+          <td class="val-col"><div class="editable-field auto-shrink-field align-left" contenteditable="true" oninput="resizeAutoShrink(this)"></div></td>
+        </tr>
+      `;
+
+      finalTableHTML += `</tbody></table>`;
+      finalPageDiv.innerHTML = finalTableHTML;
+      printArea.appendChild(finalPageDiv);
+
+      setTimeout(() => {
+        document.querySelectorAll('.auto-shrink-field').forEach(el => {
+          resizeAutoShrink(el);
+        });
+      }, 0);
+    }
+
+    function handlePrint() {
+      try { window.print(); } catch (e) { console.log(e); }
+      const toast = document.getElementById('toastMessage');
+      toast.classList.remove('opacity-0');
+      toast.classList.add('opacity-100');
+      setTimeout(() => {
+        toast.classList.remove('opacity-100');
+        toast.classList.add('opacity-0');
+      }, 5000);
+    }
+
+    function clearAll() {
+      if (currentMode === 'coord') {
+        uploadedImagesCoord = [];
+      } else if (currentMode === 'elev') {
+        uploadedImagesElev = [];
+      } else if (currentMode === 'pull') {
+        uploadedImagesPull = [];
+      }
+      renderPages();
+    }
+
+    function reverseImages() {
+      if (currentMode === 'coord') {
+        uploadedImagesCoord.reverse();
+      } else if (currentMode === 'elev') {
+        uploadedImagesElev.reverse();
+      } else if (currentMode === 'pull') {
+        uploadedImagesPull.reverse();
+      }
+      renderPages();
+    }
+
+    // Ctrl+Z 快捷鍵
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        undoAction();
+      }
+    });
+  </script>
+</body>
+</html>

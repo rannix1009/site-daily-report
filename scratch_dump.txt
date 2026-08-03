@@ -1,0 +1,1243 @@
+<USER_REQUEST>
+請幫我查看我的程式碼，並提供意見以及你的想法
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-19T23:51:58+08:00.
+</ADDITIONAL_METADATA>
+<USER_SETTINGS_CHANGE>
+The user changed setting `Model Selection` from None to Claude Sonnet 4.6 (Thinking). No need to comment on this change if the user doesn't ask about it. If reporting what model you are, please use a human readable name instead of the exact string.
+</USER_SETTINGS_CHANGE>
+
+=====
+
+<USER_REQUEST>
+全部都幫我修復
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-19T23:57:48+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+我的手機開啟EXPO GO並執行這個我做的APP時，在首頁畫面停滯時就會發燙了，有辦法改善嗎?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-20T00:05:15+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+純 Stack push
+請幫我修改
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-20T00:08:42+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在圖面打點的系統裡，當我輸出圖面時，在圖面右下角標記各顏色代表的意義，請你幫我設計
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-20T09:42:09+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+1. 取消顯示 異常標記的圖例
+2.把整個圖例置中擺放在圖的正中間
+3.出圖後圖的正上方會顯示【6F．A3】，改成顯示【C1-6F】
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-20T09:58:28+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+目前圖面打點出圖後最上方顯示【C1-C1-6F】，請改成【C1-6F 帷幕單元平面圖】
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-20T10:10:12+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+輸出圖面後會有這種擠在一起及顯示不出還有不清楚的情況，請改善
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-20T10:28:52+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+請繼續你的修改
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-20T14:52:52+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【圖面打點】裡當我按輸出時，他存下的圖片是這個介面看到的平面圖，還是點進去打點工作室裡看到的平面圖?請幫我輸出打點工作室裡的平面圖，並增加畫質
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-20T19:13:01+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+我按下輸出後，相簿裡只有空白的圖片
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-20T20:47:46+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+解析度變高了，但是 打點工作室裡的平面圖 與 【圖面打點】介面的平面圖 顯示的不一樣，且輸出時下載的是【圖面打點】介面的平面圖。請幫我調整
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-20T22:25:30+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+那為什麼要分兩邊輸出?還是取消打點模式，直接在外面可以雙指縮放及打點
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-20T22:45:17+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+可以
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-20T22:49:01+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+請繼續修改
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-21T04:55:35+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+請繼續修改
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-21T04:56:40+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+請繼續修改
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-21T04:56:57+08:00.
+</ADDITIONAL_METADATA>
+<USER_SETTINGS_CHANGE>
+The user changed setting `Model Selection` from Claude Sonnet 4.6 (Thinking) to Gemini 3.1 Pro (High). No need to comment on this change if the user doesn't ask about it. If reporting what model you are, please use a human readable name instead of the exact string.
+</USER_SETTINGS_CHANGE>
+
+=====
+
+<USER_REQUEST>
+我按下【圖面打點】這個按鈕時會跳出錯誤，請幫我除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-21T05:07:53+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+我進入【圖面打點】時，平面圖並沒有顯示在手機的正中央，且有時候點擊圖面也不能滑動
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-21T05:15:07+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+1. 我想要你在平面圖的正中央生成圖例(標示4種單元的狀態)
+2. 請把橢圓上下的高度縮小一點、整個橢圓再小一點，往中心靠近一點，可參考我給你的圖片
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-21T23:39:26+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+1. 當沒有北向單元時，東向及西向的單元往南向靠瓏
+2. 當有北向單元時，東向及西向的單元置中靠攏
+3. 些微加大每個單元編號的間距
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-21T23:53:56+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【相機回報】這個分頁裡幫我修改以下項目
+1. 每次打開相機回報這個分頁時，請幫我預設日期為打開相機回報當下的那天
+2. 【材料編號】在預設值設定裡沒有出現(無法上下移動)，並請設計他在預設值設定裡的內容
+3. 每個標題都新增可隱藏的按鈕在標題那行(水平向)的最右邊
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-22T00:03:23+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【相機回報】這個分頁裡
+1. 材料編號在預設值設定裡按下移動後按下完成，在畫面裡沒有反應(還是在一樣的位置)
+2. 請把全部的子選項調大一點
+3. 新增一個按鈕可複製目前的輸入文字
+4. 新增一個按鈕可貼上目前剪貼簿裡的文字
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-22T05:02:25+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【相機回報】這個分頁裡
+1. 材料編號裡原本的內容不見了
+2. 現在輸入框裡有4個符號(貼上、複製、刪除、全部刪除)，我覺得有點擠，有辦法調整嗎?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-22T05:19:56+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+把【相機回報】裡的【材料編號】做成跟【快速輸入】裡的【材料編號】的內容一樣
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-22T06:16:57+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+你調整完成了，但是我看起來沒有變
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-22T06:23:30+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+我說的是【相機回報】這個分頁裡的【材料編號】的內容一樣沒有顯示出來
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-22T06:28:07+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【相機回報】這個分頁，我的相機回報按鈕及相簿按鈕等等的都不見了，請幫我除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-22T22:21:14+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+當我進入【相機回報】這個頁面時，可以讓日期預設在我進入相機回報的那天嗎?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-24T05:28:15+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+我想要在【歷史紀錄】這個分頁裡可以分類我的回報項目，請幫我新增幾個子項目【缺失】【現場狀況】【材料到料】【其他】，當我在相機回報新的回報內容時，我可以回到【歷史紀錄】這個分頁將相關內容放入子項目裡
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-24T05:44:50+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+現在我的APP打不開，並顯示了照片上的錯誤，請幫我除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-30T16:49:27+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+我的APP像照片這樣顯示，請幫我除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-30T16:53:39+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+flashcards.tsx 
+我目前無法看到上面這個分頁，請問怎麼了?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-30T16:57:01+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+請把【相機回報】及【快速輸入】這兩個分頁的按鈕樣式改成跟【待辦事項】的按鈕樣式一樣
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T02:12:32+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【C1 棟帷幕工程_工具箱會議 日期:115/08/01(六) 天氣：晴
+ (一）出工人數 
+C棟管理人員： 1人
+C1 棟帷幕實際出工數：12人
+(二）工項:
+1. C1-14~16F防側移角鋁安裝
+ 角鋁鎖固施工人員: 2人
+2. C1-30F預埋件安裝
+ 打膠施工人員：3人
+3. C1-20F二次件安裝
+ 二次件施工人員：2人
+4. C1-9F裙樓預埋件搬移
+裙樓預埋施工人員：5人
+
+(三）目前已完成工作 
+1. 16F單元吊裝（144/144）
+
+(四）待辦事項：
+1.C1-18F二次件二級查驗
+2.C1-16F單元吊裝一、二級查驗】
+
+上面是給工地群組回報的內容
+
+【115/7/31（五）陽 台北雙星
+
+(一)人數統計：
+C棟管理人員：3人（曹廷/玄修/靜傑）
+CW總出工數：12人+溫經理+麒翔
+
+(二)今日工作分配：
+1. C1-14~16F防側移角鋁安裝
+2. C1-16F單元打膠
+3. C1-20F二次件安裝
+4. C1-9F裙樓預埋件安裝
+
+（三）前日已完成工作：
+1. C1-9F裙樓預埋件A區安裝（40/60完成66%）
+2.C1-16F單元吊裝（144/144）
+
+備註：
+1. C1-14F二次件二級查驗PCM有開缺失，待回覆
+
+C棟待辦事項：
+1.C1-18F二次件二級查驗
+2.C1-16F單元吊裝二級查驗】
+
+上面是給公司群組回報的內容
+
+在【進度管理】這個頁面裡，我希望可以客製化我的回報內容，工地回報內容常常會需要更換，我需要能客製化我的內容才能跟上他們的腳步，關於這樣你有什麼想法以及該怎麼修改嗎?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T13:09:26+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+他顯示這樣的錯誤，請幫我除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T13:28:32+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡 進行以下的修改
+1. 版面非常奇怪，請幫我除錯
+2. 我沒有辦法收起我的鍵盤
+3. 在【樣板】裡我想要使用按鈕編輯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T13:32:03+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡 進行以下的修改
+當我輸入新的工項名稱並按下輸入後，跑出來的各個項目例如【1.出工人數】【2.預定進度】等等我都可以編輯及刪除，請你幫我設計，我想可能可以有三種輸入系統【文字系統】【日期系統】【數字系統】
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T13:47:21+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡 進行以下的修改
+1. 介面裡有些黑色的字體看不太到
+2. 增加一個【進度欄位】欄位表示以【{數字}/{數字}完成{百分比}】表示
+3. 我按下複製時，我增加的這些欄位沒有複製到
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T14:01:13+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡 進行以下的修改
+1. 黑色字體一樣看不清楚
+2. 【已完成工作】下方一樣設定成可新增的工項(直接比照目前新增工項的格式)
+3. 輸入新的工項名稱上面顯示目前的標題【(二)工項】，其他也比照辦理
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T14:17:15+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡 進行以下的修改
+【工地群組】的管理人員是 {數字}員，但【公司群組】的管理人員是 {人員名稱}、{人員名稱}，請問我該怎麼調整改善?你有建議嗎?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T14:27:10+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+好，這個方案很好，但是我如果沒有輸入(保持留空)就請複製的時候不要複製到這個項目
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T14:28:49+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡 進行以下的修改
+編輯樣板裡的格式很像是在編輯程式碼，可以改善嗎?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T14:34:00+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+請幫我除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T14:38:35+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡 進行以下的修改
+編輯樣板這樣變得更難理解了，我想要的做法是，除了我之外的用戶也可以很容易的編輯這個介面，我在想，可能可以把這些符號都變成按鈕形式的按件，然後像是之前這樣可以看到整個排版下來的樣子，我可以直接編輯移動這些按鈕跟選項
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T14:41:51+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+請幫我除錯!
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T14:48:58+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+請幫我除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T14:50:48+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+請幫我除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T14:53:23+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+2026-07-31T08:36:13Z WRN Your version 2026.7.2 is outdated. We recommend upgrading it to 2026.7.3
+2026-08-01T08:36:13Z WRN Your version 2026.7.2 is outdated. We recommend upgrading it to 2026.7.3
+我的終端機這樣顯示，請問怎麼處理?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T14:55:37+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+還是一樣是這個錯誤訊息，請問這個錯誤訊息是什麼意思?該怎麼解決?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T15:00:17+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+OS Bundling failed 766ms node_modules\expo-router\entry.js (1532 modules)
+ ERROR  SyntaxError: C:\Users\USER\site-daily-report\app\(tabs)\progress.tsx: Expecting Unicode escape sequence \uXXXX. (389:28)
+
+  387 |             // 如果欄位有值，但在樣板中沒有被使用到，自動附加在後面
+  388 |             if (val) {
+> 389 |               itemLine += `\n ${f.label}: ${val}`;
+      |                             ^
+  390 |             }
+  391 |           }
+  392 |
+    at constructor (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:365:19)
+    at TypeScriptParserMixin.raise (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:6616:19)
+    at TypeScriptParserMixin.readWord1 (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:6576:16)
+    at TypeScriptParserMixin.readWord (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:6596:23)
+    at TypeScriptParserMixin.getTokenFromCode (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:6315:14)
+    at TypeScriptParserMixin.getTokenFromCode (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:4809:11)
+    at TypeScriptParserMixin.getTokenFromCode (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:10004:11)
+    at TypeScriptParserMixin.nextToken (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:5799:10)
+    at TypeScriptParserMixin.next (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:5709:10)
+    at TypeScriptParserMixin.parseTemplateElement (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:11802:10)
+    at TypeScriptParserMixin.parseTemplate (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:11809:23)
+    at TypeScriptParserMixin.parseExprAtom (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:11368:21)
+    at TypeScriptParserMixin.parseExprAtom (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:4776:20)
+    at TypeScriptParserMixin.parseExprSubscripts (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:11098:23)
+    at TypeScriptParserMixin.parseUpdate (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:11083:21)
+    at TypeScriptParserMixin.parseMaybeUnary (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:11063:23)
+    at TypeScriptParserMixin.parseMaybeUnary (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:9854:18)
+    at TypeScriptParserMixin.parseMaybeUnaryOrPrivate (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:10916:61)
+    at TypeScriptParserMixin.parseExprOps (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:10921:23)
+    at TypeScriptParserMixin.parseMaybeConditional (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:10898:23)
+    at TypeScriptParserMixin.parseMaybeAssign (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:10848:21)
+    at TypeScriptParserMixin.parseMaybeAssign (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:9803:20)
+    at C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:10817:39
+    at TypeScriptParserMixin.allowInAnd (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:12438:16)
+    at TypeScriptParserMixin.parseMaybeAssignAllowIn (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:10817:17)
+    at TypeScriptParserMixin.parseVar (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:13401:91)
+    at TypeScriptParserMixin.parseVarStatement (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:13247:10)
+    at TypeScriptParserMixin.parseVarStatement (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:9425:31)
+    at TypeScriptParserMixin.parseStatementContent (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:12868:23)
+    at TypeScriptParserMixin.parseStatementContent (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:9525:18)
+    at TypeScriptParserMixin.parseStatementLike (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:12784:17)
+    at TypeScriptParserMixin.parseModuleItem (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:12761:17)
+    at TypeScriptParserMixin.parseBlockOrModuleBlockBody (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:13333:36)
+    at TypeScriptParserMixin.parseBlockBody (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:13326:10)
+    at TypeScriptParserMixin.parseProgram (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:12639:10)
+    at TypeScriptParserMixin.parseTopLevel (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:12629:25)
+    at TypeScriptParserMixin.parse (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:14505:25)
+    at TypeScriptParserMixin.parse (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:10143:18)
+    at parse (C:\Users\USER\site-daily-report\node_modules\@babel\parser\lib\index.js:14518:26)
+    at parser (C:\Users\USER\site-daily-report\node_modules\@babel\core\lib\parser\index.js:41:34)
+    at parser.next (<anonymous>)
+    at normalizeFile (C:\Users\USER\site-daily-report\node_modules\@babel\core\lib\transformation\normalize-file.js:51:37)
+    at normalizeFile.next (<anonymous>)
+    at run (C:\Users\USER\site-daily-report\node_modules\@babel\core\lib\transformation\index.js:22:50)
+    at run.next (<anonymous>)
+    at transform (C:\Users\USER\site-daily-report\node_modules\@babel\core\lib\transform.js:22:33)
+    at transform.next (<anonymous>)
+    at evaluateSync (C:\Users\USER\site-daily-report\node_modules\gensync\index.js:251:28)
+    at sync (C:\Users\USER\site-daily-report\node_modules\gensync\index.js:89:14)
+    at stopHiding - secret - don't use this - v1 (C:\Users\USER\site-daily-report\node_modules\@babel\core\lib\errors\rewrite-stack-trace.js:47:12)
+
+他顯示這樣的錯誤，請幫我除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T15:03:41+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+這一次他這樣顯示
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T15:05:13+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+還是有錯誤，你可以全部檢查一遍嗎?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T15:12:20+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+progress.tsx這個分頁裡還是有錯誤，請全部檢查一次，請不要敷衍我，請全力運算
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T15:14:55+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡 進行以下的修改
+請用全力運算，優化【編輯樣板】裡的版面配置，以整齊為主，並【工具列表格式】及他以下的項目
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T15:26:12+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡 進行以下的修改
+請刪除【工具列表格式】及他以下的項目
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T15:52:55+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡 進行以下的修改
+在編輯標題裡，如果文字太長會蓋到按鈕，請幫我改善
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T15:58:02+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡 進行以下的修改
+1.已經有變成「...」省略號，但是還是蓋住按鈕了
+2. 人數與基本資料這邊把【人數】這個項目增加滑桿1~30及+1、-1的按扭
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T16:02:16+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡 進行以下的修改
+1. 編輯過的標題離開頁面後不會自動儲存
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T16:09:09+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+請你現在參考【相機回報】裡的子項目【棟別】、【樓層】、【區域】、【常用主材料】、【安裝狀況】這幾個子項目
+我想要在【進度管理】這個頁面裡，當我按下輸入框時，我可以再按一個按鈕展開這些子項目，我可以更快的點擊輸入，請問關於這樣的做法你有什麼想法嗎?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T16:16:27+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+他顯示這樣的錯誤，且黑色的字體顯示【快速輸入】看不清楚
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T16:24:20+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+一樣顯示這個錯誤，且快速輸入點開後只有按鈕框框，裡面沒有文字。請用全力運算，重新檢查你的程式碼
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T16:36:25+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡
+我按下快速輸入後，我無法看到我點選的按鈕到底有沒有點到，我必須離開快速輸入才看的到，有什麼辦法可以解決嗎?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T16:59:12+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡
+快速輸入裡可以看到顯示了，但是排版擠在一起了，可以幫我改善嗎?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T17:04:39+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡
+排版還是擠在一起了，且我希望有上一動的按鈕，避免我點擊錯誤，請用全力運算幫我處理
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T17:08:49+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡
+目前排版是以照片這樣的形式擠在一起，請你幫我調整
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T17:14:00+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡
+快速輸入的排版還是有稍微跑掉，我必須點擊輸入框偏上方的地方才能進行輸入文字，請幫我優化調整
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T17:17:39+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡
+現在我覺得快速輸入下方的選項都太大了，請盡量縮小讓版面可以容下更多選項
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T17:19:21+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡
+快速輸入下方的選項
+子項目與子項目裡的間距請縮小，一點點間距即可
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T17:20:42+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡
+在每個可輸入的文字框旁(除了數字框)都新增快速輸入的按扭
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T17:22:43+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【進度管理】這個頁面裡
+請把全部的 【⚡ 快速輸入】改成【⚡ 】以減少界面上的複雜程度
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T17:31:27+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+接下來我需要你把全部有「⚡」都對照到【快速輸入】這個分頁裡的內容，當我在【快速輸入】這個分頁裡使用預設值設定進行更動時，全部有「⚡」點開後的選項也會一起被參照更動，請你幫我設計
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T17:39:00+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【快速輸入】這個分頁裡的內容包括{樓層}、{材料編號}、{日期系統}，這些「⚡」全部都要參照到
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T17:43:18+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+出錯了，請詳細檢查 fast_input.tsx 裡是否有出錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T20:07:24+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+progress.tsx 這個分頁進去後還是顯示錯誤，請你仔細檢查並除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T20:26:57+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+現在我按下「⚡」時，只有跑出輸入框，底下的選項都沒有跑出來，請用全力運算，幫我除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T20:43:57+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+把全部【上一動】這個按鈕改成符號，並放在右上方叉叉的左邊
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T21:06:03+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+1. 快速輸入裡的日期系統改成可滑動的方式(每滑動一次就是一個禮拜的區間)
+2. 當我連續點擊日期時，若是年份相同，則只輸入一次
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T21:15:45+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+FastInputPanel.tsx 裡面出現錯誤，請你仔細檢查並幫我除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T21:20:32+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+所有的輸入框都增加一個小叉叉可以清除輸入
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T21:22:39+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+我按下「⚡」時，底下的選項會遮住輸入框，整體看起來很奇怪，請你幫我調整
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T21:26:50+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+按下「⚡」輸入日期並按下旁邊的叉叉清除後，再次輸入的日期就沒有年份了，可以把清除後再次輸入的日期當成是2u一次輸入嗎?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T21:31:25+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+我在按下「⚡」使用 【材料編號】按下【寫入】時發生錯誤，請幫我詳細檢查並除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T21:38:04+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+我在按下「⚡」使用下方任何一個選項就出現錯誤，請問為什麼?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T21:48:11+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+我在按下「⚡」使用下方任何一個選項就出現錯誤，請用全力運算，仔細檢查，已經很多次了
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T21:50:08+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+我在按下「⚡」使用下方任何一個選項就出現錯誤，請用全力運算，仔細檢查，這是第五次了
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T21:53:57+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+這是他顯示的錯誤碼，請你認真除錯，再試一次
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T21:57:20+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【快速輸入】分頁裡的子項目裡新增一個【完成進度】項目，並以這樣的形式呈現【{數量}/{總數}完成{百分比}】
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T22:02:22+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【{數量}/{總數}完成{百分比}】
+數量與總數增加滑桿系統與+1、-1按鈕(滑桿範圍從1~152)
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T22:21:14+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【快速輸入】分頁裡的子項目【埋件類型】裡，我可獨立編輯 【MJ-】及【PMJ-】後面的埋件形式編號，請你幫我設計
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T22:25:19+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+我在預設值設定裡面編輯埋件類型會一次編輯到 【MJ-】及【PMJ-】 ，我想個別獨立出來編輯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T22:28:03+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+埋件類型這個子項目不見了
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T22:38:26+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【歷史紀錄】這個分頁裡，新增一個【清單顯示】按鈕與【詳細顯示】按鈕，當我用清單顯示時只顯示狀態、日期、及描述
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T22:52:09+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+清單顯示的文字是黑色的完全看不清楚，以及兩個按鈕與介面的排版很奇怪(不相容的感覺)請幫我調整
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T22:59:53+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【歷史紀錄】這個分頁裡 【缺失、現場狀況、材料到料、其他】這四個項目請分四種顏色，請把顏色盡量符合主題顏色，不要使用太奇怪的顏色
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-02T23:19:54+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+在【歷史紀錄】這個分頁點進去就出錯了，請你幫我詳細檢查，並除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T06:37:00+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+現在請你把【快速輸入】這個分頁裡我新增的全部還沒有放在程式碼裡的新的子項目一律都打進程式碼裡，避免我刪除APP或是變更使用者時這些設定都不見了
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T06:44:33+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+先請你處理別的，我需要在【各項表單】這個分頁裡的【工作日誌填寫】裡把所有的輸入框都新增小叉叉可以一鍵清除，並在頁面上新增可以清除全部輸入框的按扭
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T13:17:49+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【工作日誌填寫】裡的【項目管理】裡的各個輸入框都沒有小叉叉，請幫我設計修改
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T19:48:26+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【工作日誌填寫】裡的版面配置很奇怪，感覺是給網頁版使用的，請把版面調整成適合IOS APP用戶使用的版面
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T19:51:18+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【工作日誌填寫】裡最下面的預覽顯示表格顯示的很奇怪，有沒有什麼其他你認爲比較好的顯示方法?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T19:54:08+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【材料/機具 進、出場申請單】裡可以新增一個預覽畫面讓我可以預覽我目前輸出的PDF會長成什麼樣子嗎?
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T20:04:58+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【材料/機具 進、出場申請單】裡的預覽畫面裡，很多格子都是我無法看見的配色，請你詳細分析並進行調整
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T20:22:55+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【材料/機具 進、出場申請單】裡的預覽畫面裡，請你參照我的照片，預覽畫面的最上方應該要有照片裡左上角及右上角的抬頭，請你新增進去
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T20:30:22+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+我還是沒有看到抬頭。請你再重新檢查一次
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T20:40:23+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【材料/機具 進、出場申請單】裡的預覽畫面裡 右上角的抬頭請置入這個圖案
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T20:47:49+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【材料/機具 進、出場申請單】裡的預覽畫面裡 右上角的抬頭圖案請放大一倍，若是擠到下面物件請把物件往下移
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T20:52:56+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+請用全力運算，將【各項表單】的【材料/機具 進、出場申請單】裡的預覽畫面裡所有的排版格式都100%符合這個圖片(這是1張A4的圖片)，請你思考久一點避免發生錯誤
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T20:57:53+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的分頁發生錯誤，請詳細檢查並除錯
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T21:05:13+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【材料/機具 進、出場申請單】裡的預覽畫面裡 表單變成2頁了，請控制在1頁(請微調列高即可)
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T21:12:26+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【材料/機具 進、出場申請單】裡進行以下修改
+1. 每個輸入框都保留我輸入過後的內容
+2. 每個輸入格子旁邊都新增【加入預設】，當我點擊後會新增我輸入的內容預設選項到輸入框上面供我下次點擊
+3. 不需要每個格子都輸入內容才可以產生報表
+以上請用全力運算執行，並請思考久一點避免發生錯誤
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T21:24:37+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+把**「工作日誌填寫」的小叉叉按鈕**與版面給補回來
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T21:28:03+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【材料/機具 進、出場申請單】裡進行以下修改
+1. 【開始時間】與【結束時間】建立可拉動的時間系統(24小時制)
+2. 【申請單位】、【名稱】、【車號】、【存放位置】都新增可輸入預設的按鈕
+3. 輸入預設的按鈕改成符號顯示，顏色請配合主題顏色
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T21:32:45+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【材料/機具 進、出場申請單】裡進行以下修改
+1. 【申請單位】、【名稱】、【車號】、【存放位置】這些項目並沒有新增可輸入預設的按鈕
+2. 【數量】這個輸入欄位請用滑桿(範圍1~30)及+1、-1按鈕
+以上請用全力運算執行，並請思考久一點避免發生錯誤
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T21:41:33+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【材料/機具 進、出場申請單】裡進行以下修改
+1. 每個輸入框最右邊都加入小叉叉可一鍵清除內容
+以上請用全力運算執行，並請思考久一點避免發生錯誤
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T21:54:57+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【材料/機具 進、出場申請單】裡進行以下修改
+1. 【進場大門】、【出場大門】的預設按鈕格式請符合【申請單位】、【名稱】、【車號】、【存放位置】的預設按鈕格式
+以上請用全力運算執行，並請思考久一點避免發生錯誤
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T21:58:34+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+【各項表單】的【施工電梯(載貨)使用申請單】裡的各個輸入框也請參照【材料/機具 進、出場申請單】裡進行調整修改
+以上請用全力運算執行，並請思考久一點避免發生錯誤
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T22:04:42+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
+<USER_REQUEST>
+接下來我要把這個.html檔放入【各項表單】裡，並把其中的分頁各拉出來放在【各項表單】裡(避免太多層子分頁)
+以上請用全力運算執行，並請思考久一點避免發生錯誤
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-08-03T22:20:05+08:00.
+</ADDITIONAL_METADATA>
+
+=====
+
