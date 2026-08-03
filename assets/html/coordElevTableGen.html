@@ -655,6 +655,15 @@
       background: #120e0b;
     }
     body.preview-fs-open .preview-clip {
+      touch-action: pan-x pan-y; /* one-finger pan; two-finger pinch handled in JS */
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    body.preview-fs-open .preview-sizer {
+      /* allow horizontal scroll when zoomed */
+      min-width: 0;
+    }
+    body.preview-fs-open .preview-clip {
       flex: 1;
       height: auto !important;
       overflow: auto;
@@ -691,6 +700,18 @@
         transform: none !important;
         width: auto !important;
       }
+    }
+
+    
+    /* scaled preview: stage is absolute so full page is visible when scaled down */
+    .preview-sizer {
+      position: relative;
+      overflow: hidden;
+    }
+    #previewStage.preview-stage,
+    .preview-stage,
+    #previewStage {
+      box-sizing: border-box;
     }
 
     </style>
@@ -1229,84 +1250,326 @@
     }
 
 
-    // ===== Mini / fullscreen preview scaling =====
+    // ===== Mini / fullscreen preview (full page visible when zoomed out) =====
     (function () {
-      function measureNatural(stage) {
-        var prevTransform = stage.style.transform;
-        var prevWidth = stage.style.width;
-        stage.style.transform = 'none';
-        stage.style.width = 'auto';
-        void stage.offsetWidth;
-        var w = Math.max(stage.scrollWidth, stage.offsetWidth, 1);
-        var h = Math.max(stage.scrollHeight, stage.offsetHeight, 1);
-        stage.style.transform = prevTransform;
-        stage.style.width = prevWidth;
-        return { w: w, h: h };
+      var scale = 1;
+      var fitScale = 1;
+      var naturalW = 0;
+      var naturalH = 0;
+      var naturalDirty = true;
+
+      var MIN_FACTOR = 0.25;
+      var MAX_FACTOR = 4;
+
+      var pinching = false;
+      var pinchStartDist = 0;
+      var pinchStartScale = 1;
+
+      function isFsOpen() {
+        return document.body.classList.contains('preview-fs-open');
       }
 
-      window.updatePreviewScale = function updatePreviewScale() {
-        var clip = document.getElementById('previewClip');
-        var sizer = document.getElementById('previewSizer');
-        var stage = document.getElementById('previewStage');
+      function getEl(id) {
+        return document.getElementById(id);
+      }
+
+      function touchDist(a, b) {
+        var dx = a.clientX - b.clientX;
+        var dy = a.clientY - b.clientY;
+        return Math.sqrt(dx * dx + dy * dy) || 1;
+      }
+
+      function touchMid(a, b) {
+        return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+      }
+
+      function clampScale(s) {
+        var minS = fitScale * MIN_FACTOR;
+        var maxS = fitScale * MAX_FACTOR;
+        if (!isFinite(minS) || minS <= 0) minS = 0.01;
+        if (!isFinite(maxS) || maxS < minS) maxS = minS * MAX_FACTOR;
+        if (!isFinite(s)) return minS;
+        return Math.min(maxS, Math.max(minS, s));
+      }
+
+      function remeasureNatural() {
+        var stage = getEl('previewStage');
+        if (!stage) return;
+        var prev = {
+          transform: stage.style.transform,
+          width: stage.style.width,
+          height: stage.style.height,
+          position: stage.style.position,
+          left: stage.style.left,
+          top: stage.style.top
+        };
+        stage.style.transform = 'none';
+        stage.style.position = 'static';
+        stage.style.left = '';
+        stage.style.top = '';
+        stage.style.width = 'auto';
+        stage.style.height = 'auto';
+        void stage.offsetWidth;
+        naturalW = Math.max(stage.scrollWidth, stage.offsetWidth, 1);
+        naturalH = Math.max(stage.scrollHeight, stage.offsetHeight, 1);
+        stage.style.transform = prev.transform;
+        stage.style.width = prev.width;
+        stage.style.height = prev.height;
+        stage.style.position = prev.position;
+        stage.style.left = prev.left;
+        stage.style.top = prev.top;
+        naturalDirty = false;
+      }
+
+      function updateFitScale() {
+        var clip = getEl('previewClip');
+        if (!clip) return;
+        if (naturalDirty || naturalW < 2) remeasureNatural();
+        var availW = Math.max(clip.clientWidth - 2, 1);
+        fitScale = availW / naturalW;
+        if (!isFinite(fitScale) || fitScale <= 0) fitScale = 1;
+      }
+
+      /**
+       * Full page visible when scaled:
+       * - sizer size = natural * scale (the visible box)
+       * - stage is position:absolute so its pre-transform layout does NOT
+       *   expand/clip the sizer; transform-origin 0 0 paints full page into sizer.
+       */
+      function applyLayout() {
+        var clip = getEl('previewClip');
+        var sizer = getEl('previewSizer');
+        var stage = getEl('previewStage');
         if (!clip || !sizer || !stage) return;
 
-        var natural = measureNatural(stage);
-        var availW = Math.max(clip.clientWidth - 2, 1);
-        var scale = availW / natural.w;
-        if (scale > 1) scale = 1;
-        if (!isFinite(scale) || scale <= 0) scale = 1;
+        var sw = Math.max(1, Math.ceil(naturalW * scale));
+        var sh = Math.max(1, Math.ceil(naturalH * scale));
 
+        sizer.style.position = 'relative';
+        sizer.style.overflow = 'hidden';
+        sizer.style.width = sw + 'px';
+        sizer.style.height = sh + 'px';
+        sizer.style.flexShrink = '0';
+
+        if (isFsOpen()) {
+          var cw = clip.clientWidth;
+          var ch = clip.clientHeight;
+          // Center when smaller than viewport so whole form is on screen
+          sizer.style.marginLeft = sw < cw ? Math.floor((cw - sw) / 2) + 'px' : '0';
+          sizer.style.marginRight = '0';
+          sizer.style.marginTop = sh < ch ? Math.floor((ch - sh) / 2) + 'px' : '0';
+        } else {
+          sizer.style.marginLeft = 'auto';
+          sizer.style.marginRight = 'auto';
+          sizer.style.marginTop = '0';
+        }
+
+        stage.style.position = 'absolute';
+        stage.style.left = '0';
+        stage.style.top = '0';
+        stage.style.right = 'auto';
+        stage.style.bottom = 'auto';
+        stage.style.width = naturalW + 'px';
+        stage.style.height = naturalH + 'px';
+        stage.style.maxWidth = 'none';
+        stage.style.transformOrigin = '0 0';
         stage.style.transform = 'scale(' + scale + ')';
-        stage.style.width = natural.w + 'px';
-        sizer.style.height = Math.ceil(natural.h * scale) + 'px';
-        sizer.style.width = Math.ceil(natural.w * scale) + 'px';
-        sizer.style.marginLeft = 'auto';
-        sizer.style.marginRight = 'auto';
+        stage.style.willChange = 'transform';
+
+        var sub = document.querySelector('.preview-dock-sub');
+        if (sub) {
+          if (isFsOpen()) {
+            var factor = scale / (fitScale || 1);
+            if (factor < 0.95) {
+              sub.textContent = '雙指捏合縮放 · 單指滑動 · 目前：' + factor.toFixed(2) + 'x（縮小總覽 · 整頁可見）';
+            } else if (factor < 1.05) {
+              sub.textContent = '雙指捏合縮放 · 單指滑動 · 目前：適合寬度（整頁可見）';
+            } else {
+              sub.textContent = '雙指捏合縮放 · 單指滑動 · 目前：' + factor.toFixed(1) + 'x';
+            }
+          } else {
+            sub.textContent = '縮圖示意 · 整頁寬度縮放';
+          }
+        }
+      }
+
+      function clientToContent(clientX, clientY) {
+        var clip = getEl('previewClip');
+        var sizer = getEl('previewSizer');
+        var rect = clip.getBoundingClientRect();
+        var x = (clip.scrollLeft + (clientX - rect.left) - sizer.offsetLeft) / scale;
+        var y = (clip.scrollTop + (clientY - rect.top) - sizer.offsetTop) / scale;
+        return { x: x, y: y };
+      }
+
+      function setScaleAt(newScale, clientX, clientY) {
+        var clip = getEl('previewClip');
+        var sizer = getEl('previewSizer');
+        if (!clip || !sizer) return;
+        var rect = clip.getBoundingClientRect();
+        var content = clientToContent(clientX, clientY);
+
+        scale = clampScale(newScale);
+        applyLayout();
+
+        clip.scrollLeft = content.x * scale + sizer.offsetLeft - (clientX - rect.left);
+        clip.scrollTop = content.y * scale + sizer.offsetTop - (clientY - rect.top);
+      }
+
+      window.updatePreviewScale = function updatePreviewScale(opts) {
+        opts = opts || {};
+        if (opts.remeasure) naturalDirty = true;
+        if (pinching && !opts.force) return;
+
+        updateFitScale();
+
+        if (!isFsOpen()) {
+          scale = Math.min(1, fitScale);
+          applyLayout();
+          return;
+        }
+
+        var factor = scale / (fitScale || 1);
+        if (opts.reset) {
+          scale = fitScale;
+        } else {
+          scale = clampScale(fitScale * (isFinite(factor) && factor > 0 ? factor : 1));
+        }
+        applyLayout();
       };
 
       window.openFullscreenPreview = function openFullscreenPreview() {
+        pinching = false;
+        naturalDirty = true;
         document.body.classList.add('preview-fs-open');
         requestAnimationFrame(function () {
-          window.updatePreviewScale();
-          var clip = document.getElementById('previewClip');
-          if (clip) clip.scrollTop = 0;
+          updateFitScale();
+          scale = fitScale;
+          applyLayout();
+          var clip = getEl('previewClip');
+          if (clip) {
+            clip.scrollTop = 0;
+            clip.scrollLeft = 0;
+          }
         });
       };
 
       window.closeFullscreenPreview = function closeFullscreenPreview() {
+        pinching = false;
         document.body.classList.remove('preview-fs-open');
         requestAnimationFrame(function () {
-          window.updatePreviewScale();
+          naturalDirty = true;
+          window.updatePreviewScale({ force: true, reset: true });
         });
       };
 
+      function bindPinchZoom() {
+        var clip = getEl('previewClip');
+        if (!clip || clip.__pinchBound) return;
+        clip.__pinchBound = true;
+
+        clip.addEventListener('touchstart', function (e) {
+          if (!isFsOpen()) return;
+          if (e.touches.length === 2) {
+            pinching = true;
+            pinchStartDist = touchDist(e.touches[0], e.touches[1]);
+            pinchStartScale = scale;
+          }
+        }, { passive: true });
+
+        clip.addEventListener('touchmove', function (e) {
+          if (!isFsOpen()) return;
+          if (e.touches.length === 2 && pinching) {
+            e.preventDefault();
+            var d = touchDist(e.touches[0], e.touches[1]);
+            var mid = touchMid(e.touches[0], e.touches[1]);
+            setScaleAt(pinchStartScale * (d / pinchStartDist), mid.x, mid.y);
+          }
+        }, { passive: false });
+
+        function endPinch() {
+          if (!pinching) return;
+          pinching = false;
+          scale = clampScale(scale);
+          applyLayout();
+        }
+
+        clip.addEventListener('touchend', function (e) {
+          if (e.touches.length < 2) endPinch();
+        }, { passive: true });
+        clip.addEventListener('touchcancel', endPinch, { passive: true });
+
+        var lastTapT = 0, lastTapX = 0, lastTapY = 0;
+        clip.addEventListener('touchend', function (e) {
+          if (!isFsOpen()) return;
+          if (e.touches.length > 0) return;
+          if (pinching) return;
+          if (!e.changedTouches || !e.changedTouches[0]) return;
+          var t = e.changedTouches[0];
+          var now = Date.now();
+          var dt = now - lastTapT;
+          var dist = Math.hypot(t.clientX - lastTapX, t.clientY - lastTapY);
+          lastTapT = now;
+          lastTapX = t.clientX;
+          lastTapY = t.clientY;
+          if (dt > 40 && dt < 280 && dist < 40) {
+            e.preventDefault();
+            var factor = scale / (fitScale || 1);
+            var target = factor > 1.35 ? fitScale : fitScale * 2;
+            setScaleAt(target, t.clientX, t.clientY);
+            lastTapT = 0;
+          }
+        }, { passive: false });
+      }
+
       function bindPreviewObservers() {
-        var stage = document.getElementById('previewStage');
+        var stage = getEl('previewStage');
         if (!stage || stage.__previewObs) return;
-        var t = null;
+        var timer = null;
         var schedule = function () {
-          if (t) clearTimeout(t);
-          t = setTimeout(function () { window.updatePreviewScale(); }, 50);
+          if (pinching) return;
+          naturalDirty = true;
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(function () {
+            window.updatePreviewScale({ remeasure: true, force: true });
+          }, 80);
         };
         var obs = new MutationObserver(schedule);
-        obs.observe(stage, { childList: true, subtree: true, characterData: true, attributes: true });
+        obs.observe(stage, { childList: true, subtree: true, characterData: true });
         stage.__previewObs = obs;
         stage.addEventListener('load', schedule, true);
       }
 
-      window.addEventListener('resize', function () { window.updatePreviewScale(); });
-      document.addEventListener('DOMContentLoaded', function () {
-        bindPreviewObservers();
-        window.updatePreviewScale();
-        setTimeout(window.updatePreviewScale, 100);
-        setTimeout(window.updatePreviewScale, 400);
+      window.addEventListener('resize', function () {
+        if (pinching) return;
+        var factor = scale / (fitScale || 1);
+        updateFitScale();
+        if (isFsOpen()) {
+          scale = clampScale(fitScale * (isFinite(factor) && factor > 0 ? factor : 1));
+          applyLayout();
+        } else {
+          window.updatePreviewScale({ force: true, reset: true });
+        }
       });
-      if (document.readyState !== 'loading') {
-        bindPreviewObservers();
-        window.updatePreviewScale();
-      }
-    })();
 
+      function boot() {
+        bindPreviewObservers();
+        bindPinchZoom();
+        naturalDirty = true;
+        window.updatePreviewScale({ force: true, reset: true });
+        setTimeout(function () {
+          naturalDirty = true;
+          window.updatePreviewScale({ force: true });
+        }, 120);
+        setTimeout(function () {
+          naturalDirty = true;
+          window.updatePreviewScale({ force: true });
+        }, 400);
+      }
+
+      document.addEventListener('DOMContentLoaded', boot);
+      if (document.readyState !== 'loading') boot();
+    })();
 </script>
 </body>
 </html>
