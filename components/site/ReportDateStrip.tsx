@@ -4,6 +4,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { AppTheme } from '@/constants/app-theme';
 import {
   Modal,
   StyleSheet,
@@ -34,6 +35,13 @@ export type ReportDateStripProps = {
   closeCalendarOnSelect?: boolean;
   /** 底部說明；未傳則顯示完整西元日期 */
   footerText?: string;
+  /**
+   * 是否顯示「收起／展開」週曆按鈕（相機回報用）
+   * @default false
+   */
+  collapsible?: boolean;
+  /** collapsible 時的預設是否收起 */
+  defaultCollapsed?: boolean;
 };
 
 function parseDateStr(dateStr: string): Date {
@@ -125,9 +133,9 @@ const DateStripCalendarModal = memo(function DateStripCalendarModal({
                   <Text
                     style={[
                       styles.calendarDayText,
-                      !isCurrentMonth && { color: '#6b5744' },
+                      !isCurrentMonth && { color: AppTheme.textDim },
                       isToday && !isSelected && { color: accentColor, fontWeight: '700' },
-                      isSelected && { color: '#ffffff', fontWeight: '700' },
+                      isSelected && { color: AppTheme.white, fontWeight: '700' },
                     ]}
                   >
                     {d.getDate()}
@@ -148,14 +156,17 @@ const DateStripCalendarModal = memo(function DateStripCalendarModal({
 function ReportDateStripInner({
   selectedDate,
   onSelectDate,
-  accentColor = '#e0b27a',
+  accentColor = AppTheme.accentSoft,
   closeCalendarOnSelect = true,
   footerText,
+  collapsible = false,
+  defaultCollapsed = false,
 }: ReportDateStripProps) {
   const [currentMonday, setCurrentMonday] = useState(() =>
     getMondayOfWeek(parseDateStr(selectedDate))
   );
   const [showCalendar, setShowCalendar] = useState(false);
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
 
   // 外部選日變更時，對齊到該週週一
   useEffect(() => {
@@ -164,6 +175,11 @@ function ReportDateStripInner({
 
   const weekDays = useMemo(() => getWeekDays(currentMonday), [currentMonday]);
   const todayStr = useMemo(() => getLocalDateString(new Date()), []);
+  const selectedFull = useMemo(
+    () => formatSelectedDateFull(selectedDate),
+    [selectedDate]
+  );
+  const isTodaySelected = selectedDate === todayStr;
 
   const shiftWeek = useCallback((dir: -1 | 1) => {
     setCurrentMonday((prev) => addDays(prev, dir * 7));
@@ -195,6 +211,66 @@ function ReportDateStripInner({
     [onSelectDate, closeCalendarOnSelect]
   );
 
+  const toggleCollapsed = useCallback(() => {
+    setCollapsed((v) => !v);
+  }, []);
+
+  // ── 收起：精簡列（目前日期 + 月曆 + 展開） ──
+  if (collapsible && collapsed) {
+    return (
+      <View style={[styles.container, styles.containerCollapsed]}>
+        <View style={styles.collapsedRow}>
+          <TouchableOpacity
+            style={styles.collapsedDateHit}
+            onPress={() => setShowCalendar(true)}
+            accessibilityLabel="選擇日期"
+            activeOpacity={0.75}
+          >
+            <View style={[styles.collapsedIconWrap, { borderColor: accentColor }]}>
+              <Ionicons name="calendar" size={16} color={accentColor} />
+            </View>
+            <View style={styles.collapsedTextCol}>
+              <Text style={styles.collapsedCaption}>回報日期</Text>
+              <Text style={[styles.collapsedDateText, { color: AppTheme.text }]} numberOfLines={1}>
+                {selectedFull}
+                {isTodaySelected ? ' · 今天' : ''}
+              </Text>
+            </View>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setShowCalendar(true)}
+            style={styles.collapsedSideBtn}
+            accessibilityLabel="開啟月曆"
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Ionicons name="calendar-outline" size={20} color={accentColor} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={toggleCollapsed}
+            style={[styles.collapseToggleBtn, { borderColor: accentColor }]}
+            accessibilityLabel="展開日期選擇"
+            accessibilityState={{ expanded: false }}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Ionicons name="chevron-down" size={18} color={accentColor} />
+            <Text style={[styles.collapseToggleText, { color: accentColor }]}>展開</Text>
+          </TouchableOpacity>
+        </View>
+
+        <DateStripCalendarModal
+          visible={showCalendar}
+          selectedDate={selectedDate}
+          accentColor={accentColor}
+          onSelect={handleCalendarSelect}
+          onClose={() => setShowCalendar(false)}
+        />
+      </View>
+    );
+  }
+
+  // ── 展開（或非 collapsible）：完整週曆 ──
   return (
     <View style={styles.container}>
       <View style={styles.headerRow}>
@@ -226,6 +302,19 @@ function ReportDateStripInner({
         >
           <Ionicons name="calendar-outline" size={22} color={accentColor} />
         </TouchableOpacity>
+
+        {collapsible ? (
+          <TouchableOpacity
+            onPress={toggleCollapsed}
+            style={[styles.collapseToggleBtn, { borderColor: accentColor }]}
+            accessibilityLabel="收起日期選擇"
+            accessibilityState={{ expanded: true }}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Ionicons name="chevron-up" size={18} color={accentColor} />
+            <Text style={[styles.collapseToggleText, { color: accentColor }]}>收起</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
 
       <View style={styles.weekRow} {...panResponder.panHandlers}>
@@ -266,7 +355,7 @@ function ReportDateStripInner({
       {/* footerText 傳空字串可隱藏說明；undefined 則顯示完整日期 */}
       {footerText !== '' && (
         <Text style={styles.fullDateDisplay}>
-          {footerText ?? formatSelectedDateFull(selectedDate)}
+          {footerText ?? selectedFull}
         </Text>
       )}
 
@@ -285,10 +374,13 @@ export const ReportDateStrip = memo(ReportDateStripInner);
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#2a1f18',
+    borderBottomColor: AppTheme.card,
+  },
+  containerCollapsed: {
+    paddingBottom: 8,
   },
   headerRow: {
     flexDirection: 'row',
@@ -305,12 +397,70 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 14,
     fontWeight: '600',
-    color: '#c4b0a0',
+    color: AppTheme.textSecondary,
   },
   calendarIconBtn: {
     padding: 4,
     marginLeft: 4,
   },
+  collapseToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    marginLeft: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    backgroundColor: AppTheme.card,
+    minHeight: 32,
+  },
+  collapseToggleText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  collapsedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingTop: 4,
+    gap: 8,
+  },
+  collapsedDateHit: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minWidth: 0,
+    paddingVertical: 4,
+  },
+  collapsedIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    borderWidth: 1,
+    backgroundColor: AppTheme.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  collapsedTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  collapsedCaption: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: AppTheme.textMuted,
+    marginBottom: 2,
+  },
+  collapsedDateText: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  collapsedSideBtn: {
+    padding: 6,
+  },
+
   weekRow: {
     flexDirection: 'row',
     justifyContent: 'space-around',
@@ -323,7 +473,7 @@ const styles = StyleSheet.create({
   },
   dayOfWeekText: {
     fontSize: 12,
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontWeight: '600',
     marginBottom: 8,
   },
@@ -337,15 +487,15 @@ const styles = StyleSheet.create({
   dayNumberText: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#c4b0a0',
+    color: AppTheme.textSecondary,
   },
   dayNumberTextSelected: {
-    color: '#ffffff',
+    color: AppTheme.white,
   },
   fullDateDisplay: {
     fontSize: 15,
     fontWeight: '500',
-    color: '#c4b0a0',
+    color: AppTheme.textSecondary,
     paddingHorizontal: 16,
     marginTop: 12,
   },
@@ -360,18 +510,18 @@ const styles = StyleSheet.create({
     paddingTop: 40,
   },
   modalContent: {
-    backgroundColor: '#221912',
+    backgroundColor: AppTheme.surface,
     borderRadius: 16,
     width: '100%',
     maxWidth: 380,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     padding: 20,
   },
   modalTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#f7f0e8',
+    color: AppTheme.text,
     marginBottom: 12,
   },
   monthNavRow: {
@@ -383,7 +533,7 @@ const styles = StyleSheet.create({
   monthTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#f7f0e8',
+    color: AppTheme.text,
   },
   monthNavButton: {
     fontSize: 28,
@@ -396,7 +546,7 @@ const styles = StyleSheet.create({
   weekdayHeaderText: {
     flex: 1,
     textAlign: 'center',
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontSize: 12,
     fontWeight: '600',
   },
@@ -412,19 +562,19 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   calendarDayText: {
-    color: '#f7f0e8',
+    color: AppTheme.text,
     fontSize: 15,
     fontWeight: '500',
   },
   modalCancelBtn: {
-    backgroundColor: '#4a382c',
+    backgroundColor: AppTheme.border,
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
     marginTop: 12,
   },
   modalCancelBtnText: {
-    color: '#c4b0a0',
+    color: AppTheme.textSecondary,
     fontSize: 16,
     fontWeight: '700',
   },

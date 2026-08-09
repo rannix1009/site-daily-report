@@ -11,7 +11,6 @@ import {
   type PinSizePx
 } from '@/components/material/MapMarkingStudio';
 import { Ionicons } from '@expo/vector-icons';
-import { GoogleGenerativeAI } from '@google/generative-ai';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Slider from '@react-native-community/slider';
 import * as Clipboard from 'expo-clipboard';
@@ -19,6 +18,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useGlobalContext } from '@/app/context/GlobalContext';
 import {
   Alert,
   Dimensions,
@@ -41,12 +41,12 @@ import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-nativ
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot, { captureRef } from 'react-native-view-shot';
 
+import { AppTheme } from '@/constants/app-theme';
 // ==========================================
 // AI 參數設定區
+// ⚠️ 請填入你的真實 OpenAI API Key
 // ==========================================
-// 請將下方字串替換為你在 Google AI Studio 取得的 API Key
-const API_KEY = 'AQ.Ab8RN6KdCzkW0SdAcWhx3w-7znFvK8FdQB-j2x0Z9J9hp8n-Nw';
-const genAI = new GoogleGenerativeAI(API_KEY);
+const API_KEY = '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';
 // ==========================================
 
 const SCREEN_W = Dimensions.get('window').width;
@@ -106,10 +106,8 @@ const A3_EXPORT_H = Math.round(A3_EXPORT_W / A3_LANDSCAPE_RATIO);
 // ==========================================
 // AI 萃取邏輯
 // ==========================================
-const extractUnitsByAI = async (base64ImageData: string) => {
+const extractUnitsByAI = async (base64ImageData: string, selectedModel: string) => {
   try {
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
-
     const prompt = `你是一個專業的帷幕牆識圖系統。請解析這張單元平面圖，萃取圖面上所有的帷幕單元編號。
 
 【資料萃取規則】
@@ -125,28 +123,110 @@ const extractUnitsByAI = async (base64ImageData: string) => {
 6. 每個單元預設加入一個 \`status\` 欄位，值固定為 "pending"。
 
 【輸出格式要求】
-請務必只回傳純 JSON 格式的陣列，絕對不要包含任何 Markdown 標記（如 \`\`\`json）、不要有任何問候語或解釋文字。格式必須嚴格如下：
-[
-  { "id": "TC1-N14-42", "num": "42", "direction": "北", "status": "pending" },
-  { "id": "TC1-N14-43", "num": "43", "direction": "北", "status": "pending" }
-]`;
+請務必只回傳純 JSON 格式的陣列，絕對不要包含任何 Markdown 標記，格式必須嚴格如下：
+{
+  "units": [
+    { "id": "TC1-N14-42", "num": "42", "direction": "北", "status": "pending" }
+  ]
+}`;
+    const reqBody: any = {
+        model: selectedModel,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              {
+                type: 'image_url',
+                image_url: {
+                  url: `data:image/jpeg;base64,${base64ImageData}`,
+                },
+              },
+            ],
+          }
+        ],
+      };
+      if (!selectedModel.includes('luna') && !selectedModel.includes('o1')) {
+        (reqBody as any).temperature = 0.1;
+        (reqBody as any).response_format = { type: 'json_object' };
+      }
 
-    const result = await model.generateContent([
-      prompt,
-      {
-        inlineData: {
-          // 這裡直接使用相簿傳過來的 Base64
-          data: base64ImageData,
-          mimeType: 'image/jpeg',
+      const response = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${API_KEY}`
         },
-      },
-    ]);
+        body: JSON.stringify(reqBody)
+      });
 
-    const responseText = result.response.text();
-    const cleanedText = responseText.replace(/```json/gi, '').replace(/```/g, '').trim();
-    return JSON.parse(cleanedText);
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error?.message || `OpenAI API Error: ${response.status}`);
+    }
+
+    const jsonText = data.choices?.[0]?.message?.content || '{}';
+    const cleanedText = jsonText.replace(/```json/gi, '').replace(/```/g, '').trim();
+    const parsed = JSON.parse(cleanedText);
+    return parsed.units || [];
   } catch (error) {
     console.error("AI 讀圖失敗:", error);
+    throw error;
+  }
+};
+
+const fineTuneUnitsByAI = async (prompt: string, currentUnits: Unit[], selectedModel: string) => {
+  try {
+    const systemPrompt = `你是一個帷幕營造廠的 AI 助理。目前系統中有一組帷幕單元的資料陣列。
+請根據使用者的指令，直接對這組資料進行修改（例如：新增單元、刪除單元、修改方位等）。
+
+【資料格式參考】
+{ "id": "TC1-N14-42", "num": "42", "direction": "北", "status": "pending" }
+(確保 status 預設皆為 pending，direction 為 北/南/東/西，num 為兩位數字串)
+
+【輸出格式要求】
+請務必只回傳純 JSON 格式，包含修改後的完整單元陣列，絕對不要包含 Markdown 標記。格式如下：
+{
+  "units": [
+    ...修改後的所有單元...
+  ]
+}
+
+目前的單元資料為：
+${JSON.stringify(currentUnits, null, 2)}`;
+
+    const reqBody: any = {
+      model: selectedModel,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: prompt }
+      ]
+    };
+    if (!selectedModel.includes('luna') && !selectedModel.includes('o1')) {
+      reqBody.temperature = 0.2;
+      reqBody.response_format = { type: 'json_object' };
+    }
+
+    const response = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${API_KEY}`
+      },
+      body: JSON.stringify(reqBody)
+    });
+
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error?.message || `OpenAI API Error: ${response.status}`);
+    }
+
+    const jsonText = data.choices?.[0]?.message?.content || '{}';
+    const cleanedText = jsonText.replace(/```json/gi, '').replace(/```/g, '').trim();
+    const parsed = JSON.parse(cleanedText);
+    return parsed.units || currentUnits;
+  } catch (error) {
+    console.error("AI 微調失敗:", error);
     throw error;
   }
 };
@@ -263,7 +343,7 @@ function isVerticalPinLabel(direction: Direction | string) {
 /** 空白 A3 底圖元件（預覽與工作室共用；大像素畫布） */
 function BlankA3Plan({ width, height, floorTitle }: { width: number; height: number; floorTitle?: string }) {
   return (
-    <View style={{ width, height, backgroundColor: '#f7f0e8', overflow: 'hidden' }}>
+    <View style={{ width, height, backgroundColor: AppTheme.text, overflow: 'hidden' }}>
       {/* 淡格線 */}
       <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
         {[0.25, 0.5, 0.75].map((p) => (
@@ -317,7 +397,7 @@ function BlankA3Plan({ width, height, floorTitle }: { width: number; height: num
             left: 0,
             right: 0,
             textAlign: 'center',
-            color: '#6b5744',
+            color: AppTheme.textDim,
             fontSize: Math.max(11, width * 0.035),
             fontWeight: '800',
           }}
@@ -341,7 +421,7 @@ function BlankA3Plan({ width, height, floorTitle }: { width: number; height: num
             left: l.left,
             right: l.right,
             textAlign: 'center',
-            color: '#a8733d',
+            color: AppTheme.accentStrong,
             fontSize: Math.max(10, width * 0.028),
             fontWeight: '800',
           }}
@@ -355,7 +435,7 @@ function BlankA3Plan({ width, height, floorTitle }: { width: number; height: num
           position: 'absolute',
           right: width * 0.03,
           top: height * 0.48,
-          color: '#a8733d',
+          color: AppTheme.accentStrong,
           fontSize: Math.max(10, width * 0.028),
           fontWeight: '800',
         }}
@@ -368,7 +448,7 @@ function BlankA3Plan({ width, height, floorTitle }: { width: number; height: num
           position: 'absolute',
           left: width * 0.03,
           top: height * 0.48,
-          color: '#a8733d',
+          color: AppTheme.accentStrong,
           fontSize: Math.max(10, width * 0.028),
           fontWeight: '800',
         }}
@@ -394,10 +474,10 @@ const STATUS_CONFIG: Record<
   UnitStatus,
   { label: string; color: string; textColor: string; icon: any }
 > = {
-  pending: { label: '未到料', color: '#3d3229', textColor: '#c4b0a0', icon: 'ellipse-outline' },
-  delivered: { label: '已到料', color: '#5a9e6f', textColor: '#fff', icon: 'cube-outline' },
-  on_floor: { label: '已上樓', color: '#8b6bb8', textColor: '#fff', icon: 'arrow-up-outline' },
-  installed: { label: '已安裝', color: '#4a7fb5', textColor: '#fff', icon: 'checkmark-circle-outline' },
+  pending: { label: '未到料', color: '#3d3229', textColor: AppTheme.textSecondary, icon: 'ellipse-outline' },
+  delivered: { label: '已到料', color: '#5a9e6f', textColor: AppTheme.white, icon: 'cube-outline' },
+  on_floor: { label: '已上樓', color: '#8b6bb8', textColor: AppTheme.white, icon: 'arrow-up-outline' },
+  installed: { label: '已安裝', color: AppTheme.status.installed, textColor: AppTheme.white, icon: 'checkmark-circle-outline' },
 };
 
 /** 統計用：較高狀態自動涵蓋較低狀態 */
@@ -552,7 +632,7 @@ function PlanSurface({
     return <BlankA3Plan width={width} height={height} floorTitle={floorTitle} />;
   }
   return (
-    <View style={{ width, height, backgroundColor: '#f7f0e8', overflow: 'hidden' }}>
+    <View style={{ width, height, backgroundColor: AppTheme.text, overflow: 'hidden' }}>
       <Image
         source={{ uri }}
         style={{ width, height }}
@@ -580,7 +660,8 @@ function PlanSurface({
 }
 
 export default function MaterialScreen() {
-  const bottomInset = useIosBottomInset(24);
+  const { selectedModel } = useGlobalContext();
+  const bottomInset = useIosBottomInset(16);
   const safeInsets = useSafeAreaInsets();
   const [materialTab, setMaterialTab] = useState<MaterialTab>('curtain');
   /** null = 樓層清單；有值 = 該樓詳情 */
@@ -660,6 +741,25 @@ export default function MaterialScreen() {
 
   const genStartNum = parseGenNumInput(genStart);
   const genEndNum = parseGenNumInput(genEnd);
+
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [isAILoading, setIsAILoading] = useState(false);
+
+  const handleAIFineTune = async () => {
+    if (!detailFloor || !aiPrompt.trim()) return;
+    setIsAILoading(true);
+    try {
+      const currentUnits = floorData[detailFloor] || [];
+      const updatedUnits = await fineTuneUnitsByAI(aiPrompt, currentUnits, selectedModel);
+      setFloorData(prev => ({ ...prev, [detailFloor]: updatedUnits }));
+      setAiPrompt('');
+      Alert.alert('成功', 'AI 已經為您更新單元配置。');
+    } catch (e) {
+      Alert.alert('錯誤', 'AI 微調失敗，請稍後再試。');
+    } finally {
+      setIsAILoading(false);
+    }
+  };
 
   /** 設定起始編號（1~50），必要時同步拉高結束 */
   const setGenStartNum = useCallback((raw: number) => {
@@ -988,7 +1088,7 @@ export default function MaterialScreen() {
       Alert.alert("處理中", "AI 正在判讀施工圖紙，可能需要幾十秒，請稍候...");
 
       // 1. 呼叫 Gemini AI 萃取單元 (直接傳入 base64)
-      const newUnits = await extractUnitsByAI(asset.base64);
+      const newUnits = await extractUnitsByAI(asset.base64, selectedModel);
 
       // 2. 將圖片轉換為適合 A3 的比例格式
       const normalized = await normalizeImageToA3(asset.uri);
@@ -1727,7 +1827,7 @@ export default function MaterialScreen() {
   // —— 子分頁：預埋／二次／樑下佔位 ——
   const renderPlaceholderTab = (title: string, hint: string) => (
     <View style={styles.placeholderBox}>
-      <Ionicons name="construct-outline" size={48} color="#6b5744" />
+      <Ionicons name="construct-outline" size={48} color={AppTheme.textDim} />
       <Text style={styles.placeholderTitle}>{title}</Text>
       <Text style={styles.placeholderHint}>{hint}</Text>
     </View>
@@ -1752,7 +1852,7 @@ export default function MaterialScreen() {
           <Text
             style={[
               styles.floorListTitle,
-              !s.empty && { color: '#e0b27a' },
+              !s.empty && { color: AppTheme.accentSoft },
               isBase && styles.floorListTitleBase,
             ]}
           >
@@ -1772,7 +1872,7 @@ export default function MaterialScreen() {
           )}
           {s.hasImage && (
             <View style={styles.badgeMap}>
-              <Ionicons name="image" size={12} color="#e0b27a" />
+              <Ionicons name="image" size={12} color={AppTheme.accentSoft} />
             </View>
           )}
           {!s.empty && (
@@ -1780,7 +1880,7 @@ export default function MaterialScreen() {
               <View style={[styles.miniProgressFill, { width: `${s.pct}%` }]} />
             </View>
           )}
-          <Ionicons name="chevron-forward" size={18} color="#9a8778" />
+          <Ionicons name="chevron-forward" size={18} color={AppTheme.textMuted} />
         </View>
       </TouchableOpacity>
     );
@@ -1816,7 +1916,7 @@ export default function MaterialScreen() {
             <Ionicons
               name={issueSectionOpen ? 'chevron-up' : 'chevron-down'}
               size={18}
-              color="#e0b27a"
+              color={AppTheme.accentSoft}
             />
             <Text style={styles.collapseBtnText}>{issueSectionOpen ? '收起' : '展開'}</Text>
           </View>
@@ -1853,7 +1953,7 @@ export default function MaterialScreen() {
                     </Text>
                   )}
                 </View>
-                <Ionicons name="create-outline" size={18} color="#c46b5a" />
+                <Ionicons name="create-outline" size={18} color={AppTheme.danger} />
               </TouchableOpacity>
             ))
           ))}
@@ -1878,7 +1978,7 @@ export default function MaterialScreen() {
                 <Ionicons
                   name={open ? 'chevron-up' : 'chevron-down'}
                   size={18}
-                  color="#e0b27a"
+                  color={AppTheme.accentSoft}
                 />
                 <Text style={styles.collapseBtnText}>{open ? '收起' : '展開'}</Text>
               </View>
@@ -1937,7 +2037,7 @@ export default function MaterialScreen() {
                   ? '例如: TC1-S5-（將自動加 U）'
                   : '例如: TC1-W12-'
               }
-              placeholderTextColor="#9a8778"
+              placeholderTextColor={AppTheme.textMuted}
               autoCapitalize="characters"
             />
             {detailFloor && isBaseUnitFloor(detailFloor) && (
@@ -1973,7 +2073,7 @@ export default function MaterialScreen() {
                   keyboardType="number-pad"
                   selectTextOnFocus
                   maxLength={2}
-                  placeholderTextColor="#9a8778"
+                  placeholderTextColor={AppTheme.textMuted}
                 />
                 <TouchableOpacity
                   style={[styles.rangeStepBtn, genStartNum >= GEN_NUM_MAX && styles.rangeStepBtnDisabled]}
@@ -1991,9 +2091,9 @@ export default function MaterialScreen() {
                 step={1}
                 value={genStartNum}
                 onValueChange={(v) => setGenStartNum(v)}
-                minimumTrackTintColor="#e0b27a"
-                maximumTrackTintColor="#4a382c"
-                thumbTintColor="#e0b27a"
+                minimumTrackTintColor={AppTheme.accentSoft}
+                maximumTrackTintColor={AppTheme.border}
+                thumbTintColor={AppTheme.accentSoft}
               />
             </View>
 
@@ -2025,7 +2125,7 @@ export default function MaterialScreen() {
                   keyboardType="number-pad"
                   selectTextOnFocus
                   maxLength={2}
-                  placeholderTextColor="#9a8778"
+                  placeholderTextColor={AppTheme.textMuted}
                 />
                 <TouchableOpacity
                   style={[styles.rangeStepBtn, genEndNum >= GEN_NUM_MAX && styles.rangeStepBtnDisabled]}
@@ -2043,9 +2143,9 @@ export default function MaterialScreen() {
                 step={1}
                 value={genEndNum}
                 onValueChange={(v) => setGenEndNum(v)}
-                minimumTrackTintColor="#c9955a"
-                maximumTrackTintColor="#4a382c"
-                thumbTintColor="#c9955a"
+                minimumTrackTintColor={AppTheme.accent}
+                maximumTrackTintColor={AppTheme.border}
+                thumbTintColor={AppTheme.accent}
               />
             </View>
 
@@ -2063,7 +2163,7 @@ export default function MaterialScreen() {
             )}
           </View>
           <TouchableOpacity style={styles.generateBtn} onPress={handleGenerateUnits}>
-            <Ionicons name="flash-outline" size={16} color="#fff" />
+            <Ionicons name="flash-outline" size={16} color={AppTheme.white} />
             <Text style={styles.generateBtnText}>
               {detailFloor && isBaseUnitFloor(detailFloor)
                 ? '生成該方向起底單元（+U）'
@@ -2074,7 +2174,7 @@ export default function MaterialScreen() {
 
         {totalCount === 0 ? (
           <View style={styles.emptyContainer}>
-            <Ionicons name="layers-outline" size={48} color="#6b5744" />
+            <Ionicons name="layers-outline" size={48} color={AppTheme.textDim} />
             <Text style={styles.emptyText}>此樓層尚未生成單元</Text>
             <Text style={styles.emptySubText}>請上方指定方向與起訖後生成</Text>
           </View>
@@ -2142,7 +2242,7 @@ export default function MaterialScreen() {
                   style={[styles.actionBtn, activeAction === null && styles.actionBtnActive]}
                   onPress={() => setActiveAction(null)}
                 >
-                  <Text style={[styles.actionBtnText, activeAction === null && { color: '#fff' }]}>
+                  <Text style={[styles.actionBtnText, activeAction === null && { color: AppTheme.white }]}>
                     關閉印章
                   </Text>
                 </TouchableOpacity>
@@ -2159,8 +2259,8 @@ export default function MaterialScreen() {
                       ]}
                       onPress={() => setActiveAction(isActive ? null : status)}
                     >
-                      <Ionicons name={cfg.icon} size={14} color={isActive ? '#fff' : cfg.color} />
-                      <Text style={[styles.actionBtnText, { color: isActive ? '#fff' : cfg.color }]}>
+                      <Ionicons name={cfg.icon} size={14} color={isActive ? AppTheme.white : cfg.color} />
+                      <Text style={[styles.actionBtnText, { color: isActive ? AppTheme.white : cfg.color }]}>
                         {cfg.label}
                       </Text>
                     </TouchableOpacity>
@@ -2177,12 +2277,12 @@ export default function MaterialScreen() {
                   <Ionicons
                     name="warning"
                     size={14}
-                    color={activeAction === 'issue' ? '#fff' : '#c46b5a'}
+                    color={activeAction === 'issue' ? AppTheme.white : AppTheme.danger}
                   />
                   <Text
                     style={[
                       styles.actionBtnText,
-                      { color: activeAction === 'issue' ? '#fff' : '#c46b5a' },
+                      { color: activeAction === 'issue' ? AppTheme.white : AppTheme.danger },
                     ]}
                   >
                     異常
@@ -2196,8 +2296,8 @@ export default function MaterialScreen() {
                 style={[styles.viewModeBtn, viewMode === 'grid' && styles.viewModeBtnActive]}
                 onPress={() => setViewMode('grid')}
               >
-                <Ionicons name="grid" size={16} color={viewMode === 'grid' ? '#fff' : '#c4b0a0'} />
-                <Text style={[styles.viewModeBtnText, viewMode === 'grid' && { color: '#fff' }]}>
+                <Ionicons name="grid" size={16} color={viewMode === 'grid' ? AppTheme.white : AppTheme.textSecondary} />
+                <Text style={[styles.viewModeBtnText, viewMode === 'grid' && { color: AppTheme.white }]}>
                   網格清單
                 </Text>
               </TouchableOpacity>
@@ -2205,8 +2305,8 @@ export default function MaterialScreen() {
                 style={[styles.viewModeBtn, viewMode === 'map' && styles.viewModeBtnActive]}
                 onPress={() => setViewMode('map')}
               >
-                <Ionicons name="map" size={16} color={viewMode === 'map' ? '#fff' : '#c4b0a0'} />
-                <Text style={[styles.viewModeBtnText, viewMode === 'map' && { color: '#fff' }]}>
+                <Ionicons name="map" size={16} color={viewMode === 'map' ? AppTheme.white : AppTheme.textSecondary} />
+                <Text style={[styles.viewModeBtnText, viewMode === 'map' && { color: AppTheme.white }]}>
                   圖面打點
                 </Text>
               </TouchableOpacity>
@@ -2352,7 +2452,7 @@ export default function MaterialScreen() {
                           <Text
                             style={[
                               styles.unboundChipText,
-                              bindingUnitId === u.id && { color: '#fff' },
+                              bindingUnitId === u.id && { color: AppTheme.white },
                             ]}
                           >
                             {unitShortLabel(u)}
@@ -2375,10 +2475,10 @@ export default function MaterialScreen() {
                     <Ionicons
                       name="arrow-undo"
                       size={16}
-                      color={canPinUndo ? '#e0b27a' : '#6b5744'}
+                      color={canPinUndo ? AppTheme.accentSoft : AppTheme.textDim}
                     />
                     <Text
-                      style={[styles.pinToolBtnText, !canPinUndo && { color: '#6b5744' }]}
+                      style={[styles.pinToolBtnText, !canPinUndo && { color: AppTheme.textDim }]}
                     >
                       復原上一步
                     </Text>
@@ -2387,8 +2487,8 @@ export default function MaterialScreen() {
                     style={[styles.pinToolBtn, styles.pinToolBtnDanger]}
                     onPress={clearAllPins}
                   >
-                    <Ionicons name="trash-outline" size={16} color="#c46b5a" />
-                    <Text style={[styles.pinToolBtnText, { color: '#c46b5a' }]}>
+                    <Ionicons name="trash-outline" size={16} color={AppTheme.danger} />
+                    <Text style={[styles.pinToolBtnText, { color: AppTheme.danger }]}>
                       清除全部打點
                     </Text>
                   </TouchableOpacity>
@@ -2400,39 +2500,64 @@ export default function MaterialScreen() {
                   onPress={handleAutoLayoutEllipse}
                   activeOpacity={0.85}
                 >
-                  <Ionicons name="ellipse-outline" size={22} color="#1c1510" />
+                  <Ionicons name="ellipse-outline" size={22} color={AppTheme.inset} />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.autoLayoutTitle}>自動佈點 · A3 橢圓</Text>
                     <Text style={styles.autoLayoutSub}>
                       單環 · 東小號偏南 · 西大號偏南 · 東西少量時靠南收合
                     </Text>
                   </View>
-                  <Ionicons name="flash" size={18} color="#1c1510" />
+                  <Ionicons name="flash" size={18} color={AppTheme.inset} />
                 </TouchableOpacity>
+
+                {/* AI 微調輸入框 */}
+                <View style={styles.aiFineTuneContainer}>
+                  <TextInput
+                    style={styles.aiFineTuneInput}
+                    placeholder="輸入 AI 微調指令 (如：新增東向單元E1~E5)"
+                    placeholderTextColor={AppTheme.textDim}
+                    value={aiPrompt}
+                    onChangeText={setAiPrompt}
+                    editable={!isAILoading}
+                    returnKeyType="send"
+                    onSubmitEditing={handleAIFineTune}
+                  />
+                  <TouchableOpacity
+                    style={[styles.aiFineTuneBtn, isAILoading && { opacity: 0.5 }]}
+                    onPress={handleAIFineTune}
+                    disabled={isAILoading || !aiPrompt.trim()}
+                  >
+                    {isAILoading ? (
+                      <ActivityIndicator size="small" color={AppTheme.white} />
+                    ) : (
+                      <Ionicons name="sparkles" size={18} color={AppTheme.white} />
+                    )}
+                  </TouchableOpacity>
+                </View>
 
                 {!floorImages[detailFloor] ? (
                   <View style={styles.uploadMapContainer}>
-                    <Ionicons name="image-outline" size={48} color="#6b5744" />
+                    <Ionicons name="image-outline" size={48} color={AppTheme.textDim} />
                     <Text style={styles.emptyText}>尚未設定平面圖</Text>
                     <TouchableOpacity style={styles.uploadMapBtn} onPress={handleAutoLayoutEllipse}>
                       <Text style={styles.uploadMapBtnText}>自動佈點（A3 空白橢圓）</Text>
                     </TouchableOpacity>
                     
                     <TouchableOpacity
-                      style={[styles.uploadMapBtn, { backgroundColor: '#4a7fb5', marginTop: 10 }]}
+                      style={[styles.uploadMapBtn, { backgroundColor: AppTheme.status.installed, marginTop: 10 }]}
                       onPress={handleAIUploadAndExtract}
                     >
                       <Text style={styles.uploadMapBtnText}>✨ AI 讀圖並自動建檔（需設定 API Key）</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
-                      style={[styles.uploadMapBtn, { backgroundColor: '#4a382c', marginTop: 10 }]}
+                      style={[styles.uploadMapBtn, { backgroundColor: AppTheme.border, marginTop: 10 }]}
                       onPress={pickFloorImage}
                     >
                       <Text style={styles.uploadMapBtnText}>上傳實景平面圖（PNG／JPG）</Text>
                     </TouchableOpacity>
                     <TouchableOpacity style={{ marginTop: 12 }} onPress={ensureBlankA3}>
-                      <Text style={{ color: '#e0b27a', fontWeight: '700', fontSize: 13 }}>
+                      <Text style={{ color: AppTheme.accentSoft, fontWeight: '700', fontSize: 13 }}>
                         僅建立 A3 空白大圖（稍後手動打點）
                       </Text>
                     </TouchableOpacity>
@@ -2442,24 +2567,24 @@ export default function MaterialScreen() {
                     {/* 工具列：換圖 | 重排橢圓 | 輸出 */}
                     <View style={styles.mapActionRow}>
                       <TouchableOpacity style={styles.changeMapBtn} onPress={pickFloorImage}>
-                        <Ionicons name="refresh-outline" size={14} color="#c4b0a0" />
+                        <Ionicons name="refresh-outline" size={14} color={AppTheme.textSecondary} />
                         <Text style={styles.changeMapBtnText}>換圖</Text>
                       </TouchableOpacity>
                       <TouchableOpacity style={styles.changeMapBtn} onPress={handleAutoLayoutEllipse}>
-                        <Ionicons name="ellipse-outline" size={14} color="#e0b27a" />
-                        <Text style={[styles.changeMapBtnText, { color: '#e0b27a' }]}>重排橢圓</Text>
+                        <Ionicons name="ellipse-outline" size={14} color={AppTheme.accentSoft} />
+                        <Text style={[styles.changeMapBtnText, { color: AppTheme.accentSoft }]}>重排橢圓</Text>
                       </TouchableOpacity>
                       <View style={{ flex: 1 }} />
                       <TouchableOpacity style={styles.exportMapBtn} onPress={handleExportMap}>
-                        <Ionicons name="share-outline" size={14} color="#fff" />
+                        <Ionicons name="share-outline" size={14} color={AppTheme.white} />
                         <Text style={styles.exportMapBtnText}>輸出</Text>
                       </TouchableOpacity>
                     </View>
 
                     {/* 點位大小拉桿 */}
                     <View style={{ flexDirection: 'row', alignItems: 'center', marginHorizontal: 16, marginBottom: 12 }}>
-                      <Text style={{ fontSize: 13, color: '#c4b0a0', marginRight: 8, fontWeight: '600' }}>點位大小</Text>
-                      <Text style={{ fontSize: 14, color: '#e0b27a', marginRight: 12, fontWeight: '700', width: 20 }}>{Math.round(pinSize)}</Text>
+                      <Text style={{ fontSize: 13, color: AppTheme.textSecondary, marginRight: 8, fontWeight: '600' }}>點位大小</Text>
+                      <Text style={{ fontSize: 14, color: AppTheme.accentSoft, marginRight: 12, fontWeight: '700', width: 20 }}>{Math.round(pinSize)}</Text>
                       <Slider
                         style={{ flex: 1, height: 30 }}
                         minimumValue={3}
@@ -2467,16 +2592,16 @@ export default function MaterialScreen() {
                         step={1}
                         value={pinSize}
                         onValueChange={setPinSize}
-                        minimumTrackTintColor="#e0b27a"
+                        minimumTrackTintColor={AppTheme.accentSoft}
                         maximumTrackTintColor="#f0e6dd"
-                        thumbTintColor="#e0b27a"
+                        thumbTintColor={AppTheme.accentSoft}
                       />
                     </View>
 
                     {/* 手勢畫布 */}
                     <GestureHandlerRootView style={{ flex: 1, overflow: 'hidden', backgroundColor: '#e8ddd3', borderRadius: 12, marginHorizontal: 16, marginBottom: 16, justifyContent: 'center', alignItems: 'center' }}>
                       <GestureDetector gesture={mapComposed}>
-                        <Animated.View style={[{ width: mapBaseW, height: mapBaseH, backgroundColor: '#fff' }, mapAnimStyle]}>
+                        <Animated.View style={[{ width: mapBaseW, height: mapBaseH, backgroundColor: AppTheme.white }, mapAnimStyle]}>
                           <ViewShot ref={mapShotRef} options={{ format: 'png', quality: 1, ...(Platform.OS === 'ios' ? { useRenderInContext: true } : {}) }} style={{ width: mapBaseW, height: mapBaseH }}>
                             <PlanSurface uri={floorImages[detailFloor].uri} width={mapBaseW} height={mapBaseH} floorTitle={`C1-${detailFloor}`} />
                             {currentUnits.filter((u) => u.x !== undefined).map((u) => {
@@ -2530,7 +2655,7 @@ export default function MaterialScreen() {
                                       style={{
                                         fontSize: fs * 0.85,
                                         fontWeight: '700',
-                                        color: '#555',
+                                        color: AppTheme.textMuted,
                                         letterSpacing: 0.5,
                                         marginBottom: gap * 0.8,
                                         textAlign: 'center',
@@ -2545,7 +2670,7 @@ export default function MaterialScreen() {
                                           <View style={{ width: pillW, height: pillH, borderRadius: borderR, backgroundColor: cfg.color, justifyContent: 'center', alignItems: 'center', marginRight: gap * 1.5 }}>
                                             <Text style={{ color: cfg.textColor, fontSize: fs * 0.7, fontWeight: '700' }} allowFontScaling={false}>{cfg.label.slice(1)}</Text>
                                           </View>
-                                          <Text style={{ fontSize: fs, color: '#333', fontWeight: '500' }} allowFontScaling={false}>{cfg.label}</Text>
+                                          <Text style={{ fontSize: fs, color: AppTheme.textDim, fontWeight: '500' }} allowFontScaling={false}>{cfg.label}</Text>
                                         </View>
                                       )
                                     )}
@@ -2557,7 +2682,7 @@ export default function MaterialScreen() {
                         </Animated.View>
                       </GestureDetector>
                       <TouchableOpacity style={{ position: 'absolute', right: 12, top: 12, backgroundColor: 'rgba(255,255,255,0.8)', padding: 8, borderRadius: 20 }} onPress={resetMapView} hitSlop={8}>
-                        <Ionicons name="scan-outline" size={20} color="#e0b27a" />
+                        <Ionicons name="scan-outline" size={20} color={AppTheme.accentSoft} />
                       </TouchableOpacity>
                       <Text style={{ position: 'absolute', bottom: 12, alignSelf: 'center', backgroundColor: 'rgba(255,255,255,0.85)', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, fontSize: 11, color: '#665', overflow: 'hidden' }}>雙指縮放 · 空白處平移 · 點擊打點 · 拖曳點位移動</Text>
                     </GestureHandlerRootView>
@@ -2570,7 +2695,7 @@ export default function MaterialScreen() {
 
             <View style={{ alignItems: 'center', marginTop: 28, marginBottom: 24 }}>
               <TouchableOpacity onPress={clearFloorData}>
-                <Text style={{ color: '#c46b5a', fontWeight: '600', fontSize: 14 }}>
+                <Text style={{ color: AppTheme.danger, fontWeight: '600', fontSize: 14 }}>
                   ⚠️ 清空本樓層單元
                 </Text>
               </TouchableOpacity>
@@ -2602,7 +2727,7 @@ export default function MaterialScreen() {
         leftExtra={
           materialTab === 'curtain' && detailFloor ? (
             <IosNavIconButton accessibilityLabel="回樓層清單" onPress={backToFloorList}>
-              <Ionicons name="chevron-back" size={24} color="#e0b27a" />
+              <Ionicons name="chevron-back" size={24} color={AppTheme.accentSoft} />
             </IosNavIconButton>
           ) : undefined
         }
@@ -2627,7 +2752,7 @@ export default function MaterialScreen() {
                 <Ionicons
                   name={tab.icon}
                   size={14}
-                  color={active ? '#1c1510' : '#c4b0a0'}
+                  color={active ? AppTheme.inset : AppTheme.textSecondary}
                 />
                 <Text style={[styles.tabChipText, active && styles.tabChipTextActive]}>
                   {tab.label}
@@ -2689,7 +2814,7 @@ export default function MaterialScreen() {
                     }}
                     hitSlop={8}
                   >
-                    <Ionicons name="close" size={24} color="#c4b0a0" />
+                    <Ionicons name="close" size={24} color={AppTheme.textSecondary} />
                   </TouchableOpacity>
                 </View>
                 {issueModal && (
@@ -2710,7 +2835,7 @@ export default function MaterialScreen() {
                         onPress={copyIssueTextInfo}
                         activeOpacity={0.85}
                       >
-                        <Ionicons name="copy-outline" size={16} color="#1c1510" />
+                        <Ionicons name="copy-outline" size={16} color={AppTheme.inset} />
                         <Text style={styles.issueCopyBtnText}>複製文字資訊</Text>
                       </TouchableOpacity>
                       <Text style={styles.issueModalLabel}>問題類型（可多選）</Text>
@@ -2740,7 +2865,7 @@ export default function MaterialScreen() {
                         value={issueDraftNote}
                         onChangeText={setIssueDraftNote}
                         placeholder="例：南側玻璃裂縫約 15cm，待更換…"
-                        placeholderTextColor="#9a8778"
+                        placeholderTextColor={AppTheme.textMuted}
                         multiline
                         textAlignVertical="top"
                         blurOnSubmit={false}
@@ -2751,7 +2876,7 @@ export default function MaterialScreen() {
                         onPress={() => Keyboard.dismiss()}
                         hitSlop={6}
                       >
-                        <Ionicons name="chevron-down" size={16} color="#e0b27a" />
+                        <Ionicons name="chevron-down" size={16} color={AppTheme.accentSoft} />
                         <Text style={styles.issueKeyboardDismissText}>收起鍵盤</Text>
                       </TouchableOpacity>
                       <Text style={styles.issueModalLabel}>照片（點縮圖可放大）</Text>
@@ -2774,7 +2899,7 @@ export default function MaterialScreen() {
                               >
                                 <Image source={{ uri }} style={styles.issuePhoto} />
                                 <View style={styles.issuePhotoZoomHint} pointerEvents="none">
-                                  <Ionicons name="expand-outline" size={14} color="#fff" />
+                                  <Ionicons name="expand-outline" size={14} color={AppTheme.white} />
                                 </View>
                               </Pressable>
                               <View style={styles.issuePhotoBtnRow}>
@@ -2784,7 +2909,7 @@ export default function MaterialScreen() {
                                   disabled={issuePhotoSaving}
                                   accessibilityLabel="下載照片"
                                 >
-                                  <Ionicons name="download-outline" size={15} color="#e0b27a" />
+                                  <Ionicons name="download-outline" size={15} color={AppTheme.accentSoft} />
                                   <Text style={styles.issuePhotoActionBtnText}>下載</Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity
@@ -2792,8 +2917,8 @@ export default function MaterialScreen() {
                                   onPress={() => removeIssuePhoto(uri)}
                                   accessibilityLabel="刪除照片"
                                 >
-                                  <Ionicons name="trash-outline" size={15} color="#e88a7a" />
-                                  <Text style={[styles.issuePhotoActionBtnText, { color: '#e88a7a' }]}>
+                                  <Ionicons name="trash-outline" size={15} color={AppTheme.dangerBright} />
+                                  <Text style={[styles.issuePhotoActionBtnText, { color: AppTheme.dangerBright }]}>
                                     刪除
                                   </Text>
                                 </TouchableOpacity>
@@ -2801,7 +2926,7 @@ export default function MaterialScreen() {
                             </View>
                           ))}
                           <TouchableOpacity style={styles.issuePhotoAdd} onPress={addIssuePhoto}>
-                            <Ionicons name="camera-outline" size={28} color="#e0b27a" />
+                            <Ionicons name="camera-outline" size={28} color={AppTheme.accentSoft} />
                             <Text style={styles.issuePhotoAddText}>加照片</Text>
                           </TouchableOpacity>
                         </View>
@@ -2847,7 +2972,7 @@ export default function MaterialScreen() {
                   onPress={() => setIssuePhotoPreviewUri(null)}
                   hitSlop={8}
                 >
-                  <Ionicons name="close" size={22} color="#f7f0e8" />
+                  <Ionicons name="close" size={22} color={AppTheme.text} />
                   <Text style={styles.issuePhotoPreviewTopBtnText}>關閉</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -2862,7 +2987,7 @@ export default function MaterialScreen() {
                   disabled={issuePhotoSaving || !issuePhotoPreviewUri}
                   hitSlop={8}
                 >
-                  <Ionicons name="download-outline" size={20} color="#1c1510" />
+                  <Ionicons name="download-outline" size={20} color={AppTheme.inset} />
                   <Text style={styles.issuePhotoPreviewDlBtnText}>
                     {issuePhotoSaving ? '下載中…' : '下載到相簿'}
                   </Text>
@@ -2890,7 +3015,7 @@ export default function MaterialScreen() {
                     if (issuePhotoPreviewUri) removeIssuePhoto(issuePhotoPreviewUri);
                   }}
                 >
-                  <Ionicons name="trash-outline" size={18} color="#e88a7a" />
+                  <Ionicons name="trash-outline" size={18} color={AppTheme.dangerBright} />
                   <Text style={styles.issuePhotoPreviewTrashText}>刪除此照片</Text>
                 </TouchableOpacity>
                 <Text style={styles.issuePhotoPreviewHint}>點空白處關閉</Text>
@@ -2905,6 +3030,32 @@ export default function MaterialScreen() {
 }
 
 const styles = StyleSheet.create({
+  aiFineTuneContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 16,
+    marginBottom: 16,
+    backgroundColor: AppTheme.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+    padding: 4,
+  },
+  aiFineTuneInput: {
+    flex: 1,
+    height: 40,
+    paddingHorizontal: 12,
+    fontSize: 14,
+    color: AppTheme.text,
+  },
+  aiFineTuneBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: AppTheme.status.installed,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   tabBar: {
     flexDirection: 'row',
     gap: 8,
@@ -2918,25 +3069,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   tabChipActive: {
-    backgroundColor: '#e0b27a',
-    borderColor: '#e0b27a',
+    backgroundColor: AppTheme.accentSoft,
+    borderColor: AppTheme.accentSoft,
   },
-  tabChipText: { color: '#c4b0a0', fontSize: 13, fontWeight: '700' },
-  tabChipTextActive: { color: '#1c1510' },
+  tabChipText: { color: AppTheme.textSecondary, fontSize: 13, fontWeight: '700' },
+  tabChipTextActive: { color: AppTheme.inset },
 
   listIntro: {
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontSize: 12,
     paddingHorizontal: 16,
     marginBottom: 10,
   },
   listSectionLabel: {
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     fontSize: 13,
     fontWeight: '800',
     paddingHorizontal: 16,
@@ -2946,7 +3097,7 @@ const styles = StyleSheet.create({
   },
   listSectionLabelInline: {
     flex: 1,
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.3,
@@ -2965,11 +3116,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
-  collapseBtnText: { color: '#e0b27a', fontSize: 12, fontWeight: '700' },
+  collapseBtnText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
   floorGroupBlock: {
     marginBottom: 10,
     paddingBottom: 6,
@@ -2986,18 +3137,18 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(196,107,90,0.08)',
   },
   issueSectionTitle: {
-    color: '#e88a7a',
+    color: AppTheme.dangerBright,
     fontSize: 15,
     fontWeight: '800',
   },
   issueSectionSub: {
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontSize: 11,
     marginTop: 2,
     fontWeight: '600',
   },
   issueEmptyHint: {
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontSize: 12,
     paddingHorizontal: 16,
     paddingBottom: 12,
@@ -3011,14 +3162,14 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     padding: 12,
     borderRadius: 10,
-    backgroundColor: '#221912',
+    backgroundColor: AppTheme.surface,
     borderWidth: 1,
     borderColor: 'rgba(196,107,90,0.35)',
   },
-  issueCardTitle: { color: '#f7f0e8', fontSize: 13, fontWeight: '800' },
-  issueCardMeta: { color: '#c4b0a0', fontSize: 11, marginTop: 3, fontWeight: '600' },
-  issueCardNote: { color: '#9a8778', fontSize: 12, marginTop: 4, lineHeight: 17 },
-  issueCardPhotos: { color: '#e0b27a', fontSize: 11, marginTop: 4, fontWeight: '700' },
+  issueCardTitle: { color: AppTheme.text, fontSize: 13, fontWeight: '800' },
+  issueCardMeta: { color: AppTheme.textSecondary, fontSize: 11, marginTop: 3, fontWeight: '600' },
+  issueCardNote: { color: AppTheme.textMuted, fontSize: 12, marginTop: 4, lineHeight: 17 },
+  issueCardPhotos: { color: AppTheme.accentSoft, fontSize: 11, marginTop: 4, fontWeight: '700' },
   floorListRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3026,10 +3177,10 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     paddingVertical: 12,
     paddingHorizontal: 12,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   /** 組內縮排 */
   floorListRowIndent: {
@@ -3042,12 +3193,12 @@ const styles = StyleSheet.create({
   },
   floorListRowHasData: {
     borderColor: 'rgba(224, 178, 122, 0.45)',
-    backgroundColor: '#221912',
+    backgroundColor: AppTheme.surface,
   },
   floorListLeft: { flex: 1 },
-  floorListTitle: { color: '#f7f0e8', fontSize: 16, fontWeight: '800' },
-  floorListTitleBase: { fontSize: 14, color: '#e0b27a' },
-  floorListMeta: { color: '#9a8778', fontSize: 11, marginTop: 3, fontWeight: '600' },
+  floorListTitle: { color: AppTheme.text, fontSize: 16, fontWeight: '800' },
+  floorListTitleBase: { fontSize: 14, color: AppTheme.accentSoft },
+  floorListMeta: { color: AppTheme.textMuted, fontSize: 11, marginTop: 3, fontWeight: '600' },
   floorListBadges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   badgeHas: {
     backgroundColor: 'rgba(111, 155, 92, 0.25)',
@@ -3070,7 +3221,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 5,
     borderRadius: 3,
-    backgroundColor: '#4a382c',
+    backgroundColor: AppTheme.border,
     overflow: 'hidden',
   },
   miniProgressFill: { height: '100%', backgroundColor: '#6f9b5c', borderRadius: 3 },
@@ -3082,13 +3233,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 32,
   },
   placeholderTitle: {
-    color: '#f7f0e8',
+    color: AppTheme.text,
     fontSize: 18,
     fontWeight: '700',
     marginTop: 12,
   },
   placeholderHint: {
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontSize: 13,
     textAlign: 'center',
     marginTop: 8,
@@ -3096,54 +3247,54 @@ const styles = StyleSheet.create({
   },
 
   generatorCard: {
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     margin: 16,
     padding: 16,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
-  cardSectionTitle: { fontSize: 15, fontWeight: '700', color: '#c9955a', marginBottom: 14 },
+  cardSectionTitle: { fontSize: 15, fontWeight: '700', color: AppTheme.accent, marginBottom: 14 },
   rowLabelContainer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  inputLabel: { color: '#c4b0a0', fontSize: 12, fontWeight: '600', marginBottom: 6 },
+  inputLabel: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '600', marginBottom: 6 },
   baseUnitIdHint: {
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     fontSize: 11,
     fontWeight: '600',
     marginTop: 6,
   },
   textInput: {
-    backgroundColor: '#17110d',
-    color: '#f7f0e8',
+    backgroundColor: AppTheme.bg,
+    color: AppTheme.text,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   genDirRow: { flexDirection: 'row', gap: 6 },
   genDirBtn: {
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderWidth: 1.5,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
   },
-  genDirBtnActive: { backgroundColor: '#c9955a', borderColor: '#c9955a' },
-  genDirBtnText: { color: '#c4b0a0', fontWeight: '600', fontSize: 13 },
-  genDirBtnTextActive: { color: '#fff' },
+  genDirBtnActive: { backgroundColor: AppTheme.accent, borderColor: AppTheme.accent },
+  genDirBtnText: { color: AppTheme.textSecondary, fontWeight: '600', fontSize: 13 },
+  genDirBtnTextActive: { color: AppTheme.white },
   rangeControls: { marginTop: 14, gap: 14 },
   rangeControlBlock: {
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     paddingHorizontal: 12,
     paddingTop: 10,
     paddingBottom: 6,
@@ -3154,8 +3305,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 4,
   },
-  rangeBoundHint: { color: '#6b5744', fontSize: 11, fontWeight: '600' },
-  rangePreviewCount: { color: '#e0b27a', fontSize: 12, fontWeight: '700' },
+  rangeBoundHint: { color: AppTheme.textDim, fontSize: 11, fontWeight: '600' },
+  rangePreviewCount: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
   rangeStepperRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3167,7 +3318,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: 8,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderWidth: 1,
     borderColor: '#5a4638',
     alignItems: 'center',
@@ -3176,17 +3327,17 @@ const styles = StyleSheet.create({
     opacity: 0.35,
   },
   rangeStepBtnText: {
-    color: '#f7f0e8',
+    color: AppTheme.text,
     fontSize: 15,
     fontWeight: '800',
   },
   rangeNumInput: {
     flex: 1,
-    backgroundColor: '#221912',
-    color: '#f7f0e8',
+    backgroundColor: AppTheme.surface,
+    color: AppTheme.text,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     paddingVertical: 10,
     paddingHorizontal: 8,
     fontSize: 20,
@@ -3198,13 +3349,13 @@ const styles = StyleSheet.create({
     height: 36,
   },
   rangeIdPreview: {
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontSize: 11,
     fontWeight: '600',
     textAlign: 'center',
   },
   generateBtn: {
-    backgroundColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
@@ -3213,34 +3364,34 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     marginTop: 16,
   },
-  generateBtnText: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  generateBtnText: { color: AppTheme.white, fontSize: 14, fontWeight: '700' },
 
   emptyContainer: { alignItems: 'center', paddingVertical: 48, paddingHorizontal: 32 },
-  emptyText: { color: '#c4b0a0', fontSize: 15, fontWeight: '600', marginTop: 12 },
-  emptySubText: { color: '#9a8778', fontSize: 12, textAlign: 'center', marginTop: 6, lineHeight: 18 },
+  emptyText: { color: AppTheme.textSecondary, fontSize: 15, fontWeight: '600', marginTop: 12 },
+  emptySubText: { color: AppTheme.textMuted, fontSize: 12, textAlign: 'center', marginTop: 6, lineHeight: 18 },
 
   statsCard: {
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     marginHorizontal: 16,
     borderRadius: 12,
     padding: 16,
   },
   statsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   statItem: { alignItems: 'center', flex: 1 },
-  statValue: { fontSize: 22, fontWeight: '800', color: '#f7f0e8' },
-  statLabel: { fontSize: 11, color: '#c4b0a0', marginTop: 4, fontWeight: '600' },
-  statDivider: { width: 1, height: 26, backgroundColor: '#4a382c' },
+  statValue: { fontSize: 22, fontWeight: '800', color: AppTheme.text },
+  statLabel: { fontSize: 11, color: AppTheme.textSecondary, marginTop: 4, fontWeight: '600' },
+  statDivider: { width: 1, height: 26, backgroundColor: AppTheme.border },
   progressTrack: {
     height: 6,
-    backgroundColor: '#4a382c',
+    backgroundColor: AppTheme.border,
     borderRadius: 3,
     marginTop: 16,
     overflow: 'hidden',
   },
-  progressFill: { height: '100%', backgroundColor: '#4a7fb5', borderRadius: 3 },
+  progressFill: { height: '100%', backgroundColor: AppTheme.status.installed, borderRadius: 3 },
 
   quickActionContainer: { paddingHorizontal: 16, marginTop: 16, marginBottom: 4 },
-  sectionTitle: { color: '#c4b0a0', fontSize: 11, fontWeight: '600', marginBottom: 8 },
+  sectionTitle: { color: AppTheme.textSecondary, fontSize: 11, fontWeight: '600', marginBottom: 8 },
   actionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3249,11 +3400,11 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 20,
     borderWidth: 1.5,
-    borderColor: '#4a382c',
-    backgroundColor: '#2a1f18',
+    borderColor: AppTheme.border,
+    backgroundColor: AppTheme.card,
   },
-  actionBtnActive: { backgroundColor: '#6b5744', borderColor: '#6b5744' },
-  actionBtnText: { fontSize: 12, fontWeight: '700', color: '#c4b0a0' },
+  actionBtnActive: { backgroundColor: AppTheme.textDim, borderColor: AppTheme.textDim },
+  actionBtnText: { fontSize: 12, fontWeight: '700', color: AppTheme.textSecondary },
 
   viewModeToggleRow: {
     flexDirection: 'row',
@@ -3267,14 +3418,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     paddingVertical: 10,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
-  viewModeBtnActive: { backgroundColor: '#a8733d', borderColor: '#a8733d' },
-  viewModeBtnText: { color: '#c4b0a0', fontSize: 14, fontWeight: '700' },
+  viewModeBtnActive: { backgroundColor: AppTheme.accentStrong, borderColor: AppTheme.accentStrong },
+  viewModeBtnText: { color: AppTheme.textSecondary, fontSize: 14, fontWeight: '700' },
 
   directionTabs: {
     flexDirection: 'row',
@@ -3287,14 +3438,14 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 8,
     alignItems: 'center',
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
-  dirTabActive: { backgroundColor: '#c9955a', borderColor: '#c9955a' },
-  dirTabText: { color: '#c4b0a0', fontWeight: '600', fontSize: 12 },
-  dirTabTextActive: { color: '#fff' },
+  dirTabActive: { backgroundColor: AppTheme.accent, borderColor: AppTheme.accent },
+  dirTabText: { color: AppTheme.textSecondary, fontWeight: '600', fontSize: 12 },
+  dirTabTextActive: { color: AppTheme.white },
 
   gridContainer: {
     flexDirection: 'row',
@@ -3319,10 +3470,10 @@ const styles = StyleSheet.create({
   },
   unitBoxIssue: {
     borderWidth: 2,
-    borderColor: '#c46b5a',
+    borderColor: AppTheme.danger,
   },
   stampPaintHint: {
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     fontSize: 11,
     fontWeight: '700',
     marginTop: 6,
@@ -3333,12 +3484,12 @@ const styles = StyleSheet.create({
     top: 1,
     right: 1,
     zIndex: 2,
-    backgroundColor: '#c46b5a',
+    backgroundColor: AppTheme.danger,
     borderRadius: 4,
     paddingHorizontal: 3,
     paddingVertical: 1,
   },
-  unitIssueBadgeText: { color: '#fff', fontSize: 8, fontWeight: '900' },
+  unitIssueBadgeText: { color: AppTheme.white, fontSize: 8, fontWeight: '900' },
   unitBoxInner: {
     width: '100%',
     height: '100%',
@@ -3346,19 +3497,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   issueStatLine: {
-    color: '#e88a7a',
+    color: AppTheme.dangerBright,
     fontSize: 12,
     fontWeight: '700',
     marginTop: 10,
     textAlign: 'center',
   },
   issueStampBtn: {
-    borderColor: '#c46b5a',
+    borderColor: AppTheme.danger,
     backgroundColor: 'rgba(196,107,90,0.12)',
   },
   issueStampBtnActive: {
-    backgroundColor: '#c46b5a',
-    borderColor: '#c46b5a',
+    backgroundColor: AppTheme.danger,
+    borderColor: AppTheme.danger,
   },
   issueModalKav: {
     flex: 1,
@@ -3372,14 +3523,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   issueModalCard: {
-    backgroundColor: '#221912',
+    backgroundColor: AppTheme.surface,
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     paddingHorizontal: 16,
     paddingTop: 14,
     maxHeight: SCREEN_H * 0.88,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   issueModalScroll: {
     // 限制高度讓鍵盤彈出時內容可捲動，避免輸入框被遮住又無法滾到
@@ -3394,26 +3545,26 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 8,
   },
-  issueModalTitle: { color: '#f7f0e8', fontSize: 17, fontWeight: '800' },
-  issueModalUnit: { color: '#e0b27a', fontSize: 13, fontWeight: '700', marginBottom: 8 },
+  issueModalTitle: { color: AppTheme.text, fontSize: 17, fontWeight: '800' },
+  issueModalUnit: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '700', marginBottom: 8 },
   issueCopyBtn: {
     alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#e0b27a',
+    backgroundColor: AppTheme.accentSoft,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 10,
     marginBottom: 14,
   },
   issueCopyBtnText: {
-    color: '#1c1510',
+    color: AppTheme.inset,
     fontSize: 13,
     fontWeight: '800',
   },
   issueModalLabel: {
-    color: '#c4b0a0',
+    color: AppTheme.textSecondary,
     fontSize: 12,
     fontWeight: '700',
     marginBottom: 6,
@@ -3423,22 +3574,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 14,
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   issueTagChipOn: {
     backgroundColor: 'rgba(196,107,90,0.25)',
-    borderColor: '#c46b5a',
+    borderColor: AppTheme.danger,
   },
-  issueTagText: { color: '#c4b0a0', fontSize: 12, fontWeight: '600' },
-  issueTagTextOn: { color: '#e88a7a', fontWeight: '800' },
+  issueTagText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '600' },
+  issueTagTextOn: { color: AppTheme.dangerBright, fontWeight: '800' },
   issueNoteInput: {
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#4a382c',
-    color: '#f7f0e8',
+    borderColor: AppTheme.border,
+    color: AppTheme.text,
     minHeight: 88,
     maxHeight: 140,
     padding: 12,
@@ -3455,7 +3606,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   issueKeyboardDismissText: {
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -3467,9 +3618,9 @@ const styles = StyleSheet.create({
     height: 88,
     borderRadius: 10,
     overflow: 'hidden',
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   issuePhoto: { width: 88, height: 88 },
   issuePhotoZoomHint: {
@@ -3496,16 +3647,16 @@ const styles = StyleSheet.create({
     gap: 2,
     paddingVertical: 5,
     borderRadius: 8,
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   issuePhotoDelBtn: {
     borderColor: 'rgba(196,107,90,0.55)',
     backgroundColor: 'rgba(196,107,90,0.12)',
   },
   issuePhotoActionBtnText: {
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     fontSize: 10,
     fontWeight: '800',
   },
@@ -3514,14 +3665,14 @@ const styles = StyleSheet.create({
     height: 88,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     borderStyle: 'dashed',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     marginTop: 0,
   },
-  issuePhotoAddText: { color: '#e0b27a', fontSize: 10, fontWeight: '700', marginTop: 2 },
+  issuePhotoAddText: { color: AppTheme.accentSoft, fontSize: 10, fontWeight: '700', marginTop: 2 },
   issuePhotoPreviewRoot: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 50,
@@ -3543,17 +3694,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   issuePhotoPreviewTopBtnText: {
-    color: '#f7f0e8',
+    color: AppTheme.text,
     fontSize: 15,
     fontWeight: '700',
   },
   issuePhotoPreviewDlBtn: {
-    backgroundColor: '#e0b27a',
+    backgroundColor: AppTheme.accentSoft,
     borderRadius: 10,
     paddingHorizontal: 12,
   },
   issuePhotoPreviewDlBtnText: {
-    color: '#1c1510',
+    color: AppTheme.inset,
     fontSize: 14,
     fontWeight: '800',
   },
@@ -3584,7 +3735,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(196,107,90,0.12)',
   },
   issuePhotoPreviewTrashText: {
-    color: '#e88a7a',
+    color: AppTheme.dangerBright,
     fontSize: 13,
     fontWeight: '800',
   },
@@ -3601,18 +3752,18 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#c46b5a',
+    borderColor: AppTheme.danger,
     alignItems: 'center',
   },
-  issueClearBtnText: { color: '#c46b5a', fontWeight: '800', fontSize: 14 },
+  issueClearBtnText: { color: AppTheme.danger, fontWeight: '800', fontSize: 14 },
   issueSaveBtn: {
     flex: 1.4,
     paddingVertical: 12,
     borderRadius: 10,
-    backgroundColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
     alignItems: 'center',
   },
-  issueSaveBtnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  issueSaveBtnText: { color: AppTheme.white, fontWeight: '800', fontSize: 14 },
   unitBoxDir: {
     fontSize: 8,
     fontWeight: '800',
@@ -3643,72 +3794,72 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 10,
     borderRadius: 10,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   pinToolBtnDisabled: { opacity: 0.55 },
   pinToolBtnDanger: { borderColor: 'rgba(196,107,90,0.45)' },
-  pinToolBtnText: { color: '#e0b27a', fontSize: 13, fontWeight: '700' },
+  pinToolBtnText: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '700' },
   autoLayoutBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#c9955a',
+    backgroundColor: AppTheme.accent,
     borderRadius: 12,
     paddingVertical: 14,
     paddingHorizontal: 14,
     marginBottom: 12,
   },
-  autoLayoutTitle: { color: '#1c1510', fontSize: 15, fontWeight: '800' },
+  autoLayoutTitle: { color: AppTheme.inset, fontSize: 15, fontWeight: '800' },
   autoLayoutSub: { color: 'rgba(28,21,16,0.72)', fontSize: 11, fontWeight: '600', marginTop: 2 },
   studioEnterBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#e0b27a',
+    backgroundColor: AppTheme.accentSoft,
     borderRadius: 12,
     paddingVertical: 14,
     paddingHorizontal: 14,
     marginBottom: 12,
   },
-  studioEnterTitle: { color: '#1c1510', fontSize: 15, fontWeight: '800' },
+  studioEnterTitle: { color: AppTheme.inset, fontSize: 15, fontWeight: '800' },
   studioEnterSub: { color: 'rgba(28,21,16,0.7)', fontSize: 11, fontWeight: '600', marginTop: 2 },
   bindingPanel: {
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     padding: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     marginBottom: 12,
   },
   unboundChip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
-  unboundChipActive: { backgroundColor: '#c9955a', borderColor: '#c9955a' },
-  unboundChipText: { color: '#c4b0a0', fontSize: 12, fontWeight: '600' },
+  unboundChipActive: { backgroundColor: AppTheme.accent, borderColor: AppTheme.accent },
+  unboundChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '600' },
   uploadMapContainer: {
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderRadius: 12,
     padding: 32,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     borderStyle: 'dashed',
   },
   uploadMapBtn: {
-    backgroundColor: '#c9955a',
+    backgroundColor: AppTheme.accent,
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 8,
     marginTop: 16,
   },
-  uploadMapBtnText: { color: '#fff', fontWeight: 'bold' },
+  uploadMapBtnText: { color: AppTheme.white, fontWeight: 'bold' },
   mapActionRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -3716,15 +3867,15 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   changeMapBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 },
-  changeMapBtnText: { color: '#c4b0a0', fontSize: 12, fontWeight: '600' },
+  changeMapBtnText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '600' },
   zoomControls: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   zoomBtn: {
     width: 34,
     height: 34,
     borderRadius: 8,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3732,25 +3883,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     height: 34,
     borderRadius: 8,
-    backgroundColor: '#221912',
+    backgroundColor: AppTheme.surface,
     borderWidth: 1,
-    borderColor: '#c9955a',
+    borderColor: AppTheme.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  zoomLabelText: { color: '#e0b27a', fontSize: 13, fontWeight: '800' },
+  zoomLabelText: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '800' },
   exportMapBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#7d9b6a',
+    backgroundColor: AppTheme.success,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 6,
   },
-  exportMapBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  exportMapBtnText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
   zoomHint: {
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontSize: 11,
     marginBottom: 8,
     fontWeight: '600',
@@ -3762,8 +3913,8 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#4a382c',
-    backgroundColor: '#17110d',
+    borderColor: AppTheme.border,
+    backgroundColor: AppTheme.bg,
   },
   mapDotContainer: {
     position: 'absolute',
@@ -3773,9 +3924,9 @@ const styles = StyleSheet.create({
   mapDot: {
     paddingHorizontal: 5,
     borderWidth: 1,
-    borderColor: '#fffaf5',
+    borderColor: AppTheme.textOnAccent,
     elevation: 3,
-    shadowColor: '#000',
+    shadowColor: AppTheme.black,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.35,
     shadowRadius: 1,

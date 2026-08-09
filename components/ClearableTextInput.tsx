@@ -2,6 +2,7 @@
 import { TextInput, TextInputProps, TouchableOpacity, View, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
+import { AppTheme } from '@/constants/app-theme';
 export function ClearableTextInput(props: TextInputProps & { onClear?: () => void }) {
   const { onClear, style, ...rest } = props;
   
@@ -60,7 +61,7 @@ export function ClearableTextInput(props: TextInputProps & { onClear?: () => voi
           }}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
-          <Ionicons name="close-circle" size={18} color="#6b5744" />
+          <Ionicons name="close-circle" size={18} color={AppTheme.textDim} />
         </TouchableOpacity>
       )}
     </View>

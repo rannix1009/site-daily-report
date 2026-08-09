@@ -13,21 +13,21 @@
     }
 
     :root {
-        --bg: #120e0b;
-        --card: #231a15;
-        --card-inner: #2e201a;
+        --bg: #17110d;
+        --card: #2a1f18;
+        --card-inner: #342820;
         --accent: #c47a3a;
         --accent-strong: #b45309;
         --accent-hover: #92400e;
         --border: #5c3d2e;
         --border-soft: #3d2a20;
-        --text-main: #f5ede6;
+        --text-main: #f7f0e8;
         --text-muted: #c4a78e;
         --text-dim: #8b7355;
         --danger: #9f1239;
         --danger-hover: #e11d48;
         --success: #065f46;
-        --panel-bg: #1c1511;
+        --panel-bg: #1c1510;
         --num-bg: #fff8f2;
         --num-text: #1a100c;
         --touch: 40px;
@@ -602,7 +602,7 @@
     .preview-dock {
       margin: 0 auto 16px;
       max-width: 720px;
-      background: #1a1210;
+      background: #221912;
       border: 1px solid #5c3d2e;
       border-radius: 12px;
       overflow: hidden;
@@ -616,7 +616,7 @@
       gap: 8px;
       flex-wrap: wrap;
       padding: 10px 12px;
-      background: linear-gradient(180deg, #2a1f18 0%, #231a15 100%);
+      background: linear-gradient(180deg, #2a1f18 0%, #2a1f18 100%);
       border-bottom: 1px solid #5c3d2e;
     }
     .preview-dock-title {
@@ -654,11 +654,11 @@
       border-color: #e0b27a !important;
     }
     .btn-fs-close {
-      background: #2e201a;
-      color: #f5ede6;
+      background: #342820;
+      color: #f7f0e8;
     }
     .btn-fs-print {
-      background: #2e201a;
+      background: #342820;
       color: #e0b27a;
       border-color: #8a5a38 !important;
     }
@@ -680,7 +680,7 @@
       text-align: center;
       font-size: 0.72rem;
       font-weight: 600;
-      color: #f5ede6;
+      color: #f7f0e8;
       background: linear-gradient(transparent, rgba(18,14,11,0.92));
       pointer-events: none;
     }
@@ -693,7 +693,6 @@
     }
     .preview-stage {
       transform-origin: top left;
-      will-change: transform;
     }
 
     body.preview-fs-open {
@@ -713,7 +712,7 @@
       border: none;
       display: flex;
       flex-direction: column;
-      background: #120e0b;
+      background: #17110d;
     }
     body.preview-fs-open .preview-clip {
       touch-action: pan-x pan-y; /* one-finger pan; two-finger pinch handled in JS */
@@ -773,6 +772,20 @@
     .preview-stage,
     #previewStage {
       box-sizing: border-box;
+    }
+
+    body.preview-fs-open .form-scroll,
+    body.preview-fs-open .print-scroll,
+    body.preview-fs-open .photo-scroll {
+      overflow: visible !important;
+      max-width: none !important;
+      margin: 0 !important;
+    }
+    body.preview-fs-open .container,
+    body.preview-fs-open #print-area,
+    body.preview-fs-open .print-area,
+    body.preview-fs-open .page {
+      margin: 0 !important;
     }
 
     </style>
@@ -1758,7 +1771,6 @@
         stage.style.maxWidth = 'none';
         stage.style.transformOrigin = '0 0';
         stage.style.transform = 'scale(' + scale + ')';
-        stage.style.willChange = 'transform';
 
         var sub = document.querySelector('.preview-dock-sub');
         if (sub) {

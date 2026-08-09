@@ -40,6 +40,8 @@ import {
   saveCameraReportDraft,
 } from '@/lib/cameraReportDraft';
 import { getLocalDateString } from '@/lib/dateUtils';
+import { AppTheme } from '@/constants/app-theme';
+import PhotoEditorModal from '@/components/photo/PhotoEditorModal';
 import {
   BUILDING_LAST_KEY,
   DEFAULT_FLOOR_KEY,
@@ -151,9 +153,9 @@ const CodeStepper = memo(function CodeStepper({
           setDragging(false);
           onCommit(n);
         }}
-        minimumTrackTintColor="#e0b27a"
-        maximumTrackTintColor="#4a382c"
-        thumbTintColor="#e0b27a"
+        minimumTrackTintColor={AppTheme.accentSoft}
+        maximumTrackTintColor={AppTheme.border}
+        thumbTintColor={AppTheme.accentSoft}
       />
     </View>
   );
@@ -195,9 +197,9 @@ const FloorSlider = memo(function FloorSlider({
         setDragging(false);
         onCommit(n);
       }}
-      minimumTrackTintColor="#e0b27a"
-      maximumTrackTintColor="#4a382c"
-      thumbTintColor="#e0b27a"
+      minimumTrackTintColor={AppTheme.accentSoft}
+      maximumTrackTintColor={AppTheme.border}
+      thumbTintColor={AppTheme.accentSoft}
     />
   );
 });
@@ -361,7 +363,7 @@ const HiddenWatermarkProcessor = ({
         options={{ format: 'jpg', quality: 0.8 }}
         style={{ width, height }}
       >
-        <View style={{ width, height, backgroundColor: '#000' }}>
+        <View style={{ width, height, backgroundColor: AppTheme.black }}>
           <Image
             source={{ uri: rawUri }}
             style={{ width, height }}
@@ -435,6 +437,8 @@ export default function DailyReportScreen() {
   const [photoItems, setPhotoItems] = useState<PhotoItem[]>([]);
   const [watermarkJobs, setWatermarkJobs] = useState<WatermarkJob[]>([]);
   const photoItemsRef = useRef<PhotoItem[]>([]);
+  /** 照片編輯器：編輯目前預覽中的成品（或合成中的原圖） */
+  const [editingPhotoId, setEditingPhotoId] = useState<string | null>(null);
   const captionDebounceRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const isBusyRef = useRef(false);
   /** 初始載入完成前不寫草稿，避免空狀態覆蓋 */
@@ -1144,6 +1148,49 @@ export default function DailyReportScreen() {
     }, 900);
   };
 
+  const editingPhoto = useMemo(
+    () => (editingPhotoId ? photoItems.find((p) => p.id === editingPhotoId) ?? null : null),
+    [editingPhotoId, photoItems]
+  );
+
+  const openPhotoEditor = (photoId: string) => {
+    const p = photoItemsRef.current.find((x) => x.id === photoId);
+    if (!p) {
+      Alert.alert('找不到照片', '請重新拍攝或匯入後再試');
+      return;
+    }
+    // 合成中仍允許編輯原圖（rawUri），避免永遠等不到按鈕
+    setEditingPhotoId(photoId);
+  };
+
+  const handlePhotoEditorSave = async (result: { uri: string; width: number; height: number }) => {
+    if (!editingPhotoId) return;
+    pushUndo();
+    let finalUri = result.uri;
+    try {
+      finalUri = await persistPhotoUri(result.uri);
+    } catch (e) {
+      console.log('persist edited photo failed', e);
+    }
+    const id = editingPhotoId;
+    setPhotoItems((prev) =>
+      prev.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              rawUri: finalUri,
+              uri: finalUri,
+              width: result.width,
+              height: result.height,
+              status: 'ready' as const,
+              savedToAlbum: false,
+            }
+          : p
+      )
+    );
+    setEditingPhotoId(null);
+  };
+
   const removePhoto = (photoId: string) => {
     pushUndo();
     if (captionDebounceRef.current[photoId]) {
@@ -1312,13 +1359,18 @@ export default function DailyReportScreen() {
             accessibilityLabel="設定預設詞"
             onPress={() => setShowSettingsModal(true)}
           >
-            <Ionicons name="settings-outline" size={22} color="#e0b27a" />
+            <Ionicons name="settings-outline" size={22} color={AppTheme.accentSoft} />
           </IosNavIconButton>
         }
       />
 
-      {/* 輕量週曆（無橫向 FlatList，減少閒置發熱） */}
-      <ReportDateStrip selectedDate={reportDate} onSelectDate={setReportDate} />
+      {/* 輕量週曆：可收起，多留畫面給表單與照片 */}
+      <ReportDateStrip
+        selectedDate={reportDate}
+        onSelectDate={setReportDate}
+        collapsible
+        defaultCollapsed={false}
+      />
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         
@@ -1342,7 +1394,7 @@ export default function DailyReportScreen() {
                         <Ionicons
                           name={isCatBodyShown(cat) ? 'eye-outline' : 'eye-off-outline'}
                           size={20}
-                          color={isCatBodyShown(cat) ? '#e0b27a' : '#6b5744'}
+                          color={isCatBodyShown(cat) ? AppTheme.accentSoft : AppTheme.textDim}
                         />
                       </TouchableOpacity>
                     </View>
@@ -1382,7 +1434,7 @@ export default function DailyReportScreen() {
                         <Ionicons
                           name={isCatBodyShown(cat) ? 'eye-outline' : 'eye-off-outline'}
                           size={20}
-                          color={isCatBodyShown(cat) ? '#e0b27a' : '#6b5744'}
+                          color={isCatBodyShown(cat) ? AppTheme.accentSoft : AppTheme.textDim}
                         />
                       </TouchableOpacity>
                     </View>
@@ -1418,7 +1470,7 @@ export default function DailyReportScreen() {
                         <Ionicons
                           name={isCatBodyShown(cat) ? 'eye-outline' : 'eye-off-outline'}
                           size={20}
-                          color={isCatBodyShown(cat) ? '#e0b27a' : '#6b5744'}
+                          color={isCatBodyShown(cat) ? AppTheme.accentSoft : AppTheme.textDim}
                         />
                       </TouchableOpacity>
                     </View>
@@ -1428,7 +1480,7 @@ export default function DailyReportScreen() {
                           <TextInput
                             style={styles.floorInput}
                             placeholder="F"
-                            placeholderTextColor="#9a8778"
+                            placeholderTextColor={AppTheme.textMuted}
                             value={floorNumber}
                             onChangeText={(t) => setFloorAndSync(t)}
                             keyboardType="numeric"
@@ -1503,7 +1555,7 @@ export default function DailyReportScreen() {
                           <Ionicons
                             name={isCatBodyShown(cat) ? 'eye-outline' : 'eye-off-outline'}
                             size={20}
-                            color={isCatBodyShown(cat) ? '#e0b27a' : '#6b5744'}
+                            color={isCatBodyShown(cat) ? AppTheme.accentSoft : AppTheme.textDim}
                           />
                         </TouchableOpacity>
                       </View>
@@ -1637,7 +1689,15 @@ export default function DailyReportScreen() {
                 );
               }
 
-              if (cat.kind === 'preset' && cat.role !== 'embedType') {
+              if (
+                cat.kind === 'preset' &&
+                cat.role !== 'embedType' &&
+                cat.role !== 'mjType' &&
+                cat.role !== 'pmjType' &&
+                cat.id !== 'embedType' &&
+                cat.id !== 'mjType' &&
+                cat.id !== 'pmjType'
+              ) {
                 return (
                   <View key={cat.id} style={styles.sectionBlock}>
                     <View style={styles.fieldLabelRow}>
@@ -1650,7 +1710,7 @@ export default function DailyReportScreen() {
                         <Ionicons
                           name={isCatBodyShown(cat) ? 'eye-outline' : 'eye-off-outline'}
                           size={20}
-                          color={isCatBodyShown(cat) ? '#e0b27a' : '#6b5744'}
+                          color={isCatBodyShown(cat) ? AppTheme.accentSoft : AppTheme.textDim}
                         />
                       </TouchableOpacity>
                     </View>
@@ -1679,32 +1739,75 @@ export default function DailyReportScreen() {
             })}
           </View>
 
-          {/* 照片預覽 */}
+          {/* 照片預覽 + 編輯入口 */}
           {photoItems.length > 0 && (
-            <View style={{ marginTop: 24 }}>
-              <Text style={styles.label}>已選照片 ({photoItems.length})</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
-                <View style={{ flexDirection: 'row', gap: 12 }}>
-                  {photoItems.map((p) => (
-                    <View key={p.id} style={{ width: 160 }}>
-                      <View style={{ position: 'relative', width: 160, height: 120, borderRadius: 10, overflow: 'hidden' }}>
-                        <Image source={{ uri: p.uri || p.rawUri }} style={{ width: '100%', height: '100%' }} />
+            <View style={{ marginTop: 20 }}>
+              <Text style={styles.fieldLabel}>已選照片 ({photoItems.length})</Text>
+              <Text style={[styles.floorHint, { marginBottom: 8 }]}>
+                每張照片下方有「編輯照片」：時間浮水印、筆刷、圖形、箭頭、文字、裁剪
+              </Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={{ flexDirection: 'row', gap: 12, paddingBottom: 4 }}>
+                  {photoItems.map((p, index) => (
+                    <View key={p.id} style={styles.photoCard}>
+                      <View style={styles.photoThumbWrap}>
+                        <Image
+                          source={{ uri: p.uri || p.rawUri }}
+                          style={styles.photoThumbImage}
+                        />
                         {p.status === 'processing' && (
-                          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center' }}>
-                            <ActivityIndicator color="#fff" />
+                          <View style={styles.photoProcessingOverlay}>
+                            <ActivityIndicator color={AppTheme.white} />
+                            <Text style={styles.photoProcessingText}>合成中…</Text>
                           </View>
                         )}
+                        {p.status === 'error' && (
+                          <View style={styles.photoProcessingOverlay}>
+                            <Text style={styles.photoErrorText}>合成失敗{'\n'}仍可編輯原圖</Text>
+                          </View>
+                        )}
+                        <View style={styles.photoIndexBadge}>
+                          <Text style={styles.photoIndexBadgeText}>{index + 1}</Text>
+                        </View>
                         <TouchableOpacity
-                          style={{ position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 12, padding: 4 }}
+                          style={styles.photoDeleteBtn}
                           onPress={() => removePhoto(p.id)}
+                          accessibilityLabel="刪除照片"
                         >
-                          <Ionicons name="close" size={16} color="#fff" />
+                          <Ionicons name="close" size={16} color={AppTheme.white} />
                         </TouchableOpacity>
                       </View>
+
+                      {/* 編輯按鈕：放在縮圖下方，避免被圖片／遮罩蓋住 */}
+                      <TouchableOpacity
+                        style={[
+                          styles.photoEditBtn,
+                          p.status === 'processing' && styles.photoEditBtnDisabled,
+                        ]}
+                        onPress={() => openPhotoEditor(p.id)}
+                        disabled={p.status === 'processing'}
+                        accessibilityLabel={`編輯第 ${index + 1} 張照片`}
+                        accessibilityRole="button"
+                      >
+                        <Ionicons
+                          name="create-outline"
+                          size={16}
+                          color={p.status === 'processing' ? AppTheme.textDim : AppTheme.white}
+                        />
+                        <Text
+                          style={[
+                            styles.photoEditBtnText,
+                            p.status === 'processing' && { color: AppTheme.textDim },
+                          ]}
+                        >
+                          {p.status === 'processing' ? '請稍候…' : '編輯照片'}
+                        </Text>
+                      </TouchableOpacity>
+
                       <TextInput
-                        style={{ backgroundColor: '#1e293b', color: '#f1f5f9', borderRadius: 8, padding: 8, marginTop: 8, fontSize: 14 }}
+                        style={styles.photoCaptionInput}
                         placeholder="照片說明..."
-                        placeholderTextColor="#94a3b8"
+                        placeholderTextColor={AppTheme.textMuted}
                         value={p.text}
                         onChangeText={(t) => updatePhotoCaption(p.id, t)}
                         multiline
@@ -1723,14 +1826,14 @@ export default function DailyReportScreen() {
                 style={[styles.photoActionBtn, { flex: 1 }]}
                 onPress={takePhoto}
               >
-                <Ionicons name="camera" size={24} color="#fff" style={{ marginBottom: 4 }} />
+                <Ionicons name="camera" size={24} color={AppTheme.white} style={{ marginBottom: 4 }} />
                 <Text style={styles.photoActionBtnText}>相機拍照</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.photoActionBtn, { flex: 1 }]}
                 onPress={pickFromLibrary}
               >
-                <Ionicons name="images" size={24} color="#fff" style={{ marginBottom: 4 }} />
+                <Ionicons name="images" size={24} color={AppTheme.white} style={{ marginBottom: 4 }} />
                 <Text style={styles.photoActionBtnText}>相簿匯入</Text>
               </TouchableOpacity>
             </View>
@@ -1755,41 +1858,13 @@ export default function DailyReportScreen() {
           </View>
         </ScrollView>
 
-        {/* 底部固定輸入列：工項 + 復原 + 相機 */}
-        <View style={[styles.bottomDockedContainer, { paddingBottom: bottomInset }]}>
+        {/* 底部固定輸入列：輸入區 + 工具列 + 拍照主按鈕 */}
+        <View style={[styles.bottomDockedContainer, { paddingBottom: Math.max(bottomInset, 12) }]}>
           <View style={styles.dockedInputWrapper}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: 2, opacity: 0.85 }}>
-              <TouchableOpacity
-                style={{ padding: 5 }}
-                onPress={async () => {
-                  const text = await Clipboard.getStringAsync();
-                  if (text) {
-                    pushUndo();
-                    setFloorWorkItem((prev) => prev + text);
-                  }
-                }}
-                accessibilityLabel="貼上"
-              >
-                <Ionicons name="clipboard-outline" size={20} color="#9a8778" />
-              </TouchableOpacity>
-              {floorWorkItem.length > 0 && (
-                <TouchableOpacity
-                  style={{ padding: 5 }}
-                  onPress={async () => {
-                    await Clipboard.setStringAsync(floorWorkItem);
-                    Alert.alert('已複製', '已複製工項內容至剪貼簿', [{ text: '確定' }]);
-                  }}
-                  accessibilityLabel="複製"
-                >
-                  <Ionicons name="copy-outline" size={20} color="#e0b27a" />
-                </TouchableOpacity>
-              )}
-            </View>
-
             <TextInput
               style={styles.dockedInput}
-              placeholder="輸入工項名稱..."
-              placeholderTextColor="#9a8778"
+              placeholder="工項名稱..."
+              placeholderTextColor={AppTheme.textDim}
               value={floorWorkItem}
               onChangeText={(t) => {
                 if (!typingUndoArmedRef.current && t !== floorWorkItem) {
@@ -1801,52 +1876,66 @@ export default function DailyReportScreen() {
               onBlur={() => {
                 typingUndoArmedRef.current = false;
               }}
-              multiline={true}
+              multiline
               editable={!isSubmitting}
+              maxLength={500}
             />
-
             {floorWorkItem.length > 0 && (
-              <View style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 2 }}>
-                <TouchableOpacity
-                  style={{ padding: 5 }}
-                  onPress={() => {
-                    pushUndo();
-                    setFloorWorkItem((prev) => prev.slice(0, -1));
-                    typingUndoArmedRef.current = false;
-                  }}
-                >
-                  <Ionicons name="backspace" size={20} color="#e0b27a" />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={{ padding: 5 }}
-                  onPress={() => {
-                    pushUndo();
-                    setFloorWorkItem('');
-                    typingUndoArmedRef.current = false;
-                  }}
-                >
-                  <Ionicons name="close-circle" size={20} color="#9a8778" />
-                </TouchableOpacity>
-              </View>
+              <TouchableOpacity
+                onPress={() => {
+                  pushUndo();
+                  setFloorWorkItem('');
+                  typingUndoArmedRef.current = false;
+                }}
+                disabled={isSubmitting}
+                style={{ marginLeft: 8 }}
+                accessibilityLabel="清除"
+              >
+                <Ionicons name="close-circle" size={18} color={AppTheme.textMuted} />
+              </TouchableOpacity>
             )}
           </View>
+
+          <TouchableOpacity
+            style={styles.pasteDockBtn}
+            onPress={async () => {
+              const text = await Clipboard.getStringAsync();
+              if (text) {
+                pushUndo();
+                setFloorWorkItem((prev) => prev + text);
+              }
+            }}
+            disabled={isSubmitting}
+            accessibilityLabel="貼上"
+          >
+            <Ionicons name="clipboard-outline" size={20} color={AppTheme.accentSoft} />
+            <Text style={styles.pasteDockBtnText}>貼上</Text>
+          </TouchableOpacity>
+
           <TouchableOpacity
             style={[styles.undoDockBtn, (!canUndo || isSubmitting) && styles.undoDockBtnDisabled]}
             onPress={handleUndo}
             disabled={!canUndo || isSubmitting}
             accessibilityLabel="復原上一步"
           >
-            <Ionicons name="arrow-undo" size={22} color={canUndo && !isSubmitting ? '#e0b27a' : '#6b5744'} />
-            <Text style={[styles.undoDockBtnText, (!canUndo || isSubmitting) && { color: '#6b5744' }]}>
-              復原
-            </Text>
+            <Ionicons
+              name="arrow-undo"
+              size={20}
+              color={canUndo && !isSubmitting ? AppTheme.accentSoft : AppTheme.textDim}
+            />
+            <Text style={[styles.undoDockBtnText, (!canUndo || isSubmitting) && { color: AppTheme.textDim }]}>復原</Text>
           </TouchableOpacity>
+
           <TouchableOpacity
-            style={[styles.dockedCameraBtn, (isSubmitting || isSavingAlbum) && { opacity: 0.5 }]}
+            style={[
+              styles.dockedCameraBtn,
+              (isSubmitting || isSavingAlbum) && styles.dockedCameraBtnDisabled,
+            ]}
             onPress={takePhoto}
             disabled={isSubmitting || isSavingAlbum}
+            accessibilityLabel="相機拍照"
           >
-            <Ionicons name="camera" size={24} color="#fff" />
+            <Ionicons name="camera" size={24} color={AppTheme.white} style={{ marginLeft: 1 }} />
           </TouchableOpacity>
         </View>
 
@@ -1918,23 +2007,38 @@ export default function DailyReportScreen() {
         }}
       />
       )}
+
+      <PhotoEditorModal
+        visible={!!editingPhoto}
+        uri={
+          editingPhoto
+            ? editingPhoto.status === 'processing'
+              ? editingPhoto.rawUri
+              : editingPhoto.uri || editingPhoto.rawUri
+            : ''
+        }
+        width={editingPhoto?.width || 1600}
+        height={editingPhoto?.height || 1200}
+        onCancel={() => setEditingPhotoId(null)}
+        onSave={handlePhotoEditorSave}
+      />
     </IosScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  dateSelectorContainer: { backgroundColor: '#17110d', paddingBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#2a1f18' },
+  dateSelectorContainer: { backgroundColor: AppTheme.bg, paddingBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: AppTheme.card },
   dateHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, marginBottom: 8 },
-  dateRangeLabel: { fontSize: 14, fontWeight: '600', color: '#c4b0a0' },
+  dateRangeLabel: { fontSize: 14, fontWeight: '600', color: AppTheme.textSecondary },
   calendarButtonText: { fontSize: 22, padding: 4 },
   weekPage: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', paddingHorizontal: 8 },
   dateItem: { alignItems: 'center', width: 50 },
-  dayOfWeekText: { fontSize: 12, color: '#9a8778', fontWeight: '600', marginBottom: 8 },
+  dayOfWeekText: { fontSize: 12, color: AppTheme.textMuted, fontWeight: '600', marginBottom: 8 },
   dayCircle: { width: 36, height: 36, borderRadius: 18, justifyContent: 'center', alignItems: 'center' },
-  dayCircleSelected: { backgroundColor: '#a8733d' },
-  dayNumberText: { fontSize: 16, fontWeight: '600', color: '#c4b0a0' },
-  dayNumberTextSelected: { color: '#ffffff' },
-  fullDateDisplay: { fontSize: 15, fontWeight: '500', color: '#c4b0a0', paddingHorizontal: 16, marginTop: 12 },
+  dayCircleSelected: { backgroundColor: AppTheme.accentStrong },
+  dayNumberText: { fontSize: 16, fontWeight: '600', color: AppTheme.textSecondary },
+  dayNumberTextSelected: { color: AppTheme.white },
+  fullDateDisplay: { fontSize: 15, fontWeight: '500', color: AppTheme.textSecondary, paddingHorizontal: 16, marginTop: 12 },
   
   content: { flex: 1, paddingHorizontal: 14, paddingTop: 4 },
   draftBanner: {
@@ -1949,12 +2053,12 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(201, 149, 90, 0.35)',
   },
   draftBannerTitle: {
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     fontSize: 14,
     fontWeight: '700',
   },
   draftBannerSub: {
-    color: '#c4b0a0',
+    color: AppTheme.textSecondary,
     fontSize: 12,
     marginTop: 3,
   },
@@ -1965,7 +2069,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(196, 107, 90, 0.2)',
   },
   draftDiscardText: {
-    color: '#c46b5a',
+    color: AppTheme.danger,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -1984,11 +2088,11 @@ const styles = StyleSheet.create({
   fieldLabel: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#c4b0a0',
+    color: AppTheme.textSecondary,
     marginBottom: 4,
     marginTop: 6,
   },
-  floorHint: { fontSize: 11, color: '#9a8778', fontWeight: '500' },
+  floorHint: { fontSize: 11, color: AppTheme.textMuted, fontWeight: '500' },
   floorInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1997,19 +2101,19 @@ const styles = StyleSheet.create({
   },
   floorInput: {
     width: 48,
-    backgroundColor: '#1c1510',
-    color: '#f7f0e8',
+    backgroundColor: AppTheme.inset,
+    color: AppTheme.text,
     borderRadius: 7,
     paddingHorizontal: 4,
     paddingVertical: 5,
     fontSize: 14,
     textAlign: 'center',
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     minHeight: 30,
   },
   floorUnitLabel: {
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     fontSize: 12,
     fontWeight: '700',
     marginRight: 2,
@@ -2028,16 +2132,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: '#1c1510',
+    backgroundColor: AppTheme.inset,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   codeKindChipActive: {
-    backgroundColor: '#a8733d',
-    borderColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
+    borderColor: AppTheme.accentStrong,
   },
-  codeKindChipText: { color: '#c4b0a0', fontSize: 12, fontWeight: '600' },
-  codeKindChipTextActive: { color: '#fff' },
+  codeKindChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '600' },
+  codeKindChipTextActive: { color: AppTheme.white },
   codeModeRow: {
     flexDirection: 'row',
     gap: 6,
@@ -2047,32 +2151,32 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: '#1c1510',
+    backgroundColor: AppTheme.inset,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   codeModeChipActive: {
     backgroundColor: 'rgba(201, 149, 90, 0.25)',
-    borderColor: '#e0b27a',
+    borderColor: AppTheme.accentSoft,
   },
-  codeModeChipText: { color: '#9a8778', fontSize: 12, fontWeight: '600' },
-  codeModeChipTextActive: { color: '#e0b27a', fontWeight: '700' },
+  codeModeChipText: { color: AppTheme.textMuted, fontSize: 12, fontWeight: '600' },
+  codeModeChipTextActive: { color: AppTheme.accentSoft, fontWeight: '700' },
   codeControls: { marginBottom: 2 },
   unitDirRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 },
   unitDirChip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   unitDirChipActive: {
     backgroundColor: 'rgba(168, 115, 61, 0.3)',
-    borderColor: '#e0b27a',
+    borderColor: AppTheme.accentSoft,
   },
-  unitDirChipText: { color: '#c4b0a0', fontSize: 12, fontWeight: '700' },
-  unitDirChipTextActive: { color: '#e0b27a' },
+  unitDirChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
+  unitDirChipTextActive: { color: AppTheme.accentSoft },
   codeRangeRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2081,12 +2185,12 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   codeMiniLabel: {
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     fontSize: 11,
     fontWeight: '700',
     minWidth: 28,
   },
-  codeHint: { color: '#9a8778', fontSize: 11, marginLeft: 2 },
+  codeHint: { color: AppTheme.textMuted, fontSize: 11, marginLeft: 2 },
   codeStepperBlock: { marginBottom: 4 },
   codeStepperTop: {
     flexDirection: 'row',
@@ -2095,13 +2199,13 @@ const styles = StyleSheet.create({
     marginBottom: 0,
   },
   codeValueText: {
-    color: '#f7f0e8',
+    color: AppTheme.text,
     fontSize: 13,
     fontWeight: '700',
     minWidth: 56,
   },
   codeStepBtn: {
-    backgroundColor: '#4a382c',
+    backgroundColor: AppTheme.border,
     paddingHorizontal: 7,
     height: 28,
     borderRadius: 6,
@@ -2109,7 +2213,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     minWidth: 34,
   },
-  codeStepBtnText: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  codeStepBtnText: { color: AppTheme.white, fontSize: 11, fontWeight: '700' },
   codeSlider: { width: '100%', height: 26 },
 
   codePreviewRow: {
@@ -2120,26 +2224,26 @@ const styles = StyleSheet.create({
   },
   codePreviewText: {
     flex: 1,
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     fontSize: 12,
     fontWeight: '600',
   },
   codeWriteBtn: {
-    backgroundColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 8,
   },
-  codeWriteBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  codeWriteBtnText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
   /** 標題列右側寫入：尺寸對齊 -10 小按鈕 */
   titleWriteBtn: {
-    backgroundColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
   },
   titleWriteBtnDisabled: { opacity: 0.45 },
-  titleWriteBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  titleWriteBtnText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
   chipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -2149,7 +2253,7 @@ const styles = StyleSheet.create({
   emptyPhotoHint: {
     marginTop: 8,
     textAlign: 'center',
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontSize: 12,
     paddingVertical: 10,
   },
@@ -2163,38 +2267,55 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
   },
-  photoActionPrimary: { backgroundColor: '#a8733d' },
+  photoActionPrimary: { backgroundColor: AppTheme.accentStrong },
   photoActionSecondary: {
-    backgroundColor: '#1c1510',
+    backgroundColor: AppTheme.inset,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
-  photoActionPrimaryText: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  photoActionSecondaryText: { color: '#e0b27a', fontSize: 16, fontWeight: '700' },
+  photoActionPrimaryText: { color: AppTheme.white, fontSize: 16, fontWeight: '700' },
+  photoActionSecondaryText: { color: AppTheme.accentSoft, fontSize: 16, fontWeight: '700' },
 
   input: {
-    backgroundColor: '#1c1510',
-    color: '#f7f0e8',
+    backgroundColor: AppTheme.inset,
+    color: AppTheme.text,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
     fontSize: 15,
     marginBottom: 2,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     minHeight: 38,
   },
 
+  photoCard: {
+    width: 168,
+  },
+  photoThumbWrap: {
+    position: 'relative',
+    width: 168,
+    height: 126,
+    borderRadius: 12,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+    backgroundColor: AppTheme.inset,
+  },
+  photoThumbImage: {
+    width: '100%',
+    height: '100%',
+  },
   photoPreviewFrame: {
     width: 200,
     height: 140,
     borderRadius: 10,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#1c1510',
+    backgroundColor: AppTheme.inset,
   },
   photoProcessingOverlay: {
     ...StyleSheet.absoluteFillObject,
@@ -2203,8 +2324,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  photoProcessingText: { color: '#e0b27a', fontSize: 12, fontWeight: '600' },
-  photoErrorText: { color: '#c46b5a', fontSize: 12, fontWeight: '600', textAlign: 'center' },
+  photoProcessingText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '600' },
+  photoErrorText: { color: AppTheme.danger, fontSize: 12, fontWeight: '600', textAlign: 'center' },
   photoDeleteBtn: {
     position: 'absolute',
     top: 6,
@@ -2215,6 +2336,48 @@ const styles = StyleSheet.create({
     height: 28,
     justifyContent: 'center',
     alignItems: 'center',
+    zIndex: 3,
+  },
+  photoIndexBadge: {
+    position: 'absolute',
+    top: 6,
+    left: 6,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    borderRadius: 8,
+    minWidth: 24,
+    height: 24,
+    paddingHorizontal: 6,
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 2,
+  },
+  photoIndexBadgeText: {
+    color: AppTheme.white,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  photoEditBtn: {
+    marginTop: 8,
+    minHeight: 40,
+    borderRadius: 10,
+    backgroundColor: AppTheme.accentStrong,
+    borderWidth: 1,
+    borderColor: AppTheme.accentSoft,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+  },
+  photoEditBtnDisabled: {
+    backgroundColor: AppTheme.card,
+    borderColor: AppTheme.border,
+  },
+  photoEditBtnText: {
+    color: AppTheme.white,
+    fontSize: 14,
+    fontWeight: '800',
+    letterSpacing: 0.2,
   },
   albumBadge: {
     position: 'absolute',
@@ -2225,18 +2388,18 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 8,
   },
-  albumBadgeText: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  albumBadgeText: { color: AppTheme.white, fontSize: 11, fontWeight: '700' },
   photoCaptionInput: {
-    backgroundColor: '#2a1f18',
-    color: '#f7f0e8',
+    backgroundColor: AppTheme.card,
+    color: AppTheme.text,
     borderRadius: 8,
     padding: 10,
     fontSize: 14,
     marginTop: 8,
-    minHeight: 60,
+    minHeight: 56,
     textAlignVertical: 'top',
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   statusBanner: {
     flexDirection: 'row',
@@ -2244,31 +2407,31 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 10,
     marginBottom: 12,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     padding: 12,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
-  statusBannerText: { color: '#e0b27a', fontWeight: '700', fontSize: 14 },
+  statusBannerText: { color: AppTheme.accentSoft, fontWeight: '700', fontSize: 14 },
   successBanner: {
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     padding: 12,
     borderRadius: 10,
     marginBottom: 16,
     alignItems: 'center',
     marginTop: 12,
     borderWidth: 1,
-    borderColor: '#7d9b6a',
+    borderColor: AppTheme.success,
   },
-  successBannerText: { color: '#7d9b6a', fontSize: 16, fontWeight: '600' },
+  successBannerText: { color: AppTheme.success, fontSize: 16, fontWeight: '600' },
   buttonRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   buttonDisabled: { opacity: 0.55 },
   
   submitButton: {
     flexDirection: 'row',
     justifyContent: 'center',
-    backgroundColor: '#7d4f26',
+    backgroundColor: AppTheme.accentDeep,
     paddingVertical: 13,
     borderRadius: 12,
     alignItems: 'center',
@@ -2277,45 +2440,45 @@ const styles = StyleSheet.create({
   },
   submitButtonText: { color: 'white', fontSize: 15, fontWeight: '700' },
   photoActionBtn: {
-    backgroundColor: '#7d4f26',
+    backgroundColor: AppTheme.accentDeep,
     paddingVertical: 13,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   photoActionBtnText: {
-    color: '#fff',
+    color: AppTheme.white,
     fontSize: 15,
     fontWeight: '700',
   },
   saveOnlyButton: {
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     paddingVertical: 11,
     borderRadius: 10,
     alignItems: 'center',
     marginBottom: 4,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
-  saveOnlyButtonText: { color: '#f7f0e8', fontSize: 15, fontWeight: '600' },
+  saveOnlyButtonText: { color: AppTheme.text, fontSize: 15, fontWeight: '600' },
   
   presetButton: {
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: 7,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     minHeight: 28,
     justifyContent: 'center',
   },
-  presetButtonActive: { backgroundColor: '#a8733d', borderColor: '#a8733d' },
-  presetButtonText: { color: '#c4b0a0', fontSize: 12, fontWeight: '600' },
-  presetButtonTextActive: { color: '#ffffff' },
+  presetButtonActive: { backgroundColor: AppTheme.accentStrong, borderColor: AppTheme.accentStrong },
+  presetButtonText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '600' },
+  presetButtonTextActive: { color: AppTheme.white },
   
   floorAdjustButton: {
     flex: 1,
-    backgroundColor: '#4a382c',
+    backgroundColor: AppTheme.border,
     height: 30,
     borderRadius: 7,
     justifyContent: 'center',
@@ -2323,69 +2486,84 @@ const styles = StyleSheet.create({
     minWidth: 40,
   },
   floorAdjustButtonText: {
-    color: '#fff',
+    color: AppTheme.white,
     fontSize: 12,
     fontWeight: '700',
   },
-  
   bottomDockedContainer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     paddingTop: 10,
     gap: 8,
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#2a1f18',
+    borderTopColor: AppTheme.border,
+  },
+  dockedInputWrapper: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: AppTheme.card,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+    paddingHorizontal: 14,
+    minHeight: 44,
+    maxHeight: 120,
+  },
+  dockedInput: {
+    flex: 1,
+    color: AppTheme.accentSoft,
+    fontSize: 16,
+    paddingVertical: 10,
+    paddingTop: Platform.OS === 'ios' ? 12 : 10,
+  },
+  pasteDockBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: AppTheme.accentDeep,
+    paddingHorizontal: 6,
+  },
+  pasteDockBtnText: {
+    color: AppTheme.white,
+    fontSize: 10,
+    fontWeight: '700',
+    marginTop: 1,
   },
   undoDockBtn: {
     alignItems: 'center',
     justifyContent: 'center',
-    minWidth: 48,
+    minWidth: 44,
     height: 44,
     borderRadius: 12,
-    backgroundColor: '#2a1f18',
-    borderWidth: 1,
-    borderColor: '#4a382c',
+    backgroundColor: AppTheme.accentDeep,
     paddingHorizontal: 6,
   },
   undoDockBtnDisabled: {
     opacity: 0.55,
   },
   undoDockBtnText: {
-    color: '#e0b27a',
+    color: AppTheme.white,
     fontSize: 10,
     fontWeight: '700',
     marginTop: 1,
   },
-  dockedInputWrapper: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#2a1f18',
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#4a382c',
-    paddingHorizontal: 12,
-    minHeight: 44,
-    maxHeight: 120,
-  },
-  dockedInput: {
-    flex: 1,
-    color: '#f7f0e8',
-    fontSize: 16,
-    paddingVertical: 10,
-    paddingTop: Platform.OS === 'ios' ? 12 : 10,
-  },
   dockedCameraBtn: {
-    marginLeft: 10,
-    backgroundColor: '#a8733d',
+    backgroundColor: AppTheme.accentDeep,
     width: 44,
     height: 44,
-    borderRadius: 22,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
   },
+  dockedCameraBtnDisabled: {
+    opacity: 0.5,
+  },
+
 
   settingsKeyboardRoot: {
     flex: 1,
@@ -2400,18 +2578,18 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'ios' ? 56 : 40,
   },
   modalContent: {
-    backgroundColor: '#221912',
+    backgroundColor: AppTheme.surface,
     borderRadius: 16,
     width: '100%',
     maxWidth: 420,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     padding: 20,
   },
-  modalTitle: { fontSize: 18, fontWeight: '700', color: '#f7f0e8' },
+  modalTitle: { fontSize: 18, fontWeight: '700', color: AppTheme.text },
 
   settingsModalCard: {
-    backgroundColor: '#221912',
+    backgroundColor: AppTheme.surface,
     borderRadius: 16,
     width: '100%',
     maxWidth: 420,
@@ -2429,7 +2607,7 @@ const styles = StyleSheet.create({
     paddingTop: 18,
     paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#4a382c',
+    borderBottomColor: AppTheme.border,
   },
   settingsModalBody: {
     paddingHorizontal: 18,
@@ -2447,26 +2625,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 14,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#4a382c',
+    borderTopColor: AppTheme.border,
   },
   settingsSectionLabel: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     marginTop: 14,
     marginBottom: 4,
     letterSpacing: 0.2,
   },
   settingsSectionHint: {
     fontSize: 12,
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     marginBottom: 10,
     lineHeight: 17,
   },
   settingsFieldLabel: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     marginTop: 12,
     marginBottom: 8,
   },
@@ -2482,7 +2660,7 @@ const styles = StyleSheet.create({
   fieldLabelInline: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     flex: 1,
   },
   titleRightActions: {
@@ -2496,14 +2674,14 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   settingsInput: {
-    backgroundColor: '#17110d',
-    color: '#f7f0e8',
+    backgroundColor: AppTheme.bg,
+    color: AppTheme.text,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 15,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     marginBottom: 4,
   },
   settingsChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -2511,59 +2689,59 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 999,
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   settingsChipActive: {
-    backgroundColor: '#a8733d',
-    borderColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
+    borderColor: AppTheme.accentStrong,
   },
-  settingsChipText: { color: '#c4b0a0', fontSize: 14, fontWeight: '600' },
-  settingsChipTextActive: { color: '#fff' },
+  settingsChipText: { color: AppTheme.textSecondary, fontSize: 14, fontWeight: '600' },
+  settingsChipTextActive: { color: AppTheme.white },
   settingsToggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderRadius: 12,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
-  settingsToggleTitle: { color: '#f7f0e8', fontSize: 15, fontWeight: '600' },
-  settingsToggleSub: { color: '#9a8778', fontSize: 12, marginTop: 3 },
+  settingsToggleTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '600' },
+  settingsToggleSub: { color: AppTheme.textMuted, fontSize: 12, marginTop: 3 },
   settingsSwitch: {
     width: 48,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#4a382c',
+    backgroundColor: AppTheme.border,
     padding: 2,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-start',
   },
-  settingsSwitchOn: { backgroundColor: '#a8733d', justifyContent: 'flex-end' },
+  settingsSwitchOn: { backgroundColor: AppTheme.accentStrong, justifyContent: 'flex-end' },
   settingsSwitchKnob: {
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: '#c4b0a0',
+    backgroundColor: AppTheme.textSecondary,
   },
   settingsSwitchKnobOn: {
-    backgroundColor: '#fff',
+    backgroundColor: AppTheme.white,
   },
   settingsGroupBlock: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#4a382c',
+    borderBottomColor: AppTheme.border,
   },
   settingsGroupRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 14,
   },
-  settingsGroupTitle: { color: '#f7f0e8', fontSize: 15, fontWeight: '700' },
-  settingsGroupCount: { color: '#9a8778', fontSize: 12, marginTop: 2 },
+  settingsGroupTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '700' },
+  settingsGroupCount: { color: AppTheme.textMuted, fontSize: 12, marginTop: 2 },
   settingsOrderCol: {
     marginRight: 6,
     alignItems: 'center',
@@ -2583,7 +2761,7 @@ const styles = StyleSheet.create({
     opacity: 0.55,
   },
   settingsTitleInput: {
-    color: '#f7f0e8',
+    color: AppTheme.text,
     fontSize: 15,
     fontWeight: '700',
     paddingVertical: 2,
@@ -2595,9 +2773,9 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     borderStyle: 'dashed',
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
   },
   settingsGroupBody: { paddingBottom: 14, paddingLeft: 2 },
   settingsItemRow: {
@@ -2621,24 +2799,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  settingsItemText: { flex: 1, color: '#f7f0e8', fontSize: 14, fontWeight: '500' },
+  settingsItemText: { flex: 1, color: AppTheme.text, fontSize: 14, fontWeight: '500' },
   settingsItemInput: {
     flex: 1,
-    color: '#f7f0e8',
+    color: AppTheme.text,
     fontSize: 14,
     fontWeight: '500',
     paddingVertical: 6,
     paddingHorizontal: 10,
     marginRight: 4,
     borderRadius: 8,
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
-  settingsEmptyHint: { color: '#9a8778', fontSize: 13, paddingVertical: 8 },
+  settingsEmptyHint: { color: AppTheme.textMuted, fontSize: 13, paddingVertical: 8 },
   settingsAddRow: { flexDirection: 'row', alignItems: 'center', marginTop: 12, gap: 8 },
   settingsAddBtn: {
-    backgroundColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
     width: 44,
     height: 44,
     borderRadius: 10,
@@ -2648,34 +2826,34 @@ const styles = StyleSheet.create({
 
   modalCancelBtn: {
     flex: 1,
-    backgroundColor: '#4a382c',
+    backgroundColor: AppTheme.border,
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
   },
-  modalCancelBtnText: { color: '#c4b0a0', fontSize: 16, fontWeight: '700' },
+  modalCancelBtnText: { color: AppTheme.textSecondary, fontSize: 16, fontWeight: '700' },
   modalSaveBtn: {
     flex: 1,
-    backgroundColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
   },
-  modalSaveBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  modalSaveBtnText: { color: AppTheme.white, fontSize: 16, fontWeight: '700' },
 
   monthNavRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  monthTitle: { fontSize: 18, fontWeight: '700', color: '#f7f0e8' },
-  monthNavButton: { fontSize: 28, color: '#e0b27a', paddingHorizontal: 16 },
+  monthTitle: { fontSize: 18, fontWeight: '700', color: AppTheme.text },
+  monthNavButton: { fontSize: 28, color: AppTheme.accentSoft, paddingHorizontal: 16 },
   weekdayHeaderRow: { flexDirection: 'row', marginBottom: 8 },
-  weekdayHeaderText: { flex: 1, textAlign: 'center', color: '#9a8778', fontSize: 12, fontWeight: '600' },
+  weekdayHeaderText: { flex: 1, textAlign: 'center', color: AppTheme.textMuted, fontSize: 12, fontWeight: '600' },
   calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
   calendarDay: { width: '14.28%', aspectRatio: 1, justifyContent: 'center', alignItems: 'center', borderRadius: 8 },
-  calendarDaySelected: { backgroundColor: '#a8733d' },
-  calendarDayText: { color: '#f7f0e8', fontSize: 15, fontWeight: '500' },
-  modalCloseButton: { backgroundColor: '#4a382c', paddingVertical: 14, borderRadius: 12, alignItems: 'center', marginTop: 8, borderWidth: 1, borderColor: '#4a382c' },
-  modalCloseButtonText: { color: '#c4b0a0', fontSize: 16, fontWeight: '700' },
+  calendarDaySelected: { backgroundColor: AppTheme.accentStrong },
+  calendarDayText: { color: AppTheme.text, fontSize: 15, fontWeight: '500' },
+  modalCloseButton: { backgroundColor: AppTheme.border, paddingVertical: 14, borderRadius: 12, alignItems: 'center', marginTop: 8, borderWidth: 1, borderColor: AppTheme.border },
+  modalCloseButtonText: { color: AppTheme.textSecondary, fontSize: 16, fontWeight: '700' },
   
   captureContainer: { position: 'absolute', left: 0, top: 0, zIndex: -100, opacity: 0 },
   captureTextOverlay: { position: 'absolute', backgroundColor: 'rgba(255,255,255,0.92)' },
-  captureTextLine: { color: '#17110d', fontWeight: '800' },
+  captureTextLine: { color: AppTheme.bg, fontWeight: '800' },
 });

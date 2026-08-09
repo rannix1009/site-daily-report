@@ -28,6 +28,7 @@ import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsM
 import { FastInputPanel } from '@/components/FastInputPanel';
 import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { getLocalDateString } from '@/lib/dateUtils';
+import { AppTheme } from '@/constants/app-theme';
 import {
   PROJECT_NAME_KEY,
   loadSiteInputPrefs,
@@ -156,6 +157,12 @@ export default function FastInputScreen() {
     });
   }, []);
 
+  /** 埋件代碼加入／刪除等：即時更新並持久化（MJ / PMJ 清單互不影響） */
+  const handleUpdateCategories = useCallback((next: SitePresetCategory[]) => {
+    setSiteCategories(next);
+    saveSitePresets(next).catch((e) => console.log('save embed codes fail', e));
+  }, []);
+
   const handleAppend = useCallback((phrase: string) => {
     const p = phrase.trim();
     if (!p) return;
@@ -218,7 +225,7 @@ export default function FastInputScreen() {
             accessibilityLabel="設定預設值"
             onPress={() => setShowSettingsModal(true)}
           >
-            <Ionicons name="settings-outline" size={22} color="#e0b27a" />
+            <Ionicons name="settings-outline" size={22} color={AppTheme.accentSoft} />
           </IosNavIconButton>
         }
       />
@@ -227,7 +234,8 @@ export default function FastInputScreen() {
         siteCategories={siteCategories}
         onAppend={handleAppend}
         onToggleCategory={handleToggleCategory}
-              currentText={textContent}
+        onUpdateCategories={handleUpdateCategories}
+        currentText={textContent}
         reportDate={reportDate}
         onSelectDate={setReportDate}
         projectName={projectName}
@@ -250,7 +258,7 @@ export default function FastInputScreen() {
                 setTextContent(txt);
               }}
               placeholder="預覽結果..."
-              placeholderTextColor="#6b5744"
+              placeholderTextColor={AppTheme.textDim}
               multiline
             />
           </View>
@@ -262,7 +270,7 @@ export default function FastInputScreen() {
             }}
             accessibilityLabel="換行"
           >
-            <Ionicons name="return-down-back" size={20} color="#e0b27a" />
+            <Ionicons name="return-down-back" size={20} color={AppTheme.accentSoft} />
             <Text style={styles.newlineDockBtnText}>換行</Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -271,11 +279,11 @@ export default function FastInputScreen() {
             disabled={!canUndo}
             accessibilityLabel="復原上一步"
           >
-            <Ionicons name="arrow-undo" size={22} color={canUndo ? '#e0b27a' : '#6b5744'} />
-            <Text style={[styles.undoDockBtnText, !canUndo && { color: '#6b5744' }]}>復原</Text>
+            <Ionicons name="arrow-undo" size={22} color={canUndo ? AppTheme.accentSoft : AppTheme.textDim} />
+            <Text style={[styles.undoDockBtnText, !canUndo && { color: AppTheme.textDim }]}>復原</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.sendButton} onPress={handleCopyToLine} accessibilityLabel="複製並跳轉 LINE">
-            <Ionicons name="paper-plane" size={22} color="#fff" style={{ marginLeft: 3 }} />
+            <Ionicons name="paper-plane" size={22} color={AppTheme.white} style={{ marginLeft: 3 }} />
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
@@ -305,9 +313,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingTop: 10,
     gap: 8,
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#4a382c',
+    borderTopColor: AppTheme.border,
   },
   newlineDockBtn: {
     alignItems: 'center',
@@ -315,11 +323,11 @@ const styles = StyleSheet.create({
     minWidth: 48,
     height: 44,
     borderRadius: 12,
-    backgroundColor: '#7d4f26',
+    backgroundColor: AppTheme.accentDeep,
     paddingHorizontal: 6,
   },
   newlineDockBtnText: {
-    color: '#fff',
+    color: AppTheme.white,
     fontSize: 10,
     fontWeight: '700',
     marginTop: 1,
@@ -330,14 +338,14 @@ const styles = StyleSheet.create({
     minWidth: 48,
     height: 44,
     borderRadius: 12,
-    backgroundColor: '#7d4f26',
+    backgroundColor: AppTheme.accentDeep,
     paddingHorizontal: 6,
   },
   undoDockBtnDisabled: {
     opacity: 0.55,
   },
   undoDockBtnText: {
-    color: '#fff',
+    color: AppTheme.white,
     fontSize: 10,
     fontWeight: '700',
     marginTop: 1,
@@ -346,23 +354,23 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderRadius: 22,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     paddingHorizontal: 14,
     minHeight: 44,
     maxHeight: 120,
   },
   dockedInput: {
     flex: 1,
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     fontSize: 16,
     paddingVertical: 10,
     paddingTop: Platform.OS === 'ios' ? 12 : 10,
   },
   sendButton: {
-    backgroundColor: '#7d4f26',
+    backgroundColor: AppTheme.accentDeep,
     width: 44,
     height: 44,
     borderRadius: 12,

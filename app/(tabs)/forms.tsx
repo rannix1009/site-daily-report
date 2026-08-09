@@ -37,11 +37,7 @@ import {
 } from '@/lib/dateUtils';
 import InspectionPhotoForm from '../../components/InspectionPhotoForm';
 import HtmlWebViewForm from '../../components/HtmlWebViewForm';
-import {
-  inspectionFormPrintHtml,
-  measurementPhotoLayoutHtml,
-  coordElevTableGenHtml,
-} from '@/lib/htmlAssets';
+import { AppTheme } from '@/constants/app-theme';
 
 const SCREEN_W = Dimensions.get('window').width;
 const FORM_DEFAULTS_KEY = 'elevatorFormDefaults';
@@ -816,9 +812,9 @@ const CalendarModal = ({ visible, year, month, selectedDate, onSelect, onClose, 
                 >
                   <Text style={[
                     styles.calendarDayText,
-                    !isCurrentMonth && { color: '#6b5744' },
-                    isToday && !isSelected && { color: '#c9955a', fontWeight: '700' },
-                    isSelected && { color: '#ffffff', fontWeight: '700' },
+                    !isCurrentMonth && { color: AppTheme.textDim },
+                    isToday && !isSelected && { color: AppTheme.accent, fontWeight: '700' },
+                    isSelected && { color: AppTheme.white, fontWeight: '700' },
                   ]}>
                     {d.getDate()}
                   </Text>
@@ -872,11 +868,11 @@ const WheelPicker = ({ data, value, onChange }: { data: string[], value: string,
         getItemLayout={(_, index) => ({ length: itemHeight, offset: itemHeight * index, index })}
         renderItem={({ item }) => (
           <View style={{ height: itemHeight, justifyContent: 'center', alignItems: 'center' }}>
-            <Text style={{ fontSize: 22, color: item === value ? '#fff' : '#888', fontWeight: item === value ? 'bold' : 'normal' }}>{item}</Text>
+            <Text style={{ fontSize: 22, color: item === value ? AppTheme.white : '#888', fontWeight: item === value ? 'bold' : 'normal' }}>{item}</Text>
           </View>
         )}
       />
-      <View style={{ position: 'absolute', top: itemHeight * 2, width: '100%', height: itemHeight, borderTopWidth: 1, borderBottomWidth: 1, borderColor: '#c9955a', zIndex: -1 }} />
+      <View style={{ position: 'absolute', top: itemHeight * 2, width: '100%', height: itemHeight, borderTopWidth: 1, borderBottomWidth: 1, borderColor: AppTheme.accent, zIndex: -1 }} />
     </View>
   );
 };
@@ -914,15 +910,15 @@ const TimePickerModal = ({
           <Text style={styles.modalTitle}>{title}</Text>
           <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginVertical: 20 }}>
             <WheelPicker data={hours} value={tempHour} onChange={setTempHour} />
-            <Text style={{ fontSize: 24, color: '#fff', marginHorizontal: 10, fontWeight: 'bold' }}>:</Text>
+            <Text style={{ fontSize: 24, color: AppTheme.white, marginHorizontal: 10, fontWeight: 'bold' }}>:</Text>
             <WheelPicker data={minutes} value={tempMinute} onChange={setTempMinute} />
           </View>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 }}>
-            <TouchableOpacity onPress={onClose} style={{ flex: 1, padding: 12, alignItems: 'center', borderRadius: 8, backgroundColor: '#3d2618', marginRight: 8 }}>
-              <Text style={{ color: '#fff', fontSize: 16 }}>取消</Text>
+            <TouchableOpacity onPress={onClose} style={{ flex: 1, padding: 12, alignItems: 'center', borderRadius: 8, backgroundColor: AppTheme.elevated, marginRight: 8 }}>
+              <Text style={{ color: AppTheme.white, fontSize: 16 }}>取消</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => { onSelect(`${tempHour}:${tempMinute}`); onClose(); }} style={{ flex: 1, padding: 12, alignItems: 'center', borderRadius: 8, backgroundColor: '#c9955a', marginLeft: 8 }}>
-              <Text style={{ color: '#fff', fontSize: 16, fontWeight: 'bold' }}>確定</Text>
+            <TouchableOpacity onPress={() => { onSelect(`${tempHour}:${tempMinute}`); onClose(); }} style={{ flex: 1, padding: 12, alignItems: 'center', borderRadius: 8, backgroundColor: AppTheme.accent, marginLeft: 8 }}>
+              <Text style={{ color: AppTheme.white, fontSize: 16, fontWeight: 'bold' }}>確定</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1048,7 +1044,7 @@ const DateTimePickerBlock = ({
                           style={[
                             styles.dayNumberText,
                             isSelected && styles.dayNumberTextSelected,
-                            (!isSelected && isToday) && { color: '#c9955a' },
+                            (!isSelected && isToday) && { color: AppTheme.accent },
                           ]}
                         >
                           {d.getDate()}
@@ -1068,13 +1064,13 @@ const DateTimePickerBlock = ({
         <View style={{ flex: 1 }}>
           <Text style={styles.label}>開始時間</Text>
           <TouchableOpacity style={[styles.input, { justifyContent: 'center' }]} onPress={() => setPickerTarget('start')}>
-            <Text style={{ color: '#fff', fontSize: 16 }}>{startTime}</Text>
+            <Text style={{ color: AppTheme.white, fontSize: 16 }}>{startTime}</Text>
           </TouchableOpacity>
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.label}>結束時間</Text>
           <TouchableOpacity style={[styles.input, { justifyContent: 'center' }]} onPress={() => setPickerTarget('end')}>
-            <Text style={{ color: '#fff', fontSize: 16 }}>{endTime}</Text>
+            <Text style={{ color: AppTheme.white, fontSize: 16 }}>{endTime}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -1113,9 +1109,9 @@ const QuantitySlider = ({ value, onChange }: { value: string, onChange: (v: stri
   return (
     <View style={{ marginTop: 12 }}>
       <Text style={styles.label}>數量</Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#2a1f18', borderRadius: 8, padding: 12, marginTop: 8 }}>
-        <TouchableOpacity onPress={() => updateValue(numValue - 1)} style={{ backgroundColor: '#3d2618', width: 40, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 20 }}>
-          <Text style={{ color: '#fff', fontSize: 24, fontWeight: 'bold', lineHeight: 28 }}>-</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: AppTheme.card, borderRadius: 8, padding: 12, marginTop: 8 }}>
+        <TouchableOpacity onPress={() => updateValue(numValue - 1)} style={{ backgroundColor: AppTheme.elevated, width: 40, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 20 }}>
+          <Text style={{ color: AppTheme.white, fontSize: 24, fontWeight: 'bold', lineHeight: 28 }}>-</Text>
         </TouchableOpacity>
         <Slider
           style={{ flex: 1, height: 40, marginHorizontal: 10 }}
@@ -1124,16 +1120,16 @@ const QuantitySlider = ({ value, onChange }: { value: string, onChange: (v: stri
           step={1}
           value={numValue}
           onValueChange={updateValue}
-          minimumTrackTintColor="#c9955a"
-          maximumTrackTintColor="#3d2618"
-          thumbTintColor="#e0b27a"
+          minimumTrackTintColor={AppTheme.accent}
+          maximumTrackTintColor={AppTheme.elevated}
+          thumbTintColor={AppTheme.accentSoft}
         />
-        <TouchableOpacity onPress={() => updateValue(numValue + 1)} style={{ backgroundColor: '#3d2618', width: 40, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 20 }}>
-          <Text style={{ color: '#fff', fontSize: 24, fontWeight: 'bold', lineHeight: 28 }}>+</Text>
+        <TouchableOpacity onPress={() => updateValue(numValue + 1)} style={{ backgroundColor: AppTheme.elevated, width: 40, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 20 }}>
+          <Text style={{ color: AppTheme.white, fontSize: 24, fontWeight: 'bold', lineHeight: 28 }}>+</Text>
         </TouchableOpacity>
       </View>
       <View style={{ alignItems: 'center', marginTop: 4 }}>
-        <Text style={{ color: '#c9955a', fontSize: 18, fontWeight: 'bold' }}>{numValue}</Text>
+        <Text style={{ color: AppTheme.accent, fontSize: 18, fontWeight: 'bold' }}>{numValue}</Text>
       </View>
     </View>
   );
@@ -1181,7 +1177,7 @@ const PresetInput = ({
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 4 }}>
         <Text style={styles.label}>{label}</Text>
         <TouchableOpacity onPress={addPreset}>
-          <Ionicons name="add-circle" size={24} color="#c9955a" />
+          <Ionicons name="add-circle" size={24} color={AppTheme.accent} />
         </TouchableOpacity>
       </View>
       {presets.length > 0 && (
@@ -1191,9 +1187,9 @@ const PresetInput = ({
               key={p} 
               onPress={() => onChange(p)} 
               onLongPress={() => removePreset(p)} 
-              style={{ backgroundColor: '#2a201a', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: '#4a6b5d' }}
+              style={{ backgroundColor: AppTheme.card, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: AppTheme.success }}
             >
-              <Text style={{ color: '#f7f0e8', fontSize: 12 }}>{p}</Text>
+              <Text style={{ color: AppTheme.text, fontSize: 12 }}>{p}</Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -1202,7 +1198,7 @@ const PresetInput = ({
         <TextInput
           style={[styles.input, multiline && styles.multilineInput, { paddingRight: 40 }]}
           placeholder={placeholder}
-          placeholderTextColor="#9a8778"
+          placeholderTextColor={AppTheme.textMuted}
           value={value}
           onChangeText={onChange}
           multiline={multiline}
@@ -1210,7 +1206,7 @@ const PresetInput = ({
         />
         {value ? (
           <TouchableOpacity onPress={() => onChange('')} style={{ position: 'absolute', right: 12 }}>
-            <Ionicons name="close-circle" size={20} color="#9a8778" />
+            <Ionicons name="close-circle" size={20} color={AppTheme.textMuted} />
           </TouchableOpacity>
         ) : null}
       </View>
@@ -1259,7 +1255,7 @@ const GateSelector = ({
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 4 }}>
         <Text style={styles.label}>{label}</Text>
         <TouchableOpacity onPress={addPreset}>
-          <Ionicons name="add-circle" size={24} color="#c9955a" />
+          <Ionicons name="add-circle" size={24} color={AppTheme.accent} />
         </TouchableOpacity>
       </View>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
@@ -1268,19 +1264,19 @@ const GateSelector = ({
           return (
             <TouchableOpacity
               key={opt}
-              style={{ backgroundColor: active ? '#4a6b5d' : '#2a201a', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: '#4a6b5d' }}
+              style={{ backgroundColor: active ? AppTheme.success : AppTheme.card, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: AppTheme.success }}
               onPress={() => onChange(opt)}
               onLongPress={() => {
                 if (!ENTRY_EXIT_GATE_PRESETS.includes(opt)) removePreset(opt);
               }}
             >
-              <Text style={{ color: active ? '#fff' : '#f7f0e8', fontSize: 12 }}>{opt}</Text>
+              <Text style={{ color: active ? AppTheme.white : AppTheme.text, fontSize: 12 }}>{opt}</Text>
             </TouchableOpacity>
           );
         })}
         {!isPreset && value ? (
-          <View style={{ backgroundColor: '#4a6b5d', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: '#4a6b5d' }}>
-            <Text style={{ color: '#fff', fontSize: 12 }}>{value}</Text>
+          <View style={{ backgroundColor: AppTheme.success, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: AppTheme.success }}>
+            <Text style={{ color: AppTheme.white, fontSize: 12 }}>{value}</Text>
           </View>
         ) : null}
       </View>
@@ -1288,13 +1284,13 @@ const GateSelector = ({
         <TextInput
           style={[styles.input, { paddingRight: 40 }]}
           placeholder="或輸入自訂大門（如：A2）"
-          placeholderTextColor="#9a8778"
+          placeholderTextColor={AppTheme.textMuted}
           value={isPreset ? '' : value}
           onChangeText={onChange}
         />
         {(!isPreset && value) ? (
           <TouchableOpacity onPress={() => onChange('')} style={{ position: 'absolute', right: 12 }}>
-            <Ionicons name="close-circle" size={20} color="#9a8778" />
+            <Ionicons name="close-circle" size={20} color={AppTheme.textMuted} />
           </TouchableOpacity>
         ) : null}
       </View>
@@ -1315,13 +1311,13 @@ const FormListCard = ({
 }) => (
   <TouchableOpacity style={styles.listCard} onPress={onPress} activeOpacity={0.65}>
     <View style={styles.listCardIcon}>
-      <Ionicons name={icon} size={22} color="#e0b27a" />
+      <Ionicons name={icon} size={22} color={AppTheme.accentSoft} />
     </View>
     <View style={{ flex: 1 }}>
       <Text style={styles.listCardTitle}>{title}</Text>
       <Text style={styles.listCardSubtitle}>{subtitle}</Text>
     </View>
-    <Ionicons name="chevron-forward" size={20} color="#9a8778" />
+    <Ionicons name="chevron-forward" size={20} color={AppTheme.textMuted} />
   </TouchableOpacity>
 );
 
@@ -1546,14 +1542,14 @@ export default function FormsScreen() {
             title="工作日誌填寫"
             leftExtra={
               <IosNavIconButton accessibilityLabel="返回表單列表" onPress={() => setActiveView('list')}>
-                <Ionicons name="chevron-back" size={28} color="#f7f0e8" />
+                <Ionicons name="chevron-back" size={28} color={AppTheme.text} />
               </IosNavIconButton>
             }
           />
           <WebView
             originWhitelist={['*']}
             source={{ html: DAILY_REPORT_HTML }}
-            style={{ flex: 1, backgroundColor: '#1e130c' }}
+            style={{ flex: 1, backgroundColor: AppTheme.panel }}
             // 接收來自 WebView 的 JS PostMessage
             onMessage={async (event) => {
               try {
@@ -1596,13 +1592,13 @@ export default function FormsScreen() {
   }
 
   if (activeView === 'inspectionFormPrint') {
-    return <HtmlWebViewForm title="各項查驗表格列印" htmlSource={inspectionFormPrintHtml} onBack={() => setActiveView('list')} />;
+    return <HtmlWebViewForm title="各項查驗表格列印" assetModule={require('../../assets/html/inspectionFormPrint.html')} onBack={() => setActiveView('list')} />;
   }
   if (activeView === 'measurementPhotoLayout') {
-    return <HtmlWebViewForm title="測量查驗照片排版" htmlSource={measurementPhotoLayoutHtml} onBack={() => setActiveView('list')} />;
+    return <HtmlWebViewForm title="測量查驗照片排版" assetModule={require('../../assets/html/measurementPhotoLayout.html')} onBack={() => setActiveView('list')} />;
   }
   if (activeView === 'coordElevTableGen') {
-    return <HtmlWebViewForm title="座標/高程表格生成" htmlSource={coordElevTableGenHtml} onBack={() => setActiveView('list')} />;
+    return <HtmlWebViewForm title="座標/高程表格生成" assetModule={require('../../assets/html/coordElevTableGen.html')} onBack={() => setActiveView('list')} />;
   }
 
   if (activeView === 'entryExit') {
@@ -1619,7 +1615,7 @@ export default function FormsScreen() {
               accessibilityLabel="返回表單列表"
               onPress={() => setActiveView('list')}
             >
-              <Ionicons name="chevron-back" size={28} color="#f7f0e8" />
+              <Ionicons name="chevron-back" size={28} color={AppTheme.text} />
             </IosNavIconButton>
           }
         />
@@ -1650,10 +1646,10 @@ export default function FormsScreen() {
           <PresetInput label="存放位置" placeholder="例如：3F、B2F 鋼筋置放區" value={entryStorageLocation} onChange={setEntryStorageLocation} presetKey="@preset_entry_storage" />
 
           <TouchableOpacity
-            style={[styles.generateButton, { backgroundColor: '#4a6b5d', marginBottom: 12 }]}
+            style={[styles.generateButton, { backgroundColor: AppTheme.success, marginBottom: 12 }]}
             onPress={() => setPreviewEntryExitVisible(true)}
           >
-            <Ionicons name="eye-outline" size={20} color="#fff" />
+            <Ionicons name="eye-outline" size={20} color={AppTheme.white} />
             <Text style={styles.generateButtonText}>預覽報表</Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -1661,7 +1657,7 @@ export default function FormsScreen() {
             onPress={handleGenerateEntryExitPdf}
             disabled={generating}
           >
-            <Ionicons name="document-text-outline" size={20} color="#fff" />
+            <Ionicons name="document-text-outline" size={20} color={AppTheme.white} />
             <Text style={styles.generateButtonText}>{generating ? '產生中...' : '產生 PDF（三聯）'}</Text>
           </TouchableOpacity>
           <Text style={styles.hintText}>
@@ -1675,7 +1671,7 @@ export default function FormsScreen() {
               title="預覽報表"
               leftExtra={
                 <IosNavIconButton accessibilityLabel="關閉預覽" onPress={() => setPreviewEntryExitVisible(false)}>
-                  <Ionicons name="close" size={28} color="#f7f0e8" />
+                  <Ionicons name="close" size={28} color={AppTheme.text} />
                 </IosNavIconButton>
               }
             />
@@ -1694,7 +1690,7 @@ export default function FormsScreen() {
                   storageLocation: entryStorageLocation,
                 }) }}
                 scalesPageToFit={true}
-                style={{ flex: 1, backgroundColor: '#1e130c' }}
+                style={{ flex: 1, backgroundColor: AppTheme.panel }}
               />
             </View>
           </IosScreen>
@@ -1717,7 +1713,7 @@ export default function FormsScreen() {
             accessibilityLabel="返回表單列表"
             onPress={() => setActiveView('list')}
           >
-            <Ionicons name="chevron-back" size={28} color="#f7f0e8" />
+            <Ionicons name="chevron-back" size={28} color={AppTheme.text} />
           </IosNavIconButton>
         }
       />
@@ -1747,7 +1743,7 @@ export default function FormsScreen() {
           onPress={handleGenerateElevatorPdf}
           disabled={generating}
         >
-          <Ionicons name="document-text-outline" size={20} color="#fff" />
+          <Ionicons name="document-text-outline" size={20} color={AppTheme.white} />
           <Text style={styles.generateButtonText}>{generating ? '產生中...' : '產生 PDF'}</Text>
         </TouchableOpacity>
         <Text style={styles.hintText}>
@@ -1764,7 +1760,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderRadius: 12,
     padding: 16,
     minHeight: 72,
@@ -1775,17 +1771,17 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 10,
-    backgroundColor: '#4a382c',
+    backgroundColor: AppTheme.border,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  listCardTitle: { color: '#f7f0e8', fontSize: 16, fontWeight: '600', letterSpacing: -0.3 },
-  listCardSubtitle: { color: '#c4b0a0', fontSize: 13, marginTop: 3 },
+  listCardTitle: { color: AppTheme.text, fontSize: 16, fontWeight: '600', letterSpacing: -0.3 },
+  listCardSubtitle: { color: AppTheme.textSecondary, fontSize: 13, marginTop: 3 },
 
-  label: { fontSize: 13, fontWeight: '600', color: '#c4b0a0', marginBottom: 8, marginTop: 16, letterSpacing: -0.08 },
+  label: { fontSize: 13, fontWeight: '600', color: AppTheme.textSecondary, marginBottom: 8, marginTop: 16, letterSpacing: -0.08 },
   input: {
-    backgroundColor: '#2a1f18',
-    color: '#f7f0e8',
+    backgroundColor: AppTheme.card,
+    color: AppTheme.text,
     borderRadius: 10,
     padding: 14,
     fontSize: 17,
@@ -1798,43 +1794,43 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 999,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   gateChipActive: {
-    backgroundColor: '#a8733d',
-    borderColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
+    borderColor: AppTheme.accentStrong,
   },
-  gateChipText: { color: '#c4b0a0', fontSize: 14, fontWeight: '600' },
-  gateChipTextActive: { color: '#fff' },
+  gateChipText: { color: AppTheme.textSecondary, fontSize: 14, fontWeight: '600' },
+  gateChipTextActive: { color: AppTheme.white },
 
-  dateSelectorContainer: { backgroundColor: '#2a1f18', borderRadius: 12, paddingVertical: 12, paddingBottom: 4 },
+  dateSelectorContainer: { backgroundColor: AppTheme.card, borderRadius: 12, paddingVertical: 12, paddingBottom: 4 },
   dateHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, marginBottom: 4 },
-  dateRangeLabel: { fontSize: 14, fontWeight: '600', color: '#c4b0a0' },
+  dateRangeLabel: { fontSize: 14, fontWeight: '600', color: AppTheme.textSecondary },
   calendarButtonText: { fontSize: 20, padding: 4 },
   weekPage: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', paddingHorizontal: 4 },
   dateItem: { alignItems: 'center', width: 44 },
-  dayOfWeekText: { fontSize: 12, color: '#9a8778', fontWeight: '600', marginBottom: 6 },
+  dayOfWeekText: { fontSize: 12, color: AppTheme.textMuted, fontWeight: '600', marginBottom: 6 },
   dayCircle: { width: 34, height: 34, borderRadius: 17, justifyContent: 'center', alignItems: 'center' },
-  dayCircleSelected: { backgroundColor: '#c9955a' },
-  dayNumberText: { fontSize: 15, fontWeight: '600', color: '#c4b0a0' },
-  dayNumberTextSelected: { color: '#ffffff' },
-  fullDateDisplay: { fontSize: 14, fontWeight: '500', color: '#c4b0a0', paddingHorizontal: 14, marginTop: 8, paddingBottom: 4 },
+  dayCircleSelected: { backgroundColor: AppTheme.accent },
+  dayNumberText: { fontSize: 15, fontWeight: '600', color: AppTheme.textSecondary },
+  dayNumberTextSelected: { color: AppTheme.white },
+  fullDateDisplay: { fontSize: 14, fontWeight: '500', color: AppTheme.textSecondary, paddingHorizontal: 14, marginTop: 8, paddingBottom: 4 },
 
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center', alignItems: 'center', padding: 20 },
-  modalContent: { backgroundColor: '#2a1f18', borderRadius: 16, padding: 20, width: '100%', maxWidth: 400 },
-  modalTitle: { fontSize: 18, fontWeight: '700', color: '#f7f0e8', marginBottom: 16, textAlign: 'center' },
+  modalContent: { backgroundColor: AppTheme.card, borderRadius: 16, padding: 20, width: '100%', maxWidth: 400 },
+  modalTitle: { fontSize: 18, fontWeight: '700', color: AppTheme.text, marginBottom: 16, textAlign: 'center' },
   monthNavRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  monthTitle: { fontSize: 18, fontWeight: '700', color: '#f7f0e8' },
-  monthNavButton: { fontSize: 28, color: '#e0b27a', paddingHorizontal: 16 },
+  monthTitle: { fontSize: 18, fontWeight: '700', color: AppTheme.text },
+  monthNavButton: { fontSize: 28, color: AppTheme.accentSoft, paddingHorizontal: 16 },
   weekdayHeaderRow: { flexDirection: 'row', marginBottom: 8 },
-  weekdayHeaderText: { flex: 1, textAlign: 'center', color: '#9a8778', fontSize: 12, fontWeight: '600' },
+  weekdayHeaderText: { flex: 1, textAlign: 'center', color: AppTheme.textMuted, fontSize: 12, fontWeight: '600' },
   calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
   calendarDay: { width: '14.28%', aspectRatio: 1, justifyContent: 'center', alignItems: 'center', borderRadius: 8 },
-  calendarDaySelected: { backgroundColor: '#c9955a' },
-  calendarDayText: { color: '#f7f0e8', fontSize: 15, fontWeight: '500' },
-  modalCloseButton: { backgroundColor: '#a8733d', paddingVertical: 14, borderRadius: 12, alignItems: 'center', marginTop: 8 },
+  calendarDaySelected: { backgroundColor: AppTheme.accent },
+  calendarDayText: { color: AppTheme.text, fontSize: 15, fontWeight: '500' },
+  modalCloseButton: { backgroundColor: AppTheme.accentStrong, paddingVertical: 14, borderRadius: 12, alignItems: 'center', marginTop: 8 },
   modalCloseButtonText: { color: 'white', fontSize: 16, fontWeight: '700' },
 
   generateButton: {
@@ -1842,11 +1838,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
     paddingVertical: 15,
     borderRadius: 12,
     marginTop: 28,
   },
-  generateButtonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  hintText: { color: '#9a8778', fontSize: 12, marginTop: 10, lineHeight: 18 },
+  generateButtonText: { color: AppTheme.white, fontSize: 16, fontWeight: '700' },
+  hintText: { color: AppTheme.textMuted, fontSize: 12, marginTop: 10, lineHeight: 18 },
 });

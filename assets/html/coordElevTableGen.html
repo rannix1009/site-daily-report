@@ -4,8 +4,27 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
     <title>預埋件雙模式查驗表格生成系統</title>
-    <!-- 引入 SheetJS 解析 Excel -->
+    <!-- 引入 SheetJS 解析 Excel（多 CDN 備援） -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script>
+      (function () {
+        function loadFallback(src, next) {
+          var s = document.createElement('script');
+          s.src = src;
+          s.async = true;
+          s.onerror = function () { if (next) next(); };
+          document.head.appendChild(s);
+        }
+        // 若主 CDN 未就緒，稍後改掛備援
+        setTimeout(function () {
+          if (typeof XLSX === 'undefined') {
+            loadFallback('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js', function () {
+              loadFallback('https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js');
+            });
+          }
+        }, 1200);
+      })();
+    </script>
     <style>
     /* Disable double-tap zoom / accidental scale on mobile WebView */
     html, body {
@@ -15,21 +34,21 @@
     }
 
     :root {
-        --bg: #120e0b;
-        --card: #231a15;
-        --card-inner: #2e201a;
+        --bg: #17110d;
+        --card: #2a1f18;
+        --card-inner: #342820;
         --accent: #c47a3a;
         --accent-strong: #b45309;
         --accent-hover: #92400e;
         --border: #5c3d2e;
         --border-soft: #3d2a20;
-        --text-main: #f5ede6;
+        --text-main: #f7f0e8;
         --text-muted: #c4a78e;
         --text-dim: #8b7355;
         --danger: #9f1239;
         --danger-hover: #e11d48;
         --success: #065f46;
-        --panel-bg: #1c1511;
+        --panel-bg: #1c1510;
         --num-bg: #fff8f2;
         --num-text: #1a100c;
         --touch: 40px;
@@ -59,7 +78,7 @@
 
     /* ========== Control panel ========== */
     .control-panel {
-        background: linear-gradient(160deg, var(--card) 0%, #1a1210 100%);
+        background: linear-gradient(160deg, var(--card) 0%, #221912 100%);
         color: var(--text-main);
         padding: 14px;
         border-radius: var(--radius);
@@ -182,6 +201,62 @@
         padding: 10px;
         font-size: 0.82rem;
         font-weight: 500;
+    }
+    .file-input-hidden {
+        position: absolute !important;
+        width: 1px !important;
+        height: 1px !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        overflow: hidden !important;
+    }
+    .upload-actions {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+    .btn-pick-excel {
+        width: 100%;
+        min-height: 46px;
+        border: 1px dashed var(--border);
+        border-radius: var(--radius-sm);
+        background: rgba(200, 151, 26, 0.12);
+        color: var(--accent);
+        font-family: var(--ui-font);
+        font-size: 0.95rem;
+        font-weight: 700;
+        cursor: pointer;
+        padding: 12px 14px;
+    }
+    .btn-pick-excel:active { opacity: 0.85; }
+    .btn-pick-excel:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+    .upload-status {
+        margin-top: 8px;
+        padding: 10px 12px;
+        border-radius: var(--radius-sm);
+        font-size: 0.82rem;
+        line-height: 1.45;
+        font-weight: 600;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text-muted);
+        white-space: pre-wrap;
+    }
+    .upload-status.is-ok {
+        border-color: rgba(6, 95, 70, 0.55);
+        color: #a7f3d0;
+        background: rgba(6, 95, 70, 0.18);
+    }
+    .upload-status.is-warn {
+        border-color: rgba(180, 83, 9, 0.55);
+        color: #fde68a;
+        background: rgba(180, 83, 9, 0.16);
+    }
+    .upload-status.is-empty {
+        color: var(--text-dim);
     }
     .field-input:focus {
         border-color: var(--accent);
@@ -456,13 +531,17 @@
         background: white;
         box-shadow: 0 2px 10px rgba(0,0,0,0.45);
         overflow: hidden;
-        display: flex;
+        /* 不用 flex：PDF 引擎常把 table 最後幾列撐高 */
+        display: block;
+        position: relative;
     }
 
     .report-table {
         width: 100%;
-        height: 100%;
+        /* 固定內容高度，列高用 mm 而非 %，避免 PDF 底列跑版 */
+        height: 194mm;
         border-collapse: collapse;
+        border-spacing: 0;
         text-align: center;
         border: 2px solid #000;
         table-layout: fixed;
@@ -470,8 +549,54 @@
         font-family: 'Times New Roman', 'Microsoft JhengHei', 'PingFang TC', serif;
     }
 
-    .table-coord tr { height: 2.38%; }
-    .table-elev tr { height: 3.03%; }
+    /*
+     * 座標表：標題 11mm + 表頭 6.5mm + 資料列 40×4.4125mm ≈ 194mm
+     * （20 顆 × A/B 兩列 = 40 列；百分比高度在 expo-print 底列會失真）
+     */
+    .table-coord .title-row,
+    .table-coord .title-row th {
+        height: 11mm !important;
+        max-height: 11mm !important;
+    }
+    .table-coord .header-row,
+    .table-coord .header-row th {
+        height: 6.5mm !important;
+        max-height: 6.5mm !important;
+    }
+    .table-coord tbody tr {
+        height: 4.4125mm !important;
+        max-height: 4.4125mm !important;
+    }
+    .table-coord tbody td {
+        height: 4.4125mm !important;
+        max-height: 4.4125mm !important;
+        padding: 0 1px !important;
+        font-size: 9pt !important;
+        line-height: 1.05 !important;
+    }
+
+    /* 高程表：標題 11mm + 表頭 12mm + 31 資料列 */
+    .table-elev .title-row,
+    .table-elev .title-row th {
+        height: 11mm !important;
+        max-height: 11mm !important;
+    }
+    .table-elev .header-row-elev,
+    .table-elev .header-row-elev th {
+        height: 12mm !important;
+        max-height: 12mm !important;
+    }
+    .table-elev tbody tr {
+        height: 5.516mm !important;
+        max-height: 5.516mm !important;
+    }
+    .table-elev tbody td {
+        height: 5.516mm !important;
+        max-height: 5.516mm !important;
+        padding: 0 1px !important;
+        font-size: 9pt !important;
+        line-height: 1.05 !important;
+    }
 
     .report-table th, .report-table td {
         border: 1px solid #000;
@@ -486,16 +611,13 @@
     }
 
     .report-table thead th { font-weight: bold; }
-    .title-row { height: 12mm !important; }
     .title-row th {
         background-color: #ffe100 !important;
-        font-size: 16pt;
+        font-size: 15pt;
         letter-spacing: 2px;
         border-bottom: 2px solid #000;
     }
-    .header-row { height: 7mm !important; }
-    .header-row-elev { height: 12mm !important; }
-    .header-row-elev th { font-size: 9pt; line-height: 1.2; }
+    .header-row-elev th { font-size: 9pt; line-height: 1.15; }
 
     .col-id { width: 6%; font-weight: bold; }
     .col-pt { width: 2%; }
@@ -511,28 +633,58 @@
     .diff-col { background-color: #fff2cc !important; }
     .elev-bg { background-color: #fff8c5 !important; }
 
-    .actual-val { text-align: left; padding-left: 5px; }
+    .actual-val {
+        text-align: left !important;
+        padding-left: 4px !important;
+        padding-right: 2px !important;
+        font-family: 'Times New Roman', serif;
+        font-variant-numeric: tabular-nums;
+    }
     .design-val { text-align: center; font-family: 'Times New Roman', serif; }
     .id-val { text-align: center; font-weight: bold; }
 
+    .no-print { /* screen only chrome; hidden when building PDF payload */ }
+
     @media print {
         body { margin: 0; padding: 0; background: white; }
-        .control-panel, .screen-scroll-hint { display: none !important; }
+        .control-panel, .screen-scroll-hint, .no-print, .preview-dock-bar { display: none !important; }
         .print-scroll { overflow: visible !important; max-width: none; }
         #print-area {
             gap: 0;
             display: block;
             min-width: 0;
         }
+        .preview-dock, .preview-clip, .preview-sizer, .preview-stage {
+            position: static !important;
+            transform: none !important;
+            width: auto !important;
+            height: auto !important;
+            overflow: visible !important;
+            margin: 0 !important;
+            background: transparent !important;
+            border: none !important;
+            box-shadow: none !important;
+        }
         .page {
             width: 297mm;
             height: 210mm;
             margin: 0;
             padding: 8mm 10mm;
-            page-break-after: always;
+            /* 第二頁起才換頁，避免 always-after 多出空白頁 */
+            page-break-after: auto;
+            page-break-before: always;
             page-break-inside: avoid;
             box-shadow: none;
             border: none;
+            display: block;
+            overflow: hidden;
+        }
+        .page:first-child {
+            page-break-before: auto;
+        }
+        .report-table {
+            height: 194mm !important;
+            max-height: 194mm !important;
         }
         @page { size: A4 landscape; margin: 0; }
     }
@@ -541,7 +693,7 @@
     .preview-dock {
       margin: 0 auto 16px;
       max-width: 720px;
-      background: #1a1210;
+      background: #221912;
       border: 1px solid #5c3d2e;
       border-radius: 12px;
       overflow: hidden;
@@ -555,7 +707,7 @@
       gap: 8px;
       flex-wrap: wrap;
       padding: 10px 12px;
-      background: linear-gradient(180deg, #2a1f18 0%, #231a15 100%);
+      background: linear-gradient(180deg, #2a1f18 0%, #2a1f18 100%);
       border-bottom: 1px solid #5c3d2e;
     }
     .preview-dock-title {
@@ -593,11 +745,11 @@
       border-color: #e0b27a !important;
     }
     .btn-fs-close {
-      background: #2e201a;
-      color: #f5ede6;
+      background: #342820;
+      color: #f7f0e8;
     }
     .btn-fs-print {
-      background: #2e201a;
+      background: #342820;
       color: #e0b27a;
       border-color: #8a5a38 !important;
     }
@@ -619,7 +771,7 @@
       text-align: center;
       font-size: 0.72rem;
       font-weight: 600;
-      color: #f5ede6;
+      color: #f7f0e8;
       background: linear-gradient(transparent, rgba(18,14,11,0.92));
       pointer-events: none;
     }
@@ -632,7 +784,6 @@
     }
     .preview-stage {
       transform-origin: top left;
-      will-change: transform;
     }
 
     body.preview-fs-open {
@@ -652,7 +803,7 @@
       border: none;
       display: flex;
       flex-direction: column;
-      background: #120e0b;
+      background: #17110d;
     }
     body.preview-fs-open .preview-clip {
       touch-action: pan-x pan-y; /* one-finger pan; two-finger pinch handled in JS */
@@ -714,9 +865,23 @@
       box-sizing: border-box;
     }
 
+    body.preview-fs-open .form-scroll,
+    body.preview-fs-open .print-scroll,
+    body.preview-fs-open .photo-scroll {
+      overflow: visible !important;
+      max-width: none !important;
+      margin: 0 !important;
+    }
+    body.preview-fs-open .container,
+    body.preview-fs-open #print-area,
+    body.preview-fs-open .print-area,
+    body.preview-fs-open .page {
+      margin: 0 !important;
+    }
+
     </style>
 </head>
-<body>
+<body data-print-orientation="landscape">
 
 <div class="control-panel no-print">
     <div class="panel-header">
@@ -742,11 +907,21 @@
     <div class="settings-card">
         <div class="settings-grid">
             <div class="span-2" id="upload-field-wrap">
-                <label class="field-label" for="fileInput">
-                    上傳座標總表（Excel）
+                <label class="field-label">
+                    上傳座標總表（Excel / CSV）
                     <span id="upload-note" class="note" style="display:none;"> · 高程模式無需上傳</span>
                 </label>
-                <input type="file" id="fileInput" class="field-input" accept=".xlsx, .csv, .xls">
+                <p class="hint" style="margin-top:0;margin-bottom:8px;">
+                    會讀取檔案中每個預埋件的 <b>N → 設計座標N值</b>、<b>E → 設計座標E值</b>（A/B 兩點）。
+                    編號支援 <b>M001</b>、<b>30F-M001</b>、<b>30F-↵M001</b> 等格式（自動對成 M001）。
+                </p>
+                <div class="upload-actions">
+                    <button type="button" id="btnPickExcel" class="btn-pick-excel" onclick="requestExcelUpload()">
+                        選擇座標總表檔案
+                    </button>
+                    <input type="file" id="fileInput" class="field-input file-input-hidden" accept=".xlsx,.csv,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv">
+                </div>
+                <div id="upload-status" class="upload-status is-empty">尚未上傳總表</div>
             </div>
             <div>
                 <label class="field-label" for="prefixSelect">編號前綴</label>
@@ -811,13 +986,13 @@
     <div class="btn-group">
         <button type="button" class="btn-generate" onclick="generateReport()">產生查驗表</button>
         <button type="button" class="btn-print" onclick="openFullscreenPreview()">全螢幕預覽</button>
-        <button type="button" class="btn-print" onclick="window.print()">預覽列印 / 匯出 PDF</button>
+        <button type="button" class="btn-print" onclick="exportCoordPdf()">預覽列印 / 匯出 PDF</button>
     </div>
 </div>
 
 
-<div class="preview-dock no-print" id="previewDock">
-  <div class="preview-dock-bar">
+<div class="preview-dock" id="previewDock">
+  <div class="preview-dock-bar no-print">
     <div>
       <div class="preview-dock-title">表單預覽</div>
       <span class="preview-dock-sub">縮圖示意 · 寬度已縮放以符合螢幕</span>
@@ -825,7 +1000,7 @@
     <div class="preview-dock-actions">
       <button type="button" class="btn-fs-preview" onclick="openFullscreenPreview()">全螢幕預覽</button>
       <button type="button" class="btn-fs-close" onclick="closeFullscreenPreview()">關閉預覽</button>
-      <button type="button" class="btn-fs-print" onclick="window.print()">列印 / PDF</button>
+      <button type="button" class="btn-fs-print" onclick="exportCoordPdf()">列印 / PDF</button>
     </div>
   </div>
   <div class="preview-clip" id="previewClip">
@@ -843,9 +1018,138 @@
 
 
 <script>
-    let masterData = {}; 
+    /** @type {Record<string, {A_N:string,A_E:string,B_N:string,B_E:string}>} */
+    let masterData = {};
+    let masterFileName = '';
     let blockCount = 1;
     let currentTab = 'coord';
+    /**
+     * 最近一次成功「產生查驗表」的 HTML 快照。
+     * 匯出 PDF 以此為唯一可靠來源（不依賴匯出當下 DOM 是否還找得到 .page）。
+     * 注意：找不到 DOM 時絕不可清空快照！
+     */
+    let lastGeneratedPagesHtml = '';
+    let lastGeneratedPageCount = 0;
+    let lastGeneratedAt = 0;
+
+    function getPrintAreaEl() {
+        try {
+            return (
+                document.getElementById('print-area') ||
+                document.querySelector('#previewStage #print-area') ||
+                document.querySelector('.print-scroll #print-area')
+            );
+        } catch (e) {
+            return document.getElementById('print-area');
+        }
+    }
+
+    /** 寫入快照（只在「有內容」時寫入；空字串不會覆蓋舊快照） */
+    function saveReportSnapshot(pagesHtml, pageCount) {
+        if (!pagesHtml || pageCount <= 0) return 0;
+        lastGeneratedPagesHtml = pagesHtml;
+        lastGeneratedPageCount = pageCount;
+        lastGeneratedAt = Date.now();
+        try {
+            window.__lastCoordReportHtml = pagesHtml;
+            window.__lastCoordReportPageCount = pageCount;
+            window.__lastCoordReportAt = lastGeneratedAt;
+        } catch (e) {}
+        return pageCount;
+    }
+
+    /** 從 DOM 收集已產生的 .page（多種選擇器；不用 :scope） */
+    function collectPageElements() {
+        try {
+            const area = getPrintAreaEl();
+            if (area) {
+                const direct = [];
+                for (let i = 0; i < area.children.length; i++) {
+                    const el = area.children[i];
+                    if (el && el.classList && el.classList.contains('page')) direct.push(el);
+                }
+                if (direct.length > 0) return direct;
+                const nested = area.querySelectorAll('.page');
+                if (nested && nested.length > 0) return Array.prototype.slice.call(nested);
+            }
+            const pages = document.querySelectorAll(
+                '#print-area .page, #previewStage .page, .print-scroll .page'
+            );
+            if (pages && pages.length > 0) return Array.prototype.slice.call(pages);
+            const tables = document.querySelectorAll('table.report-table');
+            if (tables.length > 0) {
+                const out = [];
+                const seen = [];
+                for (let t = 0; t < tables.length; t++) {
+                    const tb = tables[t];
+                    let host = tb.parentElement;
+                    while (host && host !== document.body) {
+                        if (host.classList && host.classList.contains('page')) break;
+                        host = host.parentElement;
+                    }
+                    const node = host || tb.parentElement || tb;
+                    if (seen.indexOf(node) < 0) {
+                        seen.push(node);
+                        out.push(node);
+                    }
+                }
+                return out;
+            }
+        } catch (e) {
+            console.warn('collectPageElements', e);
+        }
+        return [];
+    }
+
+    /**
+     * 嘗試從 DOM 更新快照。
+     * 若 DOM 為空：保留舊快照，回傳舊頁數（不再清空！這是先前誤判「未產生」的主因）
+     */
+    function snapshotGeneratedPages() {
+        const pages = collectPageElements();
+        if (!pages.length) {
+            return lastGeneratedPageCount || window.__lastCoordReportPageCount || 0;
+        }
+        const html = pages
+            .map(function (p) {
+                return p.outerHTML;
+            })
+            .join('');
+        return saveReportSnapshot(html, pages.length);
+    }
+
+    /** 取得可匯出的 pages HTML：快照優先，再補 DOM */
+    function getGeneratedPagesHtml() {
+        // 1) 產生時寫下的快照（最可靠）
+        if (lastGeneratedPagesHtml && lastGeneratedPagesHtml.length > 100) {
+            return lastGeneratedPagesHtml;
+        }
+        if (window.__lastCoordReportHtml && String(window.__lastCoordReportHtml).length > 100) {
+            lastGeneratedPagesHtml = String(window.__lastCoordReportHtml);
+            lastGeneratedPageCount = Number(window.__lastCoordReportPageCount) || 1;
+            return lastGeneratedPagesHtml;
+        }
+        // 2) 即時 DOM
+        const pages = collectPageElements();
+        if (pages.length > 0) {
+            const html = pages
+                .map(function (p) {
+                    return p.outerHTML;
+                })
+                .join('');
+            saveReportSnapshot(html, pages.length);
+            return html;
+        }
+        // 3) print-area 整包
+        try {
+            const area = getPrintAreaEl();
+            if (area && area.innerHTML && area.innerHTML.indexOf('report-table') >= 0) {
+                saveReportSnapshot(area.innerHTML, area.querySelectorAll('.page').length || 1);
+                return area.innerHTML;
+            }
+        } catch (e) {}
+        return '';
+    }
 
     // --- 模式切換邏輯 ---
     function switchTab(tabId) {
@@ -855,20 +1159,31 @@
         document.getElementById('tab-' + tabId).classList.add('active');
 
         const fileInput = document.getElementById('fileInput');
+        const pickBtn = document.getElementById('btnPickExcel');
         const uploadNote = document.getElementById('upload-note');
         const hintBox = document.getElementById('mode-hint');
 
         if (tabId === 'coord') {
-            hintBox.innerHTML = '目前模式：<b>座標查驗表</b>（A4 橫向，每頁 40 顆點位）。需上傳總表以帶入設計座標。';
+            hintBox.innerHTML = '目前模式：<b>座標查驗表</b>（A4 橫向，每頁 40 顆點位）。上傳總表後，M*** 的 N/E 會帶入「設計座標N值／E值」。';
             fileInput.disabled = false;
+            if (pickBtn) pickBtn.disabled = false;
             uploadNote.style.display = 'none';
         } else {
             hintBox.innerHTML = '目前模式：<b>高程、間隙查驗表</b>（A4 橫向，每頁 124 顆點位）。僅產生空白填寫表，無需上傳總表。';
             fileInput.disabled = true;
+            if (pickBtn) pickBtn.disabled = true;
             uploadNote.style.display = 'inline';
         }
 
         document.getElementById('print-area').innerHTML = '';
+    }
+
+    function setUploadStatus(text, kind) {
+        const el = document.getElementById('upload-status');
+        if (!el) return;
+        el.textContent = text;
+        el.classList.remove('is-ok', 'is-warn', 'is-empty');
+        el.classList.add(kind === 'ok' ? 'is-ok' : kind === 'warn' ? 'is-warn' : 'is-empty');
     }
 
     // --- 滑桿與數值同步邏輯 ---
@@ -953,95 +1268,437 @@
         updateAddButtonState();
     }
 
-    // --- 資料解析邏輯 (座標模式專用) ---
+    // --- 資料解析邏輯 (座標模式：M***/N/E → 設計座標) ---
     function formatNumber(num) {
         if (num === '' || num === undefined || num === null) return '';
         const parsed = parseFloat(num);
         if (!isNaN(parsed)) {
             return parsed.toFixed(3);
         }
-        return num; 
+        return String(num);
     }
 
-    document.getElementById('fileInput').addEventListener('change', function(e) {
-        const file = e.target.files[0];
-        if (!file) return;
+    /**
+     * 實際值：無條件捨去小數（正數等同 floor）
+     * 對應規則：實際N ← 設計N，實際E ← 設計E
+     */
+    function floorCoordDisplay(val) {
+        if (val === '' || val === undefined || val === null) return '';
+        const n = parseFloat(val);
+        if (isNaN(n) || !isFinite(n)) return '';
+        return String(Math.floor(n));
+    }
 
-        const reader = new FileReader();
-        reader.onload = function(e) {
-            try {
-                const data = new Uint8Array(e.target.result);
-                const workbook = XLSX.read(data, {type: 'array', raw: true});
-                const firstSheetName = workbook.SheetNames[0];
-                const worksheet = workbook.Sheets[firstSheetName];
-                const jsonData = XLSX.utils.sheet_to_json(worksheet, {header: 1, raw: true});
+    /** 由設計座標產生「實際N / 實際E」顯示（同向對應 + 捨去） */
+    function actualFromDesign(designN, designE) {
+        return {
+            // 實際N值 ← 設計座標N值（捨去小數）
+            actualN: floorCoordDisplay(designN),
+            // 實際E值 ← 設計座標E值（捨去小數）
+            actualE: floorCoordDisplay(designE),
+        };
+    }
 
-                masterData = {};
-                let count = 0;
-                let currentIds = {}; 
+    /**
+     * 從儲存格抽出預埋件編號（對齊查驗表 M001 / L001）
+     * 支援：M001、M1、30F-M001、30F-\nM001、27F- M045、C1-30F-M001 等
+     */
+    function normalizeEmbedId(raw) {
+        if (raw === undefined || raw === null) return '';
+        let s = String(raw)
+            .replace(/[\u3000\u00A0]/g, ' ')
+            .replace(/[－—–]/g, '-')
+            .replace(/[\r\n\t]+/g, '')
+            .trim()
+            .toUpperCase()
+            .replace(/\s+/g, '');
+        if (!s || s === 'A' || s === 'B') return '';
 
-                for (let r = 0; r < jsonData.length; r++) {
-                    const row = jsonData[r];
-                    if (!row || row.length === 0) continue;
+        // 抓最後一個 M/L + 數字（忽略前方樓層前綴 30F- / 27F- 等）
+        let m = s.match(/([ML])(\d{1,4})([A-Z0-9]*)$/);
+        if (!m) {
+            m = s.match(/([ML])(\d{1,4})([A-Z0-9]*)/);
+        }
+        if (m) {
+            return m[1] + String(m[2]).padStart(3, '0') + (m[3] || '');
+        }
+        // 純數字後備（少見）
+        const n = s.match(/^(\d{1,4})([A-Z]*)$/);
+        if (n) {
+            return 'M' + String(n[1]).padStart(3, '0') + (n[2] || '');
+        }
+        return '';
+    }
 
-                    for (let c = 0; c < row.length; c++) {
-                        let cell = row[c];
-                        
-                        if (typeof cell === 'string' && (cell.trim().toUpperCase() === 'A' || cell.trim().toUpperCase() === 'B')) {
-                            let pt = cell.trim().toUpperCase();
-                            
-                            let id = '';
-                            if (c > 0 && row[c-1] && row[c-1].toString().trim() !== '') {
-                                 id = row[c-1].toString().trim().toUpperCase();
-                            } else if (currentIds[c-1]) {
-                                 id = currentIds[c-1];
-                            }
+    function isPointLabel(cell) {
+        if (cell === undefined || cell === null) return '';
+        const s = String(cell).trim().toUpperCase().replace(/\s+/g, '');
+        if (s === 'A' || s === 'B') return s;
+        // 全形
+        if (s === 'Ａ') return 'A';
+        if (s === 'Ｂ') return 'B';
+        return '';
+    }
 
-                            if (id) {
-                                let nVal = '';
-                                let eVal = '';
-                                
-                                for (let k = c + 1; k < row.length && k < c + 6; k++) {
-                                    let num = parseFloat(row[k]);
-                                    if (!isNaN(num)) {
-                                        if (num > 1000000 && nVal === '') {
-                                            nVal = num; 
-                                        } else if (num > 100000 && num < 1000000 && eVal === '') {
-                                            eVal = num; 
-                                        }
-                                    }
-                                }
-
-                                if (!masterData[id]) {
-                                    masterData[id] = { A_N: '', A_E: '', B_N: '', B_E: '' };
-                                    count++;
-                                }
-                                
-                                if (pt === 'A') {
-                                    if (nVal !== '') masterData[id].A_N = formatNumber(nVal);
-                                    if (eVal !== '') masterData[id].A_E = formatNumber(eVal);
-                                    currentIds[c-1] = id; 
-                                } else {
-                                    if (nVal !== '') masterData[id].B_N = formatNumber(nVal);
-                                    if (eVal !== '') masterData[id].B_E = formatNumber(eVal);
-                                }
-                            }
-                        }
+    /** 從一串儲存格中擷取 N（約 >1e6）與 E（約 1e5–1e6，TWD97） */
+    function extractNEFromCells(cells) {
+        let nVal = '';
+        let eVal = '';
+        const nums = [];
+        for (let i = 0; i < cells.length; i++) {
+            const num = parseFloat(cells[i]);
+            if (isNaN(num) || !isFinite(num)) continue;
+            nums.push(num);
+            if (num > 1000000 && nVal === '') {
+                nVal = num;
+            } else if (num > 100000 && num < 1000000 && eVal === '') {
+                eVal = num;
+            }
+        }
+        // 後備：若門檻不符（不同座標系統），取前兩個合理數值當 N、E
+        if ((nVal === '' || eVal === '') && nums.length >= 2) {
+            if (nVal === '') nVal = nums[0];
+            if (eVal === '') {
+                for (let i = 0; i < nums.length; i++) {
+                    if (nums[i] !== nVal) {
+                        eVal = nums[i];
+                        break;
                     }
                 }
-                
-                if(count === 0) {
-                    alert('讀取失敗。請確認您的 Excel 內有包含點位 A 與 B 的欄位。');
-                } else {
-                    alert(`✅ 總表上傳與解析成功！共成功讀取 ${count} 筆預埋件座標資料。`);
-                }
-            } catch (error) {
-                alert('檔案解析發生錯誤，請確保上傳的是正常的 Excel 檔案。');
-                console.error(error);
             }
+        }
+        return { nVal, eVal };
+    }
+
+    function ensureMasterEntry(id) {
+        const key = normalizeEmbedId(id);
+        if (!key) return null;
+        if (!masterData[key]) {
+            masterData[key] = { A_N: '', A_E: '', B_N: '', B_E: '' };
+        }
+        return key;
+    }
+
+    function applyPointCoords(id, pt, nVal, eVal) {
+        const key = ensureMasterEntry(id);
+        if (!key) return;
+        const slotN = pt === 'B' ? 'B_N' : 'A_N';
+        const slotE = pt === 'B' ? 'B_E' : 'A_E';
+        if (nVal !== '') masterData[key][slotN] = formatNumber(nVal);
+        if (eVal !== '') masterData[key][slotE] = formatNumber(eVal);
+    }
+
+    function isEmbedIdToken(raw) {
+        if (raw === undefined || raw === null) return '';
+        if (isPointLabel(raw)) return '';
+        // 必須能抽出 M***/L***；30F-M001 → M001
+        const id = normalizeEmbedId(raw);
+        return /^[ML]\d{3}/.test(id) ? id : '';
+    }
+
+    /**
+     * 解析工作表：Mxxx + A/B + N/E
+     * 重點：B 列常省略編號，且部分檔案空欄會讓 B 欄位移 → 以「點位欄」記憶編號
+     */
+    function parseCoordRows(jsonData) {
+        masterData = {};
+        /** 以「A/B 所在欄」記住編號（只在遇到 A 時寫入，供後續 B 列對齊） */
+        const idByPointCol = {};
+        /** A 點出現過的欄位（左到右），供 B 列左移時用序號對應 */
+        const aPointCols = [];
+        /** 以「編號欄」記住 */
+        const idByIdCol = {};
+        /** 以欄位群組（約每 4 欄一組：id,pt,n,e）記住 */
+        const idByGroup = {};
+
+        for (let r = 0; r < jsonData.length; r++) {
+            const raw = jsonData[r];
+            if (!raw || raw.length === 0) continue;
+            // 補齊稀疏列，避免 B 列因缺空格而整排左移對不齊
+            const row = [];
+            let maxLen = raw.length;
+            for (let i = 0; i < maxLen; i++) {
+                row[i] = raw[i] === undefined || raw[i] === null ? '' : raw[i];
+            }
+
+            let lastIdInRow = '';
+
+            for (let c = 0; c < row.length; c++) {
+                const idHere = isEmbedIdToken(row[c]);
+                if (idHere) {
+                    lastIdInRow = idHere;
+                    idByIdCol[c] = idHere;
+                    idByGroup[Math.floor(c / 4)] = idHere;
+                }
+
+                const pt = isPointLabel(row[c]);
+                if (!pt) continue;
+
+                let id = '';
+
+                // 1) 左鄰（標準：M001 | A）
+                if (c > 0) {
+                    const left = isEmbedIdToken(row[c - 1]);
+                    if (left) id = left;
+                }
+                // 2) 同一「點位欄」由 A 記住的編號（標準 B 列：空 | B | N | E）
+                if (!id && idByPointCol[c]) id = idByPointCol[c];
+                // 3) 編號欄記憶（點位欄左邊）
+                if (!id && c > 0 && idByIdCol[c - 1]) id = idByIdCol[c - 1];
+                // 4) B 列左移時：第 n 個 B ↔ 第 n 個 A 點（須在 group 之前，否則會對錯欄）
+                if (!id && pt === 'B' && aPointCols.length > 0) {
+                    let bIndex = 0;
+                    for (let j = 0; j < c; j++) {
+                        if (isPointLabel(row[j]) === 'B') bIndex++;
+                    }
+                    if (aPointCols[bIndex] != null && idByPointCol[aPointCols[bIndex]]) {
+                        id = idByPointCol[aPointCols[bIndex]];
+                    }
+                }
+                // 5) 向左掃描本列（不可跨越另一個 A/B）
+                if (!id) {
+                    for (let j = c - 1; j >= 0 && j >= c - 5; j--) {
+                        if (isPointLabel(row[j])) break;
+                        if (idByIdCol[j]) { id = idByIdCol[j]; break; }
+                        const cand = isEmbedIdToken(row[j]);
+                        if (cand) { id = cand; break; }
+                    }
+                }
+                // 6) 同群組（約每 4 欄）— 僅 A 或仍找不到時
+                if (!id && idByGroup[Math.floor(c / 4)]) id = idByGroup[Math.floor(c / 4)];
+                // 7) 最後才用同列前一個編號（單組 A/B 同列）
+                if (!id && lastIdInRow) id = lastIdInRow;
+
+                if (!id) continue;
+
+                // 僅 A 點寫入點位欄記憶，避免 B 左移後污染對照表
+                if (pt === 'A') {
+                    if (idByPointCol[c] !== id && aPointCols.indexOf(c) < 0) {
+                        aPointCols.push(c);
+                        aPointCols.sort((a, b) => a - b);
+                    }
+                    idByPointCol[c] = id;
+                    if (c > 0) idByIdCol[c - 1] = id;
+                    idByGroup[Math.floor(c / 4)] = id;
+                }
+                lastIdInRow = id;
+
+                const nearby = [];
+                // 同列 A 後若緊接 B／下一編號：N/E 只取到該格之前
+                for (let k = c + 1; k < row.length && k < c + 8; k++) {
+                    if (isPointLabel(row[k]) || isEmbedIdToken(row[k])) break;
+                    nearby.push(row[k]);
+                }
+                const { nVal, eVal } = extractNEFromCells(nearby);
+                applyPointCoords(id, pt, nVal, eVal);
+            }
+        }
+
+        // Pass 2：仍無資料時，掃 Mxxx 後面接數字（無 A/B 則當 A 點）
+        if (Object.keys(masterData).length === 0) {
+            const idRe = /([A-Za-z]+\d+[A-Za-z0-9]*)/g;
+            for (let r = 0; r < jsonData.length; r++) {
+                const row = jsonData[r];
+                if (!row) continue;
+                for (let c = 0; c < row.length; c++) {
+                    if (row[c] === undefined || row[c] === null) continue;
+                    const text = String(row[c]);
+                    idRe.lastIndex = 0;
+                    let m;
+                    while ((m = idRe.exec(text)) !== null) {
+                        const bare = m[1].toUpperCase().replace(/\s+/g, '');
+                        let pt = 'A';
+                        let useId = normalizeEmbedId(bare);
+                        if (/^[A-Z]+\d+B$/.test(bare)) {
+                            pt = 'B';
+                            useId = normalizeEmbedId(bare.replace(/B$/, ''));
+                        } else if (/^[A-Z]+\d+A$/.test(bare)) {
+                            pt = 'A';
+                            useId = normalizeEmbedId(bare.replace(/A$/, ''));
+                        }
+                        if (!/^[A-Z]+\d+/.test(useId)) continue;
+                        let start = c + 1;
+                        for (let k = c + 1; k < row.length && k < c + 3; k++) {
+                            const p2 = isPointLabel(row[k]);
+                            if (p2) { pt = p2; start = k + 1; break; }
+                        }
+                        const nearby = [];
+                        for (let k = start; k < row.length && k < start + 6; k++) nearby.push(row[k]);
+                        const { nVal, eVal } = extractNEFromCells(nearby);
+                        if (nVal !== '' || eVal !== '') applyPointCoords(useId, pt, nVal, eVal);
+                    }
+                }
+            }
+        }
+
+        return Object.keys(masterData).length;
+    }
+
+    function workbookToRows(workbook) {
+        const firstSheetName = workbook.SheetNames[0];
+        const worksheet = workbook.Sheets[firstSheetName];
+        return XLSX.utils.sheet_to_json(worksheet, { header: 1, raw: true, defval: '' });
+    }
+
+    function ensureXlsxLoaded() {
+        return typeof XLSX !== 'undefined' && XLSX.read;
+    }
+
+    function parseExcelArrayBuffer(arrayBuffer, fileName) {
+        if (!ensureXlsxLoaded()) {
+            setUploadStatus('Excel 解析庫尚未載入（需可連線載入 xlsx）。請改上傳 CSV，或確認網路後重開此頁。', 'warn');
+            alert('Excel 解析庫尚未載入。\n請確認網路連線後重新開啟本頁，或改用 CSV 檔。');
+            return;
+        }
+        try {
+            const data = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
+            const workbook = XLSX.read(data, { type: 'array', raw: true, cellDates: false });
+            const jsonData = workbookToRows(workbook);
+            const count = parseCoordRows(jsonData);
+            masterFileName = fileName || '座標總表';
+            finishParseResult(count);
+        } catch (error) {
+            console.error(error);
+            setUploadStatus('檔案解析失敗，請確認為正常的 Excel / CSV。', 'warn');
+            alert('檔案解析發生錯誤，請確保上傳的是正常的 Excel 或 CSV 檔案。');
+        }
+    }
+
+    function parseCsvText(text, fileName) {
+        // 簡易 CSV：逗號 / 分號 / tab
+        const lines = String(text).replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
+        const rows = lines.map((line) => {
+            if (line.indexOf('\t') >= 0) return line.split('\t');
+            if (line.indexOf(';') >= 0 && line.split(';').length > line.split(',').length) return line.split(';');
+            // 粗略處理引號
+            const cols = [];
+            let cur = '';
+            let q = false;
+            for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                if (ch === '"') {
+                    q = !q;
+                    continue;
+                }
+                if (ch === ',' && !q) {
+                    cols.push(cur);
+                    cur = '';
+                    continue;
+                }
+                cur += ch;
+            }
+            cols.push(cur);
+            return cols;
+        });
+        const count = parseCoordRows(rows);
+        masterFileName = fileName || '座標總表.csv';
+        finishParseResult(count);
+    }
+
+    function finishParseResult(count) {
+        if (count === 0) {
+            masterData = {};
+            setUploadStatus('讀取失敗：找不到 M***/L*** 與 N/E 座標。請確認總表格式（編號旁有 A/B 與 N、E 數值）。', 'warn');
+            alert('讀取失敗。\n請確認 Excel 內含預埋件編號（如 M001）與對應 N/E（可含 A、B 點）。');
+            return;
+        }
+        const keys = Object.keys(masterData).sort();
+        const withA = keys.filter((k) => masterData[k].A_N || masterData[k].A_E).length;
+        const withB = keys.filter((k) => masterData[k].B_N || masterData[k].B_E).length;
+        const sample = keys.slice(0, 2).map((k) => {
+            const d = masterData[k];
+            return `${k} A(N=${d.A_N || '—'},E=${d.A_E || '—'}) B(N=${d.B_N || '—'},E=${d.B_E || '—'})`;
+        }).join('\n');
+        const bWarn = withB === 0 && withA > 0
+            ? '\n⚠ 未讀到 B 點座標，請確認總表是否有 B 列 N/E'
+            : '';
+        setUploadStatus(
+            `✅ 已載入「${masterFileName}」\n共 ${keys.length} 筆（A點 ${withA}／B點 ${withB}）\n${sample}${bWarn}\n→ 產生後填入設計座標 N/E`,
+            withB === 0 && withA > 0 ? 'warn' : 'ok'
+        );
+        alert(
+            `✅ 總表解析成功！\n共 ${keys.length} 筆\nA 點：${withA}　B 點：${withB}` +
+            (withB === 0 ? '\n\n注意：B 點為 0，請檢查總表 B 列格式。' : '')
+        );
+    }
+
+    /** 上傳：優先走 React Native 原生選檔（App 內較穩定），否則用瀏覽器 file input */
+    function requestExcelUpload() {
+        if (currentTab !== 'coord') return;
+        try {
+            if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+                window.ReactNativeWebView.postMessage(JSON.stringify({
+                    type: 'pickCoordExcel',
+                    accept: ['xlsx', 'xls', 'csv'],
+                }));
+                return;
+            }
+        } catch (e) { /* fall through */ }
+        const input = document.getElementById('fileInput');
+        if (input) input.click();
+    }
+
+    /** RN 注入：{ name, base64 } 或 { name, text } for csv */
+    window.onNativeCoordExcel = function(payload) {
+        if (!payload) return;
+        const name = payload.name || '座標總表';
+        if (payload.text != null) {
+            parseCsvText(payload.text, name);
+            return;
+        }
+        if (!payload.base64) {
+            setUploadStatus('未取得檔案內容', 'warn');
+            return;
+        }
+        try {
+            const binary = atob(payload.base64);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            const lower = name.toLowerCase();
+            if (lower.endsWith('.csv')) {
+                const text = new TextDecoder('utf-8').decode(bytes);
+                parseCsvText(text, name);
+            } else {
+                parseExcelArrayBuffer(bytes.buffer, name);
+            }
+        } catch (err) {
+            console.error(err);
+            setUploadStatus('讀取原生檔案失敗', 'warn');
+            alert('讀取檔案失敗：' + String(err));
+        }
+    };
+
+    document.getElementById('fileInput').addEventListener('change', function(e) {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const name = file.name || '座標總表';
+        const lower = name.toLowerCase();
+        if (lower.endsWith('.csv') || (file.type && file.type.indexOf('csv') >= 0)) {
+            const reader = new FileReader();
+            reader.onload = function(ev) {
+                parseCsvText(String(ev.target.result || ''), name);
+            };
+            reader.readAsText(file);
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = function(ev) {
+            parseExcelArrayBuffer(ev.target.result, name);
         };
         reader.readAsArrayBuffer(file);
     });
+
+    /** 查表：支援 M1 / M001 等對應 */
+    function lookupMaster(id) {
+        if (!id) return null;
+        if (masterData[id]) return masterData[id];
+        const n = normalizeEmbedId(id);
+        if (masterData[n]) return masterData[n];
+        // M001A / M001B → 試 M001
+        const bare = n.replace(/[AB]$/, '');
+        if (bare && bare !== n && masterData[bare]) return masterData[bare];
+        return null;
+    }
 
     function getTargetIds() {
         let ids = [];
@@ -1059,7 +1716,7 @@
                     const max = Math.max(startNum, endNum);
                     for(let i = min; i <= max; i++) {
                         let numStr = i.toString().padStart(3, '0');
-                        ids.push(prefix + numStr);
+                        ids.push(normalizeEmbedId(prefix + numStr));
                     }
                 }
             }
@@ -1068,7 +1725,7 @@
         // 解析額外附加編號
         const extraInput = document.getElementById('extraIdsInput');
         if (extraInput && extraInput.value.trim() !== '') {
-            const extras = extraInput.value.split(',').map(s => s.trim().toUpperCase()).filter(s => s !== '');
+            const extras = extraInput.value.split(/[,，、\s]+/).map(s => normalizeEmbedId(s)).filter(s => s !== '');
             ids.push(...extras);
         }
         
@@ -1078,6 +1735,275 @@
         return uniqueIds;
     }
 
+    /**
+     * 量測 297mm×210mm 在本機 WebView 的實際像素（不複製整張表，避免卡死）
+     */
+    function measurePreviewPagePixels() {
+        try {
+            const holder = document.createElement('div');
+            holder.style.cssText =
+                'position:absolute;left:-100000px;top:0;visibility:hidden;pointer-events:none;margin:0;padding:0;';
+            const probe = document.createElement('div');
+            probe.style.cssText =
+                'width:297mm;height:210mm;box-sizing:border-box;margin:0;padding:0;border:0;transform:none;';
+            holder.appendChild(probe);
+            document.body.appendChild(holder);
+            void probe.offsetWidth;
+            const w = Math.ceil(probe.offsetWidth || probe.getBoundingClientRect().width || 0);
+            const h = Math.ceil(probe.offsetHeight || probe.getBoundingClientRect().height || 0);
+            document.body.removeChild(holder);
+            if (w >= 200 && h >= 150) return { width: w, height: h };
+        } catch (e) {
+            console.warn('measurePreviewPagePixels', e);
+        }
+        // CSS 96dpi A4 橫向
+        return {
+            width: Math.round((297 * 96) / 25.4),
+            height: Math.round((210 * 96) / 25.4),
+        };
+    }
+
+    /**
+     * 把 PDF HTML 送到 RN。大字串會分塊，避免 WebView postMessage 靜默失敗。
+     */
+    function postPrintToNative(payload) {
+        if (!window.ReactNativeWebView || typeof window.ReactNativeWebView.postMessage !== 'function') {
+            throw new Error('ReactNativeWebView 不可用');
+        }
+        const html = payload.html || '';
+        const meta = {
+            orientation: payload.orientation || 'landscape',
+            pageWidth: payload.pageWidth,
+            pageHeight: payload.pageHeight,
+        };
+        // Android bridge 對超大字串不穩；約 100KB 分塊較安全
+        const CHUNK = 100000;
+        if (html.length <= CHUNK) {
+            window.ReactNativeWebView.postMessage(
+                JSON.stringify({
+                    type: 'print',
+                    html: html,
+                    orientation: meta.orientation,
+                    pageWidth: meta.pageWidth,
+                    pageHeight: meta.pageHeight,
+                })
+            );
+            return;
+        }
+        const id = 'p' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+        const total = Math.ceil(html.length / CHUNK);
+        for (let i = 0; i < total; i++) {
+            const chunk = html.slice(i * CHUNK, (i + 1) * CHUNK);
+            window.ReactNativeWebView.postMessage(
+                JSON.stringify({
+                    type: 'printChunk',
+                    id: id,
+                    index: i,
+                    total: total,
+                    chunk: chunk,
+                    meta: i === 0 ? meta : null,
+                })
+            );
+        }
+    }
+
+    /**
+     * 匯出 PDF：版面完全比照全螢幕預覽（同一套 mm 樣式 + 同一套表格 HTML）
+     * 回傳 { html, orientation, pageWidth, pageHeight }；失敗回傳 null 並帶 reason
+     */
+    function _internalBuildCleanPrintHtml() {
+        // 快照優先；不要在這裡呼叫會「清空」快照的邏輯
+        let pagesHtml = getGeneratedPagesHtml();
+        // 寬鬆判定：有 page 或 report-table 或 table 即可
+        const looksLikeReport =
+            pagesHtml &&
+            (pagesHtml.indexOf('report-table') >= 0 ||
+                pagesHtml.indexOf('class="page"') >= 0 ||
+                pagesHtml.indexOf("class='page'") >= 0 ||
+                pagesHtml.indexOf('class=page') >= 0 ||
+                pagesHtml.indexOf('<table') >= 0);
+
+        if (!looksLikeReport) {
+            // 最後再試 DOM
+            snapshotGeneratedPages();
+            pagesHtml = getGeneratedPagesHtml();
+        }
+
+        const ok =
+            pagesHtml &&
+            pagesHtml.length > 50 &&
+            (pagesHtml.indexOf('report-table') >= 0 ||
+                pagesHtml.indexOf('<table') >= 0 ||
+                pagesHtml.indexOf('page') >= 0);
+
+        if (!ok) {
+            const area = getPrintAreaEl();
+            const liveCount = collectPageElements().length;
+            const snapLen = (lastGeneratedPagesHtml || window.__lastCoordReportHtml || '').length;
+            const err = new Error(
+                '找不到已產生的查驗表。\n' +
+                    'DOM頁數=' +
+                    liveCount +
+                    '，快照頁數=' +
+                    (lastGeneratedPageCount || window.__lastCoordReportPageCount || 0) +
+                    '，快照字元=' +
+                    snapLen +
+                    '，printArea=' +
+                    (area ? 'yes' : 'no') +
+                    '。\n請再按一次「產生查驗表」後匯出。'
+            );
+            err.code = 'NO_PAGES';
+            throw err;
+        }
+
+        const pagePx = measurePreviewPagePixels();
+
+        // 與螢幕預覽相同的表格／頁面規則（直接提取畫面的 <style>）
+        let allStyles = '';
+        const styleEls = document.querySelectorAll('style');
+        for (let i = 0; i < styleEls.length; i++) {
+            allStyles += styleEls[i].outerHTML;
+        }
+
+        const html =
+            '<!DOCTYPE html><html lang="zh-TW"><head><meta charset="UTF-8"/>' +
+            '<meta name="viewport" content="width=device-width, initial-scale=1"/>' +
+            '<title>座標查驗表</title>' +
+            allStyles +
+            '</head><body style="margin:0 !important; padding:0 !important; background:#ffffff !important; -webkit-print-color-adjust:exact !important; print-color-adjust:exact !important;">' +
+            '<div id="print-area" style="display:block !important; margin:0 !important; padding:0 !important; width:297mm !important; min-width:297mm !important; gap:0 !important;">' +
+            pagesHtml +
+            '</div></body></html>';
+
+        return {
+            html: html,
+            orientation: 'landscape',
+            pageWidth: pagePx.width,
+            pageHeight: pagePx.height,
+            pageCount: lastGeneratedPageCount || (pagesHtml.match(/class=\"page\"/g) || []).length,
+        };
+    }
+
+    /**
+     * 匯出入口（按鈕呼叫）：
+     * 在 App 內只送「requestPrint」輕量訊息，由 RN inject 腳本讀取快照/DOM 再回傳 HTML。
+     * 避免在按鈕 handler 裡做重工作業或誤判。
+     */
+    function exportCoordPdf() {
+        try {
+            // 先嘗試從 DOM 補強快照（空 DOM 不會清掉舊快照）
+            try {
+                snapshotGeneratedPages();
+            } catch (e0) {}
+
+            if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+                // 診斷資訊一併送出（輕量）
+                var area = getPrintAreaEl();
+                var domLen = area && area.innerHTML ? area.innerHTML.length : 0;
+                var snapLen = (lastGeneratedPagesHtml || window.__lastCoordReportHtml || '').length;
+                var tableCount = 0;
+                try {
+                    tableCount = document.querySelectorAll('table.report-table').length;
+                } catch (e1) {}
+                window.ReactNativeWebView.postMessage(
+                    JSON.stringify({
+                        type: 'requestPrint',
+                        diag: {
+                            snapLen: snapLen,
+                            snapPages: lastGeneratedPageCount || window.__lastCoordReportPageCount || 0,
+                            domLen: domLen,
+                            tableCount: tableCount,
+                            hasPrintArea: !!area,
+                        },
+                    })
+                );
+                return;
+            }
+
+            // 瀏覽器環境：直接組 HTML 列印
+            var payload = _internalBuildCleanPrintHtml();
+            if (!payload || !payload.html) {
+                alert('請先按「產生查驗表」。');
+                return;
+            }
+            window.print();
+        } catch (e) {
+            console.error(e);
+            alert('匯出 PDF 失敗：' + (e && e.message ? e.message : String(e)));
+        }
+    }
+
+    /**
+     * 供 RN inject 呼叫：收集 pages HTML 並 postPrintToNative。
+     * 回傳字串狀態供 inject 判斷。
+     */
+    function prepareAndSendPrintFromNative() {
+        try {
+            snapshotGeneratedPages();
+            var payload = _internalBuildCleanPrintHtml();
+            if (!payload || !payload.html || payload.html.length < 80) {
+                var area = getPrintAreaEl();
+                var msg =
+                    '找不到已產生的查驗表。\n' +
+                    '快照字元=' +
+                    (lastGeneratedPagesHtml || window.__lastCoordReportHtml || '').length +
+                    ' 頁數=' +
+                    (lastGeneratedPageCount || 0) +
+                    '\nDOM字元=' +
+                    (area && area.innerHTML ? area.innerHTML.length : 0) +
+                    ' tables=' +
+                    document.querySelectorAll('table.report-table').length +
+                    '\n請再按一次「產生查驗表」後匯出。';
+                if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+                    window.ReactNativeWebView.postMessage(
+                        JSON.stringify({ type: 'printError', message: msg })
+                    );
+                } else {
+                    alert(msg);
+                }
+                return 'empty';
+            }
+            postPrintToNative(payload);
+            return 'ok:' + payload.html.length;
+        } catch (e) {
+            var em = e && e.message ? e.message : String(e);
+            if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+                window.ReactNativeWebView.postMessage(
+                    JSON.stringify({ type: 'printError', message: em })
+                );
+            } else {
+                alert(em);
+            }
+            return 'error:' + em;
+        }
+    }
+
+    // 掛到 window，供按鈕 onclick / RN inject 呼叫
+    window.buildCleanPrintHtml = function () {
+        try {
+            const payload = _internalBuildCleanPrintHtml();
+            return payload ? payload.html : null;
+        } catch (e) {
+            console.error(e);
+            return null;
+        }
+    };
+    window.buildCleanPrintPayload = function () {
+        try {
+            return _internalBuildCleanPrintHtml();
+        } catch (e) {
+            console.error(e);
+            return null;
+        }
+    };
+    window.exportCoordPdf = exportCoordPdf;
+    window.prepareAndSendPrintFromNative = prepareAndSendPrintFromNative;
+    window.postPrintToNative = postPrintToNative;
+    window.snapshotGeneratedPages = snapshotGeneratedPages;
+    window.getGeneratedPagesHtml = getGeneratedPagesHtml;
+    window.saveReportSnapshot = saveReportSnapshot;
+    window.buildCleanPrintHtmlPayload = _internalBuildCleanPrintHtml;
+
     function generateReport() {
         const targetIds = getTargetIds();
         let zone = document.getElementById('zoneInput').value.trim();
@@ -1086,21 +2012,47 @@
         let titleZone = zone ? `&nbsp;&nbsp;&nbsp;${zone}&nbsp;&nbsp;&nbsp;` : `&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;`;
         let titleLevel = level ? `&nbsp;&nbsp;&nbsp;${level}&nbsp;&nbsp;&nbsp;` : `&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;`;
         
-        const printArea = document.getElementById('print-area');
+        const printArea = getPrintAreaEl();
+        if (!printArea) {
+            alert('內部錯誤：找不到預覽區 #print-area，請關閉後重開此表單。');
+            return;
+        }
         
         if (targetIds.length === 0) {
             alert('請至少設定一組有效的查驗範圍！');
             return;
         }
 
-        printArea.innerHTML = ''; 
+        // 確認對話框要在清空之前，避免取消後畫面被清成空白
+        if (currentTab === 'coord') {
+            if (Object.keys(masterData).length === 0) {
+                const proceed = confirm('您尚未上傳座標總表，產出的表格「設計座標N/E值」將為空白。確定要繼續嗎？');
+                if (!proceed) return;
+            } else {
+                let hit = 0;
+                let miss = [];
+                targetIds.forEach((id) => {
+                    if (lookupMaster(id)) hit++;
+                    else if (miss.length < 8) miss.push(id);
+                });
+                if (hit === 0) {
+                    const proceed = confirm(
+                        `總表已上傳，但與目前查驗範圍（${targetIds.length} 筆）沒有對到編號。\n` +
+                        `缺少例：${miss.join(', ') || '—'}\n仍要產生空白設計座標的表格嗎？`
+                    );
+                    if (!proceed) return;
+                } else if (hit < targetIds.length) {
+                    console.log(`座標對應：${hit}/${targetIds.length}，缺少如 ${miss.join(', ')}`);
+                }
+            }
+        }
+
+        printArea.innerHTML = '';
+        // 本次產生的頁面 outerHTML 清單（匯出 PDF 的 source of truth）
+        const builtPageHtmlList = [];
         
         if (currentTab === 'coord') {
             // --- 座標表模式 (40顆/頁) ---
-            if (Object.keys(masterData).length === 0) {
-                const proceed = confirm('您尚未上傳座標總表，產出的表格座標將為空白。確定要繼續嗎？');
-                if(!proceed) return;
-            }
 
             const itemsPerPage = 40; 
             for (let pageIdx = 0; pageIdx < targetIds.length; pageIdx += itemsPerPage) {
@@ -1134,16 +2086,30 @@
                     const leftId = pageIds[rowIdx] || null;
                     const rightId = pageIds[rowIdx + 20] || null;
 
-                    const leftData = leftId && masterData[leftId] ? masterData[leftId] : null;
-                    const rightData = rightId && masterData[rightId] ? masterData[rightId] : null;
+                    // 設計：N→設計N、E→設計E
+                    // 實際：實際N←設計N（捨去）、實際E←設計E（捨去），靠左
+                    const leftData = leftId ? lookupMaster(leftId) : null;
+                    const rightData = rightId ? lookupMaster(rightId) : null;
+                    const leftA = leftData
+                        ? actualFromDesign(leftData.A_N, leftData.A_E)
+                        : { actualN: '', actualE: '' };
+                    const leftB = leftData
+                        ? actualFromDesign(leftData.B_N, leftData.B_E)
+                        : { actualN: '', actualE: '' };
+                    const rightA = rightData
+                        ? actualFromDesign(rightData.A_N, rightData.A_E)
+                        : { actualN: '', actualE: '' };
+                    const rightB = rightData
+                        ? actualFromDesign(rightData.B_N, rightData.B_E)
+                        : { actualN: '', actualE: '' };
 
                     tableHTML += `<tr>`;
                     if(leftId) {
                         tableHTML += `
                             <td rowspan="2" class="id-val">${leftId}</td>
                             <td class="id-val">A</td>
-                            <td class="design-val">${leftData ? leftData.A_N : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
-                            <td class="design-val">${leftData ? leftData.A_E : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
+                            <td class="design-val">${leftData ? leftData.A_N : ''}</td><td class="actual-val">${leftA.actualN}</td><td class="diff-col"></td>
+                            <td class="design-val">${leftData ? leftData.A_E : ''}</td><td class="actual-val">${leftA.actualE}</td><td class="diff-col"></td>
                         `;
                     } else {
                         tableHTML += `<td rowspan="2"></td><td></td><td></td><td class="actual-val"></td><td class="diff-col"></td><td></td><td class="actual-val"></td><td class="diff-col"></td>`;
@@ -1153,8 +2119,8 @@
                         tableHTML += `
                             <td rowspan="2" class="id-val">${rightId}</td>
                             <td class="id-val">A</td>
-                            <td class="design-val">${rightData ? rightData.A_N : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
-                            <td class="design-val">${rightData ? rightData.A_E : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
+                            <td class="design-val">${rightData ? rightData.A_N : ''}</td><td class="actual-val">${rightA.actualN}</td><td class="diff-col"></td>
+                            <td class="design-val">${rightData ? rightData.A_E : ''}</td><td class="actual-val">${rightA.actualE}</td><td class="diff-col"></td>
                         `;
                     } else {
                         tableHTML += `<td rowspan="2"></td><td></td><td></td><td class="actual-val"></td><td class="diff-col"></td><td></td><td class="actual-val"></td><td class="diff-col"></td>`;
@@ -1164,8 +2130,8 @@
                     if(leftId) {
                         tableHTML += `
                             <td class="id-val">B</td>
-                            <td class="design-val">${leftData ? leftData.B_N : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
-                            <td class="design-val">${leftData ? leftData.B_E : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
+                            <td class="design-val">${leftData ? leftData.B_N : ''}</td><td class="actual-val">${leftB.actualN}</td><td class="diff-col"></td>
+                            <td class="design-val">${leftData ? leftData.B_E : ''}</td><td class="actual-val">${leftB.actualE}</td><td class="diff-col"></td>
                         `;
                     } else {
                         tableHTML += `<td></td><td></td><td class="actual-val"></td><td class="diff-col"></td><td></td><td class="actual-val"></td><td class="diff-col"></td>`;
@@ -1174,8 +2140,8 @@
                     if(rightId) {
                         tableHTML += `
                             <td class="id-val">B</td>
-                            <td class="design-val">${rightData ? rightData.B_N : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
-                            <td class="design-val">${rightData ? rightData.B_E : ''}</td><td class="actual-val"></td><td class="diff-col"></td>
+                            <td class="design-val">${rightData ? rightData.B_N : ''}</td><td class="actual-val">${rightB.actualN}</td><td class="diff-col"></td>
+                            <td class="design-val">${rightData ? rightData.B_E : ''}</td><td class="actual-val">${rightB.actualE}</td><td class="diff-col"></td>
                         `;
                     } else {
                         tableHTML += `<td></td><td></td><td class="actual-val"></td><td class="diff-col"></td><td></td><td class="actual-val"></td><td class="diff-col"></td>`;
@@ -1185,6 +2151,7 @@
                 tableHTML += `</tbody></table>`;
                 pageDiv.innerHTML = tableHTML;
                 printArea.appendChild(pageDiv);
+                builtPageHtmlList.push(pageDiv.outerHTML);
             }
 
         } else if (currentTab === 'elev') {
@@ -1245,8 +2212,65 @@
                 tableHTML += `</tbody></table>`;
                 pageDiv.innerHTML = tableHTML;
                 printArea.appendChild(pageDiv);
+                builtPageHtmlList.push(pageDiv.outerHTML);
             }
         }
+
+        // 產生當下立刻存快照（字串），匯出 PDF 只靠這份，不依賴之後 DOM
+        const nPages = saveReportSnapshot(builtPageHtmlList.join(''), builtPageHtmlList.length);
+        if (nPages <= 0) {
+            // 後備：從 DOM 再抓
+            const fallback = snapshotGeneratedPages();
+            if (fallback <= 0) {
+                alert('產生失敗：沒有寫入任何頁面，請重試。');
+                return;
+            }
+        }
+        // 畫面提示：讓使用者確認已可匯出
+        try {
+            const status = document.getElementById('upload-status');
+            if (status && currentTab === 'coord') {
+                const prev = status.textContent || '';
+                // 不覆蓋已有成功上傳訊息的結構，改用 title 提示
+                status.setAttribute(
+                    'data-report-ready',
+                    String(lastGeneratedPageCount || nPages)
+                );
+            }
+            const hint = document.getElementById('mode-hint');
+            if (hint) {
+                const pages = lastGeneratedPageCount || nPages;
+                const base =
+                    currentTab === 'coord'
+                        ? '目前模式：<b>座標查驗表</b>（A4 橫向）。'
+                        : '目前模式：<b>高程、間隙查驗表</b>（A4 橫向）。';
+                hint.innerHTML =
+                    base +
+                    ' <span style="color:#a7f3d0">已產生 ' +
+                    pages +
+                    ' 頁，可按「列印 / PDF」匯出。</span>';
+            }
+        } catch (eHint) {}
+
+        // 產生後重算預覽縮放（不影響已存快照）
+        if (currentTab === 'coord' && Object.keys(masterData).length > 0) {
+            let filledA = 0;
+            let filledB = 0;
+            targetIds.forEach(function (id) {
+                const d = lookupMaster(id);
+                if (!d) return;
+                if (d.A_N || d.A_E) filledA++;
+                if (d.B_N || d.B_E) filledB++;
+            });
+            console.log('設計座標填入 A=' + filledA + ' B=' + filledB + ' / ' + targetIds.length);
+        }
+        setTimeout(function () {
+            if (typeof window.updatePreviewScale === 'function') {
+                window.updatePreviewScale({ remeasure: true, force: true, reset: true });
+            }
+            // 可選：用 DOM 刷新快照，但 DOM 空時不會清空既有快照
+            snapshotGeneratedPages();
+        }, 60);
     }
 
 
@@ -1374,7 +2398,6 @@
         stage.style.maxWidth = 'none';
         stage.style.transformOrigin = '0 0';
         stage.style.transform = 'scale(' + scale + ')';
-        stage.style.willChange = 'transform';
 
         var sub = document.querySelector('.preview-dock-sub');
         if (sub) {

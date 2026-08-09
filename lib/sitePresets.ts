@@ -87,8 +87,10 @@ const DEFAULT_ITEMS: Record<string, string[]> = {
   material: ['預埋件', '二次件', '樑下件', '單元'],
   workType: ['放樣', '安裝', '滿銲', '運輸', '到料', '查驗', '打膠', '試水', '一級', '二級'],
   custom: [],
-  /** 儲存為代碼；介面再加 MJ- / PMJ- 前綴 */
+  /** 儲存為代碼；介面再加 MJ- / PMJ- 前綴（兩套清單獨立） */
   embedType: [...DEFAULT_EMBED_TYPE_CODES],
+  mjType: [...DEFAULT_EMBED_TYPE_CODES],
+  pmjType: [...DEFAULT_EMBED_TYPE_CODES],
 };
 
 /** 正規化埋件代碼（去掉 MJ-/PMJ- 前綴，方便詞庫與顯示） */
@@ -308,7 +310,12 @@ export function getCameraQuickTagCategories(cats: SitePresetCategory[]): SitePre
       c.kind === 'preset' &&
       c.role !== 'project' &&
       c.role !== 'building' &&
-      c.role !== 'embedType'
+      c.role !== 'embedType' &&
+      c.role !== 'mjType' &&
+      c.role !== 'pmjType' &&
+      c.id !== 'embedType' &&
+      c.id !== 'mjType' &&
+      c.id !== 'pmjType'
   );
 }
 
@@ -342,14 +349,19 @@ export function getProjectItemsAll(cats: SitePresetCategory[]): string[] {
   return getByRole(cats, 'project')?.items ?? [];
 }
 
-/** 快速標籤分類（含已隱藏；不含專案／棟別／埋件類型） */
+/** 快速標籤分類（含已隱藏；不含專案／棟別／埋件類型——埋件有專用 UI） */
 export function getAllQuickTagCategories(cats: SitePresetCategory[]): SitePresetCategory[] {
   return sortCategories(cats).filter(
     (c) =>
       c.kind === 'preset' &&
       c.role !== 'project' &&
       c.role !== 'building' &&
-      c.role !== 'embedType'
+      c.role !== 'embedType' &&
+      c.role !== 'mjType' &&
+      c.role !== 'pmjType' &&
+      c.id !== 'embedType' &&
+      c.id !== 'mjType' &&
+      c.id !== 'pmjType'
   );
 }
 
@@ -360,6 +372,53 @@ export function getEmbedTypeCodes(cats: SitePresetCategory[], type: 'MJ' | 'PMJ'
   const items = (cat?.items || []).map(normalizeEmbedTypeCode).filter(Boolean);
   if (items.length === 0) return [...DEFAULT_EMBED_TYPE_CODES];
   return items;
+}
+
+/** 取得 MJ / PMJ 系統分類（若尚未建立則回傳 undefined） */
+export function getEmbedTypeCategory(
+  cats: SitePresetCategory[],
+  type: 'MJ' | 'PMJ'
+): SitePresetCategory | undefined {
+  const role = type === 'MJ' ? 'mjType' : 'pmjType';
+  return getByRole(cats, role) || cats.find((c) => c.id === role);
+}
+
+/** 將代碼加入指定埋件清單（MJ / PMJ 互不影響）；回傳新 categories */
+export function addEmbedTypeCode(
+  cats: SitePresetCategory[],
+  type: 'MJ' | 'PMJ',
+  rawCode: string
+): SitePresetCategory[] {
+  const code = normalizeEmbedTypeCode(rawCode);
+  if (!code) return cats;
+  const role = type === 'MJ' ? 'mjType' : 'pmjType';
+  const ensured = ensureEmbedTypeCategory(cats);
+  return ensured.map((c) => {
+    if (c.role !== role && c.id !== role) return c;
+    const items = (c.items || []).map(normalizeEmbedTypeCode).filter(Boolean);
+    if (items.includes(code)) return { ...c, items };
+    return { ...c, items: [...items, code] };
+  });
+}
+
+/** 從指定埋件清單移除代碼 */
+export function removeEmbedTypeCode(
+  cats: SitePresetCategory[],
+  type: 'MJ' | 'PMJ',
+  rawCode: string
+): SitePresetCategory[] {
+  const code = normalizeEmbedTypeCode(rawCode);
+  if (!code) return cats;
+  const role = type === 'MJ' ? 'mjType' : 'pmjType';
+  return cats.map((c) => {
+    if (c.role !== role && c.id !== role) return c;
+    return {
+      ...c,
+      items: (c.items || [])
+        .map(normalizeEmbedTypeCode)
+        .filter((x) => x && x !== code),
+    };
+  });
 }
 
 export function isCategoryVisible(cats: SitePresetCategory[], role: Exclude<PresetRole, null>): boolean {

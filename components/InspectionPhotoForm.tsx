@@ -4,6 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import React, { useState } from 'react';
+import { AppTheme } from '@/constants/app-theme';
 import {
   ActivityIndicator,
   Alert,
@@ -324,7 +325,7 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
         title="預埋件查驗照片表"
         leftExtra={
           <IosNavIconButton accessibilityLabel="返回表單列表" onPress={onBack}>
-            <Ionicons name="chevron-back" size={28} color="#f7f0e8" />
+            <Ionicons name="chevron-back" size={28} color={AppTheme.text} />
           </IosNavIconButton>
         }
       />
@@ -334,7 +335,7 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
         <TextInput
           style={styles.input}
           placeholder="例如：C1棟19F(X20-X21...)"
-          placeholderTextColor="#9a8778"
+          placeholderTextColor={AppTheme.textMuted}
           value={location}
           onChangeText={setLocation}
         />
@@ -343,7 +344,7 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
         <TextInput
           style={styles.input}
           placeholder="例如：115.3.4"
-          placeholderTextColor="#9a8778"
+          placeholderTextColor={AppTheme.textMuted}
           value={date}
           onChangeText={setDate}
         />
@@ -354,7 +355,7 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
             <TextInput
               style={styles.input}
               placeholder="前綴，例如 M"
-              placeholderTextColor="#9a8778"
+              placeholderTextColor={AppTheme.textMuted}
               value={pointPrefix}
               onChangeText={setPointPrefix}
             />
@@ -363,7 +364,7 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
             <TextInput
               style={styles.input}
               placeholder="起始號碼，例如 081"
-              placeholderTextColor="#9a8778"
+              placeholderTextColor={AppTheme.textMuted}
               value={pointStart}
               onChangeText={setPointStart}
               keyboardType="numeric"
@@ -385,10 +386,10 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
 
         <TouchableOpacity style={styles.pickButton} onPress={pickImages} disabled={picking}>
           {picking ? (
-            <ActivityIndicator color="#fff" />
+            <ActivityIndicator color={AppTheme.white} />
           ) : (
             <>
-              <Ionicons name="images-outline" size={20} color="#fff" />
+              <Ionicons name="images-outline" size={20} color={AppTheme.white} />
               <Text style={styles.pickButtonText}>從圖庫選取照片</Text>
             </>
           )}
@@ -403,7 +404,7 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
                 </View>
                 <Image source={{ uri: photo.uri }} style={styles.photoThumbnail} />
                 <TouchableOpacity style={styles.photoDeleteButton} onPress={() => removePhoto(index)}>
-                  <Ionicons name="close" size={14} color="#fff" />
+                  <Ionicons name="close" size={14} color={AppTheme.white} />
                 </TouchableOpacity>
               </View>
             ))}
@@ -415,7 +416,7 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
           onPress={handleGeneratePdf}
           disabled={generating}
         >
-          <Ionicons name="document-text-outline" size={20} color="#fff" />
+          <Ionicons name="document-text-outline" size={20} color={AppTheme.white} />
           <Text style={styles.generateButtonText}>{generating ? '產生中...' : '套用格式並匯出 PDF'}</Text>
         </TouchableOpacity>
       </ScrollView>
@@ -425,26 +426,26 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
 }
 
 const styles = StyleSheet.create({
-  label: { fontSize: 13, fontWeight: '600', color: '#c4b0a0', marginBottom: 8, marginTop: 16 },
-  input: { backgroundColor: '#2a1f18', color: '#f7f0e8', borderRadius: 10, padding: 14, fontSize: 17, minHeight: 48 },
-  hintText: { color: '#9a8778', fontSize: 12, marginTop: 8, lineHeight: 18 },
+  label: { fontSize: 13, fontWeight: '600', color: AppTheme.textSecondary, marginBottom: 8, marginTop: 16 },
+  input: { backgroundColor: AppTheme.card, color: AppTheme.text, borderRadius: 10, padding: 14, fontSize: 17, minHeight: 48 },
+  hintText: { color: AppTheme.textMuted, fontSize: 12, marginTop: 8, lineHeight: 18 },
   photoSectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
-  clearLink: { color: '#c46b5a', fontSize: 13, fontWeight: '600' },
+  clearLink: { color: AppTheme.danger, fontSize: 13, fontWeight: '600' },
   pickButton: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
     paddingVertical: 13,
     borderRadius: 12,
     marginTop: 10,
   },
-  pickButtonText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  pickButtonText: { color: AppTheme.white, fontSize: 15, fontWeight: '700' },
   photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 16 },
   photoCell: {
     width: '47%',
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderRadius: 12,
     overflow: 'hidden',
   },
@@ -459,7 +460,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     zIndex: 2,
   },
-  photoBadgeText: { color: '#e0b27a', fontSize: 11, fontWeight: '700' },
+  photoBadgeText: { color: AppTheme.accentSoft, fontSize: 11, fontWeight: '700' },
   photoDeleteButton: {
     position: 'absolute',
     top: 6,
@@ -477,10 +478,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
     paddingVertical: 15,
     borderRadius: 12,
     marginTop: 28,
   },
-  generateButtonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  generateButtonText: { color: AppTheme.white, fontSize: 16, fontWeight: '700' },
 });

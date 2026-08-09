@@ -18,14 +18,27 @@ import {
   View,
 } from 'react-native';
 import type { SiteInputPrefs } from '@/lib/siteInputPrefs';
+import { AppTheme } from '@/constants/app-theme';
 import {
   createCustomCategory,
   getBuildingItems,
   moveCategory,
   movePresetItem,
+  normalizeEmbedTypeCode,
   sortCategories,
   type SitePresetCategory,
 } from '@/lib/sitePresets';
+
+function isEmbedTypeCat(c: SitePresetCategory): boolean {
+  return (
+    c.role === 'embedType' ||
+    c.role === 'mjType' ||
+    c.role === 'pmjType' ||
+    c.id === 'embedType' ||
+    c.id === 'mjType' ||
+    c.id === 'pmjType'
+  );
+}
 
 export type SitePresetsSettingsModalProps = {
   visible: boolean;
@@ -107,11 +120,14 @@ export function SitePresetsSettingsModal({
   };
 
   const addItem = (id: string) => {
-    const text = (newItems[id] || '').trim();
-    if (!text) return;
+    const raw = (newItems[id] || '').trim();
+    if (!raw) return;
     setLocalCats((prev) =>
       prev.map((c) => {
-        if (c.id !== id || c.items.includes(text)) return c;
+        if (c.id !== id) return c;
+        // MJ / PMJ 各自獨立：只寫入代碼本體，不帶前綴
+        const text = isEmbedTypeCat(c) ? normalizeEmbedTypeCode(raw) : raw;
+        if (!text || c.items.includes(text)) return c;
         return { ...c, items: [...c.items, text] };
       })
     );
@@ -142,6 +158,13 @@ export function SitePresetsSettingsModal({
     );
   };
 
+  /** 埋件分類 placeholder 提示獨立清單 */
+  const itemPlaceholderFor = (cat: SitePresetCategory) => {
+    if (cat.role === 'mjType' || cat.id === 'mjType') return '代碼（如 01、80A，勿含 MJ-）';
+    if (cat.role === 'pmjType' || cat.id === 'pmjType') return '代碼（如 01、80A，勿含 PMJ-）';
+    return '選項名稱';
+  };
+
   /**
    * 失焦／完成編輯時：
    * - 去掉前後空白
@@ -153,7 +176,10 @@ export function SitePresetsSettingsModal({
     const cat = localCats.find((c) => c.id === catId);
     if (!cat || idx < 0 || idx >= cat.items.length) return;
     const oldVal = cat.items[idx];
-    const raw = (oldVal || '').trim();
+    let raw = (oldVal || '').trim();
+    if (isEmbedTypeCat(cat)) {
+      raw = normalizeEmbedTypeCode(raw);
+    }
 
     if (!raw) {
       if (cat.role === 'building' && prefs.preferredBuilding === oldVal) {
@@ -285,7 +311,7 @@ export function SitePresetsSettingsModal({
             <View style={styles.settingsModalHeader}>
               <Text style={styles.modalTitle}>預設值設定</Text>
               <TouchableOpacity onPress={onClose} style={{ padding: 4 }} accessibilityLabel="關閉">
-                <Ionicons name="close" size={24} color="#c4b0a0" />
+                <Ionicons name="close" size={24} color={AppTheme.textSecondary} />
               </TouchableOpacity>
             </View>
 
@@ -307,7 +333,7 @@ export function SitePresetsSettingsModal({
                 value={prefs.projectName}
                 onChangeText={(v) => setPrefs((p) => ({ ...p, projectName: v }))}
                 placeholder="例如：雙星"
-                placeholderTextColor="#9a8778"
+                placeholderTextColor={AppTheme.textMuted}
                 returnKeyType="done"
                 onFocus={() => scrollInputIntoView({ y: 0 })}
               />
@@ -376,7 +402,7 @@ export function SitePresetsSettingsModal({
                       setPrefs((p) => ({ ...p, defaultFloor: v.replace(/\D/g, '') }))
                     }
                     placeholder="例如：12"
-                    placeholderTextColor="#9a8778"
+                    placeholderTextColor={AppTheme.textMuted}
                     keyboardType="number-pad"
                     returnKeyType="done"
                     onFocus={() => scrollInputIntoView({ y: 180 })}
@@ -410,7 +436,7 @@ export function SitePresetsSettingsModal({
                             <Ionicons
                               name="chevron-up"
                               size={20}
-                              color={canMoveUp ? '#e0b27a' : '#5a4a3c'}
+                              color={canMoveUp ? AppTheme.accentSoft : AppTheme.border}
                             />
                           </TouchableOpacity>
                           <TouchableOpacity
@@ -425,7 +451,7 @@ export function SitePresetsSettingsModal({
                             <Ionicons
                               name="chevron-down"
                               size={20}
-                              color={canMoveDown ? '#e0b27a' : '#5a4a3c'}
+                              color={canMoveDown ? AppTheme.accentSoft : AppTheme.border}
                             />
                           </TouchableOpacity>
                         </View>
@@ -435,7 +461,7 @@ export function SitePresetsSettingsModal({
                             value={cat.title}
                             onChangeText={(t) => updateCat(cat.id, { title: t })}
                             placeholder="分類名稱"
-                            placeholderTextColor="#9a8778"
+                            placeholderTextColor={AppTheme.textMuted}
                             onFocus={() => scrollInputIntoView()}
                           />
                           <Text style={styles.settingsGroupCount}>
@@ -464,7 +490,7 @@ export function SitePresetsSettingsModal({
                           <Ionicons
                             name="chevron-up"
                             size={20}
-                            color={canMoveUp ? '#e0b27a' : '#5a4a3c'}
+                            color={canMoveUp ? AppTheme.accentSoft : AppTheme.border}
                           />
                         </TouchableOpacity>
                         <TouchableOpacity
@@ -479,7 +505,7 @@ export function SitePresetsSettingsModal({
                           <Ionicons
                             name="chevron-down"
                             size={20}
-                            color={canMoveDown ? '#e0b27a' : '#5a4a3c'}
+                            color={canMoveDown ? AppTheme.accentSoft : AppTheme.border}
                           />
                         </TouchableOpacity>
                       </View>
@@ -489,7 +515,7 @@ export function SitePresetsSettingsModal({
                           value={cat.title}
                           onChangeText={(t) => updateCat(cat.id, { title: t })}
                           placeholder="分類名稱"
-                          placeholderTextColor="#9a8778"
+                          placeholderTextColor={AppTheme.textMuted}
                           onFocus={() => {
                             setExpandedId(cat.id);
                             scrollInputIntoView();
@@ -506,7 +532,7 @@ export function SitePresetsSettingsModal({
                           onPress={() => handleDeleteCat(cat)}
                           style={styles.settingsIconBtn}
                         >
-                          <Ionicons name="trash-outline" size={20} color="#c46b5a" />
+                          <Ionicons name="trash-outline" size={20} color={AppTheme.danger} />
                         </TouchableOpacity>
                       )}
                       <TouchableOpacity
@@ -516,7 +542,7 @@ export function SitePresetsSettingsModal({
                         <Ionicons
                           name={isExpanded ? 'chevron-up' : 'chevron-down'}
                           size={20}
-                          color="#9a8778"
+                          color={AppTheme.textMuted}
                         />
                       </TouchableOpacity>
                     </View>
@@ -541,7 +567,7 @@ export function SitePresetsSettingsModal({
                                   <Ionicons
                                     name="chevron-up"
                                     size={16}
-                                    color={itemCanUp ? '#e0b27a' : '#5a4a3c'}
+                                    color={itemCanUp ? AppTheme.accentSoft : AppTheme.border}
                                   />
                                 </TouchableOpacity>
                                 <TouchableOpacity
@@ -556,7 +582,7 @@ export function SitePresetsSettingsModal({
                                   <Ionicons
                                     name="chevron-down"
                                     size={16}
-                                    color={itemCanDown ? '#e0b27a' : '#5a4a3c'}
+                                    color={itemCanDown ? AppTheme.accentSoft : AppTheme.border}
                                   />
                                 </TouchableOpacity>
                               </View>
@@ -569,11 +595,12 @@ export function SitePresetsSettingsModal({
                                   Keyboard.dismiss();
                                   commitItemEdit(cat.id, idx);
                                 }}
-                                placeholder="選項名稱"
-                                placeholderTextColor="#9a8778"
+                                placeholder={itemPlaceholderFor(cat)}
+                                placeholderTextColor={AppTheme.textMuted}
                                 returnKeyType="done"
                                 onFocus={() => scrollInputIntoView()}
                                 accessibilityLabel={`編輯選項 ${item || ''}`}
+                                autoCapitalize={isEmbedTypeCat(cat) ? 'characters' : 'sentences'}
                               />
                               <TouchableOpacity
                                 onPress={() => removeItem(cat.id, idx)}
@@ -581,7 +608,7 @@ export function SitePresetsSettingsModal({
                                 style={styles.settingsIconBtn}
                                 accessibilityLabel={`刪除 ${item || '選項'}`}
                               >
-                                <Ionicons name="close-circle" size={20} color="#c46b5a" />
+                                <Ionicons name="close-circle" size={20} color={AppTheme.danger} />
                               </TouchableOpacity>
                             </View>
                           );
@@ -596,17 +623,22 @@ export function SitePresetsSettingsModal({
                             onChangeText={(val) =>
                               setNewItems((prev) => ({ ...prev, [cat.id]: val }))
                             }
-                            placeholder={`新增${cat.title}選項`}
-                            placeholderTextColor="#9a8778"
+                            placeholder={
+                              isEmbedTypeCat(cat)
+                                ? `新增${cat.title.replace(/\s*埋件編號\s*$/, '')}代碼`
+                                : `新增${cat.title}選項`
+                            }
+                            placeholderTextColor={AppTheme.textMuted}
                             onSubmitEditing={() => addItem(cat.id)}
                             returnKeyType="done"
                             onFocus={() => scrollInputIntoView({ toEnd: true })}
+                            autoCapitalize={isEmbedTypeCat(cat) ? 'characters' : 'sentences'}
                           />
                           <TouchableOpacity
                             style={styles.settingsAddBtn}
                             onPress={() => addItem(cat.id)}
                           >
-                            <Ionicons name="add" size={22} color="#fff" />
+                            <Ionicons name="add" size={22} color={AppTheme.white} />
                           </TouchableOpacity>
                         </View>
                       </View>
@@ -623,13 +655,13 @@ export function SitePresetsSettingsModal({
                     value={newCatTitle}
                     onChangeText={setNewCatTitle}
                     placeholder="例如：方位、施工方法"
-                    placeholderTextColor="#9a8778"
+                    placeholderTextColor={AppTheme.textMuted}
                     returnKeyType="done"
                     onSubmitEditing={handleAddCustom}
                     onFocus={() => scrollInputIntoView({ toEnd: true })}
                   />
                   <TouchableOpacity style={styles.settingsAddBtn} onPress={handleAddCustom}>
-                    <Ionicons name="add" size={22} color="#fff" />
+                    <Ionicons name="add" size={22} color={AppTheme.white} />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -665,10 +697,10 @@ const styles = StyleSheet.create({
     paddingBottom: Platform.OS === 'ios' ? 12 : 8,
     paddingTop: Platform.OS === 'ios' ? 56 : 40,
   },
-  modalTitle: { fontSize: 18, fontWeight: '700', color: '#f7f0e8' },
+  modalTitle: { fontSize: 18, fontWeight: '700', color: AppTheme.text },
 
   settingsModalCard: {
-    backgroundColor: '#221912',
+    backgroundColor: AppTheme.surface,
     borderRadius: 16,
     width: '100%',
     maxWidth: 420,
@@ -686,7 +718,7 @@ const styles = StyleSheet.create({
     paddingTop: 18,
     paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#4a382c',
+    borderBottomColor: AppTheme.border,
   },
   settingsModalBody: {
     paddingHorizontal: 18,
@@ -704,38 +736,38 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 14,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#4a382c',
+    borderTopColor: AppTheme.border,
   },
   settingsSectionLabel: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     marginTop: 14,
     marginBottom: 4,
     letterSpacing: 0.2,
   },
   settingsSectionHint: {
     fontSize: 12,
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     marginBottom: 10,
     lineHeight: 17,
   },
   settingsFieldLabel: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#c4b0a0',
+    color: AppTheme.textSecondary,
     marginTop: 12,
     marginBottom: 8,
   },
   settingsInput: {
-    backgroundColor: '#17110d',
-    color: '#f7f0e8',
+    backgroundColor: AppTheme.bg,
+    color: AppTheme.text,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 15,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     marginBottom: 4,
   },
   settingsChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -743,58 +775,58 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 999,
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   settingsChipActive: {
-    backgroundColor: '#a8733d',
-    borderColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
+    borderColor: AppTheme.accentStrong,
   },
-  settingsChipText: { color: '#c4b0a0', fontSize: 14, fontWeight: '600' },
-  settingsChipTextActive: { color: '#fff' },
+  settingsChipText: { color: AppTheme.textSecondary, fontSize: 14, fontWeight: '600' },
+  settingsChipTextActive: { color: AppTheme.white },
   settingsToggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderRadius: 12,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
-  settingsToggleTitle: { color: '#f7f0e8', fontSize: 15, fontWeight: '600' },
-  settingsToggleSub: { color: '#9a8778', fontSize: 12, marginTop: 3 },
+  settingsToggleTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '600' },
+  settingsToggleSub: { color: AppTheme.textMuted, fontSize: 12, marginTop: 3 },
   settingsSwitch: {
     width: 48,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#4a382c',
+    backgroundColor: AppTheme.border,
     padding: 2,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-start',
   },
-  settingsSwitchOn: { backgroundColor: '#a8733d', justifyContent: 'flex-end' },
+  settingsSwitchOn: { backgroundColor: AppTheme.accentStrong, justifyContent: 'flex-end' },
   settingsSwitchKnob: {
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: '#c4b0a0',
+    backgroundColor: AppTheme.textSecondary,
   },
   settingsSwitchKnobOn: {
-    backgroundColor: '#fff',
+    backgroundColor: AppTheme.white,
   },
   settingsGroupBlock: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#4a382c',
+    borderBottomColor: AppTheme.border,
   },
   settingsGroupRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 14,
   },
-  settingsGroupCount: { color: '#9a8778', fontSize: 12, marginTop: 2 },
+  settingsGroupCount: { color: AppTheme.textMuted, fontSize: 12, marginTop: 2 },
   settingsOrderCol: {
     marginRight: 6,
     alignItems: 'center',
@@ -814,7 +846,7 @@ const styles = StyleSheet.create({
     opacity: 0.55,
   },
   settingsTitleInput: {
-    color: '#f7f0e8',
+    color: AppTheme.text,
     fontSize: 15,
     fontWeight: '700',
     paddingVertical: 2,
@@ -826,9 +858,9 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     borderStyle: 'dashed',
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
   },
   settingsGroupBody: { paddingBottom: 14, paddingLeft: 2 },
   settingsItemRow: {
@@ -854,21 +886,21 @@ const styles = StyleSheet.create({
   },
   settingsItemInput: {
     flex: 1,
-    color: '#f7f0e8',
+    color: AppTheme.text,
     fontSize: 14,
     fontWeight: '500',
     paddingVertical: 6,
     paddingHorizontal: 10,
     marginRight: 4,
     borderRadius: 8,
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
-  settingsEmptyHint: { color: '#9a8778', fontSize: 13, paddingVertical: 8 },
+  settingsEmptyHint: { color: AppTheme.textMuted, fontSize: 13, paddingVertical: 8 },
   settingsAddRow: { flexDirection: 'row', alignItems: 'center', marginTop: 12, gap: 8 },
   settingsAddBtn: {
-    backgroundColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
     width: 44,
     height: 44,
     borderRadius: 10,
@@ -878,18 +910,18 @@ const styles = StyleSheet.create({
 
   modalCancelBtn: {
     flex: 1,
-    backgroundColor: '#4a382c',
+    backgroundColor: AppTheme.border,
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
   },
-  modalCancelBtnText: { color: '#c4b0a0', fontSize: 16, fontWeight: '700' },
+  modalCancelBtnText: { color: AppTheme.textSecondary, fontSize: 16, fontWeight: '700' },
   modalSaveBtn: {
     flex: 1,
-    backgroundColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
   },
-  modalSaveBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  modalSaveBtnText: { color: AppTheme.white, fontSize: 16, fontWeight: '700' },
 });

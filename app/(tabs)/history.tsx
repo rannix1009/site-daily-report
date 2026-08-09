@@ -3,18 +3,23 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { File } from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
   FlatList,
   Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
-  View
+  View,
 } from 'react-native';
 import {
   GestureHandlerRootView,
@@ -22,7 +27,11 @@ import {
   State,
 } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FastInputPanel } from '@/components/FastInputPanel';
 import { IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
+import { AppTheme } from '@/constants/app-theme';
+import { getLocalDateString } from '@/lib/dateUtils';
+import { loadSitePresets, type SitePresetCategory } from '@/lib/sitePresets';
 
 const REPORTS_STORAGE_KEY = 'dailyReports';
 
@@ -43,19 +52,208 @@ type Report = {
   projectName?: string;
   floorWorkItem?: string;
   category?: string;
+  /** 使用者後續補充的備註 */
+  note?: string;
 };
 
 const CATEGORIES = ['未分類', '缺失', '現場狀況', '材料到料', '其他'];
 
 const CATEGORY_COLORS: Record<string, { bg: string, text: string, border: string }> = {
-  '未分類': { bg: '#2b3626', text: '#8bc371', border: '#405238' },
-  '安全': { bg: '#2b3626', text: '#8bc371', border: '#405238' },
+  '未分類': { bg: AppTheme.inset, text: AppTheme.success, border: AppTheme.successStrong },
+  '安全': { bg: AppTheme.inset, text: AppTheme.success, border: AppTheme.successStrong },
   '缺失': { bg: '#3d2626', text: '#e67373', border: '#5c3838' },
-  '現場狀況': { bg: '#4a382c', text: '#e0b27a', border: '#a8733d' },
+  '現場狀況': { bg: AppTheme.border, text: AppTheme.accentSoft, border: AppTheme.accentStrong },
   '材料到料': { bg: '#26333d', text: '#73a7e6', border: '#384d5c' },
   '其他': { bg: '#302d2b', text: '#a39991', border: '#474340' },
-  '全部': { bg: '#a8733d', text: '#fff', border: '#a8733d' }
+  '全部': { bg: AppTheme.accentStrong, text: AppTheme.white, border: AppTheme.accentStrong }
 };
+
+/** 組成可搜尋文字（日期、專案、描述、工項、樓層、分類、備註、照片說明等） */
+function buildReportSearchBlob(r: Report): string {
+  const photoTexts = (r.photoItems || []).map((p) => p.text || '').join(' ');
+  return [
+    r.date,
+    r.projectName,
+    r.description,
+    r.workItem,
+    r.floorWorkItem,
+    r.floorNumber,
+    r.workers,
+    r.category,
+    r.note,
+    photoTexts,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+}
+
+function formatFloorLabel(r: Report): string {
+  const firstSegment = r.floorWorkItem?.split(' ')[0] || '';
+  const hasFloorInSegment = /\d+\s*F/i.test(firstSegment);
+  const floorNumberText =
+    r.floorNumber && !hasFloorInSegment ? `${r.floorNumber}F` : r.floorNumber || '';
+  return [firstSegment, floorNumberText].filter(Boolean).join(' ').trim();
+}
+
+/** 詳細模式：編輯歷史紀錄 */
+function EditReportModal({
+  visible,
+  report,
+  onClose,
+  onSave,
+}: {
+  visible: boolean;
+  report: Report | null;
+  onClose: () => void;
+  onSave: (updated: Report) => void;
+}) {
+  const [date, setDate] = useState('');
+  const [floorNumber, setFloorNumber] = useState('');
+  const [titleText, setTitleText] = useState('');
+  const [workers, setWorkers] = useState('');
+  const [note, setNote] = useState('');
+  const [category, setCategory] = useState('未分類');
+
+  useEffect(() => {
+    if (!visible || !report) return;
+    setDate(report.date || '');
+    setFloorNumber(report.floorNumber || '');
+    setTitleText(report.floorWorkItem || report.workItem || '');
+    setWorkers(report.workers || '');
+    setNote(report.note || '');
+    setCategory(report.category || '未分類');
+  }, [visible, report]);
+
+  const handleSave = () => {
+    if (!report) return;
+    const trimmedDate = date.trim();
+    if (!trimmedDate) {
+      Alert.alert('請填寫日期', '日期不能是空白');
+      return;
+    }
+
+    onSave({
+      ...report,
+      date: trimmedDate,
+      // 專案／標題、說明、照片說明不在此編輯，保留原值
+      floorNumber: floorNumber.trim(),
+      floorWorkItem: titleText.trim(),
+      workItem: titleText.trim() || report.workItem,
+      workers: workers.trim(),
+      note: note.trim(),
+      category: category || '未分類',
+    });
+  };
+
+  return (
+    <Modal
+      visible={visible && !!report}
+      animationType="slide"
+      transparent
+      onRequestClose={onClose}
+    >
+      <KeyboardAvoidingView
+        style={styles.editModalRoot}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <View style={styles.editModalSheet}>
+          <View style={styles.editModalHeader}>
+            <Text style={styles.editModalTitle}>編輯紀錄</Text>
+            <TouchableOpacity onPress={onClose} style={styles.editModalCloseBtn} accessibilityLabel="關閉">
+              <Ionicons name="close" size={24} color={AppTheme.textSecondary} />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView
+            style={styles.editModalBody}
+            contentContainerStyle={{ paddingBottom: 16 }}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <Text style={styles.editFieldLabel}>日期</Text>
+            <TextInput
+              style={styles.editInput}
+              value={date}
+              onChangeText={setDate}
+              placeholder="例如：2026-08-06"
+              placeholderTextColor={AppTheme.textMuted}
+              autoCapitalize="none"
+            />
+            <Text style={styles.editFieldHint}>建議格式 YYYY-MM-DD，與相機回報一致</Text>
+
+            <Text style={styles.editFieldLabel}>樓層</Text>
+            <TextInput
+              style={styles.editInput}
+              value={floorNumber}
+              onChangeText={setFloorNumber}
+              placeholder="例如：12 或 12F、B1"
+              placeholderTextColor={AppTheme.textMuted}
+            />
+
+            <Text style={styles.editFieldLabel}>工項／標題文字</Text>
+            <TextInput
+              style={[styles.editInput, styles.editTextArea]}
+              value={titleText}
+              onChangeText={setTitleText}
+              placeholder="例如：C1-18F 預埋件安裝"
+              placeholderTextColor={AppTheme.textMuted}
+              multiline
+            />
+
+            <Text style={styles.editFieldLabel}>出工人數</Text>
+            <TextInput
+              style={styles.editInput}
+              value={workers}
+              onChangeText={setWorkers}
+              placeholder="例如：3"
+              placeholderTextColor={AppTheme.textMuted}
+              keyboardType="default"
+            />
+
+            <Text style={styles.editFieldLabel}>備註</Text>
+            <TextInput
+              style={[styles.editInput, styles.editNoteArea]}
+              value={note}
+              onChangeText={setNote}
+              placeholder="寫下後續追蹤、注意事項…"
+              placeholderTextColor={AppTheme.textMuted}
+              multiline
+              maxLength={1000}
+            />
+
+            <Text style={styles.editFieldLabel}>分類</Text>
+            <View style={styles.editCatRow}>
+              {CATEGORIES.map((cat) => {
+                const active = category === cat;
+                return (
+                  <TouchableOpacity
+                    key={cat}
+                    style={[styles.cardCatChip, active && styles.cardCatChipActive]}
+                    onPress={() => setCategory(cat)}
+                  >
+                    <Text style={[styles.cardCatChipText, active && styles.cardCatChipTextActive]}>
+                      {cat}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </ScrollView>
+
+          <View style={styles.editModalFooter}>
+            <TouchableOpacity style={styles.editCancelBtn} onPress={onClose}>
+              <Text style={styles.editCancelBtnText}>取消</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.editSaveBtn} onPress={handleSave}>
+              <Text style={styles.editSaveBtnText}>儲存</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
 
 export default function HistoryScreen() {
   const insets = useSafeAreaInsets();
@@ -65,12 +263,37 @@ export default function HistoryScreen() {
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
   const [selectedFilter, setSelectedFilter] = useState<string>('全部');
   const [viewMode, setViewMode] = useState<'detail' | 'list'>('detail');
+  /** 關鍵字搜尋（空白分隔＝同時符合多個詞） */
+  const [searchQuery, setSearchQuery] = useState('');
+  const [editingReport, setEditingReport] = useState<Report | null>(null);
+  const [showSearchFastInput, setShowSearchFastInput] = useState(false);
+  const [searchFastHistory, setSearchFastHistory] = useState<string[]>([]);
+  const [siteCategories, setSiteCategories] = useState<SitePresetCategory[]>([]);
 
-  const filteredReports = reports.filter(r => {
-    if (selectedFilter === '全部') return true;
-    if (selectedFilter === '未分類') return !r.category || r.category === '未分類';
-    return r.category === selectedFilter;
-  });
+  const filteredReports = useMemo(() => {
+    let list = reports;
+
+    // 1) 分類篩選
+    if (selectedFilter === '未分類') {
+      list = list.filter((r) => !r.category || r.category === '未分類');
+    } else if (selectedFilter !== '全部') {
+      list = list.filter((r) => r.category === selectedFilter);
+    }
+
+    // 2) 關鍵字：空白分隔視為 AND（皆須出現）
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      const tokens = q.split(/\s+/).filter(Boolean);
+      list = list.filter((r) => {
+        const hay = buildReportSearchBlob(r);
+        return tokens.every((t) => hay.includes(t));
+      });
+    }
+
+    return list;
+  }, [reports, selectedFilter, searchQuery]);
+
+  const searchActive = searchQuery.trim().length > 0;
 
   const scale = useRef(new Animated.Value(1)).current;
   const baseScale = useRef(1);
@@ -92,8 +315,35 @@ export default function HistoryScreen() {
   useFocusEffect(
     useCallback(() => {
       loadReports();
+      loadSitePresets()
+        .then(setSiteCategories)
+        .catch((e) => console.log('載入快速輸入詞庫失敗', e));
     }, [loadReports])
   );
+
+  const appendSearchFastInput = (text: string) => {
+    setSearchFastHistory((prev) => [...prev, searchQuery]);
+    setSearchQuery((cur) => {
+      const t = String(text || '').trim();
+      if (!t) return cur;
+      const base = cur.trim();
+      return base ? `${base} ${t}` : t;
+    });
+  };
+
+  const undoSearchFastInput = () => {
+    if (searchFastHistory.length === 0) return;
+    const prev = [...searchFastHistory];
+    const last = prev.pop() ?? '';
+    setSearchFastHistory(prev);
+    setSearchQuery(last);
+  };
+
+  const openSearchFastInput = () => {
+    Keyboard.dismiss();
+    setSearchFastHistory([]);
+    setShowSearchFastInput(true);
+  };
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -157,6 +407,18 @@ export default function HistoryScreen() {
     }
   };
 
+  const updateReport = async (updated: Report) => {
+    try {
+      const updatedReports = reports.map((r) => (r.id === updated.id ? updated : r));
+      setReports(updatedReports);
+      await AsyncStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(updatedReports));
+      setEditingReport(null);
+    } catch (error) {
+      console.log('更新紀錄失敗', error);
+      Alert.alert('儲存失敗', '無法更新這筆歷史紀錄，請再試一次');
+    }
+  };
+
   const saveAllPhotosToAlbum = async (report: Report) => {
     const urisToSave = report.photoItems && report.photoItems.length > 0 
       ? report.photoItems.map(p => p.uri) 
@@ -217,7 +479,7 @@ export default function HistoryScreen() {
 
         />
         <View style={styles.emptyContainer}>
-          <Ionicons name="time-outline" size={48} color="#6b5744" style={{ marginBottom: 12 }} />
+          <Ionicons name="time-outline" size={48} color={AppTheme.textDim} style={{ marginBottom: 12 }} />
           <Text style={styles.emptyText}>目前還沒有出工回報紀錄</Text>
           <Text style={styles.emptySubText}>請到「相機回報」分頁送出第一筆紀錄</Text>
         </View>
@@ -225,12 +487,59 @@ export default function HistoryScreen() {
     );
   }
 
+  const navSubtitle = searchActive
+    ? `搜尋到 ${filteredReports.length} / ${reports.length} 筆`
+    : selectedFilter !== '全部'
+    ? `${selectedFilter} · ${filteredReports.length} 筆`
+    : `共 ${filteredReports.length} 筆`;
+
   return (
     <IosScreen>
       <IosNavBar
         title="歷史紀錄"
-        subtitle={`共 ${filteredReports.length} 筆`}
+        subtitle={navSubtitle}
       />
+
+      {/* 關鍵字搜尋 + 快速輸入 */}
+      <View style={styles.searchBarWrap}>
+        <View style={styles.searchRow}>
+          <View style={styles.searchBar}>
+            <Ionicons name="search-outline" size={18} color={AppTheme.textMuted} />
+            <TextInput
+              style={styles.searchInput}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="搜尋關鍵字（專案、描述、樓層、日期…）"
+              placeholderTextColor={AppTheme.textDim}
+              returnKeyType="search"
+              autoCorrect={false}
+              autoCapitalize="none"
+              clearButtonMode="never"
+            />
+            {searchActive ? (
+              <TouchableOpacity
+                onPress={() => setSearchQuery('')}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityLabel="清除搜尋"
+              >
+                <Ionicons name="close-circle" size={18} color={AppTheme.textMuted} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          <TouchableOpacity
+            style={styles.searchFastBtn}
+            onPress={openSearchFastInput}
+            accessibilityLabel="快速輸入"
+          >
+            <Ionicons name="flash" size={18} color={AppTheme.accentSoft} />
+          </TouchableOpacity>
+        </View>
+        {searchActive ? (
+          <Text style={styles.searchHint}>
+            多個詞以空白分隔（須同時符合）· 可搭配下方分類篩選
+          </Text>
+        ) : null}
+      </View>
       
       <View style={styles.filterContainer}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
@@ -263,14 +572,14 @@ export default function HistoryScreen() {
             style={[styles.viewModeToggleBtn, viewMode === 'list' && styles.viewModeToggleBtnActive]}
             onPress={() => setViewMode('list')}
           >
-            <Ionicons name="list-outline" size={16} color={viewMode === 'list' ? '#f7f0e8' : '#9a8778'} />
+            <Ionicons name="list-outline" size={16} color={viewMode === 'list' ? AppTheme.text : AppTheme.textMuted} />
             <Text style={[styles.viewModeToggleText, viewMode === 'list' && styles.viewModeToggleTextActive]}>清單</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.viewModeToggleBtn, viewMode === 'detail' && styles.viewModeToggleBtnActive]}
             onPress={() => setViewMode('detail')}
           >
-            <Ionicons name="albums-outline" size={16} color={viewMode === 'detail' ? '#f7f0e8' : '#9a8778'} />
+            <Ionicons name="albums-outline" size={16} color={viewMode === 'detail' ? AppTheme.text : AppTheme.textMuted} />
             <Text style={[styles.viewModeToggleText, viewMode === 'detail' && styles.viewModeToggleTextActive]}>詳細</Text>
           </TouchableOpacity>
         </View>
@@ -279,10 +588,30 @@ export default function HistoryScreen() {
       <FlatList
         data={filteredReports}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={{ padding: 16, paddingBottom: bottomInset }}
+        contentContainerStyle={{ padding: 16, paddingBottom: bottomInset, flexGrow: 1 }}
         contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#d4a25a" />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={AppTheme.warning} />
+        }
+        ListEmptyComponent={
+          <View style={styles.searchEmpty}>
+            <Ionicons name="search-outline" size={40} color={AppTheme.textDim} style={{ marginBottom: 10 }} />
+            <Text style={styles.searchEmptyTitle}>
+              {searchActive ? '沒有符合關鍵字的紀錄' : '此分類目前沒有紀錄'}
+            </Text>
+            <Text style={styles.searchEmptySub}>
+              {searchActive
+                ? `關鍵字「${searchQuery.trim()}」· 可改詞或清除搜尋`
+                : '試試切換其他分類，或用上方搜尋'}
+            </Text>
+            {searchActive ? (
+              <TouchableOpacity style={styles.clearSearchBtn} onPress={() => setSearchQuery('')}>
+                <Text style={styles.clearSearchBtnText}>清除搜尋</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
         }
         renderItem={({ item }) => {
           if (viewMode === 'list') {
@@ -302,53 +631,70 @@ export default function HistoryScreen() {
               </View>
             );
           }
+          const floorLabel = formatFloorLabel(item);
+          const titleLine = item.floorWorkItem || item.workItem || '';
           return (
           <View style={styles.card}>
             <View style={styles.topInfo}>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.dateText}>{item.date || ''}</Text>
-                <Text style={styles.projectName}>
+                <Text style={styles.projectName} numberOfLines={2}>
                   {item.projectName || '未填寫專案'}
                 </Text>
               </View>
-              {(item.floorNumber || item.floorWorkItem) && (() => {
-                const firstSegment = item.floorWorkItem?.split(' ')[0] || '';
-                const hasFloorInSegment = /\d+\s*F/i.test(firstSegment);
-                const floorNumberText = item.floorNumber && !hasFloorInSegment
-                  ? `${item.floorNumber}F`
-                  : '';
-                return (
-                  <Text style={styles.floorInfo}>
-                    {firstSegment} {floorNumberText}
-                  </Text>
-                );
-              })()}
+              {floorLabel ? (
+                <View style={styles.cardTopRight}>
+                  <Text style={styles.floorInfo}>{floorLabel}</Text>
+                </View>
+              ) : null}
             </View>
 
-            {(item.floorWorkItem || item.workItem) && (
-              <Text style={styles.workContent}>
-                {item.floorWorkItem || item.workItem}
-              </Text>
-            )}
+            {titleLine ? (
+              <Text style={styles.workContent}>{titleLine}</Text>
+            ) : null}
+
+            {item.description ? (
+              <Text style={styles.descriptionText}>{item.description}</Text>
+            ) : null}
+
+            {item.workers ? (
+              <Text style={styles.metaLine}>出工：{item.workers}</Text>
+            ) : null}
+
+            {item.note ? (
+              <View style={styles.noteBox}>
+                <View style={styles.noteHeader}>
+                  <Ionicons name="document-text-outline" size={14} color={AppTheme.accentSoft} />
+                  <Text style={styles.noteLabel}>備註</Text>
+                </View>
+                <Text style={styles.noteText}>{item.note}</Text>
+              </View>
+            ) : null}
 
             {item.photoItems && item.photoItems.length > 0 ? (
               <View style={styles.photoContainer}>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                   <View style={{ flexDirection: 'row', gap: 12 }}>
                     {item.photoItems.map((photo, index) => (
-                      <TouchableOpacity 
-                        key={index}
-                        onPress={() => setSelectedPhoto(photo.uri)}
-                      >
-                        <Image source={{ uri: photo.uri }} style={styles.multiPhoto} />
-                      </TouchableOpacity>
+                      <View key={index} style={styles.photoWithCaption}>
+                        <TouchableOpacity onPress={() => setSelectedPhoto(photo.uri)}>
+                          <Image source={{ uri: photo.uri }} style={styles.multiPhoto} />
+                        </TouchableOpacity>
+                        {photo.text ? (
+                          <Text style={styles.photoCaption} numberOfLines={2}>
+                            {photo.text}
+                          </Text>
+                        ) : null}
+                      </View>
                     ))}
                   </View>
                 </ScrollView>
-                <Text style={styles.photoHint}>左右滑動可查看 {item.photoItems.length} 張照片，點擊可放大</Text>
+                <Text style={styles.photoHint}>
+                  左右滑動可查看 {item.photoItems.length} 張照片，點擊可放大
+                </Text>
               </View>
             ) : item.photoUri ? (
-              <TouchableOpacity 
+              <TouchableOpacity
                 onPress={() => setSelectedPhoto(item.photoUri!)}
                 style={styles.photoContainer}
               >
@@ -378,20 +724,28 @@ export default function HistoryScreen() {
             </View>
 
             <View style={styles.actionRow}>
+              <TouchableOpacity
+                style={styles.editButton}
+                onPress={() => setEditingReport(item)}
+              >
+                <Ionicons name="create-outline" size={16} color={AppTheme.white} />
+                <Text style={styles.editButtonText}>編輯</Text>
+              </TouchableOpacity>
+
               {(item.photoItems?.length || item.photoUri) ? (
-                <TouchableOpacity 
+                <TouchableOpacity
                   style={styles.saveButton}
                   onPress={() => saveAllPhotosToAlbum(item)}
                 >
                   <Text style={styles.saveButtonText}>儲存照片</Text>
                 </TouchableOpacity>
-              ) : <View style={{ flex: 1 }} />}
+              ) : null}
 
-              <TouchableOpacity 
+              <TouchableOpacity
                 style={styles.deleteButton}
                 onPress={() => deleteReport(item.id)}
               >
-                <Text style={styles.deleteButtonText}>刪除紀錄</Text>
+                <Text style={styles.deleteButtonText}>刪除</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -448,13 +802,88 @@ export default function HistoryScreen() {
           </View>
         </GestureHandlerRootView>
       )}
+
+      <EditReportModal
+        visible={!!editingReport}
+        report={editingReport}
+        onClose={() => setEditingReport(null)}
+        onSave={updateReport}
+      />
+
+      {/* 搜尋列：快速輸入 */}
+      <Modal
+        visible={showSearchFastInput}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setShowSearchFastInput(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.fastModalOverlay}
+        >
+          <View style={styles.fastModalContent}>
+            <View style={styles.fastModalHeader}>
+              <TouchableOpacity
+                onPress={undoSearchFastInput}
+                style={[
+                  styles.fastModalUndo,
+                  { opacity: searchFastHistory.length > 0 ? 1 : 0.4 },
+                ]}
+                disabled={searchFastHistory.length === 0}
+                accessibilityLabel="上一動"
+              >
+                <Ionicons name="arrow-undo" size={22} color={AppTheme.accentSoft} />
+              </TouchableOpacity>
+              <Text style={styles.fastModalTitle}>快速輸入搜尋</Text>
+              <TouchableOpacity
+                onPress={() => setShowSearchFastInput(false)}
+                style={styles.fastModalClose}
+                accessibilityLabel="關閉"
+              >
+                <Ionicons name="close" size={24} color={AppTheme.text} />
+              </TouchableOpacity>
+            </View>
+            <View style={styles.fastModalPreview}>
+              <TextInput
+                style={styles.fastModalPreviewInput}
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                multiline
+                placeholder="點選下方標籤加入搜尋關鍵字…"
+                placeholderTextColor={AppTheme.textMuted}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <FastInputPanel
+                siteCategories={siteCategories}
+                onAppend={appendSearchFastInput}
+                onToggleCategory={(catId) => {
+                  setSiteCategories((prev) =>
+                    prev.map((c) =>
+                      c.id === catId ? { ...c, visible: c.visible === false } : c
+                    )
+                  );
+                }}
+                onUpdateCategories={setSiteCategories}
+                currentText={searchQuery}
+                reportDate={getLocalDateString(new Date())}
+                onSelectDate={() => {}}
+                projectName=""
+                onSelectProject={() => {}}
+                defaultFloor="12"
+                rememberLastFloor
+              />
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </IosScreen>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     padding: 16,
     borderRadius: 12,
     marginBottom: 12,
@@ -468,31 +897,240 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   dateText: {
-    color: '#c4b0a0',
+    color: AppTheme.textSecondary,
     fontSize: 13,
     marginBottom: 4,
   },
   projectName: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#f7f0e8',
+    color: AppTheme.text,
+  },
+  cardTopRight: {
+    alignItems: 'flex-end',
+    gap: 6,
+    marginLeft: 8,
   },
   floorInfo: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#e0b27a',
-    marginLeft: 8,
+    color: AppTheme.accentSoft,
+  },
+  editIconBtn: {
+    minWidth: 36,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 18,
+    backgroundColor: AppTheme.panelDeep,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.borderMuted,
   },
   workContent: {
     fontSize: 16,
-    color: '#f7f0e8',
+    color: AppTheme.text,
     lineHeight: 24,
-    marginBottom: 12,
+    marginBottom: 8,
+    fontWeight: '600',
+  },
+  descriptionText: {
+    fontSize: 14,
+    color: AppTheme.textSecondary,
+    lineHeight: 20,
+    marginBottom: 8,
+  },
+  metaLine: {
+    fontSize: 13,
+    color: AppTheme.textMuted,
+    marginBottom: 8,
+    fontWeight: '500',
+  },
+  noteBox: {
+    backgroundColor: AppTheme.panelDeep,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: AppTheme.borderMuted,
+    padding: 12,
+    marginBottom: 10,
+  },
+  noteHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 6,
+  },
+  noteLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: AppTheme.accentSoft,
+  },
+  noteText: {
+    fontSize: 14,
+    color: AppTheme.text,
+    lineHeight: 20,
+  },
+  photoWithCaption: {
+    width: 220,
+  },
+  photoCaption: {
+    marginTop: 6,
+    fontSize: 12,
+    color: AppTheme.textSecondary,
+    lineHeight: 16,
   },
   photoContainer: {
     marginTop: 8,
     marginBottom: 12,
   },
+  editButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    backgroundColor: AppTheme.accentDeep,
+    paddingVertical: 10,
+    borderRadius: 8,
+  },
+  editButtonText: {
+    color: AppTheme.white,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  editModalRoot: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'flex-end',
+  },
+  editModalSheet: {
+    backgroundColor: AppTheme.card,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    maxHeight: '92%',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.borderMuted,
+  },
+  editModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: AppTheme.border,
+  },
+  editModalTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: AppTheme.text,
+  },
+  editModalCloseBtn: {
+    minWidth: 36,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editModalBody: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+  },
+  editFieldLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: AppTheme.textSecondary,
+    marginTop: 14,
+    marginBottom: 8,
+  },
+  editFieldHint: {
+    fontSize: 11,
+    color: AppTheme.textMuted,
+    marginTop: 4,
+  },
+  editInput: {
+    backgroundColor: AppTheme.bg,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+    paddingHorizontal: 14,
+    minHeight: 44,
+    color: AppTheme.text,
+    fontSize: 15,
+    fontWeight: '500',
+  },
+  editTextArea: {
+    minHeight: 72,
+    textAlignVertical: 'top',
+    paddingTop: 12,
+    paddingBottom: 12,
+  },
+  editNoteArea: {
+    minHeight: 100,
+    textAlignVertical: 'top',
+    paddingTop: 12,
+    paddingBottom: 12,
+  },
+  editCatRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  editPhotoRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    marginBottom: 10,
+  },
+  editPhotoThumb: {
+    width: 56,
+    height: 56,
+    borderRadius: 8,
+    backgroundColor: AppTheme.border,
+  },
+  editPhotoCaption: {
+    flex: 1,
+    minHeight: 56,
+    textAlignVertical: 'top',
+    paddingTop: 10,
+  },
+  editModalFooter: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: Platform.OS === 'ios' ? 20 : 14,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: AppTheme.border,
+  },
+  editCancelBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: AppTheme.bg,
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+  },
+  editCancelBtnText: {
+    color: AppTheme.textSecondary,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  editSaveBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: AppTheme.accentDeep,
+  },
+  editSaveBtnText: {
+    color: AppTheme.white,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+
   singlePhoto: {
     width: '100%',
     height: 180,
@@ -504,14 +1142,147 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   photoHint: {
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontSize: 12,
     marginTop: 8,
+  },
+  searchBarWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 4,
+  },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  searchBar: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: AppTheme.panelDeep,
+    borderWidth: 1,
+    borderColor: AppTheme.borderMuted,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    minHeight: 44,
+  },
+  searchInput: {
+    flex: 1,
+    color: AppTheme.text,
+    fontSize: 15,
+    paddingVertical: 10,
+  },
+  searchFastBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: AppTheme.panelDeep,
+    borderWidth: 1,
+    borderColor: AppTheme.accentSoft,
+  },
+  searchHint: {
+    marginTop: 6,
+    fontSize: 11,
+    color: AppTheme.textMuted,
+    lineHeight: 15,
+  },
+  fastModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'flex-end',
+  },
+  fastModalContent: {
+    backgroundColor: AppTheme.bg,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    height: '78%',
+  },
+  fastModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: AppTheme.border,
+    position: 'relative',
+  },
+  fastModalTitle: {
+    color: AppTheme.text,
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  fastModalUndo: {
+    position: 'absolute',
+    left: 16,
+    top: 14,
+    padding: 4,
+  },
+  fastModalClose: {
+    position: 'absolute',
+    right: 16,
+    top: 14,
+    padding: 4,
+  },
+  fastModalPreview: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: AppTheme.border,
+  },
+  fastModalPreviewInput: {
+    minHeight: 72,
+    textAlignVertical: 'top',
+    backgroundColor: AppTheme.card,
+    color: AppTheme.text,
+    borderColor: AppTheme.border,
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 12,
+    fontSize: 15,
+  },
+  searchEmpty: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 48,
+    paddingHorizontal: 24,
+  },
+  searchEmptyTitle: {
+    color: AppTheme.textSecondary,
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  searchEmptySub: {
+    color: AppTheme.textMuted,
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  clearSearchBtn: {
+    marginTop: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: AppTheme.accentDeep,
+    borderWidth: 1,
+    borderColor: AppTheme.accentSoft,
+  },
+  clearSearchBtnText: {
+    color: AppTheme.white,
+    fontSize: 14,
+    fontWeight: '700',
   },
   filterContainer: {
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#2a1f18',
+    borderBottomColor: AppTheme.card,
   },
   filterScroll: {
     paddingHorizontal: 16,
@@ -521,21 +1292,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: '#1c140f',
+    backgroundColor: AppTheme.panelDeep,
     borderWidth: 1,
-    borderColor: '#3a2b21',
+    borderColor: AppTheme.borderMuted,
   },
   filterChipActive: {
-    backgroundColor: '#a8733d',
-    borderColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
+    borderColor: AppTheme.accentStrong,
   },
   filterChipText: {
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontSize: 14,
     fontWeight: '600',
   },
   filterChipTextActive: {
-    color: '#fff',
+    color: AppTheme.white,
   },
   categoryRow: {
     flexDirection: 'row',
@@ -544,7 +1315,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   categoryLabel: {
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontSize: 14,
     fontWeight: '600',
     marginRight: 8,
@@ -553,21 +1324,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 16,
-    backgroundColor: '#1c140f',
+    backgroundColor: AppTheme.panelDeep,
     borderWidth: 1,
-    borderColor: '#3a2b21',
+    borderColor: AppTheme.borderMuted,
   },
   cardCatChipActive: {
-    backgroundColor: '#e0b27a',
-    borderColor: '#e0b27a',
+    backgroundColor: AppTheme.accentSoft,
+    borderColor: AppTheme.accentSoft,
   },
   cardCatChipText: {
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontSize: 13,
     fontWeight: '600',
   },
   cardCatChipTextActive: {
-    color: '#2a1f18',
+    color: AppTheme.card,
   },
   actionRow: {
     flexDirection: 'row',
@@ -577,7 +1348,7 @@ const styles = StyleSheet.create({
   },
   saveButton: {
     flex: 1,
-    backgroundColor: '#a8733d',
+    backgroundColor: AppTheme.accentStrong,
     paddingVertical: 10,
     borderRadius: 8,
     alignItems: 'center',
@@ -591,13 +1362,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'transparent',
     borderWidth: 1,
-    borderColor: '#ef4444',
+    borderColor: AppTheme.danger,
     paddingVertical: 10,
     borderRadius: 8,
     alignItems: 'center',
   },
   deleteButtonText: {
-    color: '#ef4444',
+    color: AppTheme.danger,
     fontSize: 15,
     fontWeight: '600',
   },
@@ -606,17 +1377,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
   },
   emptyText: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#c4b0a0',
+    color: AppTheme.textSecondary,
     marginBottom: 8,
   },
   emptySubText: {
     fontSize: 14,
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     textAlign: 'center',
   },
   photoModal: {
@@ -641,7 +1412,7 @@ const styles = StyleSheet.create({
     height: '80%',
   },
   closeHint: {
-    color: '#c4b0a0',
+    color: AppTheme.textSecondary,
     marginTop: 16,
     fontSize: 15,
     position: 'absolute',
@@ -660,7 +1431,7 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   closeButtonText: {
-    color: '#f7f0e8',
+    color: AppTheme.text,
     fontSize: 22,
     fontWeight: '700',
     lineHeight: 24,
@@ -676,7 +1447,7 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   resetZoomText: {
-    color: '#f7f0e8',
+    color: AppTheme.text,
     fontSize: 14,
     fontWeight: '600',
   },
@@ -688,10 +1459,10 @@ const styles = StyleSheet.create({
   },
   viewModeToggleGroup: {
     flexDirection: 'row',
-    backgroundColor: '#1c140f',
+    backgroundColor: AppTheme.panelDeep,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#3a2b21',
+    borderColor: AppTheme.borderMuted,
     overflow: 'hidden',
   },
   viewModeToggleBtn: {
@@ -702,23 +1473,23 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   viewModeToggleBtnActive: {
-    backgroundColor: '#3a2b21',
+    backgroundColor: AppTheme.borderMuted,
   },
   viewModeToggleText: {
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontSize: 12,
     fontWeight: '600',
   },
   viewModeToggleTextActive: {
-    color: '#f7f0e8',
+    color: AppTheme.text,
   },
   listCard: {
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderRadius: 12,
     padding: 12,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   listCardHeader: {
     flexDirection: 'row',
@@ -726,14 +1497,14 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   listCardStatusBadge: {
-    backgroundColor: '#4a382c',
+    backgroundColor: AppTheme.border,
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
     marginRight: 8,
   },
   listCardStatusText: {
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -742,7 +1513,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   listCardDesc: {
-    color: '#f7f0e8',
+    color: AppTheme.text,
     fontSize: 14,
     lineHeight: 20,
   },

@@ -29,6 +29,7 @@ import {
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsModal';
 import { formatRocDate, getLocalDateString } from '@/lib/dateUtils';
+import { AppTheme } from '@/constants/app-theme';
 import {
   BUILDING_LAST_KEY,
   DEFAULT_FLOOR_KEY,
@@ -40,15 +41,16 @@ import {
   type SiteInputPrefs,
 } from '@/lib/siteInputPrefs';
 import {
+  addEmbedTypeCode,
   categoryIsShown,
   formatEmbedType,
   getAllQuickTagCategories,
   getBuildingItemsAll,
   getByRole,
+  getEmbedTypeCategory,
   getEmbedTypeCodes,
   getProjectItemsAll,
-  loadSitePresets,
-  saveSitePresets,
+  removeEmbedTypeCode,
   type SitePresetCategory,
 } from '@/lib/sitePresets';
 import {
@@ -158,9 +160,9 @@ const CodeStepper = memo(function CodeStepper({
           setDragging(false);
           onCommit(n);
         }}
-        minimumTrackTintColor="#e0b27a"
-        maximumTrackTintColor="#4a382c"
-        thumbTintColor="#e0b27a"
+        minimumTrackTintColor={AppTheme.accentSoft}
+        maximumTrackTintColor={AppTheme.border}
+        thumbTintColor={AppTheme.accentSoft}
       />
     </View>
   );
@@ -174,6 +176,8 @@ export type FastInputPanelProps = {
   projectName: string;
   onSelectProject: (name: string) => void;
   onToggleCategory?: (catId: string) => void;
+  /** 更新詞庫分類（埋件代碼加入／刪除等） */
+  onUpdateCategories?: (next: SitePresetCategory[]) => void;
   defaultFloor?: string;
   rememberLastFloor?: boolean;
   currentText?: string;
@@ -187,6 +191,7 @@ export function FastInputPanel({
   projectName,
   onSelectProject,
   onToggleCategory,
+  onUpdateCategories,
   defaultFloor = '12',
   rememberLastFloor = true,
   currentText,
@@ -245,17 +250,62 @@ export function FastInputPanel({
   const [progressNum, setProgressNum] = useState(1);
   const [progressTotal, setProgressTotal] = useState(152);
   const [progressBodyShown, setProgressBodyShown] = useState(true);
-  /** 埋件形式：MJ- 或 PMJ- */
-  const [embedForm, setEmbedForm] = useState<EmbedFormPrefix>('MJ');
-  const [customEmbedCode, setCustomEmbedCode] = useState('');
+  /** MJ / PMJ 各自獨立的自訂代碼輸入 */
+  const [customMjCode, setCustomMjCode] = useState('');
+  const [customPmjCode, setCustomPmjCode] = useState('');
 
-  const embedTypeCat = useMemo(
-    () => getByRole(siteCategories, embedForm === 'MJ' ? 'mjType' : 'pmjType') || siteCategories.find((c) => c.id === (embedForm === 'MJ' ? 'mjType' : 'pmjType')),
-    [siteCategories, embedForm]
-  );
-  const embedTypeCodes = useMemo(() => getEmbedTypeCodes(siteCategories, embedForm), [siteCategories, embedForm]);
+  const mjCat = useMemo(() => getEmbedTypeCategory(siteCategories, 'MJ'), [siteCategories]);
+  const pmjCat = useMemo(() => getEmbedTypeCategory(siteCategories, 'PMJ'), [siteCategories]);
+  const mjCodes = useMemo(() => getEmbedTypeCodes(siteCategories, 'MJ'), [siteCategories]);
+  const pmjCodes = useMemo(() => getEmbedTypeCodes(siteCategories, 'PMJ'), [siteCategories]);
 
   const isCatBodyShown = (cat: SitePresetCategory | undefined) => categoryIsShown(cat);
+
+  const handleWriteEmbed = useCallback(
+    (prefix: EmbedFormPrefix, raw: string) => {
+      const full = formatEmbedType(prefix, raw);
+      if (!full) return;
+      wrappedOnAppend(full);
+    },
+    [wrappedOnAppend]
+  );
+
+  const handleAddEmbedCode = useCallback(
+    (prefix: EmbedFormPrefix, raw: string, clear: () => void) => {
+      if (!onUpdateCategories) {
+        Alert.alert('無法儲存', '目前無法更新埋件清單，請至右上角設定新增');
+        return;
+      }
+      const code = raw.trim();
+      if (!code) return;
+      const next = addEmbedTypeCode(siteCategories, prefix, code);
+      onUpdateCategories(next);
+      clear();
+    },
+    [onUpdateCategories, siteCategories]
+  );
+
+  const handleRemoveEmbedCode = useCallback(
+    (prefix: EmbedFormPrefix, code: string) => {
+      if (!onUpdateCategories) return;
+      Alert.alert(
+        '移除代碼',
+        `確定從 ${prefix}- 清單移除「${code}」？`,
+        [
+          { text: '取消', style: 'cancel' },
+          {
+            text: '移除',
+            style: 'destructive',
+            onPress: () => {
+              onUpdateCategories(removeEmbedTypeCode(siteCategories, prefix, code));
+            },
+          },
+        ],
+        { cancelable: true }
+      );
+    },
+    [onUpdateCategories, siteCategories]
+  );
 
   const toggleCategoryBody = useCallback((catId: string) => {
     if (onToggleCategory) onToggleCategory(catId);
@@ -457,7 +507,7 @@ export function FastInputPanel({
 
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#17110d' }}>
+    <View style={{ flex: 1, backgroundColor: AppTheme.bg }}>
       <ReportDateStrip
         selectedDate={reportDate}
         onSelectDate={handleSelectDate}
@@ -486,7 +536,7 @@ export function FastInputPanel({
                     <Ionicons
                       name={isCatBodyShown(projectCat) ? 'eye-outline' : 'eye-off-outline'}
                       size={20}
-                      color={isCatBodyShown(projectCat) ? '#e0b27a' : '#6b5744'}
+                      color={isCatBodyShown(projectCat) ? AppTheme.accentSoft : AppTheme.textDim}
                     />
                   </TouchableOpacity>
                 </View>
@@ -532,7 +582,7 @@ export function FastInputPanel({
                     <Ionicons
                       name={isCatBodyShown(buildingCat) ? 'eye-outline' : 'eye-off-outline'}
                       size={20}
-                      color={isCatBodyShown(buildingCat) ? '#e0b27a' : '#6b5744'}
+                      color={isCatBodyShown(buildingCat) ? AppTheme.accentSoft : AppTheme.textDim}
                     />
                   </TouchableOpacity>
                 </View>
@@ -592,7 +642,7 @@ export function FastInputPanel({
                       <Ionicons
                         name={floorBodyShown ? 'eye-outline' : 'eye-off-outline'}
                         size={20}
-                        color={floorBodyShown ? '#e0b27a' : '#6b5744'}
+                        color={floorBodyShown ? AppTheme.accentSoft : AppTheme.textDim}
                       />
                     </TouchableOpacity>
                   )}
@@ -685,7 +735,7 @@ export function FastInputPanel({
                     <Ionicons
                       name={materialBodyShown ? 'eye-outline' : 'eye-off-outline'}
                       size={20}
-                      color={materialBodyShown ? '#e0b27a' : '#6b5744'}
+                      color={materialBodyShown ? AppTheme.accentSoft : AppTheme.textDim}
                     />
                   </TouchableOpacity>
                 </View>
@@ -831,114 +881,115 @@ export function FastInputPanel({
               )}
             </View>
 
-            {/* 埋件類型：MJ- / PMJ- 前綴 + 代碼 chips */}
-            {embedTypeCat && (
-              <View style={styles.sectionBlock}>
-                <View style={styles.fieldLabelRow}>
-                  <Text style={styles.fieldLabelInline}>{embedTypeCat.title || '埋件類型'}</Text>
-                  <TouchableOpacity
-                    style={styles.sectionEyeBtn}
-                    onPress={() => toggleCategoryBody(embedTypeCat.id)}
-                    accessibilityLabel={
-                      isCatBodyShown(embedTypeCat) ? '收合埋件類型' : '展開埋件類型'
-                    }
-                  >
-                    <Ionicons
-                      name={isCatBodyShown(embedTypeCat) ? 'eye-outline' : 'eye-off-outline'}
-                      size={20}
-                      color={isCatBodyShown(embedTypeCat) ? '#e0b27a' : '#6b5744'}
-                    />
-                  </TouchableOpacity>
-                </View>
-                {isCatBodyShown(embedTypeCat) && (
-                  <>
-                    <View style={styles.codeModeRow}>
+            {/* MJ- / PMJ- 埋件編號：兩套清單完全獨立，各自可寫入、加入、長按移除 */}
+            {(
+              [
+                {
+                  prefix: 'MJ' as const,
+                  title: mjCat?.title || 'MJ- 埋件編號',
+                  cat: mjCat,
+                  codes: mjCodes,
+                  custom: customMjCode,
+                  setCustom: setCustomMjCode,
+                  placeholder: '新增 MJ 代碼（如 80A）',
+                },
+                {
+                  prefix: 'PMJ' as const,
+                  title: pmjCat?.title || 'PMJ- 埋件編號',
+                  cat: pmjCat,
+                  codes: pmjCodes,
+                  custom: customPmjCode,
+                  setCustom: setCustomPmjCode,
+                  placeholder: '新增 PMJ 代碼（如 80A）',
+                },
+              ] as const
+            ).map((block) => {
+              const catId = block.cat?.id || (block.prefix === 'MJ' ? 'mjType' : 'pmjType');
+              const bodyShown = block.cat ? isCatBodyShown(block.cat) : true;
+              return (
+                <View key={block.prefix} style={styles.sectionBlock}>
+                  <View style={styles.fieldLabelRow}>
+                    <Text style={styles.fieldLabelInline}>{block.title}</Text>
+                    {block.cat && (
                       <TouchableOpacity
-                        style={[
-                          styles.codeModeChip,
-                          embedForm === 'MJ' && styles.codeModeChipActive,
-                        ]}
-                        onPress={() => setEmbedForm('MJ')}
+                        style={styles.sectionEyeBtn}
+                        onPress={() => toggleCategoryBody(catId)}
+                        accessibilityLabel={bodyShown ? `收合${block.title}` : `展開${block.title}`}
                       >
-                        <Text
-                          style={[
-                            styles.codeModeChipText,
-                            embedForm === 'MJ' && styles.codeModeChipTextActive,
-                          ]}
-                        >
-                          MJ-
-                        </Text>
+                        <Ionicons
+                          name={bodyShown ? 'eye-outline' : 'eye-off-outline'}
+                          size={20}
+                          color={bodyShown ? AppTheme.accentSoft : AppTheme.textDim}
+                        />
                       </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[
-                          styles.codeModeChip,
-                          embedForm === 'PMJ' && styles.codeModeChipActive,
-                        ]}
-                        onPress={() => setEmbedForm('PMJ')}
-                      >
-                        <Text
-                          style={[
-                            styles.codeModeChipText,
-                            embedForm === 'PMJ' && styles.codeModeChipTextActive,
-                          ]}
-                        >
-                          PMJ-
-                        </Text>
-                      </TouchableOpacity>
-                      </View>
-                      <View style={[styles.codeModeRow, { alignItems: 'center', marginBottom: 8 }]}>
+                    )}
+                  </View>
+                  {bodyShown && (
+                    <>
+                      <View style={styles.embedCustomRow}>
+                        <Text style={styles.embedPrefixBadge}>{block.prefix}-</Text>
                         <TextInput
-                          style={{
-                            flex: 1,
-                            backgroundColor: '#2a1f18',
-                            color: '#f7f0e8',
-                            borderColor: '#4a382c',
-                            borderWidth: 1,
-                            borderRadius: 8,
-                            paddingHorizontal: 12,
-                            paddingVertical: 8,
-                            fontSize: 14,
-                            marginRight: 8,
-                          }}
-                          value={customEmbedCode}
-                          onChangeText={setCustomEmbedCode}
-                          placeholder="輸入自訂編號 (如 80A)..."
-                          placeholderTextColor="#6b5744"
+                          style={styles.embedCustomInput}
+                          value={block.custom}
+                          onChangeText={block.setCustom}
+                          placeholder={block.placeholder}
+                          placeholderTextColor={AppTheme.textDim}
+                          autoCapitalize="characters"
+                          autoCorrect={false}
                         />
                         <TouchableOpacity
-                          style={[styles.titleWriteBtn, !customEmbedCode.trim() && styles.titleWriteBtnDisabled]}
+                          style={[
+                            styles.titleWriteBtn,
+                            !block.custom.trim() && styles.titleWriteBtnDisabled,
+                          ]}
                           onPress={() => {
-                            const val = customEmbedCode.trim();
-                            if (!val) return;
-                            wrappedOnAppend(formatEmbedType(embedForm, val));
-                            setCustomEmbedCode('');
+                            if (!block.custom.trim()) return;
+                            handleWriteEmbed(block.prefix, block.custom);
+                            block.setCustom('');
                           }}
-                          disabled={!customEmbedCode.trim()}
+                          disabled={!block.custom.trim()}
                         >
                           <Text style={styles.titleWriteBtnText}>寫入</Text>
                         </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[
+                            styles.embedAddBtn,
+                            !block.custom.trim() && styles.titleWriteBtnDisabled,
+                          ]}
+                          onPress={() =>
+                            handleAddEmbedCode(block.prefix, block.custom, () =>
+                              block.setCustom('')
+                            )
+                          }
+                          disabled={!block.custom.trim()}
+                        >
+                          <Text style={styles.titleWriteBtnText}>加入</Text>
+                        </TouchableOpacity>
                       </View>
                       <View style={styles.chipRow}>
-                      {embedTypeCodes.map((code) => {
-                        const full = formatEmbedType(embedForm, code);
-                        return (
-                          <TouchableOpacity
-                            key={`${embedForm}_${code}`}
-                            style={styles.presetButton}
-                            onPress={() => wrappedOnAppend(full)}
-                          >
-                            <Text style={styles.presetButtonText}>{full}</Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                    <Text style={styles.floorHint}>
-                      點選寫入（例 {formatEmbedType(embedForm, '01')}）· 代碼可在設定新增（如 80A）
-                    </Text>
-                  </>
-                )}
-              </View>
-            )}
+                        {block.codes.map((code) => {
+                          const full = formatEmbedType(block.prefix, code);
+                          return (
+                            <TouchableOpacity
+                              key={`${block.prefix}_${code}`}
+                              style={styles.presetButton}
+                              onPress={() => wrappedOnAppend(full)}
+                              onLongPress={() => handleRemoveEmbedCode(block.prefix, code)}
+                              delayLongPress={420}
+                            >
+                              <Text style={styles.presetButtonText}>{full}</Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                      <Text style={styles.floorHint}>
+                        點選寫入 · 「加入」會存進此清單 · 長按可移除
+                      </Text>
+                    </>
+                  )}
+                </View>
+              );
+            })}
           </View>
 
           <View style={styles.flowDivider} />
@@ -973,7 +1024,7 @@ export function FastInputPanel({
                     <Ionicons
                       name={progressBodyShown ? 'eye-outline' : 'eye-off-outline'}
                       size={20}
-                      color={progressBodyShown ? '#e0b27a' : '#6b5744'}
+                      color={progressBodyShown ? AppTheme.accentSoft : AppTheme.textDim}
                     />
                   </TouchableOpacity>
                 </View>
@@ -1020,7 +1071,7 @@ export function FastInputPanel({
                         <Ionicons
                           name={bodyShown ? 'eye-outline' : 'eye-off-outline'}
                           size={20}
-                          color={bodyShown ? '#e0b27a' : '#6b5744'}
+                          color={bodyShown ? AppTheme.accentSoft : AppTheme.textDim}
                         />
                       </TouchableOpacity>
                     </View>
@@ -1060,13 +1111,13 @@ const styles = StyleSheet.create({
   flowBlock: { paddingTop: 4 },
   flowDivider: {
     height: StyleSheet.hairlineWidth,
-    backgroundColor: '#4a382c',
+    backgroundColor: AppTheme.border,
     marginVertical: 12,
   },
   fieldLabel: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     marginTop: 8,
     marginBottom: 4,
   },
@@ -1082,7 +1133,7 @@ const styles = StyleSheet.create({
   fieldLabelInline: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     flex: 1,
   },
   titleRightActions: {
@@ -1097,45 +1148,45 @@ const styles = StyleSheet.create({
   },
   /** 標題列右側寫入：尺寸對齊 -10 小按鈕 */
   titleWriteBtn: {
-    backgroundColor: '#7d4f26',
+    backgroundColor: AppTheme.accentDeep,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 12,
   },
   titleWriteBtnDisabled: { opacity: 0.45 },
-  titleWriteBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  titleWriteBtnText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 2 },
   /** 與 codeStepBtn（-10）同尺寸，一屏可看更多項目 */
   presetButton: {
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   presetButtonActive: {
     backgroundColor: 'rgba(168, 115, 61, 0.35)',
-    borderColor: '#e0b27a',
+    borderColor: AppTheme.accentSoft,
   },
-  presetButtonText: { color: '#f7f0e8', fontSize: 12, fontWeight: '700' },
-  presetButtonTextActive: { color: '#e0b27a' },
+  presetButtonText: { color: AppTheme.text, fontSize: 12, fontWeight: '700' },
+  presetButtonTextActive: { color: AppTheme.accentSoft },
   floorInputRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 2 },
   floorInput: {
     width: 44,
-    backgroundColor: '#2a1f18',
-    color: '#f7f0e8',
+    backgroundColor: AppTheme.card,
+    color: AppTheme.text,
     borderRadius: 8,
     paddingVertical: 6,
     textAlign: 'center',
     fontSize: 13,
     fontWeight: '700',
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
-  floorUnitLabel: { color: '#c4b0a0', fontSize: 12, fontWeight: '700', marginRight: 2 },
+  floorUnitLabel: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700', marginRight: 2 },
   floorMiniLabel: {
-    color: '#9a8778',
+    color: AppTheme.textMuted,
     fontSize: 11,
     fontWeight: '700',
     width: 18,
@@ -1143,82 +1194,111 @@ const styles = StyleSheet.create({
   },
   floorAdjustButton: {
     flex: 1,
-    backgroundColor: '#4a382c',
+    backgroundColor: AppTheme.border,
     paddingHorizontal: 6,
     paddingVertical: 6,
     borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  floorAdjustButtonText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  floorAdjustButtonText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
   floorSlider: { width: '100%', height: 28, marginBottom: 2 },
-  floorHint: { color: '#9a8778', fontSize: 11, marginTop: 2, marginBottom: 2 },
+  floorHint: { color: AppTheme.textMuted, fontSize: 11, marginTop: 2, marginBottom: 2 },
   codeKindRow: { flexDirection: 'row', gap: 6, marginBottom: 6 },
   codeKindChip: {
     flex: 1,
     paddingVertical: 6,
     paddingHorizontal: 8,
     borderRadius: 8,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     alignItems: 'center',
   },
   codeKindChipActive: {
     backgroundColor: 'rgba(168, 115, 61, 0.3)',
-    borderColor: '#e0b27a',
+    borderColor: AppTheme.accentSoft,
   },
-  codeKindChipText: { color: '#c4b0a0', fontSize: 12, fontWeight: '700' },
-  codeKindChipTextActive: { color: '#e0b27a' },
+  codeKindChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
+  codeKindChipTextActive: { color: AppTheme.accentSoft },
   codeModeRow: { flexDirection: 'row', gap: 6, marginBottom: 6 },
   codeModeChip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   codeModeChipActive: {
     backgroundColor: 'rgba(168, 115, 61, 0.3)',
-    borderColor: '#e0b27a',
+    borderColor: AppTheme.accentSoft,
   },
-  codeModeChipText: { color: '#c4b0a0', fontSize: 12, fontWeight: '700' },
-  codeModeChipTextActive: { color: '#e0b27a' },
+  codeModeChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
+  codeModeChipTextActive: { color: AppTheme.accentSoft },
+  embedCustomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 8,
+  },
+  embedPrefixBadge: {
+    color: AppTheme.accentSoft,
+    fontSize: 13,
+    fontWeight: '800',
+    minWidth: 36,
+  },
+  embedCustomInput: {
+    flex: 1,
+    backgroundColor: AppTheme.card,
+    color: AppTheme.text,
+    borderColor: AppTheme.border,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 14,
+  },
+  embedAddBtn: {
+    backgroundColor: AppTheme.accent,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+  },
   codeControls: { marginBottom: 4 },
   codeStepperBlock: { marginBottom: 4 },
   codeStepperTop: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 0 },
-  codeMiniLabel: { color: '#9a8778', fontSize: 11, fontWeight: '600', width: 24 },
+  codeMiniLabel: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '600', width: 24 },
   codeValueText: {
     flex: 1,
-    color: '#f7f0e8',
+    color: AppTheme.text,
     fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   codeStepBtn: {
-    backgroundColor: '#4a382c',
+    backgroundColor: AppTheme.border,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
   },
-  codeStepBtnText: { color: '#f7f0e8', fontSize: 12, fontWeight: '700' },
+  codeStepBtnText: { color: AppTheme.text, fontSize: 12, fontWeight: '700' },
   codeSlider: { width: '100%', height: 28 },
   unitDirRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 },
   unitDirChip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   unitDirChipActive: {
     backgroundColor: 'rgba(168, 115, 61, 0.3)',
-    borderColor: '#e0b27a',
+    borderColor: AppTheme.accentSoft,
   },
-  unitDirChipText: { color: '#c4b0a0', fontSize: 12, fontWeight: '700' },
-  unitDirChipTextActive: { color: '#e0b27a' },
+  unitDirChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
+  unitDirChipTextActive: { color: AppTheme.accentSoft },
   tagCategoryBlock: { marginBottom: 4 },
   bottomDockedContainer: {
     flexDirection: 'row',
@@ -1226,9 +1306,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingTop: 10,
     gap: 8,
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#4a382c',
+    borderTopColor: AppTheme.border,
   },
   newlineDockBtn: {
     alignItems: 'center',
@@ -1236,11 +1316,11 @@ const styles = StyleSheet.create({
     minWidth: 48,
     height: 44,
     borderRadius: 12,
-    backgroundColor: '#7d4f26',
+    backgroundColor: AppTheme.accentDeep,
     paddingHorizontal: 6,
   },
   newlineDockBtnText: {
-    color: '#fff',
+    color: AppTheme.white,
     fontSize: 10,
     fontWeight: '700',
     marginTop: 1,
@@ -1251,14 +1331,14 @@ const styles = StyleSheet.create({
     minWidth: 48,
     height: 44,
     borderRadius: 12,
-    backgroundColor: '#7d4f26',
+    backgroundColor: AppTheme.accentDeep,
     paddingHorizontal: 6,
   },
   undoDockBtnDisabled: {
     opacity: 0.55,
   },
   undoDockBtnText: {
-    color: '#fff',
+    color: AppTheme.white,
     fontSize: 10,
     fontWeight: '700',
     marginTop: 1,
@@ -1267,23 +1347,23 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderRadius: 22,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
     paddingHorizontal: 14,
     minHeight: 44,
     maxHeight: 120,
   },
   dockedInput: {
     flex: 1,
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     fontSize: 16,
     paddingVertical: 10,
     paddingTop: Platform.OS === 'ios' ? 12 : 10,
   },
   sendButton: {
-    backgroundColor: '#7d4f26',
+    backgroundColor: AppTheme.accentDeep,
     width: 44,
     height: 44,
     borderRadius: 12,

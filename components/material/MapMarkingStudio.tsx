@@ -29,6 +29,7 @@ import * as MediaLibrary from 'expo-media-library';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot, { captureRef } from 'react-native-view-shot';
 
+import { AppTheme } from '@/constants/app-theme';
 const { width: SW, height: SH } = Dimensions.get('window');
 
 export type StudioUnit = {
@@ -70,10 +71,10 @@ function isVerticalDir(direction: string) {
 }
 
 const STATUS_COLOR: Record<string, { bg: string; fg: string }> = {
-  pending: { bg: '#3d3229', fg: '#c4b0a0' },
-  delivered: { bg: '#5a9e6f', fg: '#fff' }, // 已到料 · 綠
-  on_floor: { bg: '#8b6bb8', fg: '#fff' }, // 已上樓 · 紫
-  installed: { bg: '#4a7fb5', fg: '#fff' }, // 已安裝 · 藍
+  pending: { bg: '#3d3229', fg: AppTheme.textSecondary },
+  delivered: { bg: '#5a9e6f', fg: AppTheme.white }, // 已到料 · 綠
+  on_floor: { bg: '#8b6bb8', fg: AppTheme.white }, // 已上樓 · 紫
+  installed: { bg: AppTheme.status.installed, fg: AppTheme.white }, // 已安裝 · 藍
 };
 
 const DIR_LETTER: Record<string, string> = { 東: 'E', 南: 'S', 西: 'W', 北: 'N' };
@@ -423,7 +424,7 @@ export function MapMarkingStudio({
       <GestureHandlerRootView style={styles.root}>
         <View style={[styles.topBar, { paddingTop: insets.top + 6 }]}>
           <TouchableOpacity style={styles.topBtn} onPress={onClose} hitSlop={8}>
-            <Ionicons name="close" size={22} color="#f7f0e8" />
+            <Ionicons name="close" size={22} color={AppTheme.text} />
             <Text style={styles.topBtnText}>完成</Text>
           </TouchableOpacity>
           <View style={{ flex: 1, alignItems: 'center' }}>
@@ -437,8 +438,8 @@ export function MapMarkingStudio({
             </Text>
           </View>
           <TouchableOpacity style={styles.topBtn} onPress={resetView} hitSlop={8}>
-            <Ionicons name="scan-outline" size={20} color="#e0b27a" />
-            <Text style={[styles.topBtnText, { color: '#e0b27a' }]}>重置視角</Text>
+            <Ionicons name="scan-outline" size={20} color={AppTheme.accentSoft} />
+            <Text style={[styles.topBtnText, { color: AppTheme.accentSoft }]}>重置視角</Text>
           </TouchableOpacity>
         </View>
 
@@ -449,12 +450,12 @@ export function MapMarkingStudio({
             onPress={onUndo}
             disabled={!canUndo}
           >
-            <Ionicons name="arrow-undo" size={18} color={canUndo ? '#e0b27a' : '#6b5744'} />
-            <Text style={[styles.toolBtnText, !canUndo && { color: '#6b5744' }]}>復原</Text>
+            <Ionicons name="arrow-undo" size={18} color={canUndo ? AppTheme.accentSoft : AppTheme.textDim} />
+            <Text style={[styles.toolBtnText, !canUndo && { color: AppTheme.textDim }]}>復原</Text>
           </TouchableOpacity>
           <TouchableOpacity style={[styles.toolBtn, styles.toolBtnDanger]} onPress={onClearAllPins}>
-            <Ionicons name="trash-outline" size={16} color="#c46b5a" />
-            <Text style={[styles.toolBtnText, { color: '#c46b5a' }]}>清除打點</Text>
+            <Ionicons name="trash-outline" size={16} color={AppTheme.danger} />
+            <Text style={[styles.toolBtnText, { color: AppTheme.danger }]}>清除打點</Text>
           </TouchableOpacity>
           {/* 分隔符 */}
           <View style={{ flex: 1 }} />
@@ -482,9 +483,9 @@ export function MapMarkingStudio({
             step={1}
             value={pinSize}
             onValueChange={(v) => onPinSizeChange(Math.round(v))}
-            minimumTrackTintColor="#e0b27a"
-            maximumTrackTintColor="#4a382c"
-            thumbTintColor="#e0b27a"
+            minimumTrackTintColor={AppTheme.accentSoft}
+            maximumTrackTintColor={AppTheme.border}
+            thumbTintColor={AppTheme.accentSoft}
           />
           <View
             style={[
@@ -521,7 +522,7 @@ export function MapMarkingStudio({
                 {renderBlankPlan ? (
                   renderBlankPlan(baseW, baseH)
                 ) : isBlank ? (
-                  <View style={{ width: baseW, height: baseH, backgroundColor: '#f7f0e8' }} />
+                  <View style={{ width: baseW, height: baseH, backgroundColor: AppTheme.text }} />
                 ) : (
                   <Image
                     source={{ uri: imageUri }}
@@ -571,7 +572,7 @@ export function MapMarkingStudio({
                         style={{
                           fontSize: legFs * 0.8,
                           fontWeight: '700',
-                          color: '#555',
+                          color: AppTheme.textMuted,
                           textAlign: 'center',
                           marginBottom: gap * 0.5,
                           letterSpacing: 0.5,
@@ -604,7 +605,7 @@ export function MapMarkingStudio({
                             </Text>
                           </View>
                           <Text
-                            style={{ fontSize: legFs, color: '#333', fontWeight: '500' }}
+                            style={{ fontSize: legFs, color: AppTheme.textDim, fontWeight: '500' }}
                             allowFontScaling={false}
                           >
                             {STATUS_LABELS[key] ?? key}
@@ -661,22 +662,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingBottom: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#4a382c',
-    backgroundColor: '#17110d',
+    borderBottomColor: AppTheme.border,
+    backgroundColor: AppTheme.bg,
   },
   topBtn: { alignItems: 'center', minWidth: 56, padding: 4 },
-  topBtnText: { color: '#f7f0e8', fontSize: 11, fontWeight: '700', marginTop: 2 },
-  topTitle: { color: '#f7f0e8', fontSize: 15, fontWeight: '800' },
-  topSub: { color: '#e0b27a', fontSize: 11, fontWeight: '600', marginTop: 2 },
+  topBtnText: { color: AppTheme.text, fontSize: 11, fontWeight: '700', marginTop: 2 },
+  topTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '800' },
+  topSub: { color: AppTheme.accentSoft, fontSize: 11, fontWeight: '600', marginTop: 2 },
   toolbar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    backgroundColor: '#221912',
+    backgroundColor: AppTheme.surface,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#4a382c',
+    borderBottomColor: AppTheme.border,
   },
   toolBtn: {
     flexDirection: 'row',
@@ -685,26 +686,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 8,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
   toolBtnDisabled: { opacity: 0.5 },
   toolBtnDanger: { borderColor: 'rgba(196,107,90,0.45)' },
-  toolBtnText: { color: '#e0b27a', fontSize: 12, fontWeight: '700' },
+  toolBtnText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
   sizeSliderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    backgroundColor: '#1c1510',
+    backgroundColor: AppTheme.inset,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#4a382c',
+    borderBottomColor: AppTheme.border,
   },
-  sizeLabel: { color: '#9a8778', fontSize: 11, fontWeight: '700' },
+  sizeLabel: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '700' },
   sizeValue: {
-    color: '#e0b27a',
+    color: AppTheme.accentSoft,
     fontSize: 13,
     fontWeight: '800',
     minWidth: 20,
@@ -712,14 +713,14 @@ const styles = StyleSheet.create({
   },
   sizeSlider: { flex: 1, height: 32 },
   sizePreview: {
-    backgroundColor: '#4a7fb5',
-    borderColor: '#fffaf5',
+    backgroundColor: AppTheme.status.installed,
+    borderColor: AppTheme.textOnAccent,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
   sizePreviewText: {
-    color: '#fff',
+    color: AppTheme.white,
     fontWeight: '900',
     includeFontPadding: false,
     textAlign: 'center',
@@ -732,18 +733,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#0c0a08',
   },
   mapBoard: {
-    backgroundColor: '#fff',
+    backgroundColor: AppTheme.white,
   },
   pin: {
     position: 'absolute',
     borderWidth: 1.5,
-    borderColor: '#fffaf5',
+    borderColor: AppTheme.textOnAccent,
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 3,
     ...Platform.select({
       ios: {
-        shadowColor: '#000',
+        shadowColor: AppTheme.black,
         shadowOffset: { width: 0, height: 1 },
         shadowOpacity: 0.4,
         shadowRadius: 1.5,
@@ -761,25 +762,25 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   bottomBar: {
-    backgroundColor: '#17110d',
+    backgroundColor: AppTheme.bg,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#4a382c',
+    borderTopColor: AppTheme.border,
     paddingTop: 8,
     paddingHorizontal: 12,
     maxHeight: SH * 0.22,
   },
-  bottomTitle: { color: '#9a8778', fontSize: 11, fontWeight: '600', marginBottom: 6 },
+  bottomTitle: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '600', marginBottom: 6 },
   chipScroll: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: 4 },
   chip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 14,
-    backgroundColor: '#2a1f18',
+    backgroundColor: AppTheme.card,
     borderWidth: 1,
-    borderColor: '#4a382c',
+    borderColor: AppTheme.border,
   },
-  chipActive: { backgroundColor: '#c9955a', borderColor: '#c9955a' },
-  chipText: { color: '#c4b0a0', fontSize: 12, fontWeight: '700' },
-  chipTextActive: { color: '#fff' },
+  chipActive: { backgroundColor: AppTheme.accent, borderColor: AppTheme.accent },
+  chipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
+  chipTextActive: { color: AppTheme.white },
   doneText: { color: '#6f9b5c', fontSize: 13, fontWeight: '700', paddingVertical: 8 },
 });
