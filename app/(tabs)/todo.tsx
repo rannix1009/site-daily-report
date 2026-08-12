@@ -2,10 +2,14 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Slider from '@react-native-community/slider';
 import { useFocusEffect } from '@react-navigation/native';
+import { useGlobalContext } from '@/app/context/GlobalContext';
+import { ClearableTextInput } from '@/components/ClearableTextInput';
+import { FastInputPanel } from '@/components/FastInputPanel';
+import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
+import { fetchAiChat, fetchAiTranscription } from '@/lib/aiProxy';
 // ====== 新增：用來接收首頁傳過來的參數 ======
 import {
   IosNavBar,
-  IosNavIconButton,
   IosScreen,
   useIosBottomInset,
 } from '@/components/ios/IosNavBar';
@@ -17,14 +21,24 @@ import {
   type SitePresetCategory,
 } from '@/lib/sitePresets';
 import * as Haptics from 'expo-haptics';
+import * as Clipboard from 'expo-clipboard';
+import {
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
+import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Dimensions,
   FlatList,
-  Image,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -52,6 +66,7 @@ const CUSTOM_GROUPS_KEY = 'todoCustomPresetGroups';
 
 type Priority = 'high' | 'medium' | 'low';
 type CategoryKey = 'progress' | 'safety' | 'material' | 'manpower' | 'other';
+type TodoFastInputTarget = 'todo' | 'note';
 
 type Todo = {
   id: string;
@@ -63,6 +78,8 @@ type Todo = {
   customValues: { [groupId: string]: string }; // 自訂類別 → 選中的選項
   /** 輔助說明照片（本機 URI） */
   photoUris?: string[];
+  /** 可複製回報的補充備註 */
+  note?: string;
   completed: boolean;
   createdAt: number;
 };
@@ -83,8 +100,9 @@ const MAX_TODO_PHOTOS = 5;
 const REORDER_ROW_H = 48;
 
 const FIXED_FORM_SECTIONS: { id: FormSectionId; label: string }[] = [
-  // 「待辦內容」已改為底部固定輸入列，不在表單區塊內
+  // 「待辦內容」使用建立卡片內的單一主要輸入框，不在額外欄位中重複顯示
   { id: 'photos', label: '照片說明' },
+  { id: 'note', label: '備註' },
   { id: 'floor', label: '樓層' },
   { id: 'priority', label: '優先度' },
   { id: 'category', label: '類別' },
@@ -424,6 +442,47 @@ const CATEGORY_CONFIG: Record<CategoryKey, { label: string; icon: any; color: st
 const PRIORITY_RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2 };
 const FLOOR_PRESETS = ['B3', 'B2', 'B1', '1F', '2F', '3F', '4F', '5F', '6F', '7F', '8F', '9F', '10F', 'RF'];
 
+type AiTodoDraft = {
+  text: string;
+  note?: string;
+  priority?: Priority;
+  category?: CategoryKey;
+  floor?: string;
+  dueDate?: string | null;
+};
+
+const formatTodoForCopy = (
+  todo: Todo,
+  customGroups: CustomPresetGroup[],
+  index?: number
+) => {
+  const priority = PRIORITY_CONFIG[todo.priority]?.label || '低';
+  const category = CATEGORY_CONFIG[todo.category]?.label || '其他';
+  const customLabels = customGroups
+    .map((group) => todo.customValues?.[group.id] ? `${group.title}：${todo.customValues[group.id]}` : '')
+    .filter(Boolean);
+  const lines = [
+    `${index ? `${index}. ` : ''}${todo.completed ? '✅' : '⬜️'} ${todo.text}`,
+    `   優先度：${priority}｜類別：${category}`,
+  ];
+  if (todo.dueDate) lines.push(`   期限：${todo.dueDate}`);
+  if (todo.floor) lines.push(`   樓層：${todo.floor}`);
+  if (customLabels.length > 0) lines.push(`   ${customLabels.join('｜')}`);
+  if (todo.note?.trim()) lines.push(`   備註：${todo.note.trim()}`);
+  if ((todo.photoUris?.length || 0) > 0) lines.push(`   照片：${todo.photoUris?.length} 張（照片保留於 App 內）`);
+  return lines.join('\n');
+};
+
+const parseAiTodoDraft = (raw: string): AiTodoDraft => {
+  const cleaned = raw.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error('AI 回傳格式不完整，請再試一次。');
+  const parsed = JSON.parse(cleaned.slice(start, end + 1)) as AiTodoDraft;
+  if (!parsed.text?.trim()) throw new Error('AI 沒有辨識出待辦內容，請換個方式描述。');
+  return parsed;
+};
+
 const getDueBadge = (dueDate: string | null, completed: boolean) => {
   if (!dueDate) return null;
   const todayStr = getLocalDateString(new Date());
@@ -489,6 +548,7 @@ const TodoCard = ({
   onToggle,
   onEdit,
   onDelete,
+  onCopy,
   onOpenPhoto,
 }: {
   todo: Todo;
@@ -496,6 +556,7 @@ const TodoCard = ({
   onToggle: (id: string) => void;
   onEdit: (todo: Todo) => void;
   onDelete: (id: string) => void;
+  onCopy: (todo: Todo) => void;
   onOpenPhoto?: (uri: string) => void;
 }) => {
   const priorityCfg = PRIORITY_CONFIG[todo.priority] || PRIORITY_CONFIG['low'];
@@ -516,7 +577,7 @@ const TodoCard = ({
       </TouchableOpacity>
 
       <TouchableOpacity style={{ flex: 1 }} onPress={() => onEdit(todo)} activeOpacity={0.7}>
-        <Text style={[styles.todoText, todo.completed && styles.todoTextCompleted]}>{todo.text}</Text>
+        <Text selectable style={[styles.todoText, todo.completed && styles.todoTextCompleted]}>{todo.text}</Text>
         <View style={styles.todoTagRow}>
           <View style={[styles.tagPill, { backgroundColor: `${categoryCfg.color}26` }]}>
             <Ionicons name={categoryCfg.icon} size={11} color={categoryCfg.color} />
@@ -557,6 +618,12 @@ const TodoCard = ({
             );
           })}
         </View>
+        {!!todo.note?.trim() && (
+          <View style={styles.todoNoteBox}>
+            <Ionicons name="document-text-outline" size={14} color={AppTheme.textMuted} />
+            <Text selectable style={styles.todoNoteText}>{todo.note.trim()}</Text>
+          </View>
+        )}
         {photos.length > 0 && (
           <ScrollView
             horizontal
@@ -580,10 +647,10 @@ const TodoCard = ({
       <View style={styles.todoCardActions}>
         <TouchableOpacity
           style={styles.cardIconButton}
-          onPress={() => onEdit(todo)}
-          accessibilityLabel="編輯待辦"
+          onPress={() => onCopy(todo)}
+          accessibilityLabel="複製待辦資訊"
         >
-          <Ionicons name="create-outline" size={18} color={AppTheme.accentSoft} />
+          <Ionicons name="copy-outline" size={18} color={AppTheme.textSecondary} />
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.cardIconButton}
@@ -616,6 +683,7 @@ const EditTodoModal = ({
   onPreviewPhoto: (uri: string) => void;
 }) => {
   const [text, setText] = useState('');
+  const [note, setNote] = useState('');
   const [priority, setPriority] = useState<Priority>('medium');
   const [category, setCategory] = useState<CategoryKey>('other');
   const [floor, setFloor] = useState('');
@@ -629,6 +697,7 @@ const EditTodoModal = ({
   useEffect(() => {
     if (!visible || !todo) return;
     setText(todo.text || '');
+    setNote(todo.note || '');
     setPriority(todo.priority || 'medium');
     setCategory(todo.category || 'other');
     setFloor(todo.floor || '');
@@ -663,6 +732,7 @@ const EditTodoModal = ({
     onSave({
       ...todo,
       text: trimmed,
+      note: note.trim(),
       priority,
       category,
       floor: floor.trim(),
@@ -716,6 +786,17 @@ const EditTodoModal = ({
               onChangeText={setText}
               multiline
               maxLength={500}
+            />
+
+            <Text style={styles.modalSectionLabel}>備註</Text>
+            <TextInput
+              style={[styles.fieldInput, styles.noteTextArea]}
+              placeholder="補充聯絡人、數量、注意事項或回報內容…"
+              placeholderTextColor={AppTheme.textMuted}
+              value={note}
+              onChangeText={setNote}
+              multiline
+              maxLength={1000}
             />
 
             <View style={styles.sectionHeaderRow}>
@@ -1592,15 +1673,27 @@ const DefaultSettingsModal = ({
 
 // --- 主畫面 ---
 export default function TodoScreen() {
+  const { selectedModel, userVocabulary } = useGlobalContext();
   const bottomInset = useIosBottomInset(8);
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(audioRecorder);
+  const aiAbortControllerRef = useRef<AbortController | null>(null);
   const [todos, setTodos] = useState<Todo[]>([]);
   const [loaded, setLoaded] = useState(false);
 
   const [newText, setNewText] = useState('');
+  const [newNote, setNewNote] = useState('');
   const [newPriority, setNewPriority] = useState<Priority>('medium');
   const [newCategory, setNewCategory] = useState<CategoryKey>('other');
   const [newFloor, setNewFloor] = useState('');
   const [showCompleted, setShowCompleted] = useState(false);
+  const [showCreateOptions, setShowCreateOptions] = useState(false);
+  const [aiProcessingLabel, setAiProcessingLabel] = useState<string | null>(null);
+  const [aiResultMessage, setAiResultMessage] = useState('');
+  const [showFastInputModal, setShowFastInputModal] = useState(false);
+  const [fastInputTarget, setFastInputTarget] = useState<TodoFastInputTarget>('todo');
+  const [fastInputHistory, setFastInputHistory] = useState<string[]>([]);
+  const [fastInputCategories, setFastInputCategories] = useState<SitePresetCategory[]>([]);
 
   // ====== 新增：接收 AI 總機傳來的參數 ======
   const params = useLocalSearchParams();
@@ -1625,7 +1718,7 @@ export default function TodoScreen() {
 
         Alert.alert(
           '💡 AI 總機幫您填寫好了！',
-          '已經為您填寫好待辦事項內容與相關設定，請確認無誤後點擊右下角的「+」按鈕新增！'
+          '已經填入待辦內容與相關設定，確認後請按「新增到待辦清單」。'
         );
       } catch (e) {
         console.log('解析自動填寫參數失敗', e);
@@ -1645,7 +1738,6 @@ export default function TodoScreen() {
   const [calendarYear, setCalendarYear] = useState(new Date().getFullYear());
   const [calendarMonth, setCalendarMonth] = useState(new Date().getMonth());
 
-  const [showDefaultSettings, setShowDefaultSettings] = useState(false);
   const [defaultSettings, setDefaultSettings] = useState<DefaultSettings>({
     priority: 'medium',
     category: 'other',
@@ -1658,8 +1750,8 @@ export default function TodoScreen() {
   const [newCustomValues, setNewCustomValues] = useState<{ [groupId: string]: string }>({});
   const [newPhotoUris, setNewPhotoUris] = useState<string[]>([]);
   const [previewPhotoUri, setPreviewPhotoUri] = useState<string | null>(null);
-  const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
-  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [, setShowCreateGroupModal] = useState(false);
+  const [, setEditingGroupId] = useState<string | null>(null);
   const [editingTodo, setEditingTodo] = useState<Todo | null>(null);
 
   const hiddenGroupIds = defaultSettings.hiddenGroupIds || [];
@@ -1672,6 +1764,11 @@ export default function TodoScreen() {
         hiddenGroupIds
       ),
     [defaultSettings.formSectionOrder, customGroups, hiddenGroupIds]
+  );
+
+  const createFormSectionOrder = useMemo(
+    () => formSectionOrder.filter((sectionId) => sectionId === 'photos' || sectionId === 'note'),
+    [formSectionOrder]
   );
 
   const visibleCustomGroups = useMemo(
@@ -1694,6 +1791,7 @@ export default function TodoScreen() {
             parsed.map((t) => ({
               ...t,
               photoUris: Array.isArray(t.photoUris) ? t.photoUris : [],
+              note: typeof t.note === 'string' ? t.note : '',
               customValues: t.customValues || {},
             }))
           );
@@ -1715,6 +1813,7 @@ export default function TodoScreen() {
           setFloorPresets(JSON.parse(savedFloorPresets));
         }
         const groups = siteCatsToTodoGroups(siteCats);
+        setFastInputCategories(siteCats);
         setCustomGroups(groups.length > 0 ? groups : DEFAULT_CUSTOM_GROUPS);
       } catch (e) {
         console.log('載入資料失敗', e);
@@ -1731,6 +1830,7 @@ export default function TodoScreen() {
       if (!loaded) return;
       loadSitePresets()
         .then((cats) => {
+          setFastInputCategories(cats);
           const groups = siteCatsToTodoGroups(cats);
           if (groups.length > 0) setCustomGroups(groups);
         })
@@ -1750,6 +1850,199 @@ export default function TodoScreen() {
     syncTodoGroupsToSite(customGroups).catch((e) => console.log('同步詞庫到全站失敗', e));
   }, [customGroups, loaded]);
 
+  useEffect(() => () => {
+    aiAbortControllerRef.current?.abort();
+  }, []);
+
+  const fastInputValue = fastInputTarget === 'todo' ? newText : newNote;
+
+  const setFastInputValue = (value: string) => {
+    if (fastInputTarget === 'todo') setNewText(value);
+    else setNewNote(value);
+  };
+
+  const openFastInput = (target: TodoFastInputTarget) => {
+    setFastInputTarget(target);
+    setFastInputHistory([]);
+    Keyboard.dismiss();
+    setShowFastInputModal(true);
+  };
+
+  const updateFastInputValue = (value: string) => {
+    setFastInputHistory((history) => [...history, fastInputValue]);
+    setFastInputValue(value);
+  };
+
+  const appendFastInputText = (value: string) => {
+    const nextValue = fastInputValue ? `${fastInputValue} ${value}` : value;
+    updateFastInputValue(nextValue);
+  };
+
+  const undoFastInput = () => {
+    setFastInputHistory((history) => {
+      if (history.length === 0) return history;
+      const nextHistory = [...history];
+      const previousValue = nextHistory.pop();
+      if (previousValue !== undefined) setFastInputValue(previousValue);
+      return nextHistory;
+    });
+  };
+
+  const updateFastInputCategories = (next: SitePresetCategory[]) => {
+    setFastInputCategories(next);
+    saveSitePresets(next).catch((error) => console.log('儲存快速輸入詞庫失敗', error));
+  };
+
+  const toggleFastInputCategory = (categoryId: string) => {
+    setFastInputCategories((categories) => {
+      const next = categories.map((category) => category.id === categoryId
+        ? { ...category, visible: !category.visible }
+        : category
+      );
+      saveSitePresets(next).catch((error) => console.log('儲存快速輸入分類狀態失敗', error));
+      return next;
+    });
+  };
+
+  const applyAiDraft = (draft: AiTodoDraft) => {
+    const validPriorities: Priority[] = ['high', 'medium', 'low'];
+    const validCategories: CategoryKey[] = ['progress', 'safety', 'material', 'manpower', 'other'];
+    setNewText(draft.text.trim());
+    setNewNote((draft.note || '').trim());
+    setNewPriority(validPriorities.includes(draft.priority as Priority) ? draft.priority as Priority : defaultSettings.priority);
+    setNewCategory(validCategories.includes(draft.category as CategoryKey) ? draft.category as CategoryKey : defaultSettings.category);
+    setNewFloor((draft.floor || '').trim());
+    if (draft.dueDate === null || /^\d{4}-\d{2}-\d{2}$/.test(draft.dueDate || '')) {
+      setNewDueDate(draft.dueDate || null);
+    }
+    if (draft.note || draft.floor || draft.dueDate) setShowCreateOptions(true);
+    setAiResultMessage('AI 已整理完成，您可以直接修改上方內容，確認後再新增。');
+  };
+
+  const requestAiTodoDraft = async (sourceText: string, signal: AbortSignal) => {
+    const vocabulary = (userVocabulary || '').trim().slice(0, 3500);
+    const response = await fetchAiChat({
+        model: selectedModel === 'gpt-4o' ? 'gpt-4o' : 'gpt-4o-mini',
+        temperature: 0.2,
+        messages: [
+          {
+            role: 'system',
+            content: `你是台灣營造工地的待辦助理。今天日期是 ${getLocalDateString(new Date())}。
+請把使用者的描述整理成一筆清楚、可執行的待辦事項，並只回傳一個 JSON 物件，不要 Markdown。
+格式：{"text":"待辦主旨","note":"補充細節","priority":"high|medium|low","category":"progress|safety|material|manpower|other","floor":"樓層或空字串","dueDate":"YYYY-MM-DD 或 null"}
+不得捏造姓名、數量、日期、樓層或施工事實。若未提及期限請填 null。
+【首頁專有名詞設定】${vocabulary || '目前未設定'}
+辨識與整理時必須優先採用上述專有名詞的原始寫法，不可擅自改成近義詞或一般用語。`,
+          },
+          { role: 'user', content: sourceText.trim() },
+        ],
+      }, { signal });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body?.error?.message || `AI 分析失敗（${response.status}）`);
+    }
+    const data = await response.json();
+    return parseAiTodoDraft(String(data?.choices?.[0]?.message?.content || ''));
+  };
+
+  const transcribeAiTodoAudio = async (uri: string, signal: AbortSignal) => {
+    const formData = new FormData();
+    formData.append('file', { uri, name: 'todo-input.m4a', type: 'audio/m4a' } as any);
+    formData.append('model', 'whisper-1');
+    formData.append('language', 'zh');
+    formData.append(
+      'prompt',
+      `${WHISPER_PROMPT_VOCABULARY} 首頁專有名詞設定：${userVocabulary || '目前未設定'}`.slice(0, 1000)
+    );
+    const response = await fetchAiTranscription(formData, { signal });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body?.error?.message || `語音辨識失敗（${response.status}）`);
+    }
+    const data = await response.json();
+    const transcript = String(data?.text || '').trim();
+    if (!transcript) throw new Error('沒有辨識到語音內容，請重新錄音。');
+    return transcript;
+  };
+
+  const runAiAnalysis = async (sourceText: string) => {
+    const text = sourceText.trim();
+    if (!text) {
+      Alert.alert('請先輸入內容', '請說出或輸入要建立的待辦事項。');
+      return;
+    }
+    aiAbortControllerRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortControllerRef.current = controller;
+    setAiResultMessage('');
+    setAiProcessingLabel('AI 正在整理待辦…');
+    try {
+      const draft = await requestAiTodoDraft(text, controller.signal);
+      applyAiDraft(draft);
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (error) {
+      if ((error as Error).name !== 'AbortError') {
+        Alert.alert('AI 建立失敗', (error as Error).message || '請確認網路後再試一次。');
+      }
+    } finally {
+      if (aiAbortControllerRef.current === controller) {
+        aiAbortControllerRef.current = null;
+        setAiProcessingLabel(null);
+      }
+    }
+  };
+
+  const startAiRecording = async () => {
+    try {
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('需要麥克風權限', '請允許使用麥克風，才能用語音建立待辦事項。');
+        return;
+      }
+      setAiResultMessage('');
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    } catch (error) {
+      Alert.alert('無法開始錄音', (error as Error).message || '請稍後再試。');
+    }
+  };
+
+  const stopAiRecording = async () => {
+    try {
+      await audioRecorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      const uri = audioRecorder.uri;
+      if (!uri) throw new Error('沒有取得錄音檔案，請重新錄音。');
+      aiAbortControllerRef.current?.abort();
+      const controller = new AbortController();
+      aiAbortControllerRef.current = controller;
+      setAiProcessingLabel('正在辨識語音…');
+      setAiResultMessage('');
+      const transcript = await transcribeAiTodoAudio(uri, controller.signal);
+      setNewText(transcript);
+      setAiProcessingLabel('AI 正在整理待辦…');
+      const draft = await requestAiTodoDraft(transcript, controller.signal);
+      applyAiDraft(draft);
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (error) {
+      if ((error as Error).name !== 'AbortError') {
+        Alert.alert('語音建立失敗', (error as Error).message || '請確認網路後再試一次。');
+      }
+    } finally {
+      aiAbortControllerRef.current = null;
+      setAiProcessingLabel(null);
+    }
+  };
+
+  const cancelAiProcessing = () => {
+    aiAbortControllerRef.current?.abort();
+    aiAbortControllerRef.current = null;
+    setAiProcessingLabel(null);
+    setAiResultMessage('已取消這次 AI 輸入。');
+  };
+
   const handleAdd = () => {
     const text = newText.trim();
     if (!text) return;
@@ -1763,16 +2056,21 @@ export default function TodoScreen() {
       floor: newFloor.trim(),
       customValues: newCustomValues,
       photoUris: [...newPhotoUris],
+      note: newNote.trim(),
       completed: false,
       createdAt: Date.now(),
     };
     setTodos((prev) => [newTodo, ...prev]);
     setNewText('');
+    setNewNote('');
     setNewFloor('');
     setNewCustomValues({});
     setNewPhotoUris([]);
     setNewPriority(defaultSettings.priority);
     setNewCategory(defaultSettings.category);
+    setAiResultMessage('');
+    setShowCreateOptions(false);
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     // 注意：newDueDate 故意不重設，方便你連續新增好幾筆同一天期限的待辦
   };
 
@@ -1807,6 +2105,29 @@ export default function TodoScreen() {
   const handleUpdateTodo = (updated: Todo) => {
     setTodos((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
     setEditingTodo(null);
+  };
+
+  const handleCopyTodo = async (todo: Todo) => {
+    await Clipboard.setStringAsync(formatTodoForCopy(todo, customGroups));
+    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    Alert.alert('已複製', '這筆待辦資訊已複製，可直接貼到 LINE 或其他 App。');
+  };
+
+  const handleCopyAllTodos = async () => {
+    const ordered = [...pendingTodos, ...completedTodos];
+    if (ordered.length === 0) {
+      Alert.alert('尚無待辦', '建立待辦事項後即可複製回報文字。');
+      return;
+    }
+    const content = [
+      `📋 工地待辦事項（共 ${ordered.length} 項）`,
+      `更新時間：${new Date().toLocaleString('zh-TW')}`,
+      '',
+      ...ordered.map((todo, index) => formatTodoForCopy(todo, customGroups, index + 1)),
+    ].join('\n\n');
+    await Clipboard.setStringAsync(content);
+    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    Alert.alert('已複製全部待辦', '已轉成適合貼到 LINE 或其他 App 的文字格式。');
   };
 
   // 建立新的自訂類別，顏色依序輪流從調色盤裡選
@@ -1897,6 +2218,32 @@ export default function TodoScreen() {
   const renderFormSection = (sectionId: FormSectionId) => {
     if (sectionId === 'text') {
       return null;
+    }
+
+    if (sectionId === 'note') {
+      return (
+        <View key="note">
+          <Text style={styles.addSectionLabel}>備註</Text>
+          <View style={styles.inputWithFastButton}>
+            <TextInput
+              style={[styles.fieldInput, styles.noteTextArea, styles.fastInputField]}
+              placeholder="補充聯絡人、數量、注意事項或回報內容…"
+              placeholderTextColor={AppTheme.textMuted}
+              value={newNote}
+              onChangeText={setNewNote}
+              multiline
+              maxLength={1000}
+            />
+            <TouchableOpacity
+              style={styles.fieldFastInputButton}
+              onPress={() => openFastInput('note')}
+              accessibilityLabel="快速輸入備註"
+            >
+              <Ionicons name="flash" size={18} color={AppTheme.accentSoft} />
+            </TouchableOpacity>
+          </View>
+        </View>
+      );
     }
 
     if (sectionId === 'photos') {
@@ -2181,8 +2528,6 @@ export default function TodoScreen() {
 
   const completedTodos = todos.filter((t) => t.completed).sort((a, b) => b.createdAt - a.createdAt);
 
-  const completedCount = completedTodos.length;
-
   return (
     <IosScreen>
     <KeyboardAvoidingView
@@ -2194,17 +2539,9 @@ export default function TodoScreen() {
       
       <View style={styles.dateSelectorContainer}>
         <IosNavBar
-          title="工地待辦事項"
+          title="AI 待辦事項"
           subtitle={newDueDate ? `新待辦期限：${formatShortDate(newDueDate)}` : '新待辦尚未設定期限'}
           showBorder={false}
-          right={
-            <IosNavIconButton
-              accessibilityLabel="預設設定"
-              onPress={() => setShowDefaultSettings(true)}
-            >
-              <Ionicons name="settings-outline" size={22} color={AppTheme.textSecondary} />
-            </IosNavIconButton>
-          }
         />
 
         <View style={styles.dateHeaderRow}>
@@ -2275,32 +2612,140 @@ export default function TodoScreen() {
 
       <ScrollView
         style={styles.mainScroll}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomInset + 20 }]}
         keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         keyboardDismissMode="interactive"
       >
-        {/* 新增選項（照片／樓層／優先度等；文字改在底部輸入） */}
+        {/* 建立待辦：AI 輸入置頂，詳細欄位按需展開 */}
         <View style={styles.addCard}>
           <View style={styles.addCardHeader}>
-            <Text style={styles.cardSectionTitle}>新增選項</Text>
-            <Text style={styles.addCardMeta}>
-              待辦 {pendingTodos.length} · 已完成 {completedCount}
-            </Text>
+            <View style={styles.aiTitleRow}>
+              <View style={styles.aiIconBadge}>
+                <Ionicons name="sparkles" size={16} color={AppTheme.white} />
+              </View>
+              <View>
+                <Text style={styles.cardSectionTitle}>AI 建立待辦</Text>
+                <Text style={styles.aiSubtitle}>同一個輸入框可直接新增，也能交給 AI 整理</Text>
+              </View>
+            </View>
           </View>
-          <Text style={styles.addCardHint}>先選樓層、類別與照片，再於下方輸入內容新增</Text>
 
-          {formSectionOrder.map((secId) => renderFormSection(secId))}
+          <View style={styles.todoInputLabelRow}>
+            <Text style={styles.todoInputLabel}>待辦內容</Text>
+            <Text style={styles.todoInputMeta}>必填</Text>
+          </View>
+          <View style={styles.inputWithFastButton}>
+            <TextInput
+              style={[styles.todoInput, styles.fastInputField]}
+              placeholder="直接輸入待辦，或描述整件事情後按「AI 整理」"
+              placeholderTextColor={AppTheme.textMuted}
+              value={newText}
+              onChangeText={(text) => {
+                setNewText(text);
+                if (aiResultMessage) setAiResultMessage('');
+              }}
+              multiline
+              maxLength={1200}
+            />
+            <TouchableOpacity
+              style={styles.fieldFastInputButton}
+              onPress={() => openFastInput('todo')}
+              accessibilityLabel="快速輸入待辦內容"
+            >
+              <Ionicons name="flash" size={18} color={AppTheme.accentSoft} />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.aiActionRow}>
+            <TouchableOpacity
+              style={[styles.aiVoiceButton, recorderState.isRecording && styles.aiVoiceButtonRecording]}
+              onPress={recorderState.isRecording ? stopAiRecording : startAiRecording}
+              disabled={!!aiProcessingLabel}
+              accessibilityLabel={recorderState.isRecording ? '結束語音輸入' : '開始語音輸入'}
+            >
+              <Ionicons name={recorderState.isRecording ? 'stop' : 'mic'} size={19} color={recorderState.isRecording ? AppTheme.white : AppTheme.accentSoft} />
+              <Text style={[styles.aiVoiceButtonText, recorderState.isRecording && { color: AppTheme.white }]}>
+                {recorderState.isRecording ? '結束並分析' : '語音輸入'}
+              </Text>
+            </TouchableOpacity>
+
+            {aiProcessingLabel ? (
+              <TouchableOpacity style={styles.aiCancelButton} onPress={cancelAiProcessing} accessibilityLabel="取消 AI 分析">
+                <ActivityIndicator size="small" color={AppTheme.textSecondary} />
+                <Text style={styles.aiCancelButtonText}>取消</Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={[styles.aiAnalyzeButton, !newText.trim() && styles.aiAnalyzeButtonDisabled]}
+                onPress={() => runAiAnalysis(newText)}
+                disabled={!newText.trim() || recorderState.isRecording}
+                accessibilityLabel="讓 AI 整理待辦"
+              >
+                <Ionicons name="sparkles" size={17} color={AppTheme.white} />
+                <Text style={styles.aiAnalyzeButtonText}>AI 整理</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {recorderState.isRecording && (
+            <View style={styles.recordingStatusRow}>
+              <View style={styles.recordingDot} />
+              <Text style={styles.recordingStatusText}>正在錄音，完成後按「結束並分析」</Text>
+            </View>
+          )}
+          {!!aiProcessingLabel && <Text selectable style={styles.aiStatusText}>{aiProcessingLabel}</Text>}
+          {!!aiResultMessage && <Text selectable style={styles.aiResultText}>{aiResultMessage}</Text>}
+
+          <TouchableOpacity
+            style={styles.createOptionsToggle}
+            onPress={() => setShowCreateOptions((visible) => !visible)}
+            accessibilityLabel={showCreateOptions ? '收合照片與備註' : '展開照片與備註'}
+          >
+            <View style={styles.createOptionsToggleLeft}>
+              <Ionicons name="options-outline" size={18} color={AppTheme.textSecondary} />
+              <View>
+                <Text style={styles.createOptionsToggleTitle}>照片與備註</Text>
+                <Text style={styles.createOptionsToggleMeta}>
+                  {newPhotoUris.length > 0 ? `${newPhotoUris.length} 張照片` : '尚未加入照片'}
+                  {newNote.trim() ? ' · 已填備註' : ''}
+                </Text>
+              </View>
+            </View>
+            <Ionicons name={showCreateOptions ? 'chevron-up' : 'chevron-down'} size={18} color={AppTheme.textMuted} />
+          </TouchableOpacity>
+
+          {showCreateOptions && (
+            <View style={styles.createOptionsBody}>
+              {createFormSectionOrder.map((secId) => renderFormSection(secId))}
+            </View>
+          )}
+
+          <TouchableOpacity
+            style={[styles.addTodoButton, !newText.trim() && styles.addTodoButtonDisabled]}
+            disabled={!newText.trim() || !!aiProcessingLabel || recorderState.isRecording}
+            onPress={handleAdd}
+            accessibilityLabel="新增到待辦清單"
+          >
+            <Ionicons name="add-circle" size={21} color={AppTheme.white} />
+            <Text style={styles.addTodoButtonText}>新增到待辦清單</Text>
+          </TouchableOpacity>
         </View>
 
         {/* 待辦清單 */}
         <View style={styles.listSection}>
-          <Text style={styles.sectionTitle}>待辦事項（{pendingTodos.length}）</Text>
+          <View style={styles.listHeaderRow}>
+            <Text style={styles.sectionTitle}>待辦事項（{pendingTodos.length}）</Text>
+            <TouchableOpacity style={styles.copyAllButton} onPress={handleCopyAllTodos} accessibilityLabel="複製全部待辦事項">
+              <Ionicons name="copy-outline" size={16} color={AppTheme.accentSoft} />
+              <Text style={styles.copyAllButtonText}>複製全部</Text>
+            </TouchableOpacity>
+          </View>
           {pendingTodos.length === 0 ? (
             <View style={styles.emptyState}>
               <Ionicons name="checkmark-done-circle-outline" size={40} color={AppTheme.border} />
-              <Text style={styles.emptyStateText}>目前沒有待辦事項{'\n'}在下方輸入框新增一筆吧</Text>
+              <Text style={styles.emptyStateText}>目前沒有待辦事項{'\n'}使用上方輸入框建立第一筆吧</Text>
             </View>
           ) : (
             pendingTodos.map((todo) => (
@@ -2311,6 +2756,7 @@ export default function TodoScreen() {
                 onToggle={handleToggle}
                 onEdit={setEditingTodo}
                 onDelete={handleDelete}
+                onCopy={handleCopyTodo}
                 onOpenPhoto={setPreviewPhotoUri}
               />
             ))
@@ -2333,6 +2779,7 @@ export default function TodoScreen() {
                   onToggle={handleToggle}
                   onEdit={setEditingTodo}
                   onDelete={handleDelete}
+                  onCopy={handleCopyTodo}
                   onOpenPhoto={setPreviewPhotoUri}
                 />
               ))}
@@ -2350,32 +2797,6 @@ export default function TodoScreen() {
         onPreviewPhoto={setPreviewPhotoUri}
       />
 
-      {/* 底部固定：新增待辦輸入列（鍵盤彈出時隨 KeyboardAvoidingView 上移） */}
-      <View style={[styles.composerBar, { paddingBottom: bottomInset }]}>
-        <View style={styles.composerRow}>
-          <TextInput
-            style={styles.composerInput}
-            placeholder="輸入待辦內容，例如：訂購鋼筋、12F 放樣…"
-            placeholderTextColor={AppTheme.textMuted}
-            value={newText}
-            onChangeText={setNewText}
-            onSubmitEditing={handleAdd}
-            returnKeyType="send"
-            blurOnSubmit={false}
-            multiline
-            maxLength={500}
-          />
-          <TouchableOpacity
-            style={[styles.composerSendBtn, !newText.trim() && styles.composerSendBtnDisabled]}
-            disabled={!newText.trim()}
-            onPress={handleAdd}
-            accessibilityLabel="新增待辦"
-          >
-            <Ionicons name="add" size={24} color={AppTheme.white} />
-          </TouchableOpacity>
-        </View>
-      </View>
-
       {/* 照片全螢幕預覽 */}
       <Modal
         visible={!!previewPhotoUri}
@@ -2391,9 +2812,75 @@ export default function TodoScreen() {
             <Ionicons name="close" size={28} color={AppTheme.white} />
           </TouchableOpacity>
           {previewPhotoUri ? (
-            <Image source={{ uri: previewPhotoUri }} style={styles.photoPreviewImage} resizeMode="contain" />
+            <Image source={{ uri: previewPhotoUri }} style={styles.photoPreviewImage} contentFit="contain" />
           ) : null}
         </View>
+      </Modal>
+
+      <Modal
+        visible={showFastInputModal}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setShowFastInputModal(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.fastInputModalOverlay}
+        >
+          <View style={[styles.fastInputModalContent, { paddingBottom: Math.max(bottomInset, 20) }]}>
+            <View style={styles.fastInputModalHeader}>
+              <TouchableOpacity
+                style={styles.fastInputUndoButton}
+                onPress={undoFastInput}
+                disabled={fastInputHistory.length === 0}
+                accessibilityLabel="復原快速輸入"
+              >
+                <Ionicons
+                  name="arrow-undo"
+                  size={21}
+                  color={fastInputHistory.length > 0 ? AppTheme.accentSoft : AppTheme.textMuted}
+                />
+              </TouchableOpacity>
+              <Text style={styles.fastInputModalTitle}>
+                {fastInputTarget === 'todo' ? '⚡ 快速輸入待辦內容' : '⚡ 快速輸入備註'}
+              </Text>
+              <TouchableOpacity
+                style={styles.fastInputCloseButton}
+                onPress={() => setShowFastInputModal(false)}
+                accessibilityLabel="關閉快速輸入"
+              >
+                <Ionicons name="close" size={22} color={AppTheme.text} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.fastInputPreviewArea}>
+              <ClearableTextInput
+                style={styles.fastInputPreviewInput}
+                value={fastInputValue}
+                onChangeText={updateFastInputValue}
+                multiline
+                placeholder="點選下方標籤快速輸入…"
+                placeholderTextColor={AppTheme.textMuted}
+              />
+            </View>
+
+            <View style={styles.fastInputPanelBody}>
+              <FastInputPanel
+                siteCategories={fastInputCategories}
+                onAppend={appendFastInputText}
+                onToggleCategory={toggleFastInputCategory}
+                onUpdateCategories={updateFastInputCategories}
+                currentText={fastInputValue}
+                reportDate={newDueDate || getLocalDateString(new Date())}
+                onSelectDate={setNewDueDate}
+                projectName=""
+                onSelectProject={() => {}}
+                defaultFloor={newFloor || '12'}
+                rememberLastFloor
+              />
+            </View>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <CalendarModal
@@ -2411,42 +2898,6 @@ export default function TodoScreen() {
         onChangeMonth={changeMonth}
       />
 
-      <DefaultSettingsModal
-        visible={showDefaultSettings}
-        onClose={() => setShowDefaultSettings(false)}
-        settings={defaultSettings}
-        floorPresets={floorPresets}
-        customGroups={customGroups}
-        onSave={handleSaveDefaultSettings}
-        onSaveFloorPresets={handleSaveFloorPresets}
-        onDeleteGroup={handleDeleteCustomGroup}
-        onAddGroupOption={handleAddGroupOption}
-        onRemoveGroupOption={handleRemoveGroupOption}
-        onReorderGroupOptions={handleReorderGroupOptions}
-        onOpenCreateGroup={() => {
-          setShowDefaultSettings(false);
-          setShowCreateGroupModal(true);
-        }}
-      />
-
-      <CreateCustomGroupModal
-        visible={showCreateGroupModal}
-        onCreate={handleCreateCustomGroup}
-        onClose={() => setShowCreateGroupModal(false)}
-      />
-
-      {customGroups.map((group) => (
-        <PresetManagerModal
-          key={group.id}
-          visible={editingGroupId === group.id}
-          title={`管理${group.title}`}
-          presets={group.options}
-          placeholder={`新增${group.title}選項`}
-          onAdd={(value) => handleAddGroupOption(group.id, value)}
-          onRemove={(index) => handleRemoveGroupOption(group.id, index)}
-          onClose={() => setEditingGroupId(null)}
-        />
-      ))}
     </KeyboardAvoidingView>
     </IosScreen>
   );
@@ -2527,45 +2978,6 @@ const styles = StyleSheet.create({
     color: AppTheme.textDim,
     fontWeight: '500',
     marginTop: 2,
-  },
-  /** 底部新增待辦輸入列 */
-  composerBar: {
-    paddingHorizontal: PAGE_PAD,
-    paddingTop: 10,
-    backgroundColor: AppTheme.bg,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: AppTheme.borderMuted,
-  },
-  composerRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 10,
-  },
-  composerInput: {
-    flex: 1,
-    minHeight: 48,
-    maxHeight: 120,
-    backgroundColor: AppTheme.card,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: Platform.OS === 'ios' ? 12 : 10,
-    color: AppTheme.text,
-    fontSize: 15,
-    fontWeight: '500',
-    borderWidth: 1,
-    borderColor: AppTheme.accentSoft,
-  },
-  composerSendBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: AppTheme.accentDeep,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  composerSendBtnDisabled: {
-    backgroundColor: AppTheme.border,
-    opacity: 0.75,
   },
   addCardHint: {
     fontSize: 12,
@@ -2652,6 +3064,224 @@ const styles = StyleSheet.create({
     borderRadius: CARD_RADIUS,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderMuted,
+    borderCurve: 'continuous',
+  },
+  aiTitleRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  aiIconBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: AppTheme.accentDeep,
+    borderCurve: 'continuous',
+  },
+  aiSubtitle: {
+    color: AppTheme.textMuted,
+    fontSize: 11,
+    lineHeight: 16,
+    paddingTop: 1,
+  },
+  todoInputLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 7,
+  },
+  todoInputLabel: {
+    color: AppTheme.textSecondary,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  todoInputMeta: {
+    color: AppTheme.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  todoInput: {
+    minHeight: 92,
+    maxHeight: 160,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+    backgroundColor: AppTheme.bg,
+    color: AppTheme.text,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    fontSize: 15,
+    lineHeight: 21,
+    textAlignVertical: 'top',
+    borderCurve: 'continuous',
+  },
+  inputWithFastButton: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 9,
+  },
+  fastInputField: {
+    flex: 1,
+  },
+  fieldFastInputButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: AppTheme.bg,
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+    borderCurve: 'continuous',
+  },
+  aiActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 10,
+  },
+  aiVoiceButton: {
+    flex: 1,
+    minHeight: CTRL_H,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+    backgroundColor: AppTheme.bg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderCurve: 'continuous',
+  },
+  aiVoiceButtonRecording: {
+    backgroundColor: AppTheme.danger,
+    borderColor: AppTheme.danger,
+  },
+  aiVoiceButtonText: {
+    color: AppTheme.accentSoft,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  aiAnalyzeButton: {
+    flex: 1,
+    minHeight: CTRL_H,
+    borderRadius: 12,
+    backgroundColor: AppTheme.accentDeep,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderCurve: 'continuous',
+  },
+  aiAnalyzeButtonDisabled: {
+    opacity: 0.4,
+  },
+  aiAnalyzeButtonText: {
+    color: AppTheme.white,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  aiCancelButton: {
+    flex: 1,
+    minHeight: CTRL_H,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+    backgroundColor: AppTheme.bg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+  },
+  aiCancelButtonText: {
+    color: AppTheme.textSecondary,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  recordingStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingTop: 9,
+  },
+  recordingDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: AppTheme.danger,
+  },
+  recordingStatusText: {
+    color: AppTheme.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  aiStatusText: {
+    color: AppTheme.textSecondary,
+    fontSize: 12,
+    lineHeight: 18,
+    paddingTop: 8,
+  },
+  aiResultText: {
+    color: AppTheme.success,
+    fontSize: 12,
+    lineHeight: 18,
+    fontWeight: '700',
+    paddingTop: 8,
+  },
+  createOptionsToggle: {
+    minHeight: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginTop: 12,
+    borderRadius: 12,
+    backgroundColor: AppTheme.bg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.border,
+    borderCurve: 'continuous',
+  },
+  createOptionsToggleLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  createOptionsToggleTitle: {
+    color: AppTheme.textSecondary,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  createOptionsToggleMeta: {
+    color: AppTheme.textMuted,
+    fontSize: 11,
+    paddingTop: 2,
+  },
+  createOptionsBody: {
+    paddingTop: 2,
+  },
+  addTodoButton: {
+    minHeight: 50,
+    marginTop: 14,
+    borderRadius: 13,
+    backgroundColor: AppTheme.accentDeep,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    borderCurve: 'continuous',
+  },
+  addTodoButtonDisabled: {
+    backgroundColor: AppTheme.border,
+    opacity: 0.65,
+  },
+  addTodoButtonText: {
+    color: AppTheme.white,
+    fontSize: 15,
+    fontWeight: '800',
   },
   cardSectionTitle: {
     fontSize: 15,
@@ -2663,11 +3293,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 8,
-  },
-  addCardMeta: {
-    fontSize: 12,
-    color: AppTheme.textMuted,
-    fontWeight: '600',
   },
   orderHint: {
     fontSize: 12,
@@ -2950,8 +3575,31 @@ const styles = StyleSheet.create({
   addButtonDisabled: { backgroundColor: AppTheme.border, opacity: 0.7 },
   addButtonText: { color: AppTheme.white, fontSize: 15, fontWeight: '700' },
 
-  listSection: { marginTop: 22, paddingHorizontal: PAGE_PAD },
+  listSection: { marginTop: 18, paddingHorizontal: PAGE_PAD },
   sectionTitle: { fontSize: 15, fontWeight: '700', color: AppTheme.accentSoft },
+  listHeaderRow: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  copyAllButton: {
+    minHeight: 44,
+    paddingHorizontal: 11,
+    borderRadius: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: AppTheme.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.border,
+  },
+  copyAllButtonText: {
+    color: AppTheme.accentSoft,
+    fontSize: 12,
+    fontWeight: '700',
+  },
   collapseHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -2998,6 +3646,23 @@ const styles = StyleSheet.create({
     color: AppTheme.textDim,
     fontWeight: '500',
   },
+  todoNoteBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    marginTop: 8,
+    borderRadius: 9,
+    backgroundColor: AppTheme.bg,
+    borderCurve: 'continuous',
+  },
+  todoNoteText: {
+    flex: 1,
+    color: AppTheme.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
+  },
   tagPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3014,8 +3679,8 @@ const styles = StyleSheet.create({
     paddingTop: 0,
   },
   cardIconButton: {
-    minWidth: 36,
-    minHeight: 36,
+    minWidth: 44,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3039,8 +3704,79 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderMuted,
   },
+  fastInputModalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.58)',
+  },
+  fastInputModalContent: {
+    minHeight: '70%',
+    maxHeight: '92%',
+    backgroundColor: AppTheme.surface,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+  },
+  fastInputModalHeader: {
+    minHeight: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: AppTheme.border,
+    paddingHorizontal: 10,
+  },
+  fastInputModalTitle: {
+    color: AppTheme.text,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  fastInputUndoButton: {
+    position: 'absolute',
+    left: 10,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fastInputCloseButton: {
+    position: 'absolute',
+    right: 10,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fastInputPreviewArea: {
+    padding: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: AppTheme.border,
+  },
+  fastInputPreviewInput: {
+    minHeight: 76,
+    maxHeight: 130,
+    textAlignVertical: 'top',
+    backgroundColor: AppTheme.bg,
+    color: AppTheme.text,
+    borderColor: AppTheme.border,
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  fastInputPanelBody: {
+    flex: 1,
+  },
   editTextArea: {
     minHeight: 88,
+    textAlignVertical: 'top',
+    paddingTop: 12,
+    paddingBottom: 12,
+  },
+  noteTextArea: {
+    minHeight: 76,
     textAlignVertical: 'top',
     paddingTop: 12,
     paddingBottom: 12,

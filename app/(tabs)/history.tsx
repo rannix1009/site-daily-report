@@ -88,12 +88,16 @@ function buildReportSearchBlob(r: Report): string {
     .toLowerCase();
 }
 
-function formatFloorLabel(r: Report): string {
-  const firstSegment = r.floorWorkItem?.split(' ')[0] || '';
-  const hasFloorInSegment = /\d+\s*F/i.test(firstSegment);
-  const floorNumberText =
-    r.floorNumber && !hasFloorInSegment ? `${r.floorNumber}F` : r.floorNumber || '';
-  return [firstSegment, floorNumberText].filter(Boolean).join(' ').trim();
+function getCategoryColors(category?: string) {
+  return CATEGORY_COLORS[category || '未分類'] || CATEGORY_COLORS['其他'];
+}
+
+function getReportSummary(r: Report): string {
+  const textParts = [r.floorWorkItem, r.workItem, r.description]
+    .map((value) => value?.trim())
+    .filter((value): value is string => Boolean(value));
+
+  return [...new Set(textParts)].join(' ');
 }
 
 /** 詳細模式：編輯歷史紀錄 */
@@ -226,13 +230,20 @@ function EditReportModal({
             <View style={styles.editCatRow}>
               {CATEGORIES.map((cat) => {
                 const active = category === cat;
+                const categoryColors = getCategoryColors(cat);
                 return (
                   <TouchableOpacity
                     key={cat}
-                    style={[styles.cardCatChip, active && styles.cardCatChipActive]}
+                    style={[
+                      styles.cardCatChip,
+                      active && {
+                        backgroundColor: categoryColors.bg,
+                        borderColor: categoryColors.border,
+                      },
+                    ]}
                     onPress={() => setCategory(cat)}
                   >
-                    <Text style={[styles.cardCatChipText, active && styles.cardCatChipTextActive]}>
+                    <Text style={[styles.cardCatChipText, active && { color: categoryColors.text }]}>
                       {cat}
                     </Text>
                   </TouchableOpacity>
@@ -263,6 +274,7 @@ export default function HistoryScreen() {
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
   const [selectedFilter, setSelectedFilter] = useState<string>('全部');
   const [viewMode, setViewMode] = useState<'detail' | 'list'>('detail');
+  const [expandedListIds, setExpandedListIds] = useState<Set<string>>(new Set());
   /** 關鍵字搜尋（空白分隔＝同時符合多個詞） */
   const [searchQuery, setSearchQuery] = useState('');
   const [editingReport, setEditingReport] = useState<Report | null>(null);
@@ -350,6 +362,18 @@ export default function HistoryScreen() {
     await loadReports();
     setRefreshing(false);
   }, [loadReports]);
+
+  const toggleListItemExpanded = useCallback((id: string) => {
+    setExpandedListIds((currentIds) => {
+      const nextIds = new Set(currentIds);
+      if (nextIds.has(id)) {
+        nextIds.delete(id);
+      } else {
+        nextIds.add(id);
+      }
+      return nextIds;
+    });
+  }, []);
 
   const deleteReport = (id: string) => {
     const target = reports.find((r) => r.id === id);
@@ -467,6 +491,103 @@ export default function HistoryScreen() {
       lastScale.current = finalScale;
       scale.setValue(finalScale);
     }
+  };
+
+  const renderReportContent = (item: Report) => {
+    const titleLine = item.floorWorkItem || item.workItem || '';
+
+    return (
+      <>
+        {titleLine ? (
+          <Text style={styles.workContent}>{titleLine}</Text>
+        ) : null}
+
+        {item.description ? (
+          <Text style={styles.descriptionText}>{item.description}</Text>
+        ) : null}
+
+        {item.workers ? (
+          <Text style={styles.metaLine}>人員：{item.workers}</Text>
+        ) : null}
+
+        {item.note ? (
+          <View style={styles.noteBox}>
+            <View style={styles.noteHeader}>
+              <Ionicons name="document-text-outline" size={14} color={AppTheme.accentSoft} />
+              <Text style={styles.noteLabel}>備註</Text>
+            </View>
+            <Text style={styles.noteText}>{item.note}</Text>
+          </View>
+        ) : null}
+
+        {item.photoItems && item.photoItems.length > 0 ? (
+          <View style={styles.photoContainer}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View style={{ flexDirection: 'row', gap: 12 }}>
+                {item.photoItems.map((photo, index) => (
+                  <View key={index} style={styles.photoWithCaption}>
+                    <TouchableOpacity onPress={() => setSelectedPhoto(photo.uri)}>
+                      <Image source={{ uri: photo.uri }} style={styles.multiPhoto} />
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
+            </ScrollView>
+          </View>
+        ) : item.photoUri ? (
+          <TouchableOpacity
+            onPress={() => setSelectedPhoto(item.photoUri!)}
+            style={styles.photoContainer}
+          >
+            <Image source={{ uri: item.photoUri }} style={styles.singlePhoto} />
+          </TouchableOpacity>
+        ) : null}
+
+        <View style={styles.categoryRow}>
+          <Text style={styles.categoryLabel}>分類：</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {CATEGORIES.map(cat => {
+                const isActive = (item.category === cat) || (!item.category && cat === '未分類');
+                const categoryColors = getCategoryColors(cat);
+                return (
+                  <TouchableOpacity
+                    key={cat}
+                    style={[
+                      styles.cardCatChip,
+                      isActive && {
+                        backgroundColor: categoryColors.bg,
+                        borderColor: categoryColors.border,
+                      },
+                    ]}
+                    onPress={() => updateReportCategory(item.id, cat)}
+                  >
+                    <Text style={[styles.cardCatChipText, isActive && { color: categoryColors.text }]}>{cat}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </ScrollView>
+        </View>
+
+        <View style={styles.actionRow}>
+          <TouchableOpacity style={styles.editButton} onPress={() => setEditingReport(item)}>
+            <Ionicons name="create-outline" size={14} color={AppTheme.white} />
+            <Text style={styles.editButtonText}>編輯</Text>
+          </TouchableOpacity>
+
+          {(item.photoItems?.length || item.photoUri) ? (
+            <TouchableOpacity style={styles.saveButton} onPress={() => saveAllPhotosToAlbum(item)}>
+              <Text style={styles.saveButtonText}>儲存照片</Text>
+            </TouchableOpacity>
+          ) : null}
+
+          <TouchableOpacity style={styles.deleteButton} onPress={() => deleteReport(item.id)}>
+            <Text style={styles.deleteButtonText}>刪除</Text>
+          </TouchableOpacity>
+        </View>
+      </>
+    );
   };
 
   if (reports.length === 0) {
@@ -615,38 +736,48 @@ export default function HistoryScreen() {
         }
         renderItem={({ item }) => {
           if (viewMode === 'list') {
+            const expanded = expandedListIds.has(item.id);
+            const categoryColors = getCategoryColors(item.category);
+            const summary = getReportSummary(item);
             return (
               <View style={styles.listCard}>
+                <TouchableOpacity
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityState={{ expanded }}
+                onPress={() => toggleListItemExpanded(item.id)}
+              >
                 <View style={styles.listCardHeader}>
-                  <View style={[styles.listCardStatusBadge, { backgroundColor: (CATEGORY_COLORS[item.category || '安全'] || CATEGORY_COLORS['其他']).bg }]}>
-                    <Text style={[styles.listCardStatusText, { color: (CATEGORY_COLORS[item.category || '安全'] || CATEGORY_COLORS['其他']).text }]}>{item.category || '未分類'}</Text>
+                  <View style={[styles.listCardStatusBadge, { backgroundColor: categoryColors.bg }]}>
+                    <Text style={[styles.listCardStatusText, { color: categoryColors.text }]}>{item.category || '未分類'}</Text>
                   </View>
                   <Text style={styles.listCardDate}>{item.date || ''}</Text>
+                  <Ionicons
+                    name={expanded ? 'chevron-up-outline' : 'chevron-down-outline'}
+                    size={18}
+                    color={AppTheme.textMuted}
+                    style={styles.listCardChevron}
+                  />
                 </View>
-                {(item.floorWorkItem || item.workItem || item.description) && (
+                {summary && !expanded ? (
                   <Text style={styles.listCardDesc} numberOfLines={3}>
-                    {[item.floorWorkItem, item.workItem, item.description].filter(Boolean).join(' ')}
+                    {summary}
                   </Text>
-                )}
+                ) : null}
+                </TouchableOpacity>
+                {expanded ? (
+                  <View style={styles.listCardExpanded}>
+                    {renderReportContent(item)}
+                  </View>
+                ) : null}
               </View>
             );
           }
-          const floorLabel = formatFloorLabel(item);
           const titleLine = item.floorWorkItem || item.workItem || '';
           return (
           <View style={styles.card}>
             <View style={styles.topInfo}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.dateText}>{item.date || ''}</Text>
-                <Text style={styles.projectName} numberOfLines={2}>
-                  {item.projectName || '未填寫專案'}
-                </Text>
-              </View>
-              {floorLabel ? (
-                <View style={styles.cardTopRight}>
-                  <Text style={styles.floorInfo}>{floorLabel}</Text>
-                </View>
-              ) : null}
+              <Text style={styles.dateText}>{item.date || ''}</Text>
             </View>
 
             {titleLine ? (
@@ -680,18 +811,10 @@ export default function HistoryScreen() {
                         <TouchableOpacity onPress={() => setSelectedPhoto(photo.uri)}>
                           <Image source={{ uri: photo.uri }} style={styles.multiPhoto} />
                         </TouchableOpacity>
-                        {photo.text ? (
-                          <Text style={styles.photoCaption} numberOfLines={2}>
-                            {photo.text}
-                          </Text>
-                        ) : null}
                       </View>
                     ))}
                   </View>
                 </ScrollView>
-                <Text style={styles.photoHint}>
-                  左右滑動可查看 {item.photoItems.length} 張照片，點擊可放大
-                </Text>
               </View>
             ) : item.photoUri ? (
               <TouchableOpacity
@@ -699,7 +822,6 @@ export default function HistoryScreen() {
                 style={styles.photoContainer}
               >
                 <Image source={{ uri: item.photoUri }} style={styles.singlePhoto} />
-                <Text style={styles.photoHint}>點擊查看大圖</Text>
               </TouchableOpacity>
             ) : null}
 
@@ -709,13 +831,20 @@ export default function HistoryScreen() {
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   {CATEGORIES.map(cat => {
                     const isActive = (item.category === cat) || (!item.category && cat === '未分類');
+                    const categoryColors = getCategoryColors(cat);
                     return (
                       <TouchableOpacity
                         key={cat}
-                        style={[styles.cardCatChip, isActive && styles.cardCatChipActive]}
+                        style={[
+                          styles.cardCatChip,
+                          isActive && {
+                            backgroundColor: categoryColors.bg,
+                            borderColor: categoryColors.border,
+                          },
+                        ]}
                         onPress={() => updateReportCategory(item.id, cat)}
                       >
-                        <Text style={[styles.cardCatChipText, isActive && styles.cardCatChipTextActive]}>{cat}</Text>
+                        <Text style={[styles.cardCatChipText, isActive && { color: categoryColors.text }]}>{cat}</Text>
                       </TouchableOpacity>
                     );
                   })}
@@ -728,7 +857,7 @@ export default function HistoryScreen() {
                 style={styles.editButton}
                 onPress={() => setEditingReport(item)}
               >
-                <Ionicons name="create-outline" size={16} color={AppTheme.white} />
+                <Ionicons name="create-outline" size={14} color={AppTheme.white} />
                 <Text style={styles.editButtonText}>編輯</Text>
               </TouchableOpacity>
 
@@ -884,9 +1013,9 @@ export default function HistoryScreen() {
 const styles = StyleSheet.create({
   card: {
     backgroundColor: AppTheme.card,
-    padding: 16,
-    borderRadius: 12,
-    marginBottom: 12,
+    padding: 12,
+    borderRadius: 10,
+    marginBottom: 8,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(84, 84, 88, 0.35)',
   },
@@ -894,12 +1023,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    marginBottom: 8,
+    marginBottom: 4,
   },
   dateText: {
     color: AppTheme.textSecondary,
     fontSize: 13,
-    marginBottom: 4,
+    marginBottom: 0,
   },
   projectName: {
     fontSize: 18,
@@ -927,22 +1056,22 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.borderMuted,
   },
   workContent: {
-    fontSize: 16,
+    fontSize: 15,
     color: AppTheme.text,
-    lineHeight: 24,
-    marginBottom: 8,
+    lineHeight: 21,
+    marginBottom: 4,
     fontWeight: '600',
   },
   descriptionText: {
-    fontSize: 14,
+    fontSize: 13,
     color: AppTheme.textSecondary,
-    lineHeight: 20,
-    marginBottom: 8,
+    lineHeight: 18,
+    marginBottom: 4,
   },
   metaLine: {
     fontSize: 13,
     color: AppTheme.textMuted,
-    marginBottom: 8,
+    marginBottom: 4,
     fontWeight: '500',
   },
   noteBox: {
@@ -950,14 +1079,14 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 1,
     borderColor: AppTheme.borderMuted,
-    padding: 12,
-    marginBottom: 10,
+    padding: 8,
+    marginBottom: 6,
   },
   noteHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginBottom: 6,
+    gap: 4,
+    marginBottom: 4,
   },
   noteLabel: {
     fontSize: 12,
@@ -965,12 +1094,12 @@ const styles = StyleSheet.create({
     color: AppTheme.accentSoft,
   },
   noteText: {
-    fontSize: 14,
+    fontSize: 13,
     color: AppTheme.text,
-    lineHeight: 20,
+    lineHeight: 18,
   },
   photoWithCaption: {
-    width: 220,
+    width: 180,
   },
   photoCaption: {
     marginTop: 6,
@@ -979,8 +1108,8 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   photoContainer: {
-    marginTop: 8,
-    marginBottom: 12,
+    marginTop: 4,
+    marginBottom: 6,
   },
   editButton: {
     flex: 1,
@@ -989,12 +1118,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 4,
     backgroundColor: AppTheme.accentDeep,
-    paddingVertical: 10,
-    borderRadius: 8,
+    paddingVertical: 7,
+    borderRadius: 7,
   },
   editButtonText: {
     color: AppTheme.white,
-    fontSize: 15,
+    fontSize: 13,
     fontWeight: '600',
   },
   editModalRoot: {
@@ -1133,12 +1262,12 @@ const styles = StyleSheet.create({
 
   singlePhoto: {
     width: '100%',
-    height: 180,
+    height: 150,
     borderRadius: 10,
   },
   multiPhoto: {
-    width: 220,
-    height: 160,
+    width: 180,
+    height: 130,
     borderRadius: 10,
   },
   photoHint: {
@@ -1311,18 +1440,18 @@ const styles = StyleSheet.create({
   categoryRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 16,
-    marginBottom: 8,
+    marginTop: 8,
+    marginBottom: 4,
   },
   categoryLabel: {
     color: AppTheme.textMuted,
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
     marginRight: 8,
   },
   cardCatChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: 16,
     backgroundColor: AppTheme.panelDeep,
     borderWidth: 1,
@@ -1334,7 +1463,7 @@ const styles = StyleSheet.create({
   },
   cardCatChipText: {
     color: AppTheme.textMuted,
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '600',
   },
   cardCatChipTextActive: {
@@ -1343,19 +1472,19 @@ const styles = StyleSheet.create({
   actionRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    gap: 12,
-    marginTop: 8,
+    gap: 8,
+    marginTop: 4,
   },
   saveButton: {
     flex: 1,
     backgroundColor: AppTheme.accentStrong,
-    paddingVertical: 10,
-    borderRadius: 8,
+    paddingVertical: 7,
+    borderRadius: 7,
     alignItems: 'center',
   },
   saveButtonText: {
     color: 'white',
-    fontSize: 15,
+    fontSize: 13,
     fontWeight: '600',
   },
   deleteButton: {
@@ -1363,13 +1492,13 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
     borderWidth: 1,
     borderColor: AppTheme.danger,
-    paddingVertical: 10,
-    borderRadius: 8,
+    paddingVertical: 7,
+    borderRadius: 7,
     alignItems: 'center',
   },
   deleteButtonText: {
     color: AppTheme.danger,
-    fontSize: 15,
+    fontSize: 13,
     fontWeight: '600',
   },
   emptyContainer: {
@@ -1496,6 +1625,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 8,
   },
+  listCardChevron: {
+    marginLeft: 'auto',
+  },
   listCardStatusBadge: {
     backgroundColor: AppTheme.border,
     paddingHorizontal: 8,
@@ -1516,5 +1648,22 @@ const styles = StyleSheet.create({
     color: AppTheme.text,
     fontSize: 14,
     lineHeight: 20,
+  },
+  listCardExpanded: {
+    borderTopWidth: 1,
+    borderTopColor: AppTheme.borderMuted,
+    marginTop: 12,
+    paddingTop: 12,
+    gap: 6,
+  },
+  listCardMeta: {
+    color: AppTheme.textSecondary,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  listCardNote: {
+    color: AppTheme.text,
+    fontSize: 13,
+    lineHeight: 19,
   },
 });

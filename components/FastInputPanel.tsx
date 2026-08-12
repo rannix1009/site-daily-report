@@ -326,10 +326,7 @@ export function FastInputPanel({
   );
 
   const appendToText = (value: string) => {
-    // 詞庫標籤：同一詞不重複疊加
-    wrappedOnAppend(value); return;
-    if (words.includes(value)) return;
-    appendPhraseAlways(value);
+    wrappedOnAppend(value);
   };
 
   const appendPhrase = (phrase: string) => {

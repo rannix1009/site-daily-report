@@ -9,7 +9,14 @@
     }
   },
   "include": [
-    "**/*.ts",
-    "**/*.tsx"
+    "app/**/*.ts",
+    "app/**/*.tsx",
+    "components/**/*.ts",
+    "components/**/*.tsx",
+    "constants/**/*.ts",
+    "hooks/**/*.ts",
+    "lib/**/*.ts",
+    "server/**/*.ts",
+    "types/**/*.ts"
   ]
 }

@@ -5,6 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Audio } from 'expo-av';
 import { useGlobalContext } from '@/app/context/GlobalContext';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
+import { fetchAiChat, fetchAiTranscription } from '@/lib/aiProxy';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -22,12 +23,6 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-
-/**
- * OpenAI API Key
- * ⚠️ 請務必將下方引號內的文字，替換成你真正申請到、以 sk-proj- 開頭的金鑰！
- */
-const API_KEY = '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';
 
 // 專為 OpenAI Whisper 客製化的錄音設定，強制 iOS 產出真實的 .m4a (AAC) 格式
 // ⚠️ 這裡的 ios 設定絕對不能加入任何 linearPCM 開頭的屬性，否則麥克風會當機
@@ -63,11 +58,10 @@ const MENU_ITEMS = [
   { id: 'explore', title: '相機回報', subtitle: '現場拍照與浮水印', icon: 'camera', route: '/explore', color: AppTheme.modules.explore },
   { id: 'fast_input', title: '快速輸入', subtitle: '一鍵產生 LINE 報表', icon: 'flash', route: '/fast_input', color: AppTheme.modules.fast_input },
   { id: 'material', title: '材料管控', subtitle: '單元進場與安裝', icon: 'cube', route: '/material', color: AppTheme.modules.material },
-  { id: 'todo', title: '待辦事項', subtitle: '工地任務與派工', icon: 'checkbox', route: '/todo', color: AppTheme.modules.todo },
+  { id: 'todo', title: 'AI 待辦事項', subtitle: '語音建立、照片與回報整理', icon: 'checkbox', route: '/todo', color: AppTheme.modules.todo },
   { id: 'forms', title: '各項表單', subtitle: '進出場與電梯申請', icon: 'file-tray-full', route: '/forms', color: AppTheme.modules.forms },
-  { id: 'history', title: '歷史紀錄', subtitle: '出工歷史與照片查詢', icon: 'time', route: '/history', color: AppTheme.modules.history },
   { id: 'translate', title: '現場翻譯', subtitle: '中泰語音雙向對講機', icon: 'language', route: '/translate', color: AppTheme.accentStrong },
-  { id: 'voice_log', title: 'AI 語音日誌', subtitle: '工地紀錄語音智慧校正', icon: 'mic', route: '/voice_log', color: AppTheme.accentDeep },
+  { id: 'voice_log', title: 'AI 語音備忘錄', subtitle: '語音備忘與相機回報紀錄', icon: 'mic', route: '/voice_log', color: AppTheme.accentDeep },
 ];
 
 const getFormattedToday = () => {
@@ -101,8 +95,11 @@ function explainOpenAiError(error: unknown): string {
   const msg = String((error as any)?.message || error || '');
   const lower = msg.toLowerCase();
 
+  if (lower.includes('proxy_not_configured') || lower.includes('openai_api_key')) {
+    return 'AI Proxy 尚未設定伺服器端金鑰，請完成後端環境設定。';
+  }
   if (lower.includes('api key not valid') || lower.includes('invalid api key') || lower.includes('incorrect api key') || lower.includes('401')) {
-    return 'API Key 無效或已過期，請確認金鑰是否複製正確 (應為 sk-proj- 開頭)，或前往 OpenAI 重新產生一把新的。';
+    return 'AI Proxy 驗證失敗，請檢查後端金鑰與 Proxy 設定。';
   }
   if (lower.includes('quota') || lower.includes('429') || lower.includes('insufficient_quota')) {
     return 'OpenAI 額度不足或請求太頻繁，請檢查您的 OpenAI 帳戶餘額或使用量限制。';
@@ -115,9 +112,6 @@ function explainOpenAiError(error: unknown): string {
 
 // 處理文字指令導航
 async function generateWithFallback(prompt: string, model: string, signal?: AbortSignal): Promise<string> {
-  if (!API_KEY || API_KEY.includes('請把這段文字換成你的')) {
-    throw new Error('MISSING_API_KEY');
-  }
     const reqBody: any = {
       model: model,
       messages: [{ role: 'user', content: prompt }],
@@ -127,15 +121,7 @@ async function generateWithFallback(prompt: string, model: string, signal?: Abor
       reqBody.temperature = 0.2;
     }
 
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${API_KEY}`
-      },
-      body: JSON.stringify(reqBody),
-      signal
-    });
+    const response = await fetchAiChat(reqBody, { signal });
 
   const data = await response.json();
   if (!response.ok) {
@@ -149,10 +135,6 @@ async function generateWithFallback(prompt: string, model: string, signal?: Abor
 
 // 處理語音辨識轉文字（加入動態字典）
 async function transcribeAudio(uri: string, dynamicContext: string, userVocabulary: string, signal?: AbortSignal): Promise<string> {
-  if (!API_KEY || API_KEY.includes('請把這段文字換成你的')) {
-    throw new Error('MISSING_API_KEY');
-  }
-  
   const formData = new FormData();
   formData.append('file', {
     uri: uri,
@@ -163,14 +145,7 @@ async function transcribeAudio(uri: string, dynamicContext: string, userVocabula
   
   formData.append('prompt', `${WHISPER_PROMPT_VOCABULARY} ${userVocabulary} ${dynamicContext}`);
 
-  const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${API_KEY}`,
-    },
-    body: formData,
-    signal
-  });
+  const response = await fetchAiTranscription(formData, { signal });
 
   const data = await response.json();
   if (!response.ok) {
@@ -348,14 +323,6 @@ export default function HomeScreen() {
     const inputToUse = textOverride || aiInput;
     if (!inputToUse.trim()) return;
 
-    if (!API_KEY || API_KEY.includes('請把這段文字換成你的')) {
-      Alert.alert(
-        '尚未設定 API Key',
-        '請打開 index.tsx 檔案，將第 18 行的 API_KEY 換成你在 Google AI Studio 申請到的真實金鑰 (AIza 開頭)。'
-      );
-      return;
-    }
-
     setIsAiProcessing(true);
 
     try {
@@ -370,11 +337,11 @@ export default function HomeScreen() {
    - params: todoText(string, 待辦的具體內容), floor(string, 樓層，例如 "18F" 或 "B1")
 5. material（材料）：材料、單元、進場
 6. forms（表單）：表單、電梯、進出場
-7. history（歷史）：歷史紀錄
+7. voice_log（AI 語音備忘錄）：語音備忘、相機回報紀錄、歷史回報、工地巡視紀錄
 8. flashcards（閃卡）：考試、閃卡
 9. guide（導覽）：使用說明、怎麼用、功能介紹、導覽
    - 若判定為 guide，請根據以下資訊，自動生成一篇豐富、排版舒適的新手導覽說明（可分段），並將生成的文字放進參數中：
-   - 包含的資訊：AI 語音日誌(工地巡視與待辦)、現場翻譯(中泰語音互譯)、材料管控(AI解析施工圖與修改單元)、專有名詞設定(自訂字庫)。
+   - 包含的資訊：AI 語音備忘錄(工地巡視與紀錄)、現場翻譯(中泰語音互譯)、材料管控(AI解析施工圖與修改單元)、專有名詞設定(自訂字庫)。
    - params: guideContent(string, 完整的導覽說明文字)
 
 【使用者輸入】

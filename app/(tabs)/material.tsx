@@ -21,6 +21,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useGlobalContext } from '@/app/context/GlobalContext';
 import {
   Alert,
+  ActivityIndicator,
   Dimensions,
   Image,
   Keyboard,
@@ -42,12 +43,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot, { captureRef } from 'react-native-view-shot';
 
 import { AppTheme } from '@/constants/app-theme';
-// ==========================================
-// AI 參數設定區
-// ⚠️ 請填入你的真實 OpenAI API Key
-// ==========================================
-const API_KEY = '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';
-// ==========================================
+import { fetchAiChat } from '@/lib/aiProxy';
 
 const SCREEN_W = Dimensions.get('window').width;
 const SCREEN_H = Dimensions.get('window').height;
@@ -151,14 +147,7 @@ const extractUnitsByAI = async (base64ImageData: string, selectedModel: string) 
         (reqBody as any).response_format = { type: 'json_object' };
       }
 
-      const response = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${API_KEY}`
-        },
-        body: JSON.stringify(reqBody)
-      });
+      const response = await fetchAiChat(reqBody);
 
     const data = await response.json();
     if (!response.ok) {
@@ -207,14 +196,7 @@ ${JSON.stringify(currentUnits, null, 2)}`;
       reqBody.response_format = { type: 'json_object' };
     }
 
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${API_KEY}`
-      },
-      body: JSON.stringify(reqBody)
-    });
+    const response = await fetchAiChat(reqBody);
 
     const data = await response.json();
     if (!response.ok) {
@@ -1123,7 +1105,7 @@ export default function MaterialScreen() {
 
     } catch (e) {
       console.log('AI 上傳萃取失敗', e);
-      Alert.alert('發生錯誤', 'AI 判讀失敗，請檢查網路、API Key 或是圖檔清晰度。');
+      Alert.alert('發生錯誤', 'AI 判讀失敗，請檢查網路、AI Proxy 後端設定或圖檔清晰度。');
     }
   };
   
@@ -2547,7 +2529,7 @@ export default function MaterialScreen() {
                       style={[styles.uploadMapBtn, { backgroundColor: AppTheme.status.installed, marginTop: 10 }]}
                       onPress={handleAIUploadAndExtract}
                     >
-                      <Text style={styles.uploadMapBtnText}>✨ AI 讀圖並自動建檔（需設定 API Key）</Text>
+                      <Text style={styles.uploadMapBtnText}>✨ AI 讀圖並自動建檔（需連線）</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity

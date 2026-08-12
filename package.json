@@ -8,6 +8,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
+    "server:export": "expo export --platform web",
+    "server:serve": "expo serve",
     "lint": "expo lint"
   },
   "dependencies": {
@@ -21,6 +23,7 @@
     "@react-navigation/native": "^7.1.8",
     "expo": "~54.0.34",
     "expo-asset": "~12.0.13",
+    "expo-audio": "~1.1.1",
     "expo-av": "~16.0.8",
     "expo-camera": "~17.0.10",
     "expo-clipboard": "~8.0.8",

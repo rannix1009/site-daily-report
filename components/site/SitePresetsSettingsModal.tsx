@@ -3,31 +3,302 @@
  * A 常用偏好｜B 詞庫（改名／排序／隱藏／自訂分類）
  */
 import { Ionicons } from '@expo/vector-icons';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import * as Haptics from 'expo-haptics';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Keyboard,
   KeyboardAvoidingView,
+  type LayoutChangeEvent,
   Modal,
   Platform,
-  ScrollView,
+  type StyleProp,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
+  type ViewStyle,
 } from 'react-native';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, {
+  LinearTransition,
+  measure,
+  runOnJS,
+  scrollTo,
+  type SharedValue,
+  useAnimatedRef,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import type { SiteInputPrefs } from '@/lib/siteInputPrefs';
 import { AppTheme } from '@/constants/app-theme';
 import {
   createCustomCategory,
   getBuildingItems,
-  moveCategory,
-  movePresetItem,
   normalizeEmbedTypeCode,
   sortCategories,
   type SitePresetCategory,
 } from '@/lib/sitePresets';
+
+type DragRowPosition = { y: number; height: number };
+type SettingsScrollRef = ReturnType<typeof useAnimatedRef<Animated.ScrollView>>;
+
+const CATEGORY_ROW_ESTIMATED_HEIGHT = 72;
+const PRESET_ITEM_ROW_HEIGHT = 56;
+
+function moveArrayItem<T>(items: T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) {
+    return items;
+  }
+  const next = [...items];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
+}
+
+function moveCategoryTo(
+  categories: SitePresetCategory[],
+  from: number,
+  to: number
+): SitePresetCategory[] {
+  return moveArrayItem(sortCategories(categories), from, to).map((category, index) => ({
+    ...category,
+    order: index,
+  }));
+}
+
+/**
+ * 長按把手才啟動，拖曳座標與邊緣自動捲動皆留在 UI thread。
+ * React 只在開始／結束各更新一次，放手時才真正交換陣列位置。
+ */
+function DraggableSettingsRow({
+  index,
+  count,
+  estimatedRowHeight,
+  positions,
+  scrollRef,
+  scrollOffset,
+  scrollContentHeight,
+  onMove,
+  onDragActiveChange,
+  accessibilityLabel,
+  containerStyle,
+  rowStyle,
+  handleStyle,
+  children,
+  below,
+}: {
+  index: number;
+  count: number;
+  estimatedRowHeight: number;
+  positions?: SharedValue<DragRowPosition[]>;
+  scrollRef: SettingsScrollRef;
+  scrollOffset: SharedValue<number>;
+  scrollContentHeight: SharedValue<number>;
+  onMove: (from: number, to: number) => void;
+  onDragActiveChange: (active: boolean) => void;
+  accessibilityLabel: string;
+  containerStyle?: StyleProp<ViewStyle>;
+  rowStyle?: StyleProp<ViewStyle>;
+  handleStyle?: StyleProp<ViewStyle>;
+  children: React.ReactNode;
+  below?: React.ReactNode;
+}) {
+  const translateY = useSharedValue(0);
+  const scale = useSharedValue(1);
+  const zIndex = useSharedValue(0);
+  const dragging = useSharedValue(false);
+  const dragStartScrollOffset = useSharedValue(0);
+  const viewportTop = useSharedValue(0);
+  const viewportHeight = useSharedValue(0);
+
+  const notifyDrag = useCallback(
+    (active: boolean) => {
+      onDragActiveChange(active);
+      if (active) {
+        Keyboard.dismiss();
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      }
+    },
+    [onDragActiveChange]
+  );
+
+  const commitMove = useCallback(
+    (from: number, to: number) => {
+      if (from === to) return;
+      Haptics.selectionAsync().catch(() => {});
+      onMove(from, to);
+    },
+    [onMove]
+  );
+
+  const gesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(count > 1)
+        .maxPointers(1)
+        .activateAfterLongPress(180)
+        .onStart(() => {
+          const viewport = measure(scrollRef);
+          if (viewport) {
+            viewportTop.value = viewport.pageY;
+            viewportHeight.value = viewport.height;
+          }
+          dragStartScrollOffset.value = scrollOffset.value;
+          dragging.value = true;
+          zIndex.value = 50;
+          scale.value = withSpring(1.025, { damping: 22, stiffness: 260 });
+          runOnJS(notifyDrag)(true);
+        })
+        .onUpdate((event) => {
+          let nextScrollOffset = scrollOffset.value;
+          const top = viewportTop.value;
+          const height = viewportHeight.value;
+          const edgeSize = 68;
+          const maxScroll = Math.max(0, scrollContentHeight.value - height);
+
+          if (height > 0 && event.absoluteY < top + edgeSize) {
+            const strength = Math.max(0, Math.min(1, (top + edgeSize - event.absoluteY) / edgeSize));
+            nextScrollOffset = Math.max(0, scrollOffset.value - 14 * strength);
+          } else if (height > 0 && event.absoluteY > top + height - edgeSize) {
+            const strength = Math.max(
+              0,
+              Math.min(1, (event.absoluteY - (top + height - edgeSize)) / edgeSize)
+            );
+            nextScrollOffset = Math.min(maxScroll, scrollOffset.value + 14 * strength);
+          }
+
+          if (nextScrollOffset !== scrollOffset.value) {
+            scrollOffset.value = nextScrollOffset;
+            scrollTo(scrollRef, 0, nextScrollOffset, false);
+          }
+
+          let nextTranslation =
+            event.translationY + (nextScrollOffset - dragStartScrollOffset.value);
+          const measuredPositions = positions?.value;
+          const start = measuredPositions?.[index];
+          const first = measuredPositions?.[0];
+          const last = measuredPositions?.[count - 1];
+
+          if (start && first && last) {
+            const minimum = first.y - start.y;
+            const maximum = last.y + last.height - (start.y + start.height);
+            nextTranslation = Math.max(minimum, Math.min(maximum, nextTranslation));
+          } else {
+            const minimum = -index * estimatedRowHeight;
+            const maximum = (count - index - 1) * estimatedRowHeight;
+            nextTranslation = Math.max(minimum, Math.min(maximum, nextTranslation));
+          }
+          translateY.value = nextTranslation;
+        })
+        .onEnd(() => {
+          let targetIndex = index;
+          const measuredPositions = positions?.value;
+          const start = measuredPositions?.[index];
+
+          if (start && measuredPositions && measuredPositions.length === count) {
+            targetIndex = 0;
+            const draggedCenter = start.y + start.height / 2 + translateY.value;
+            for (let positionIndex = 0; positionIndex < measuredPositions.length; positionIndex += 1) {
+              const position = measuredPositions[positionIndex];
+              if (!position) continue;
+              if (draggedCenter >= position.y + position.height / 2) {
+                targetIndex = positionIndex;
+              } else {
+                break;
+              }
+            }
+          } else {
+            targetIndex = Math.max(
+              0,
+              Math.min(count - 1, index + Math.round(translateY.value / estimatedRowHeight))
+            );
+          }
+
+          translateY.value = withSpring(0, { damping: 22, stiffness: 260 });
+          scale.value = withSpring(1, { damping: 22, stiffness: 260 });
+          zIndex.value = 0;
+          dragging.value = false;
+          runOnJS(notifyDrag)(false);
+          runOnJS(commitMove)(index, targetIndex);
+        })
+        .onFinalize(() => {
+          translateY.value = withSpring(0, { damping: 22, stiffness: 260 });
+          scale.value = withSpring(1, { damping: 22, stiffness: 260 });
+          zIndex.value = 0;
+          if (dragging.value) {
+            dragging.value = false;
+            runOnJS(notifyDrag)(false);
+          }
+        }),
+    [
+      commitMove,
+      count,
+      dragStartScrollOffset,
+      dragging,
+      estimatedRowHeight,
+      index,
+      notifyDrag,
+      positions,
+      scale,
+      scrollContentHeight,
+      scrollOffset,
+      scrollRef,
+      translateY,
+      viewportHeight,
+      viewportTop,
+      zIndex,
+    ]
+  );
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: dragging.value ? 0.96 : 1,
+    transform: [{ translateY: translateY.value }, { scale: scale.value }],
+    zIndex: zIndex.value,
+  }));
+
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      if (!positions) return;
+      const { y, height } = event.nativeEvent.layout;
+      const next = [...positions.value];
+      next[index] = { y, height };
+      positions.value = next;
+    },
+    [index, positions]
+  );
+
+  return (
+    <Animated.View
+      onLayout={handleLayout}
+      layout={LinearTransition.duration(170)}
+      style={[containerStyle, animatedStyle]}
+    >
+      <View style={rowStyle}>
+        <GestureDetector gesture={gesture}>
+          <Animated.View
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel={accessibilityLabel}
+            accessibilityHint="長按後上下拖曳以調整順序"
+            style={[styles.settingsDragHandle, handleStyle]}
+          >
+            <Ionicons
+              name="reorder-three-outline"
+              size={24}
+              color={count > 1 ? AppTheme.accentSoft : AppTheme.border}
+            />
+          </Animated.View>
+        </GestureDetector>
+        {children}
+      </View>
+      {below}
+    </Animated.View>
+  );
+}
 
 function isEmbedTypeCat(c: SitePresetCategory): boolean {
   return (
@@ -64,7 +335,21 @@ export function SitePresetsSettingsModal({
   const [newItems, setNewItems] = useState<Record<string, string>>({});
   const [newCatTitle, setNewCatTitle] = useState('');
   const [keyboardPad, setKeyboardPad] = useState(0);
-  const settingsScrollRef = useRef<ScrollView>(null);
+  const [listDragging, setListDragging] = useState(false);
+  const settingsScrollRef = useAnimatedRef<Animated.ScrollView>();
+  const settingsScrollOffset = useSharedValue(0);
+  const settingsContentHeight = useSharedValue(0);
+  const categoryPositions = useSharedValue<DragRowPosition[]>([]);
+
+  const settingsScrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      settingsScrollOffset.value = event.contentOffset.y;
+    },
+  });
+
+  const handleDragActiveChange = useCallback((active: boolean) => {
+    setListDragging(active);
+  }, []);
 
   /** 聚焦輸入框時把內容捲到鍵盤上方，避免看不到自己打的字 */
   const scrollInputIntoView = useCallback((opts?: { y?: number; toEnd?: boolean }) => {
@@ -82,7 +367,7 @@ export function SitePresetsSettingsModal({
       }
       scroll.scrollToEnd({ animated: true });
     }, delay);
-  }, []);
+  }, [settingsScrollRef]);
 
   useEffect(() => {
     if (!visible) return;
@@ -92,6 +377,10 @@ export function SitePresetsSettingsModal({
     setNewItems({});
     setNewCatTitle('');
     setKeyboardPad(0);
+    setListDragging(false);
+    settingsScrollOffset.value = 0;
+    settingsContentHeight.value = 0;
+    categoryPositions.value = [];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
@@ -214,22 +503,22 @@ export function SitePresetsSettingsModal({
     }
   };
 
-  const handleMove = (index: number, dir: -1 | 1) => {
-    setLocalCats((prev) => moveCategory(prev, index, dir));
-  };
+  const handleMove = useCallback((from: number, to: number) => {
+    setLocalCats((previous) => moveCategoryTo(previous, from, to));
+  }, []);
 
-  const handleMoveItem = (catId: string, itemIndex: number, dir: -1 | 1) => {
+  const handleMoveItem = useCallback((catId: string, from: number, to: number) => {
     setLocalCats((prev) =>
       prev.map((c) => {
         if (c.id !== catId) return c;
-        return { ...c, items: movePresetItem(c.items, itemIndex, dir) };
+        return { ...c, items: moveArrayItem(c.items, from, to) };
       })
     );
-  };
+  }, []);
 
   const handleDeleteCat = (cat: SitePresetCategory) => {
     if (cat.system) {
-      Alert.alert('系統分類', '系統分類不可刪除。顯示／收合請在「快速輸入」各標題右側操作。');
+      Alert.alert('系統分類', '系統分類不可刪除。顯示／收合請在「快速輸入」或「相機回報」各標題右側操作。');
       return;
     }
     Alert.alert('刪除分類', `確定刪除「${cat.title}」與其中所有選項？`, [
@@ -301,13 +590,14 @@ export function SitePresetsSettingsModal({
       onRequestClose={onClose}
       statusBarTranslucent
     >
-      <KeyboardAvoidingView
-        style={styles.settingsKeyboardRoot}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.settingsModalCard}>
+      <GestureHandlerRootView style={styles.settingsKeyboardRoot}>
+        <KeyboardAvoidingView
+          style={styles.settingsKeyboardRoot}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.settingsModalCard}>
             <View style={styles.settingsModalHeader}>
               <Text style={styles.modalTitle}>預設值設定</Text>
               <TouchableOpacity onPress={onClose} style={{ padding: 4 }} accessibilityLabel="關閉">
@@ -315,7 +605,7 @@ export function SitePresetsSettingsModal({
               </TouchableOpacity>
             </View>
 
-            <ScrollView
+            <Animated.ScrollView
               ref={settingsScrollRef}
               style={styles.settingsModalBody}
               contentContainerStyle={styles.settingsModalBodyContent}
@@ -323,6 +613,12 @@ export function SitePresetsSettingsModal({
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="interactive"
               nestedScrollEnabled
+              scrollEnabled={!listDragging}
+              onScroll={settingsScrollHandler}
+              scrollEventThrottle={16}
+              onContentSizeChange={(_, height) => {
+                settingsContentHeight.value = height;
+              }}
             >
               <Text style={styles.settingsSectionLabel}>常用偏好</Text>
               <Text style={styles.settingsSectionHint}>開頁時帶入（有未完成草稿時仍以草稿為準）</Text>
@@ -412,103 +708,137 @@ export function SitePresetsSettingsModal({
 
               <Text style={[styles.settingsSectionLabel, { marginTop: 22 }]}>工地詞庫（全站共用）</Text>
               <Text style={styles.settingsSectionHint}>
-                可改名、排序、增刪選項。顯示／收合請在「快速輸入」標題列操作。系統分類不可刪。
+                長按左側拖曳把手可調整分類順序；展開分類後，也能拖曳其中的選項。顯示／收合請在「快速輸入」或「相機回報」標題列操作。系統分類不可刪。
               </Text>
 
               {sorted.map((cat, index) => {
-                const canMoveUp = index > 0;
-                const canMoveDown = index < sorted.length - 1;
-
                 if (cat.kind === 'floor' || cat.kind === 'materialCode') {
                   return (
-                    <View key={cat.id} style={styles.settingsGroupBlock}>
-                      <View style={styles.settingsGroupRow}>
-                        <View style={styles.settingsOrderCol}>
-                          <TouchableOpacity
-                            style={[
-                              styles.settingsOrderBtn,
-                              !canMoveUp && styles.settingsOrderBtnDisabled,
-                            ]}
-                            onPress={() => canMoveUp && handleMove(index, -1)}
-                            disabled={!canMoveUp}
-                            accessibilityLabel="分類上移"
-                          >
-                            <Ionicons
-                              name="chevron-up"
-                              size={20}
-                              color={canMoveUp ? AppTheme.accentSoft : AppTheme.border}
-                            />
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={[
-                              styles.settingsOrderBtn,
-                              !canMoveDown && styles.settingsOrderBtnDisabled,
-                            ]}
-                            onPress={() => canMoveDown && handleMove(index, 1)}
-                            disabled={!canMoveDown}
-                            accessibilityLabel="分類下移"
-                          >
-                            <Ionicons
-                              name="chevron-down"
-                              size={20}
-                              color={canMoveDown ? AppTheme.accentSoft : AppTheme.border}
-                            />
-                          </TouchableOpacity>
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <TextInput
-                            style={styles.settingsTitleInput}
-                            value={cat.title}
-                            onChangeText={(t) => updateCat(cat.id, { title: t })}
-                            placeholder="分類名稱"
-                            placeholderTextColor={AppTheme.textMuted}
-                            onFocus={() => scrollInputIntoView()}
-                          />
-                          <Text style={styles.settingsGroupCount}>
-                            {cat.kind === 'floor' ? '樓層控件' : '材料編號控件'} · 系統 · 顯示／隱藏請在標題列操作
-                          </Text>
-                        </View>
+                    <DraggableSettingsRow
+                      key={cat.id}
+                      index={index}
+                      count={sorted.length}
+                      estimatedRowHeight={CATEGORY_ROW_ESTIMATED_HEIGHT}
+                      positions={categoryPositions}
+                      scrollRef={settingsScrollRef}
+                      scrollOffset={settingsScrollOffset}
+                      scrollContentHeight={settingsContentHeight}
+                      onMove={handleMove}
+                      onDragActiveChange={handleDragActiveChange}
+                      accessibilityLabel={`長按拖曳分類 ${cat.title}`}
+                      containerStyle={styles.settingsGroupBlock}
+                      rowStyle={styles.settingsGroupRow}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <TextInput
+                          style={styles.settingsTitleInput}
+                          value={cat.title}
+                          onChangeText={(t) => updateCat(cat.id, { title: t })}
+                          placeholder="分類名稱"
+                          placeholderTextColor={AppTheme.textMuted}
+                          onFocus={() => scrollInputIntoView()}
+                        />
+                        <Text style={styles.settingsGroupCount}>
+                          {cat.kind === 'floor' ? '樓層控件' : '材料編號控件'} · 系統 · 顯示／隱藏請在標題列操作
+                        </Text>
                       </View>
-                    </View>
+                    </DraggableSettingsRow>
                   );
                 }
 
                 const isExpanded = expandedId === cat.id;
                 return (
-                  <View key={cat.id} style={styles.settingsGroupBlock}>
-                    <View style={styles.settingsGroupRow}>
-                      <View style={styles.settingsOrderCol}>
-                        <TouchableOpacity
-                          style={[
-                            styles.settingsOrderBtn,
-                            !canMoveUp && styles.settingsOrderBtnDisabled,
-                          ]}
-                          onPress={() => canMoveUp && handleMove(index, -1)}
-                          disabled={!canMoveUp}
-                          accessibilityLabel="分類上移"
-                        >
-                          <Ionicons
-                            name="chevron-up"
-                            size={20}
-                            color={canMoveUp ? AppTheme.accentSoft : AppTheme.border}
-                          />
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={[
-                            styles.settingsOrderBtn,
-                            !canMoveDown && styles.settingsOrderBtnDisabled,
-                          ]}
-                          onPress={() => canMoveDown && handleMove(index, 1)}
-                          disabled={!canMoveDown}
-                          accessibilityLabel="分類下移"
-                        >
-                          <Ionicons
-                            name="chevron-down"
-                            size={20}
-                            color={canMoveDown ? AppTheme.accentSoft : AppTheme.border}
-                          />
-                        </TouchableOpacity>
-                      </View>
+                  <DraggableSettingsRow
+                    key={cat.id}
+                    index={index}
+                    count={sorted.length}
+                    estimatedRowHeight={CATEGORY_ROW_ESTIMATED_HEIGHT}
+                    positions={categoryPositions}
+                    scrollRef={settingsScrollRef}
+                    scrollOffset={settingsScrollOffset}
+                    scrollContentHeight={settingsContentHeight}
+                    onMove={handleMove}
+                    onDragActiveChange={handleDragActiveChange}
+                    accessibilityLabel={`長按拖曳分類 ${cat.title}`}
+                    containerStyle={styles.settingsGroupBlock}
+                    rowStyle={styles.settingsGroupRow}
+                    below={
+                      isExpanded ? (
+                        <View style={styles.settingsGroupBody}>
+                          <Text style={styles.settingsDragHint}>長按左側把手後上下拖曳</Text>
+                          {cat.items.map((item, idx) => (
+                            <DraggableSettingsRow
+                              key={`${cat.id}_item_${item}_${idx}`}
+                              index={idx}
+                              count={cat.items.length}
+                              estimatedRowHeight={PRESET_ITEM_ROW_HEIGHT}
+                              scrollRef={settingsScrollRef}
+                              scrollOffset={settingsScrollOffset}
+                              scrollContentHeight={settingsContentHeight}
+                              onMove={(from, to) => handleMoveItem(cat.id, from, to)}
+                              onDragActiveChange={handleDragActiveChange}
+                              accessibilityLabel={`長按拖曳選項 ${item || idx + 1}`}
+                              rowStyle={styles.settingsItemRow}
+                              handleStyle={styles.settingsItemDragHandle}
+                            >
+                              <TextInput
+                                style={styles.settingsItemInput}
+                                value={item}
+                                onChangeText={(t) => updateItem(cat.id, idx, t)}
+                                onBlur={() => commitItemEdit(cat.id, idx)}
+                                onSubmitEditing={() => {
+                                  Keyboard.dismiss();
+                                  commitItemEdit(cat.id, idx);
+                                }}
+                                placeholder={itemPlaceholderFor(cat)}
+                                placeholderTextColor={AppTheme.textMuted}
+                                returnKeyType="done"
+                                onFocus={() => scrollInputIntoView()}
+                                accessibilityLabel={`編輯選項 ${item || ''}`}
+                                autoCapitalize={isEmbedTypeCat(cat) ? 'characters' : 'sentences'}
+                              />
+                              <TouchableOpacity
+                                onPress={() => removeItem(cat.id, idx)}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                style={styles.settingsIconBtn}
+                                accessibilityLabel={`刪除 ${item || '選項'}`}
+                              >
+                                <Ionicons name="close-circle" size={20} color={AppTheme.danger} />
+                              </TouchableOpacity>
+                            </DraggableSettingsRow>
+                          ))}
+                          {cat.items.length === 0 && (
+                            <Text style={styles.settingsEmptyHint}>還沒有選項，新增一個吧</Text>
+                          )}
+                          <View style={styles.settingsAddRow}>
+                            <TextInput
+                              style={[styles.settingsInput, { flex: 1, marginBottom: 0 }]}
+                              value={newItems[cat.id] || ''}
+                              onChangeText={(val) =>
+                                setNewItems((prev) => ({ ...prev, [cat.id]: val }))
+                              }
+                              placeholder={
+                                isEmbedTypeCat(cat)
+                                  ? `新增${cat.title.replace(/\s*埋件編號\s*$/, '')}代碼`
+                                  : `新增${cat.title}選項`
+                              }
+                              placeholderTextColor={AppTheme.textMuted}
+                              onSubmitEditing={() => addItem(cat.id)}
+                              returnKeyType="done"
+                              onFocus={() => scrollInputIntoView({ toEnd: true })}
+                              autoCapitalize={isEmbedTypeCat(cat) ? 'characters' : 'sentences'}
+                            />
+                            <TouchableOpacity
+                              style={styles.settingsAddBtn}
+                              onPress={() => addItem(cat.id)}
+                            >
+                              <Ionicons name="add" size={22} color={AppTheme.white} />
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      ) : null
+                    }
+                  >
                       <View style={{ flex: 1 }}>
                         <TextInput
                           style={styles.settingsTitleInput}
@@ -545,105 +875,7 @@ export function SitePresetsSettingsModal({
                           color={AppTheme.textMuted}
                         />
                       </TouchableOpacity>
-                    </View>
-
-                    {isExpanded && (
-                      <View style={styles.settingsGroupBody}>
-                        {cat.items.map((item, idx) => {
-                          const itemCanUp = idx > 0;
-                          const itemCanDown = idx < cat.items.length - 1;
-                          return (
-                            <View key={`${cat.id}_item_${idx}`} style={styles.settingsItemRow}>
-                              <View style={styles.settingsItemOrderCol}>
-                                <TouchableOpacity
-                                  style={[
-                                    styles.settingsItemOrderBtn,
-                                    !itemCanUp && styles.settingsOrderBtnDisabled,
-                                  ]}
-                                  onPress={() => itemCanUp && handleMoveItem(cat.id, idx, -1)}
-                                  disabled={!itemCanUp}
-                                  accessibilityLabel={`${item || '選項'} 上移`}
-                                >
-                                  <Ionicons
-                                    name="chevron-up"
-                                    size={16}
-                                    color={itemCanUp ? AppTheme.accentSoft : AppTheme.border}
-                                  />
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                  style={[
-                                    styles.settingsItemOrderBtn,
-                                    !itemCanDown && styles.settingsOrderBtnDisabled,
-                                  ]}
-                                  onPress={() => itemCanDown && handleMoveItem(cat.id, idx, 1)}
-                                  disabled={!itemCanDown}
-                                  accessibilityLabel={`${item || '選項'} 下移`}
-                                >
-                                  <Ionicons
-                                    name="chevron-down"
-                                    size={16}
-                                    color={itemCanDown ? AppTheme.accentSoft : AppTheme.border}
-                                  />
-                                </TouchableOpacity>
-                              </View>
-                              <TextInput
-                                style={styles.settingsItemInput}
-                                value={item}
-                                onChangeText={(t) => updateItem(cat.id, idx, t)}
-                                onBlur={() => commitItemEdit(cat.id, idx)}
-                                onSubmitEditing={() => {
-                                  Keyboard.dismiss();
-                                  commitItemEdit(cat.id, idx);
-                                }}
-                                placeholder={itemPlaceholderFor(cat)}
-                                placeholderTextColor={AppTheme.textMuted}
-                                returnKeyType="done"
-                                onFocus={() => scrollInputIntoView()}
-                                accessibilityLabel={`編輯選項 ${item || ''}`}
-                                autoCapitalize={isEmbedTypeCat(cat) ? 'characters' : 'sentences'}
-                              />
-                              <TouchableOpacity
-                                onPress={() => removeItem(cat.id, idx)}
-                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                style={styles.settingsIconBtn}
-                                accessibilityLabel={`刪除 ${item || '選項'}`}
-                              >
-                                <Ionicons name="close-circle" size={20} color={AppTheme.danger} />
-                              </TouchableOpacity>
-                            </View>
-                          );
-                        })}
-                        {cat.items.length === 0 && (
-                          <Text style={styles.settingsEmptyHint}>還沒有選項，新增一個吧</Text>
-                        )}
-                        <View style={styles.settingsAddRow}>
-                          <TextInput
-                            style={[styles.settingsInput, { flex: 1, marginBottom: 0 }]}
-                            value={newItems[cat.id] || ''}
-                            onChangeText={(val) =>
-                              setNewItems((prev) => ({ ...prev, [cat.id]: val }))
-                            }
-                            placeholder={
-                              isEmbedTypeCat(cat)
-                                ? `新增${cat.title.replace(/\s*埋件編號\s*$/, '')}代碼`
-                                : `新增${cat.title}選項`
-                            }
-                            placeholderTextColor={AppTheme.textMuted}
-                            onSubmitEditing={() => addItem(cat.id)}
-                            returnKeyType="done"
-                            onFocus={() => scrollInputIntoView({ toEnd: true })}
-                            autoCapitalize={isEmbedTypeCat(cat) ? 'characters' : 'sentences'}
-                          />
-                          <TouchableOpacity
-                            style={styles.settingsAddBtn}
-                            onPress={() => addItem(cat.id)}
-                          >
-                            <Ionicons name="add" size={22} color={AppTheme.white} />
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    )}
-                  </View>
+                  </DraggableSettingsRow>
                 );
               })}
 
@@ -667,7 +899,7 @@ export function SitePresetsSettingsModal({
               </View>
               {/* 鍵盤彈出時保留可捲動空間，讓底部輸入框能捲到可見區 */}
               <View style={{ height: 120 + keyboardPad }} />
-            </ScrollView>
+            </Animated.ScrollView>
 
             <View style={styles.settingsModalFooter}>
               <TouchableOpacity style={styles.modalCancelBtn} onPress={onClose}>
@@ -677,9 +909,10 @@ export function SitePresetsSettingsModal({
                 <Text style={styles.modalSaveBtnText}>完成</Text>
               </TouchableOpacity>
             </View>
+            </View>
           </View>
-        </View>
-      </KeyboardAvoidingView>
+        </KeyboardAvoidingView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -827,23 +1060,16 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   settingsGroupCount: { color: AppTheme.textMuted, fontSize: 12, marginTop: 2 },
-  settingsOrderCol: {
+  settingsDragHandle: {
+    width: 38,
+    minHeight: 44,
     marginRight: 6,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 2,
-  },
-  settingsOrderBtn: {
-    width: 32,
-    height: 28,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
     backgroundColor: 'rgba(224, 178, 122, 0.12)',
-  },
-  settingsOrderBtnDisabled: {
-    backgroundColor: 'transparent',
-    opacity: 0.55,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(224, 178, 122, 0.3)',
   },
   settingsTitleInput: {
     color: AppTheme.text,
@@ -863,6 +1089,13 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.bg,
   },
   settingsGroupBody: { paddingBottom: 14, paddingLeft: 2 },
+  settingsDragHint: {
+    color: AppTheme.textMuted,
+    fontSize: 11,
+    paddingTop: 2,
+    paddingBottom: 4,
+    paddingLeft: 4,
+  },
   settingsItemRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -872,17 +1105,11 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(74, 56, 44, 0.7)',
     gap: 4,
   },
-  settingsItemOrderCol: {
-    alignItems: 'center',
-    justifyContent: 'center',
+  settingsItemDragHandle: {
+    width: 32,
+    minHeight: 38,
     marginRight: 2,
-  },
-  settingsItemOrderBtn: {
-    width: 28,
-    height: 24,
-    borderRadius: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: 'rgba(224, 178, 122, 0.08)',
   },
   settingsItemInput: {
     flex: 1,

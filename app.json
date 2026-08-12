@@ -16,19 +16,31 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
       },
-      "softwareKeyboardLayoutMode": "resize"
+      "softwareKeyboardLayoutMode": "resize",
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
+      ]
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "output": "server"
     },
     "plugins": [
       [
         "expo-image-picker",
         {
-          "photosPermission": "需要存取相簿，以便匯入預埋件查驗表單所需的照片。"
+          "photosPermission": "需要存取相簿，以便將現場照片加入表單、待辦與 AI 語音備忘錄。"
         }
       ],
-      "expo-asset"
-    ]
+      "expo-asset",
+      "expo-audio"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "96273d3a-e7cb-4dd4-aa03-539d58d5e87c"
+      }
+    },
+    "owner": "rannix1009"
   }
 }

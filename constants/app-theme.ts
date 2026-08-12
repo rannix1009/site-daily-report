@@ -65,6 +65,8 @@ export const AppTheme = {
   successStrong: '#6a8758',
   /** 警告 */
   warning: '#d4a25a',
+  /** 錯誤／高優先度 */
+  error: '#ff5c5c',
   /** 危險／刪除 */
   danger: '#c46b5a',
   dangerSoft: 'rgba(196, 107, 90, 0.18)',
