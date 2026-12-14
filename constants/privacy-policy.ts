@@ -11,7 +11,7 @@ export const PRIVACY_APP_NAME = '工地管理';
 export const PRIVACY_POLICY_EFFECTIVE_DATE = '2026 年 12 月 15 日';
 
 /** Fill in before submitting to the App Store. Leave empty to show the fallback line. */
-export const PRIVACY_CONTACT_EMAIL = '';
+export const PRIVACY_CONTACT_EMAIL = 'rannix1009@icloud.com';
 
 export function privacyContactText(): string {
   return PRIVACY_CONTACT_EMAIL

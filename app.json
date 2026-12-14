@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "site-daily-report",
+    "name": "工地管理",
     "slug": "site-daily-report",
     "scheme": "sitedailyreport",
     "version": "1.0.15",
@@ -16,10 +16,8 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "允許工地管理在使用期間取得位置，以顯示當地天氣和指南針。天氣服務會收到約一公里精度的位置。",
         "NSPhotoLibraryAddUsageDescription": "將選取的工地照片存入你的相簿。",
         "LSApplicationQueriesSchemes": [
-          "line",
           "line"
         ],
         "ITSAppUsesNonExemptEncryption": false
@@ -46,11 +44,25 @@
         "expo-image-picker",
         {
           "photosPermission": "允許工地管理讀取相片，以便加入工地照片，或在你指定的 iPhone 相簿中搜尋相似照片。",
-          "cameraPermission": "需要使用相機拍攝工地照片，供現場回報或加入影像資料庫。"
+          "cameraPermission": "需要使用相機拍攝工地照片，供現場回報或加入影像資料庫。",
+          "microphonePermission": "需要使用麥克風錄製語音紀錄與語音輸入。錄音只會在你使用 AI 語音辨識並同意後，傳送給 OpenAI 轉成文字。"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "允許工地管理在使用期間取得位置，以顯示當地天氣和指南針。天氣服務會收到約一公里精度的位置。",
+          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysPermission": false
         }
       ],
       "expo-asset",
-      "expo-audio",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "需要使用麥克風錄製語音紀錄與語音輸入。錄音只會在你使用 AI 語音辨識並同意後，傳送給 OpenAI 轉成文字。"
+        }
+      ],
       "./lib/with-local-reminder-notifications.js"
     ],
     "extra": {
