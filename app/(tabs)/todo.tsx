@@ -22,6 +22,11 @@ import { transcribeAiAudioFile } from '@/lib/aiTranscription';
 import { askAiConsent } from '@/lib/aiConsent';
 import { findVoiceMemo, type VoiceLogRecord } from '@/lib/voiceLogStorage';
 import { TODO_STORAGE_KEY } from '@/lib/todoStorage';
+import {
+  readTodoRemindersEnabled, setTodoRemindersEnabled, syncTodoReminders, TODO_REMINDER_HOUR,
+} from '@/lib/todoReminders';
+import { searchTerms, todoMatchesQuery } from '@/lib/todoSearch';
+import { supportsSystemReminder } from '@/lib/social-break-notifications';
 import { getImageAsset, makeImageAttachment, releaseImageAsset } from '@/lib/siteImageAssets';
 import { findSiteImage, type SiteImage } from '@/lib/siteImageLibrary';
 import {
@@ -77,6 +82,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -769,6 +775,13 @@ export default function TodoScreen() {
   const [newTagColor, setNewTagColor] = useState<string>(AppTheme.tagPalette[0]);
 
   const [showCompleted, setShowCompleted] = useState(false);
+  const [todoSearch, setTodoSearch] = useState('');
+  const [remindersEnabled, setRemindersEnabled] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void readTodoRemindersEnabled().then((enabled) => { if (active) setRemindersEnabled(enabled); });
+    return () => { active = false; };
+  }, []);
   const [aiProcessingLabel, setAiProcessingLabel] = useState<string | null>(null);
   const [aiResultMessage, setAiResultMessage] = useState('');
   const [pendingFocusTodoId, setPendingFocusTodoId] = useState<string | null>(null);
@@ -786,9 +799,13 @@ export default function TodoScreen() {
     ? params.todoId : undefined;
 
   useEffect(() => {
-    if (params.aiAutoFill) {
+    if (typeof params.aiAutoFill === 'string' && params.aiAutoFill) {
+      // 清掉參數：同一句話再送一次也會重新帶入。
+      router.setParams({ aiAutoFill: '' });
       try {
         const autoFillData = JSON.parse(params.aiAutoFill as string);
+        // 只是要打開待辦時不跳出新增視窗。
+        if (typeof autoFillData?.todoText !== 'string' || !autoFillData.todoText.trim()) return;
 
         if (autoFillData.todoText) {
           setNewText(autoFillData.todoText);
@@ -815,6 +832,8 @@ export default function TodoScreen() {
         console.log('解析自動填寫參數失敗', e);
       }
     }
+    // router 不會改變；只在收到新的 AI 內容時執行。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.aiAutoFill]);
   // =====================================
 
@@ -1059,6 +1078,8 @@ export default function TodoScreen() {
 
     AsyncStorage.setItem(TODO_STORAGE_KEY, JSON.stringify(todos))
       .then(() => {
+        // 到期提醒跟著待辦更新：完成、刪除或改期限時自動調整通知。
+        void syncTodoReminders(todos);
         if (cleanupCandidates.length === 0) return;
 
         const cleanupRemovedPhotos = () => {
@@ -1575,7 +1596,43 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
 
   const todayStr = getLocalDateString(new Date());
 
-  const visibleTodos = focusedTodoId ? todos.filter(todo => todo.id === focusedTodoId) : todos;
+  const terms = focusedTodoId ? [] : searchTerms(todoSearch);
+  const searching = terms.length > 0;
+  const visibleTodos = focusedTodoId
+    ? todos.filter(todo => todo.id === focusedTodoId)
+    : searching ? todos.filter(todo => todoMatchesQuery(todo, terms)) : todos;
+
+  const changeReminders = async (enabled: boolean) => {
+    const result = await setTodoRemindersEnabled(enabled).catch(() => null);
+    if (result === 'enabled' || result === 'disabled') {
+      setRemindersEnabled(enabled);
+      void Haptics.selectionAsync();
+      if (result === 'enabled') {
+        Alert.alert('已開啟到期提醒', `有設定期限的待辦，會在到期當天早上 ${TODO_REMINDER_HOUR}:00 用 iPhone 通知提醒你。`);
+      }
+    } else if (result === 'blocked') {
+      Alert.alert('無法開啟提醒', '請到 iPhone「設定 › 工地管理 › 通知」允許通知，再回來開啟。');
+    } else {
+      Alert.alert('無法開啟提醒', '請稍後再試一次。');
+    }
+  };
+  const openReminderSettings = () => {
+    if (!supportsSystemReminder) {
+      Alert.alert('到期提醒', '請在 iPhone App 中使用到期提醒。');
+      return;
+    }
+    if (remindersEnabled) {
+      Alert.alert('待辦到期提醒', `目前已開啟：到期當天早上 ${TODO_REMINDER_HOUR}:00 會通知你。`, [
+        { text: '關閉提醒', style: 'destructive', onPress: () => { void changeReminders(false); } },
+        { text: '好', style: 'cancel' },
+      ]);
+    } else {
+      Alert.alert('開啟待辦到期提醒？', `有設定期限的待辦，會在到期當天早上 ${TODO_REMINDER_HOUR}:00 用 iPhone 通知提醒你。`, [
+        { text: '取消', style: 'cancel' },
+        { text: '開啟', onPress: () => { void changeReminders(true); } },
+      ]);
+    }
+  };
   const pendingTodos = visibleTodos.filter((t) => !t.completed).sort((a, b) => {
     const aOverdue = !!a.dueDate && a.dueDate < todayStr;
     const bOverdue = !!b.dueDate && b.dueDate < todayStr;
@@ -1637,12 +1694,20 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
           title="AI 待辦事項"
           subtitle={focusedTodoId ? undefined : pendingTodos.length > 0 ? `${pendingTodos.length} 項待辦等待處理` : '目前沒有未完成待辦'}
           right={(
-            <IosNavIconButton
-              onPress={() => setShowTagManager(true)}
-              accessibilityLabel="管理待辦標籤顏色"
-            >
-              <Ionicons name="color-palette-outline" size={22} color={AppTheme.accent} />
-            </IosNavIconButton>
+            <View style={styles.navActions}>
+              <IosNavIconButton
+                onPress={openReminderSettings}
+                accessibilityLabel={remindersEnabled ? '到期提醒已開啟' : '開啟到期提醒'}
+              >
+                <Ionicons name={remindersEnabled ? 'notifications' : 'notifications-outline'} size={22} color={AppTheme.accent} />
+              </IosNavIconButton>
+              <IosNavIconButton
+                onPress={() => setShowTagManager(true)}
+                accessibilityLabel="管理待辦標籤顏色"
+              >
+                <Ionicons name="color-palette-outline" size={22} color={AppTheme.accent} />
+              </IosNavIconButton>
+            </View>
           )}
         />
         {!!focusedTodoId && <View style={styles.calendarFocusBar}>
@@ -1665,6 +1730,22 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
         showsVerticalScrollIndicator={false}
         keyboardDismissMode="interactive"
       >
+        {!focusedTodoId && todos.length > 0 && (
+          <View style={styles.searchRow}>
+            <Ionicons name="search" size={15} color={AppTheme.textDim} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="搜尋待辦、樓層、標籤…"
+              placeholderTextColor={AppTheme.textMuted}
+              value={todoSearch}
+              onChangeText={setTodoSearch}
+              clearButtonMode="while-editing"
+              returnKeyType="search"
+              accessibilityLabel="搜尋待辦"
+            />
+          </View>
+        )}
+
         {/* 待辦清單 */}
         {(!focusedTodoId || completedTodos.length === 0) && <View style={styles.listSection}>
           <View style={styles.listHeaderRow}>
@@ -1681,8 +1762,9 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
           {pendingTodos.length === 0 ? (
             <AppEmptyState
               icon="checkmark-done-circle-outline"
-              title={focusedTodoId ? loaded ? '找不到這筆待辦' : '正在讀取待辦…' : '目前沒有待辦事項'}
-              message={focusedTodoId ? undefined : '點下方「新增待辦」建立第一筆'}
+              title={focusedTodoId ? loaded ? '找不到這筆待辦' : '正在讀取待辦…'
+                : searching ? '找不到符合的未完成待辦' : '目前沒有待辦事項'}
+              message={focusedTodoId ? undefined : searching ? '試試其他關鍵字，或查看下方已完成的項目' : '點下方「新增待辦」建立第一筆'}
             />
           ) : (
             pendingTodos.map((todo) => (
@@ -1715,7 +1797,7 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
               <Text style={styles.sectionTitle}>已完成（{completedTodos.length}）</Text>
               <Ionicons name={showCompleted ? 'chevron-up' : 'chevron-down'} size={18} color={AppTheme.textMuted} />
             </TouchableOpacity>}
-            {(showCompleted || !!focusedTodoId) &&
+            {(showCompleted || !!focusedTodoId || searching) &&
               completedTodos.map((todo) => (
                 <TodoCard
                   key={todo.id}
@@ -2384,6 +2466,13 @@ const styles = StyleSheet.create({
   addButtonText: { color: AppTheme.white, fontSize: 15, fontWeight: '700' },
 
   listSection: { marginTop: 18, paddingHorizontal: PAGE_PAD },
+  navActions: { flexDirection: 'row', alignItems: 'center' },
+  searchRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, marginHorizontal: PAGE_PAD, paddingLeft: 12,
+    minHeight: 44, borderRadius: 12, borderCurve: 'continuous', backgroundColor: AppTheme.bg,
+    borderWidth: 1, borderColor: AppTheme.borderSoft,
+  },
+  searchInput: { flex: 1, paddingVertical: 10, paddingRight: 10, color: AppTheme.text, fontSize: 15 },
   sectionTitle: { fontSize: 15, fontWeight: '700', color: AppTheme.accentSoft },
   listHeaderRow: {
     minHeight: 44,

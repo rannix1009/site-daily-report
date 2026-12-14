@@ -2,7 +2,9 @@ import { Directory, File, Paths } from 'expo-file-system';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { readOriginalRecordsForCleanup } from './originalDataSnapshot';
 
-const folders = ['reportPhotos', 'dailyReportPhotos', 'materialPlans', 'materialIssuePhotos', 'todoPhotos', 'voiceLogPhotos'] as const;
+const folders = [
+  'reportPhotos', 'dailyReportPhotos', 'materialPlans', 'materialIssuePhotos', 'todoPhotos', 'voiceLogPhotos', 'pendingRecordings',
+] as const;
 type MediaFolder = typeof folders[number];
 
 // An iOS update can change the absolute sandbox path. Keep the document-relative part.

@@ -26,6 +26,9 @@ import { fetchAiChat } from '@/lib/aiProxy';
 import { transcribeAiAudioFile } from '@/lib/aiTranscription';
 import { askAiConsent } from '@/lib/aiConsent';
 import {
+  keepPendingRecording, loadPendingRecordings, removePendingRecording, type PendingRecording,
+} from '@/lib/pendingRecordings';
+import {
   Alert,
   FlatList,
   Keyboard,
@@ -155,7 +158,7 @@ function VisiblePhotoStrip({children}: {children: React.ReactNode}) {
 export default function VoiceLogScreen() {
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const router = useRouter();
-  const { memoId, fromCalendar } = useLocalSearchParams<{ memoId?: string; fromCalendar?: string }>();
+  const { memoId, fromCalendar, aiAutoFill } = useLocalSearchParams<{ memoId?: string; fromCalendar?: string; aiAutoFill?: string }>();
   const focusedMemoId = typeof memoId === 'string' && memoId ? memoId : null;
   const [hasCheckedLogs, setHasCheckedLogs] = useState(false);
   const { selectedModel, userVocabulary } = useGlobalContext();
@@ -214,6 +217,14 @@ export default function VoiceLogScreen() {
 
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  // 使用者自己按取消時不保留錄音；離開頁面或網路失敗時保留，之後可以重新轉文字。
+  const userCancelledRef = useRef(false);
+  const [pendingRecordings, setPendingRecordings] = useState<PendingRecording[]>([]);
+  const [retryingRecordingId, setRetryingRecordingId] = useState<string | null>(null);
+  const refreshPendingRecordings = useCallback(() => {
+    loadPendingRecordings().then(setPendingRecordings).catch(() => {});
+  }, []);
+  useFocusEffect(refreshPendingRecordings);
 
   useFocusEffect(useCallback(() => () => {
     abortControllerRef.current?.abort();
@@ -230,6 +241,7 @@ export default function VoiceLogScreen() {
   }, []));
 
   const cancelProcessing = () => {
+    userCancelledRef.current = true;
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -656,6 +668,8 @@ export default function VoiceLogScreen() {
     if (!isRecording) return;
     setProcessingMsg('語音檔案處理中...');
     setIsRecording(false);
+    userCancelledRef.current = false;
+    let uri: string | null = null;
 
     try {
       await audioRecorder.stop();
@@ -666,16 +680,25 @@ export default function VoiceLogScreen() {
         });
       } catch {}
 
-      const uri = audioRecorder.uri;
+      uri = audioRecorder.uri;
       if (!uri) throw new Error('沒有產生錄音檔');
 
       abortControllerRef.current = new AbortController();
       setProcessingMsg('語音辨識中...');
       await processAudio(uri, abortControllerRef.current.signal);
     } catch (err) {
-      if ((err as Error).name === 'AbortError') return;
+      // processAudio 只在語音轉文字失敗時丟出錯誤：保留錄音，有網路時再轉。
+      const aborted = (err as Error).name === 'AbortError';
+      const kept = uri && !(aborted && userCancelledRef.current)
+        ? await keepPendingRecording(uri, 'voice_log').catch(() => null)
+        : null;
+      if (kept) refreshPendingRecordings();
+      if (aborted) return;
       console.log('錄音處理失敗', err);
-      Alert.alert('處理失敗', String((err as any)?.message || err));
+      const message = String((err as any)?.message || err);
+      Alert.alert('語音轉文字失敗', kept
+        ? message + '\n\n錄音已保留在上方「待轉文字的錄音」，有網路時可以重新轉換。'
+        : message);
     } finally {
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       setProcessingMsg(null);
@@ -745,7 +768,50 @@ export default function VoiceLogScreen() {
     }
 
     setProcessingMsg('AI 潤飾與分析中...');
-    await processText(transcript, signal);
+    try {
+      await processText(transcript, signal);
+    } catch (error) {
+      // 語音已經轉成文字：AI 整理失敗時保留原文，不讓整段內容消失。
+      setManualInput(transcript);
+      setAiDraftReady(false);
+      setDraftOriginalText('');
+      setDraftSummaryText('');
+      setCreationMode('direct');
+      setInputResultMessage((error as Error).name === 'AbortError'
+        ? '已保留語音轉出的原文，可以修改後直接建立備忘錄。'
+        : 'AI 整理失敗，已保留語音轉出的原文，可以修改後直接建立備忘錄。');
+    }
+  };
+
+  const retryPendingRecording = async (item: PendingRecording) => {
+    if (isProcessing || isRecording || retryingRecordingId) return;
+    if (!(await askAiConsent())) return;
+    createSheetRef.current?.open();
+    setRetryingRecordingId(item.id);
+    userCancelledRef.current = false;
+    abortControllerRef.current = new AbortController();
+    setProcessingMsg('語音辨識中...');
+    try {
+      await processAudio(item.uri, abortControllerRef.current.signal);
+      await removePendingRecording(item.id);
+      setPendingRecordings((current) => current.filter((recording) => recording.id !== item.id));
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        Alert.alert('還是無法轉成文字', String((err as any)?.message || err) + '\n\n錄音仍然保留，稍後可以再試。');
+      }
+    } finally {
+      setProcessingMsg(null);
+      setRetryingRecordingId(null);
+    }
+  };
+
+  const deletePendingRecording = (item: PendingRecording) => {
+    Alert.alert('刪除這段錄音？', '刪除後無法復原。', [
+      { text: '取消', style: 'cancel' },
+      { text: '刪除', style: 'destructive', onPress: () => {
+        void removePendingRecording(item.id).then(refreshPendingRecordings);
+      } },
+    ]);
   };
 
   const processText = async (originalText: string, signal?: AbortSignal) => {
@@ -759,6 +825,32 @@ export default function VoiceLogScreen() {
     setInputResultMessage('AI 已整理完成，你可以先修改內容，再建立備忘錄。');
     if (selectedInputTags.length === 0 && suggestedTag) setSelectedInputTags([suggestedTag]);
   };
+
+  // 首頁 AI 總機帶來的備忘內容：放進新增框並交給 AI 整理，使用者確認後再建立。
+  const handledAutoFillRef = useRef<string | null>(null);
+  useEffect(() => {
+    // 參數清空後重設，同一句話再送一次也會處理。
+    if (typeof aiAutoFill !== 'string' || !aiAutoFill) { handledAutoFillRef.current = null; return; }
+    if (!hasCheckedLogs || handledAutoFillRef.current === aiAutoFill) return;
+    handledAutoFillRef.current = aiAutoFill;
+    router.setParams({ aiAutoFill: '' });
+    let memoText = '';
+    try {
+      const data: unknown = JSON.parse(aiAutoFill);
+      if (data && typeof data === 'object' && typeof (data as { memoText?: unknown }).memoText === 'string') {
+        memoText = (data as { memoText: string }).memoText.trim();
+      }
+    } catch {
+      // 格式不對就只開啟頁面。
+    }
+    if (!memoText) return;
+    setCreationMode('ai');
+    setManualInput(memoText);
+    createSheetRef.current?.open();
+    void prepareAiDraft(memoText);
+    // prepareAiDraft 每次 render 都是新函式；只在收到新的內容時執行一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiAutoFill, hasCheckedLogs]);
 
   const resetCreateDraft = () => {
     setManualInput('');
@@ -1211,6 +1303,36 @@ export default function VoiceLogScreen() {
           </View>
         )}
 
+        {!focusedMemoId && pendingRecordings.length > 0 && (
+          <View style={styles.pendingCard}>
+            <View style={styles.pendingHeader}>
+              <Ionicons name="cloud-offline-outline" size={18} color={AppTheme.warning} />
+              <Text style={styles.pendingTitle}>{pendingRecordings.length} 段錄音還沒轉成文字</Text>
+            </View>
+            <Text style={styles.pendingHint}>網路不穩時錄音會先保留在這裡，有網路時按「轉成文字」。</Text>
+            {pendingRecordings.map((item) => {
+              const time = new Date(item.createdAt);
+              const label = `${time.getMonth() + 1}/${time.getDate()} ${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}`;
+              const retrying = retryingRecordingId === item.id;
+              return (
+                <View key={item.id} style={styles.pendingRow}>
+                  <Text style={styles.pendingTime}>{label}{item.source === 'home' ? '・首頁錄音' : ''}</Text>
+                  <TouchableOpacity accessibilityRole="button" style={styles.sourceMemoButton}
+                    disabled={isProcessing || isRecording || !!retryingRecordingId}
+                    onPress={() => { void retryPendingRecording(item); }}>
+                    <Text style={styles.createLinkedTodoText}>{retrying ? '轉換中…' : '轉成文字'}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={`刪除 ${label} 的錄音`}
+                    style={styles.sourceMemoButton} disabled={retrying}
+                    onPress={() => deletePendingRecording(item)}>
+                    <Ionicons name="trash-outline" size={18} color={AppTheme.danger} />
+                  </TouchableOpacity>
+                </View>
+              );
+            })}
+          </View>
+        )}
+
         {!focusedMemoId && logs.length > 0 && (
           <View style={styles.filterArea}>
             <View style={styles.compactSearchRow}>
@@ -1477,6 +1599,16 @@ const styles = StyleSheet.create({
   },
   sourceMemoTitle: { flex: 1, color: AppTheme.text, fontSize: 14, fontWeight: '700' },
   sourceMemoButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 7 },
+  pendingCard: {
+    marginHorizontal: 12, marginBottom: 8, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 4, gap: 4,
+    borderRadius: 12, borderCurve: 'continuous', backgroundColor: AppTheme.card,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: colorWithAlpha(AppTheme.warning, 0.5),
+  },
+  pendingHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  pendingTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '700' },
+  pendingHint: { color: AppTheme.textMuted, fontSize: 13, lineHeight: 18 },
+  pendingRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  pendingTime: { flex: 1, color: AppTheme.textSecondary, fontSize: 14, fontVariant: ['tabular-nums'] },
   container: {
     flex: 1,
     backgroundColor: AppTheme.bg,

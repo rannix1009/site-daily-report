@@ -21,17 +21,26 @@ import { playSocialBreakTone } from '@/lib/social-break-audio';
 
 const settingsKey = '@site_daily_report/social_break/settings/v1';
 const delays = [5, 10, 20, 30] as const;
-const contactMethods = ['iPhone 電話', 'LINE', '微信', 'WhatsApp'] as const;
+// 用一般的聯絡方式命名，不使用其他公司的 App 名稱（避免審核時被認為冒用商標）。
+const contactMethods = ['電話', '訊息', '視訊', '郵件'] as const;
 const durations = [15, '無上限'] as const;
 const deliveryModes = ['App 內橫幅', 'iPhone 通知'] as const;
 type ContactMethod = (typeof contactMethods)[number];
+// 舊版存的名稱改成新的名稱，使用者原本的選擇不會不見。
+const legacyMethods: Record<string, ContactMethod> = { 'iPhone 電話': '電話', LINE: '訊息', 微信: '視訊', WhatsApp: '郵件' };
+const replies: Record<ContactMethod, string> = {
+  電話: '我先離開一下，稍後再回電。',
+  訊息: '我先離開一下，稍後再回訊息。',
+  視訊: '我先離開一下，稍後再跟你視訊。',
+  郵件: '我先離開一下，稍後再回信。',
+};
 // Original tones synthesized by scripts/generate-social-break-tones.js. Do not
 // ship ringtones recorded from other apps or phones: they belong to their makers.
 const reminderTones: Record<ContactMethod, { asset: number; durationMs: number }> = {
-  'iPhone 電話': { asset: require('../../assets/audio/social-break-phone.wav'), durationMs: 6000 },
-  LINE: { asset: require('../../assets/audio/social-break-chime-a.wav'), durationMs: 7200 },
-  微信: { asset: require('../../assets/audio/social-break-chime-b.wav'), durationMs: 7000 },
-  WhatsApp: { asset: require('../../assets/audio/social-break-chime-c.wav'), durationMs: 7000 },
+  電話: { asset: require('../../assets/audio/social-break-phone.wav'), durationMs: 6000 },
+  訊息: { asset: require('../../assets/audio/social-break-chime-a.wav'), durationMs: 7200 },
+  視訊: { asset: require('../../assets/audio/social-break-chime-b.wav'), durationMs: 7000 },
+  郵件: { asset: require('../../assets/audio/social-break-chime-c.wav'), durationMs: 7000 },
 };
 const keepAwake = Platform.OS === 'ios' ? requireOptionalNativeModule<{
   activate: (tag: string) => Promise<boolean>; deactivate: (tag: string) => Promise<boolean>;
@@ -51,7 +60,7 @@ type Reminder = { stage: 'waiting' | 'visible'; time: number; settings: Settings
 const defaults: Settings = {
   delay: 10,
   duration: 15,
-  method: 'iPhone 電話',
+  method: '電話',
   delivery: 'App 內橫幅',
   label: '',
   sound: true,
@@ -64,7 +73,8 @@ function readSettings(raw: string): Settings {
   return {
     delay: delays.find(delay => delay === values.delay) ?? defaults.delay,
     duration: durations.find(duration => duration === values.duration) ?? defaults.duration,
-    method: contactMethods.find(method => method === values.method) ?? defaults.method,
+    method: contactMethods.find(method => method === values.method)
+      ?? (typeof values.method === 'string' ? legacyMethods[values.method] : undefined) ?? defaults.method,
     delivery: deliveryModes.find(delivery => delivery === values.delivery) ?? defaults.delivery,
     label: typeof values.label === 'string' ? values.label.slice(0, 32) : defaults.label,
     sound: typeof values.sound === 'boolean' ? values.sound : defaults.sound,
@@ -206,7 +216,7 @@ export default function SocialBreakScreen() {
   }
 
   const remaining = reminder ? Math.max(1, Math.ceil((reminder.time - clock) / 1000)) : settings.delay;
-  const reply = method === 'iPhone 電話' ? '我先離開一下，稍後再回電。' : `我先離開一下，稍後用 ${method} 回覆。`;
+  const reply = replies[method];
   const reminderLabel = reminder?.settings.label || '回覆工作聯絡';
 
   async function copyReply() {

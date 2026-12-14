@@ -6,9 +6,9 @@ import { useCallback, useRef, useState } from 'react';
 import { AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AppTheme as theme } from '@/constants/app-theme';
 import { getLocalDateString } from '@/lib/dateUtils';
-import { fetchWeather, HomeWeather, weatherLabel } from '@/lib/homeWeather';
+import { fetchWeather, HOME_WEATHER_CACHE_KEY, HomeWeather, weatherLabel } from '@/lib/homeWeather';
 
-const cacheKey = 'homeWeather_met_v1';
+const cacheKey = HOME_WEATHER_CACHE_KEY;
 const refreshInterval = 30 * 60_000;
 function validCache(data: HomeWeather | null): data is HomeWeather {
   return !!data && Number.isFinite(data.temperature) && Number.isFinite(data.fetched)

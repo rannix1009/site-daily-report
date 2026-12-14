@@ -98,3 +98,13 @@ test('a timed notification can be restored and cancellation only targets the fea
   await logic.cancelSystemReminder();
   assert.deepEqual(cancelled, [identifier]);
 });
+
+test('to-do due-date reminders are shown with sound even when the app is open', async () => {
+  const { logic, handler } = mockNotifications();
+  await logic.scheduleSystemReminder('現場聯絡', false, 0);
+  const request = { identifier: logic.TODO_REMINDER_PREFIX + '2026-12-16', content: { data: {} } };
+  const presentation = await handler().handleNotification({ request });
+  assert.equal(presentation.shouldShowBanner, true);
+  assert.equal(presentation.shouldShowList, true);
+  assert.equal(presentation.shouldPlaySound, true);
+});

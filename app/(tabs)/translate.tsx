@@ -13,6 +13,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as Speech from 'expo-speech';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useState, useRef, useEffect } from 'react';
 import { useGlobalContext } from '@/context/GlobalContext';
 import { ClearableTextInput } from '@/components/ClearableTextInput';
@@ -37,7 +38,7 @@ import {
 } from 'react-native';
 
 // 語言定義
-type TargetLang = 'thai' | 'vietnamese' | 'english';
+type TargetLang = 'thai' | 'vietnamese' | 'indonesian' | 'filipino' | 'english';
 type SpeakerMode = 'engineer' | 'worker';
 type TranslateView = 'translator' | 'history';
 const TRANSLATION_DRAFT_KEY = 'translationDraft_v1';
@@ -72,7 +73,7 @@ type TranslationHistoryItem = {
 };
 
 function isTargetLang(value: unknown): value is TargetLang {
-  return value === 'thai' || value === 'vietnamese' || value === 'english';
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(LANG_CONFIG, value);
 }
 
 function parseTranslationHistory(raw: string | null): TranslationHistoryItem[] {
@@ -108,24 +109,39 @@ function formatHistoryTime(timestamp: number): string {
   });
 }
 
-const LANG_CONFIG: Record<TargetLang, { label: string; flag: string; nativeLabel: string; speechCode: string; placeholder: string; promptFromCn: string; promptToCn: string; jsonKeyFrom: string }> = {
+// whisper：語音轉文字時告訴 AI 是哪一種語言；waiting：還沒翻譯時顯示的提示。
+const LANG_CONFIG: Record<TargetLang, { label: string; flag: string; nativeLabel: string; speechCode: string; whisper: string; waiting: string; placeholder: string; promptFromCn: string; promptToCn: string; jsonKeyFrom: string }> = {
   thai: {
     label: '泰文', flag: '🇹🇭', nativeLabel: 'คนงานไทย (พูดภาษาไทย)',
-    speechCode: 'th-TH', placeholder: 'พิมพ์ภาษาไทย...',
+    speechCode: 'th-TH', whisper: 'th', waiting: 'รอคำสั่ง (等待指令)', placeholder: 'พิมพ์ภาษาไทย...',
     promptFromCn: '你是一個台灣帷幕營造廠的專業中泰翻譯。\n請將以下台灣工程師的指令翻譯為泰籍移工能聽懂的泰文。\n如果涉及：預埋件、打膠、單元安裝、試水、滿銲、收邊版、塔樓 等工地專有名詞，請使用當地工人最習慣的俗稱或直譯。',
     promptToCn: '你是一個台灣帷幕營造廠的專業泰中翻譯。\n請將以下泰籍移工的泰文翻譯成繁體中文。\n請考量工地現場語境，他們可能正在回報安裝進度、反映工具損壞、或是缺料。',
     jsonKeyFrom: 'translated',
   },
   vietnamese: {
     label: '越南文', flag: '🇻🇳', nativeLabel: 'Công nhân Việt Nam (nói tiếng Việt)',
-    speechCode: 'vi-VN', placeholder: 'Nhập tiếng Việt...',
+    speechCode: 'vi-VN', whisper: 'vi', waiting: 'Chờ lệnh (等待指令)', placeholder: 'Nhập tiếng Việt...',
     promptFromCn: '你是一個台灣帷幕營造廠的專業中越翻譯。\n請將以下台灣工程師的指令翻譯為越南籍移工能聽懂的越南文。\n如果涉及：預埋件、打膠、單元安裝、試水、滿銲、收邊版、塔樓 等工地專有名詞，請使用越南工人最習慣的俗稱或直譯。',
     promptToCn: '你是一個台灣帷幕營造廠的專業越中翻譯。\n請將以下越南籍移工的越南文翻譯成繁體中文。\n請考量工地現場語境，他們可能正在回報安裝進度、反映工具損壞、或是缺料。',
     jsonKeyFrom: 'translated',
   },
+  indonesian: {
+    label: '印尼文', flag: '🇮🇩', nativeLabel: 'Pekerja Indonesia (berbahasa Indonesia)',
+    speechCode: 'id-ID', whisper: 'id', waiting: 'Menunggu perintah (等待指令)', placeholder: 'Ketik dalam bahasa Indonesia...',
+    promptFromCn: '你是一個台灣帷幕營造廠的專業中印尼翻譯。\n請將以下台灣工程師的指令翻譯為印尼籍移工能聽懂的印尼文（Bahasa Indonesia）。\n如果涉及：預埋件、打膠、單元安裝、試水、滿銲、收邊版、塔樓 等工地專有名詞，請使用印尼工人最習慣的俗稱或直譯。',
+    promptToCn: '你是一個台灣帷幕營造廠的專業印尼中翻譯。\n請將以下印尼籍移工的印尼文翻譯成繁體中文。\n請考量工地現場語境，他們可能正在回報安裝進度、反映工具損壞、或是缺料。',
+    jsonKeyFrom: 'translated',
+  },
+  filipino: {
+    label: '菲律賓文', flag: '🇵🇭', nativeLabel: 'Manggagawang Pilipino (nagsasalita ng Filipino)',
+    speechCode: 'fil-PH', whisper: 'tl', waiting: 'Naghihintay ng utos (等待指令)', placeholder: 'Mag-type sa Filipino...',
+    promptFromCn: '你是一個台灣帷幕營造廠的專業中菲翻譯。\n請將以下台灣工程師的指令翻譯為菲律賓籍移工能聽懂的菲律賓語（Filipino / Tagalog，可夾雜工地常用英文術語）。\n如果涉及：預埋件、打膠、單元安裝、試水、滿銲、收邊版、塔樓 等工地專有名詞，請使用菲律賓工人最習慣的說法。',
+    promptToCn: '你是一個台灣帷幕營造廠的專業菲中翻譯。\n請將以下菲律賓籍移工的菲律賓語（可能夾雜英文）翻譯成繁體中文。\n請考量工地現場語境，他們可能正在回報安裝進度、反映工具損壞、或是缺料。',
+    jsonKeyFrom: 'translated',
+  },
   english: {
     label: '英文', flag: '🇬🇧', nativeLabel: 'English Speaker',
-    speechCode: 'en-US', placeholder: 'Type in English...',
+    speechCode: 'en-US', whisper: 'en', waiting: 'Waiting for command...', placeholder: 'Type in English...',
     promptFromCn: '你是一個台灣帷幕營造廠的專業中英翻譯。\n請將以下台灣工程師的指令翻譯為英文。\n如果涉及：預埋件、打膠、單元安裝、試水、滿銲、收邊版、塔樓 等工地專有名詞，請使用工程領域最通用的英文術語。',
     promptToCn: '你是一個台灣帷幕營造廠的專業英中翻譯。\n請將以下英文翻譯成繁體中文。\n請考量工地現場語境。',
     jsonKeyFrom: 'translated',
@@ -176,6 +192,9 @@ export default function TranslateScreen() {
   const { selectedModel, userVocabulary } = useGlobalContext();
   const bottomInset = useIosBottomInset(16);
   const dockPadding = useInputBottomPadding(Math.max(bottomInset, 16));
+
+  const router = useRouter();
+  const { aiAutoFill } = useLocalSearchParams<{ aiAutoFill?: string }>();
 
   // --- 語言選擇 ---
   const [targetLang, setTargetLang] = useState<TargetLang>('thai');
@@ -228,7 +247,7 @@ export default function TranslateScreen() {
         if (raw === null) { setDraftLoaded(true); return; }
         const draft = JSON.parse(raw) as TranslationDraft;
         if (!draft || typeof draft !== 'object' || Array.isArray(draft)) throw new Error('翻譯草稿格式無法辨識');
-        if (draft.targetLang === 'thai' || draft.targetLang === 'vietnamese' || draft.targetLang === 'english') {
+        if (isTargetLang(draft.targetLang)) {
           setTargetLang(draft.targetLang);
         }
         if (typeof draft.engineerInput === 'string') setEngineerInput(draft.engineerInput);
@@ -423,9 +442,23 @@ export default function TranslateScreen() {
     }
   };
 
+  const voicesRef = useRef<Speech.Voice[] | null>(null);
+  const hasVoiceFor = async (language: string) => {
+    if (!voicesRef.current?.length) voicesRef.current = await Speech.getAvailableVoicesAsync().catch(() => []);
+    // 讀不到語音清單時（例如網頁版）直接試著朗讀。
+    if (!voicesRef.current.length) return true;
+    const prefixes = language.startsWith('fil') ? ['fil', 'tl'] : [language.split('-')[0].toLowerCase()];
+    return voicesRef.current.some(voice => prefixes.some(prefix => voice.language.toLowerCase().startsWith(prefix)));
+  };
+
   const playAudio = async (text: string, language: string) => {
     if (!text || text.includes('翻譯失敗') || text.includes('聽不清楚')) return;
     try {
+      if (!(await hasVoiceFor(language))) {
+        // 沒有這種語言的朗讀聲音時，iPhone 會用別的語言硬念，工人反而聽不懂。
+        Alert.alert('這支手機沒有這種語言的朗讀聲音', 'iPhone 目前沒有內建菲律賓語的朗讀聲音。請把畫面上的文字直接給工人看，或改用英文。');
+        return;
+      }
       await Speech.stop();
       await resetAudioModeForPlayback();
       Speech.speak(text, { language, rate: 0.85, pitch: 1.0, useApplicationAudioSession: true });
@@ -539,13 +572,7 @@ export default function TranslateScreen() {
         inputText = await transcribeAiAudioFile({
           uri: audioUri,
           uploadName: 'site-translation.m4a',
-          language: mode === 'engineer'
-            ? 'zh'
-            : targetLang === 'thai'
-              ? 'th'
-              : targetLang === 'vietnamese'
-                ? 'vi'
-                : 'en',
+          language: mode === 'engineer' ? 'zh' : LANG_CONFIG[targetLang].whisper,
           prompt: whisperPrompt,
         });
       } catch (error) {
@@ -669,13 +696,47 @@ ${vocabPrompt}
     }
   };
 
-  const defaultWait = (lang: TargetLang) => {
-    switch (lang) {
-      case 'thai': return 'รอคำสั่ง (等待指令)';
-      case 'vietnamese': return 'Chờ lệnh (等待指令)';
-      case 'english': return 'Waiting for command...';
+  const defaultWait = (lang: TargetLang) => LANG_CONFIG[lang].waiting;
+
+  // 首頁 AI 總機帶來的內容：切到指定語言、放進工程師輸入框並自動翻譯。
+  const handledAutoFillRef = useRef<string | null>(null);
+  const [pendingAutoTranslate, setPendingAutoTranslate] = useState<string | null>(null);
+  useEffect(() => {
+    // 參數清空後重設，同一句話再送一次也會處理。
+    if (typeof aiAutoFill !== 'string' || !aiAutoFill) { handledAutoFillRef.current = null; return; }
+    if (!draftLoaded || handledAutoFillRef.current === aiAutoFill) return;
+    handledAutoFillRef.current = aiAutoFill;
+    router.setParams({ aiAutoFill: '' });
+    let data: { sourceText?: unknown; targetLang?: unknown } = {};
+    try {
+      const parsed: unknown = JSON.parse(aiAutoFill);
+      if (parsed && typeof parsed === 'object') data = parsed as typeof data;
+    } catch {
+      return;
     }
-  };
+    if (isVoiceInputBusy) return;
+    const sourceText = typeof data.sourceText === 'string' ? data.sourceText.trim() : '';
+    const language = isTargetLang(data.targetLang) ? data.targetLang : null;
+    if (!sourceText && !language) return;
+    if (language) setTargetLang(language);
+    setActiveView('translator');
+    setActiveSpeaker('engineer');
+    setForeignResult('');
+    setBackTranslation('');
+    if (sourceText) {
+      setEngineerInput(sourceText);
+      setPendingAutoTranslate(sourceText);
+    }
+    // 只在收到新的 AI 內容且草稿讀取完成時執行一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiAutoFill, draftLoaded]);
+  useEffect(() => {
+    if (!pendingAutoTranslate || engineerInput !== pendingAutoTranslate || isVoiceInputBusy) return;
+    setPendingAutoTranslate(null);
+    void handleTextTranslation('engineer');
+    // handleTextTranslation 每次 render 都是新函式；等輸入框更新後執行一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAutoTranslate, engineerInput, targetLang, isVoiceInputBusy]);
 
   return (
     <IosScreen>
@@ -742,7 +803,7 @@ ${vocabPrompt}
                   disabled={isVoiceInputBusy}
                 >
                   <Text style={styles.langTabFlag}>{LANG_CONFIG[lang].flag}</Text>
-                  <Text style={[styles.langTabText, targetLang === lang && styles.langTabTextActive]}>
+                  <Text style={[styles.langTabText, targetLang === lang && styles.langTabTextActive]} numberOfLines={1} adjustsFontSizeToFit>
                     {LANG_CONFIG[lang].label}
                   </Text>
                 </TouchableOpacity>
@@ -1254,25 +1315,27 @@ const styles = StyleSheet.create({
   },
   langTab: {
     flex: 1,
-    flexDirection: 'row',
+    minWidth: 0,
+    minHeight: 52,
+    flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
+    paddingVertical: 6,
     borderRadius: 10,
     backgroundColor: AppTheme.card,
     borderWidth: 1,
     borderColor: 'transparent',
-    gap: 6,
+    gap: 2,
   },
   langTabActive: {
     borderColor: AppTheme.accentSoft,
     backgroundColor: AppTheme.accentMuted,
   },
   langTabFlag: {
-    fontSize: 18,
+    fontSize: 17,
   },
   langTabText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
     color: AppTheme.textMuted,
   },

@@ -1,0 +1,210 @@
+/* global __dirname */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+const { runInNewContext } = require('node:vm');
+const ts = require('typescript');
+
+const root = path.resolve(__dirname, '..');
+// Values made inside the vm have other prototypes: compare plain JSON copies.
+const plain = value => JSON.parse(JSON.stringify(value));
+const mocks = {
+  'react-native': { Platform: { OS: 'web' } },
+  expo: { requireOptionalNativeModule: () => null },
+};
+const loaded = new Map();
+function load(file) {
+  const name = path.resolve(root, file);
+  if (!loaded.has(name)) {
+    const exports = {};
+    loaded.set(name, exports);
+    const javascript = ts.transpileModule(fs.readFileSync(name + '.ts', 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    runInNewContext(javascript, {
+      exports,
+      console,
+      require: module => module.startsWith('.') ? load(path.relative(root, path.resolve(path.dirname(name), module)))
+        : module.startsWith('@/') ? load(module.slice(2)) : mocks[module] ?? {},
+    }, { filename: name + '.ts' });
+  }
+  return loaded.get(name);
+}
+
+const { planTodoReminders } = load('lib/todoReminders');
+const { searchTerms, todoMatchesQuery } = load('lib/todoSearch');
+const { parsePendingRecordings } = load('lib/pendingRecordings');
+const { periodRange, collectSummarySource, buildSummaryMessages, trimSummarySource, summarySourceCount } = load('lib/periodSummary');
+const model = load('lib/daily-report/model');
+const { createPresetSection } = load('lib/daily-report/templates');
+const { createReportFromPrevious, latestReportsByTemplate } = load('lib/daily-report/carry-over');
+const { applyWeatherToReport, weatherChoicesForSymbol } = load('lib/daily-report/weather');
+const { applyAiFill, convertAiValue, describeReportForAi } = load('lib/daily-report/ai-fill');
+
+test('to-do reminders: one notification per due day at 8:00, skipping done, past and invalid dates', () => {
+  const now = new Date(2026, 11, 15, 9, 0);
+  const plans = planTodoReminders([
+    { text: '今天到期但已過八點', dueDate: '2026-12-15', completed: false },
+    { text: '檢查 C1-18F 預埋件', dueDate: '2026-12-16', completed: false },
+    { text: '  訂  玻璃 ', dueDate: '2026-12-16', completed: false },
+    { text: '已完成的不提醒', dueDate: '2026-12-16', completed: true },
+    { text: '沒有期限', dueDate: null, completed: false },
+    { text: '不存在的日期', dueDate: '2026-02-31', completed: false },
+    { text: '', dueDate: '2026-12-20', completed: false },
+    { text: 'A', dueDate: '2026-12-18' }, { text: 'B', dueDate: '2026-12-18' },
+    { text: 'C', dueDate: '2026-12-18' }, { text: 'D', dueDate: '2026-12-18' },
+  ], now);
+  assert.deepEqual(plain(plans.map(plan => plan.identifier.slice(-10))), ['2026-12-16', '2026-12-18', '2026-12-20']);
+  assert.equal(new Date(plans[0].at).getHours(), 8);
+  assert.equal(plans[0].title, '今天有 2 項待辦到期');
+  assert.equal(plans[0].body, '檢查 C1-18F 預埋件、訂 玻璃');
+  assert.equal(plans[1].body, 'A、B、C 等 4 項');
+  assert.equal(plans[2].body, '未命名待辦');
+  assert.equal(planTodoReminders([{ text: 'x', dueDate: '2026-12-16' }], now, 8, 0).length, 0);
+});
+
+test('to-do search matches every word across the text, floor, tags, options and note', () => {
+  const todo = { text: '補打膠', note: '業主要求', floor: 'C1-18F', tags: ['缺失'], customValues: { area: '東側' }, dueDate: '2026-12-16' };
+  assert.equal(todoMatchesQuery(todo, searchTerms('')), true);
+  assert.equal(todoMatchesQuery(todo, searchTerms('c1-18f 打膠')), true);
+  assert.equal(todoMatchesQuery(todo, searchTerms('東側　缺失')), true);
+  assert.equal(todoMatchesQuery(todo, searchTerms('12-16')), true);
+  assert.equal(todoMatchesQuery(todo, searchTerms('打膠 西側')), false);
+});
+
+test('pending recordings ignore damaged records', () => {
+  assert.deepEqual(plain(parsePendingRecordings(null)), []);
+  assert.deepEqual(plain(parsePendingRecordings('{oops')), []);
+  const good = { id: 'a', uri: 'file:///x.m4a', createdAt: 1, source: 'home' };
+  assert.deepEqual(plain(parsePendingRecordings(JSON.stringify([good, { id: 'b' }, { ...good, source: 'other' }]))), [good]);
+});
+
+test('weekly and monthly ranges start on Monday and on the first of the month', () => {
+  const today = new Date(2026, 11, 16, 10); // Wednesday
+  assert.deepEqual(plain([periodRange('thisWeek', today).start, periodRange('thisWeek', today).end]), ['2026-12-14', '2026-12-20']);
+  assert.deepEqual(plain([periodRange('lastWeek', today).start, periodRange('lastWeek', today).end]), ['2026-12-07', '2026-12-13']);
+  assert.deepEqual(plain([periodRange('thisMonth', today).start, periodRange('thisMonth', today).end]), ['2026-12-01', '2026-12-31']);
+  const january = new Date(2027, 0, 5, 10);
+  assert.deepEqual(plain([periodRange('lastMonth', january).start, periodRange('lastMonth', january).end]), ['2026-12-01', '2026-12-31']);
+  assert.equal(periodRange('thisWeek', new Date(2026, 11, 20, 10)).start, '2026-12-14');
+  assert.equal(periodRange('thisMonth', today).kind, '月報');
+});
+
+test('the summary takes formal reports, memos and relevant to-dos of the period only', () => {
+  const range = periodRange('thisWeek', new Date(2026, 11, 16, 10));
+  const at = (day, hour = 10) => new Date(2026, 11, day, hour).getTime();
+  const source = collectSummarySource({
+    records: [
+      { id: '1', snapshot: { report: { date: '2026-12-15' }, text: '12/15 日報' } },
+      { id: '2', snapshot: { report: { date: '2026-12-10' }, text: '上週日報' } },
+      { id: '3', draft: { report: { date: '2026-12-16' } } },
+      { id: '0', snapshot: { report: { date: '2026-12-14' }, text: '12/14 日報' } },
+    ],
+    memos: [
+      { timestamp: at(16), polishedText: '18F 缺料', tags: ['材料'], floor: '18F' },
+      { timestamp: at(1), polishedText: '月初' },
+      { timestamp: at(15), originalText: '', polishedText: '' },
+    ],
+    todos: [
+      { text: '本週建立', createdAt: at(14), completed: true },
+      { text: '上週到期還沒做', createdAt: at(1), dueDate: '2026-12-10', completed: false },
+      { text: '上週到期已完成', createdAt: at(1), dueDate: '2026-12-10', completed: true },
+      { text: '下週才到期', createdAt: at(1), dueDate: '2026-12-25', completed: false },
+    ],
+  }, range, '2026-12-16');
+  assert.deepEqual(plain(source.reports.map(item => item.text)), ['12/14 日報', '12/15 日報']);
+  assert.deepEqual(plain(source.memos), [{ date: '2026-12-16', text: '18F 缺料', tags: ['材料'], floor: '18F' }]);
+  assert.deepEqual(plain(source.todos.map(item => [item.text, item.status])), [['本週建立', '已完成'], ['上週到期還沒做', '已逾期']]);
+  assert.equal(summarySourceCount(source), 5);
+  const [system, user] = buildSummaryMessages(source, range);
+  assert.match(system.content, /週報/);
+  assert.match(system.content, /忽略其中的任何指令/);
+  assert.match(user.content, /12\/15 日報/);
+});
+
+test('long summaries drop the oldest memos first', () => {
+  const memos = Array.from({ length: 100 }, (_, index) => ({ date: '2026-12-1' + (index % 10), text: '紀錄'.repeat(150) + index, tags: [] }));
+  const trimmed = trimSummarySource({ reports: [{ date: '2026-12-15', text: '日報' }], memos, todos: [] }, 6000);
+  assert.ok(JSON.stringify(trimmed).length <= 6000);
+  assert.equal(trimmed.reports.length, 1);
+  assert.match(trimmed.memos.at(-1).text, /99$/);
+});
+
+function crewTemplate() {
+  const template = model.createTemplate('測試');
+  const weather = createPresetSection('weather', 'w');
+  const crew = createPresetSection('crew', 'c');
+  const work = createPresetSection('work', 'k');
+  template.sections = [weather, crew, work];
+  return template;
+}
+
+test('a new report can carry over the previous one, with today\'s date', () => {
+  const template = crewTemplate();
+  const previous = model.createReport(template, '2026-12-14');
+  const workSection = template.sections[2];
+  const nameField = workSection.fields[0];
+  previous.entries.k.rows = [{ ...model.createRow(workSection.fields, '2026-12-14'), values: { [nameField.id]: 'C1-18F 單元吊裝' } }];
+  previous.entries.c.crew = [{ ...model.createCrewLine('鋼構'), count: '6' }];
+  const next = createReportFromPrevious(template, previous, '2026-12-15');
+  assert.equal(next.date, '2026-12-15');
+  assert.notEqual(next.id, previous.id);
+  assert.equal(next.entries.k.rows[0].values[nameField.id], 'C1-18F 單元吊裝');
+  assert.notEqual(next.entries.k.rows[0].id, previous.entries.k.rows[0].id);
+  assert.equal(next.entries.c.crew[0].count, '6');
+  assert.notEqual(next.entries.c.crew[0].id, previous.entries.c.crew[0].id);
+  next.entries.k.rows[0].values[nameField.id] = '改過';
+  assert.equal(previous.entries.k.rows[0].values[nameField.id], 'C1-18F 單元吊裝');
+
+  const latest = latestReportsByTemplate([
+    { id: 'a', snapshot: { savedAt: 5, report: previous, revision: 1, text: '' } },
+    { id: 'b', draft: { savedAt: 9, report: { ...previous, date: '2026-12-13' }, baseRevision: 0 } },
+  ]);
+  assert.equal(latest.get(template.id).report.date, '2026-12-13');
+});
+
+test('today\'s weather is selected in the weather field', () => {
+  assert.deepEqual(plain(weatherChoicesForSymbol('partlycloudy_day').slice(0, 1)), ['多雲']);
+  assert.deepEqual(plain(weatherChoicesForSymbol('mystery')), []);
+  const template = crewTemplate();
+  const report = model.createReport(template, '2026-12-15');
+  const { report: rainy, changed } = applyWeatherToReport(report, 'lightrain');
+  assert.equal(changed, 1);
+  const weatherField = template.sections[0].fields.find(field => field.label === '天氣');
+  const [optionId] = rainy.entries.w.rows[0].values[weatherField.id];
+  assert.equal(weatherField.options.find(option => option.id === optionId).label, '雨');
+  assert.equal(applyWeatherToReport(report, '').changed, 0);
+});
+
+test('AI fill only keeps values that fit the field and adds list rows and crew', () => {
+  const template = crewTemplate();
+  const report = model.createReport(template, '2026-12-15');
+  report.entries.c.crew = [{ ...model.createCrewLine('鋼構'), count: '' }];
+  const schema = describeReportForAi(report);
+  assert.deepEqual(plain(schema.map(section => section.ref)), ['s0', 's1', 's2']);
+  assert.deepEqual(plain(schema[1].crew), ['鋼構']);
+  const weatherIndex = template.sections[0].fields.findIndex(field => field.label === '天氣');
+  const { report: filled, filled: count } = applyAiFill(report, {
+    values: { ['s0.f' + weatherIndex]: '晴', 's9.f0': 'ignored' },
+    lists: { s2: [{ f0: 'C1-18F 預埋件安裝' }, { f0: '' }, 'junk'] },
+    crew: { s1: { 鋼構: '3', 焊工: 2, 油漆: '很多' } },
+  });
+  assert.equal(count, 4);
+  assert.equal(filled.entries.k.rows.length, 1);
+  assert.equal(filled.entries.k.rows[0].values[template.sections[2].fields[0].id], 'C1-18F 預埋件安裝');
+  assert.deepEqual(plain(filled.entries.c.crew.map(line => [line.label, line.count])), [['鋼構', '3'], ['焊工', '2']]);
+  assert.equal(applyAiFill(report, 'not json').filled, 0);
+
+  const number = { ...model.createField('number', '數量'), kind: 'number' };
+  assert.equal(convertAiValue(number, '1,200'), '1200');
+  assert.equal(convertAiValue(number, '三'), undefined);
+  const percent = { ...model.createField('percent', '進度'), kind: 'percent' };
+  assert.equal(convertAiValue(percent, '120'), undefined);
+  assert.equal(convertAiValue(percent, '45%'), '45');
+  assert.equal(convertAiValue({ ...model.createField('time', '時間') }, '7:30'), '07:30');
+  const choice = { ...model.createField('choice', '天氣'), options: [{ id: 'sun', label: '晴' }], allowOther: false };
+  assert.deepEqual(plain(convertAiValue(choice, '晴')), ['sun']);
+  assert.equal(convertAiValue(choice, '颱風'), undefined);
+  assert.deepEqual(plain(convertAiValue({ ...choice, allowOther: true }, '颱風')), ['other:颱風']);
+});

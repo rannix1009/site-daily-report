@@ -1,6 +1,6 @@
 import { GlobalProvider } from '@/context/GlobalContext';
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Button, Text, View } from 'react-native';
 import { preserveOriginalRecords } from '@/lib/originalDataSnapshot';
@@ -13,6 +13,7 @@ import 'react-native-reanimated';
 import { AppUpdateNotice } from '@/components/app-update-notice';
 import { AppTheme } from '@/constants/app-theme';
 import { initializeSystemReminder } from '@/lib/social-break-notifications';
+import { handleTodoReminderTaps, syncTodoReminders } from '@/lib/todoReminders';
 
 export const unstable_settings = {
   anchor: '(tabs)',
@@ -20,6 +21,16 @@ export const unstable_settings = {
 
 // A screen that throws while rendering shows a retry screen instead of closing the app.
 export { ErrorBoundary } from '@/components/app-error-boundary';
+
+/** 開 App 時重新排好待辦到期提醒；點通知時打開待辦事項。 */
+function TodoReminderBridge() {
+  const router = useRouter();
+  useEffect(() => {
+    void syncTodoReminders();
+    return handleTodoReminderTaps(path => router.push(path));
+  }, [router]);
+  return null;
+}
 
 export default function RootLayout() {
   const [ready, setReady] = useState(false);
@@ -100,6 +111,7 @@ export default function RootLayout() {
               </Stack>
               <StatusBar style="light" />
               <AppUpdateNotice />
+              <TodoReminderBridge />
             </GlobalProvider>
           </ThemeProvider>
         </BottomSheetModalProvider>

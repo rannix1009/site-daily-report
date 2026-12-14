@@ -1,9 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { usePreventRemove } from '@react-navigation/native';
-import { useFocusEffect, useNavigation } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Clipboard from 'expo-clipboard';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import type { ComponentProps } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AppEmptyState } from '@/components/ui/app-empty-state';
 import { AppButton } from '@/components/ui/app-button';
 import { DynamicReportForm } from '@/components/daily-report/fill';
@@ -30,6 +32,12 @@ import { createSimpleTemplate, type SimpleCardModule } from '@/lib/daily-report/
 import { dailyReportStorage as store } from '@/lib/daily-report/storage';
 import { openTemplateWork, recordTemplateEdit, stepTemplateHistory, type TemplateWork } from '@/lib/daily-report/template-history';
 import { BUILTIN_TEMPLATES } from '@/lib/daily-report/templates';
+import { createReportFromPrevious, latestReportsByTemplate } from '@/lib/daily-report/carry-over';
+import { applyWeatherToReport } from '@/lib/daily-report/weather';
+import { fillReportWithAi } from '@/lib/daily-report/ai-fill-request';
+import { askAiConsent } from '@/lib/aiConsent';
+import { getLocalDateString } from '@/lib/dateUtils';
+import { HOME_WEATHER_CACHE_KEY, todayWeatherSymbol } from '@/lib/homeWeather';
 
 type Page =
   | { kind: 'home' | 'choose' | 'presets' | 'template' | 'fill' | 'history' | 'preview' }
@@ -41,9 +49,11 @@ type Page =
   | { kind: 'simpleField'; sectionId: string; fieldId: string }
   | { kind: 'simpleCardSetting'; card: SimpleSettingCard; ordinal?: number }
   | { kind: 'output'; source: 'template' | 'report' }
-  | { kind: 'snapshot'; id: string };
+  | { kind: 'snapshot'; id: string }
+  | { kind: 'aiFill'; templateName: string };
 
-type ReportWork = { value: DailyReport; baseline: string; baseRevision: number };
+// aiSource：首頁 AI 總機帶來的原文，顯示在填寫頁上方方便對照。
+type ReportWork = { value: DailyReport; baseline: string; baseRevision: number; aiSource?: string };
 const HOME: Page = { kind: 'home' };
 
 function showDate(report: DailyReport) {
@@ -53,6 +63,21 @@ function showDate(report: DailyReport) {
 function orderedReports(items: SavedReport[], kind: 'draft' | 'snapshot') {
   return items.filter(item => item[kind]).sort((first, second) => (second[kind]?.savedAt ?? 0) - (first[kind]?.savedAt ?? 0));
 }
+
+/** 可以填寫的模板：至少有一個欄位、人力統計或固定文字。 */
+function canFill(value: ReportTemplate) {
+  return !!value.simple?.text.trim() || value.sections.some(section => section.visible && (section.fields.length || section.crew
+    || (section.layout?.kind === 'text' && section.layout.text.trim())));
+}
+
+/** 新日報的日期是今天時，依首頁天氣預報勾選天氣欄位。 */
+async function withTodayWeather(report: DailyReport) {
+  const today = getLocalDateString(new Date());
+  if (report.date !== today) return { report, changed: 0 };
+  const symbol = todayWeatherSymbol(await AsyncStorage.getItem(HOME_WEATHER_CACHE_KEY).catch(() => null), today);
+  return symbol ? applyWeatherToReport(report, symbol) : { report, changed: 0 };
+}
+const WEATHER_NOTICE = '已依首頁天氣預報帶入今天的天氣，請確認。';
 
 function TemplateCreationCard({ title, detail, icon, onPress }: {
   title: string; detail: string; icon: ComponentProps<typeof Ionicons>['name']; onPress: () => void;
@@ -67,6 +92,11 @@ function TemplateCreationCard({ title, detail, icon, onPress }: {
 
 export default function DailyReportScreen() {
   const navigation = useNavigation();
+  const router = useRouter();
+  const { aiAutoFill } = useLocalSearchParams<{ aiAutoFill?: string }>();
+  const starting = useRef(false);
+  const aiFillAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => aiFillAbort.current?.abort(), []);
   const [stack, setStack] = useState<Page[]>([HOME]);
   const page = stack[stack.length - 1];
   const [templates, setTemplates] = useState<ReportTemplate[] | null>(null);
@@ -136,6 +166,10 @@ export default function DailyReportScreen() {
   }, []);
   const back = useCallback(() => {
     if (running.current) return;
+    if (page.kind === 'aiFill') {
+      aiFillAbort.current?.abort();
+      return;
+    }
     const leave = () => {
       if (page.kind === 'template') setTemplate(null);
       if (page.kind === 'simpleModule') setModuleWork(null);
@@ -225,6 +259,18 @@ export default function DailyReportScreen() {
     setWork({ value, baseline: JSON.stringify(value), baseRevision });
     push({ kind: 'fill' });
   }
+  /** 新日報：先帶入今天的天氣再打開填寫頁。 */
+  async function startNewReport(value: DailyReport) {
+    if (starting.current || running.current) return;
+    starting.current = true;
+    try {
+      const { report, changed } = await withTodayWeather(value);
+      openReport(report);
+      if (changed) setNotice(WEATHER_NOTICE);
+    } finally {
+      starting.current = false;
+    }
+  }
   function openDraft(draft: ReportDraft) { openReport(draft.report, draft.baseRevision); }
   function changeReport(value: DailyReport) { setWork(current => current ? { ...current, value } : current); }
   function saveTemplate() {
@@ -267,12 +313,77 @@ export default function DailyReportScreen() {
     return '';
   }, [page.kind, work]);
 
-  function chooseTemplate(value: ReportTemplate) {
-    if (value.simple?.text.trim() || value.sections.some(section => section.visible && (section.fields.length || section.crew
-      || (section.layout?.kind === 'text' && section.layout.text.trim())))) {
-      openReport(createReport(value));
-    } else setNotice('請返回施工日報首頁，編輯這份模板並加入欄位或固定文字。');
+  function chooseTemplate(value: ReportTemplate, previous?: DailyReport) {
+    if (canFill(value)) void startNewReport(previous ? createReportFromPrevious(value, previous) : createReport(value));
+    else setNotice('請返回施工日報首頁，編輯這份模板並加入欄位或固定文字。');
   }
+
+  // 首頁 AI 總機帶來的日報內容：用最近使用的模板建立今天的日報，交給 AI 填入欄位，再讓使用者檢查。
+  const handledAutoFill = useRef<string | null>(null);
+  useEffect(() => {
+    // 參數清空後重設，同一句話再送一次也會處理。
+    if (typeof aiAutoFill !== 'string' || !aiAutoFill) { handledAutoFill.current = null; return; }
+    if (!templates || handledAutoFill.current === aiAutoFill) return;
+    handledAutoFill.current = aiAutoFill;
+    router.setParams({ aiAutoFill: '' });
+    let spoken = '';
+    try {
+      const data: unknown = JSON.parse(aiAutoFill);
+      const text = data && typeof data === 'object' ? (data as { reportText?: unknown }).reportText : '';
+      spoken = typeof text === 'string' ? text.trim() : '';
+    } catch {
+      // 格式不對就只開啟施工日報。
+    }
+    if (!spoken) return;
+    const keepText = (message: string) => {
+      void Clipboard.setStringAsync(spoken).catch(() => {});
+      setNotice(message + '你說的內容已複製，可以貼到日報中。');
+    };
+    if (work || starting.current) {
+      keepText('目前有正在填寫的日報，');
+      return;
+    }
+    const latest = latestReportsByTemplate(records);
+    const usable = templates.filter(canFill);
+    const recent = usable
+      .map(item => ({ item, savedAt: latest.get(item.id)?.savedAt ?? -1 }))
+      .sort((first, second) => second.savedAt - first.savedAt)[0]?.item;
+    if (!recent) {
+      keepText('請先建立一份施工日報模板。');
+      return;
+    }
+    starting.current = true;
+    const controller = new AbortController();
+    aiFillAbort.current = controller;
+    setNotice('');
+    setStack([HOME, { kind: 'aiFill', templateName: recent.name }]);
+    void (async () => {
+      const blank = createReport(recent);
+      const { report: withWeather, changed: weather } = await withTodayWeather(blank);
+      let value = withWeather;
+      let message = '';
+      try {
+        if (!(await askAiConsent())) throw new Error('沒有同意使用 AI，請照著上方的原文手動填寫。');
+        const { report, filled } = await fillReportWithAi(withWeather, spoken, controller.signal);
+        value = report;
+        message = filled ? `AI 已填入 ${filled} 個項目，請對照上方原文檢查後再儲存。`
+          : 'AI 找不到可以填入的欄位，請照著上方的原文手動填寫。';
+      } catch (error) {
+        message = controller.signal.aborted ? '已停止 AI 填寫，請照著上方的原文手動填寫。'
+          : (error instanceof Error && /[\u3400-\u9fff]/u.test(error.message) ? error.message : 'AI 填寫失敗。')
+            + (/原文/.test(error instanceof Error ? error.message : '') ? '' : '請照著上方的原文手動填寫。');
+      } finally {
+        starting.current = false;
+        if (aiFillAbort.current === controller) aiFillAbort.current = null;
+      }
+      // 基準是空白日報：AI 填好的內容還沒儲存，離開前會詢問。
+      setWork({ value, baseline: JSON.stringify(blank), baseRevision: 0, aiSource: spoken });
+      setStack([HOME, { kind: 'fill' }]);
+      setNotice(weather ? message + WEATHER_NOTICE : message);
+    })();
+    // 只在收到新的 AI 內容且模板讀取完成時執行一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiAutoFill, templates]);
 
   function deleteTemplate(value: ReportTemplate) {
     setConfirmation({
@@ -354,10 +465,35 @@ export default function DailyReportScreen() {
     if (page.kind === 'choose' || page.kind === 'presets') {
       const choosing = page.kind === 'choose';
       const source = choosing ? templates : BUILTIN_TEMPLATES;
+      const latest = choosing ? latestReportsByTemplate(records) : new Map<string, { report: DailyReport }>();
+      const reusable = source.flatMap(item => {
+        const previous = latest.get(item.id)?.report;
+        return previous && canFill(item) ? [{ item, previous }] : [];
+      });
       return <ReportPage key={page.kind} title={choosing ? '選擇填報模板' : '從內建模板建立'} back={back} notice={notice}>
+        {!!reusable.length && <>
+          <Heading>沿用上一份</Heading>
+          <Hint>複製上一份日報的內容，日期改成今天，只要修改有變的地方。</Hint>
+          <Panel>{reusable.map(({ item, previous }) => <MenuRow key={'reuse-' + item.id} title={item.name}
+            detail={'沿用 ' + showDate(previous) + ' 的內容'}
+            accessibilityLabel={'沿用上一份 ' + item.name}
+            press={() => chooseTemplate(item, previous)} />)}</Panel>
+          <Heading>空白日報</Heading>
+        </>}
         <Panel>{source.map(item => <MenuRow key={item.id} title={item.name}
           detail={item.simple ? '簡易模板' : item.sections.length + ' 個區塊'}
           press={() => choosing ? chooseTemplate(item) : openTemplate({ ...duplicateTemplate(item), name: item.name })} />)}</Panel>
+      </ReportPage>;
+    }
+    if (page.kind === 'aiFill') {
+      return <ReportPage key="aiFill" title="AI 填寫施工日報" subtitle={page.templateName} back={back}
+        footer={<AppButton title="停止，改成手動填寫" variant="secondary" onPress={back} />}>
+        <Panel>
+          <View style={homeStyles.aiWorking}>
+            <ActivityIndicator color={c.accent} />
+            <Text style={homeStyles.aiWorkingText}>AI 正在把你說的內容填進「{page.templateName}」…</Text>
+          </View>
+        </Panel>
       </ReportPage>;
     }
     if (page.kind === 'history') {
@@ -498,6 +634,15 @@ export default function DailyReportScreen() {
           <AppButton title="預覽及儲存" size="compact" disabled={busy}
             onPress={() => push({ kind: 'preview' })} />
         </View>}>
+        {!!work.aiSource && <Panel>
+          <Heading>你對 AI 總機說的內容</Heading>
+          <Text selectable style={homeStyles.aiSource}>{work.aiSource}</Text>
+          <View style={styles.actions}>
+            <AppButton title="複製原文" variant="secondary" size="compact" onPress={() => {
+              void Clipboard.setStringAsync(work.aiSource ?? '').then(() => setNotice('原文已複製。'), () => {});
+            }} />
+          </View>
+        </Panel>}
         <DynamicReportForm report={work.value} change={changeReport} />
         <MenuRow title="這份日報的輸出格式" press={() => push({ kind: 'output', source: 'report' })} />
       </ReportPage>;
@@ -547,6 +692,9 @@ const homeStyles = StyleSheet.create({
   creationTitle: { ...c.typography.subheadline, color: c.text, fontWeight: '600', textAlign: 'center' },
   creationDetail: { ...c.typography.caption, color: c.textMuted, textAlign: 'center' },
   pressed: { backgroundColor: c.accentMuted },
+  aiWorking: { flexDirection: 'row', alignItems: 'center', gap: c.spacing.sm, paddingVertical: c.spacing.md },
+  aiWorkingText: { ...c.typography.subheadline, color: c.text, flex: 1 },
+  aiSource: { ...c.typography.subheadline, color: c.textSecondary, paddingVertical: c.spacing.xs },
   templateActions: {
     flexDirection: 'row', flexWrap: 'wrap', gap: c.spacing.xs, justifyContent: 'flex-end', paddingVertical: c.spacing.xs,
   },

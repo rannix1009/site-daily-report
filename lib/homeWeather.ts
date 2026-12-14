@@ -12,6 +12,22 @@ export type HomeWeather = {
   rain: string; humidity: number | null; wind: number | null; days: DayWeather[];
 };
 
+/** 首頁天氣卡片存放最近一次天氣預報的位置；施工日報會用它帶入今天的天氣。 */
+export const HOME_WEATHER_CACHE_KEY = 'homeWeather_met_v1';
+
+/** 從首頁的天氣暫存找出今天的天氣代碼；沒有今天的預報時回傳空字串。 */
+export function todayWeatherSymbol(raw: string | null, today: string) {
+  try {
+    const data: unknown = raw ? JSON.parse(raw) : null;
+    const days = data && typeof data === 'object' ? (data as { days?: unknown }).days : null;
+    if (!Array.isArray(days)) return '';
+    const day = days.find(item => item && typeof item === 'object' && (item as DayWeather).date === today) as DayWeather | undefined;
+    return typeof day?.symbol === 'string' ? day.symbol : '';
+  } catch {
+    return '';
+  }
+}
+
 const rounded = (n?: number) => typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : null;
 
 export function weatherLabel(symbol = ''): [string, 'cloud-outline' | 'sunny-outline' | 'moon-outline' | 'partly-sunny-outline' | 'rainy-outline' | 'snow-outline' | 'thunderstorm-outline'] {
