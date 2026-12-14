@@ -33,6 +33,14 @@ yarn-error.*
 
 # Windows
 Thumbs.db
+desktop.ini
+
+# Local scratch scripts, recovered files and generated output (not part of the app)
+/_local_scratch/
+/output/
+/tmp/
+/scratch*
+/*.py
 
 # Logs
 logs
