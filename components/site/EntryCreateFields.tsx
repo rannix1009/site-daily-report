@@ -1,0 +1,92 @@
+import { Ionicons } from '@expo/vector-icons';
+import type { ComponentProps, ReactNode } from 'react';
+import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { AppTheme as c } from '@/constants/app-theme';
+import { EntryChoiceGroup, EntrySheetTextInput } from './EntryComposerSheet';
+import { ReportDateStrip } from './ReportDateStrip';
+
+export const ENTRY_FLOORS = ['B3', 'B2', 'B1', '1F', '2F', '3F', '4F', '5F', '6F', '7F', '8F', '9F', '10F', 'RF'];
+export const ENTRY_FIELD_ORDER = ['category', 'priority', 'note', 'floor'];
+type Choices = ComponentProps<typeof EntryChoiceGroup>['choices'];
+
+type Props = {
+  tags: Choices;
+  priorities: Choices;
+  onManage: () => void;
+  due: string | null;
+  setDue: (value: string | null) => void;
+  note: string;
+  setNote: (value: string) => void;
+  quickNote: () => void;
+  floor: string;
+  setFloor: (value: string) => void;
+  floorPresets?: string[];
+  order?: string[];
+};
+
+export function EntryCreateFields({
+  tags, priorities, onManage, due, setDue, note, setNote, quickNote,
+  floor, setFloor, floorPresets = ENTRY_FLOORS, order = ENTRY_FIELD_ORDER,
+}: Props) {
+  const fields: Record<string, ReactNode> = {
+    category: <EntryChoiceGroup title="標籤（可多選）" choices={tags} onManage={onManage} />,
+    priority: <EntryChoiceGroup title="優先度" single choices={priorities} />,
+    due: <>
+      {due && <Pressable accessibilityRole="button" accessibilityLabel="清除期限"
+        onPress={() => setDue(null)} style={styles.clear} hitSlop={5}>
+        <Text style={styles.link}>清除期限</Text>
+      </Pressable>}
+      <ReportDateStrip selectedDate={due} collapsible defaultCollapsed collapsedCaption="期限"
+        onSelectDate={date => setDue(due === date ? null : date)} footerText="" />
+    </>,
+    note: <>
+      <View style={styles.row}>
+        <Text style={styles.label}>備註</Text>
+        <Pressable style={styles.quick} accessibilityRole="button" accessibilityLabel="快速輸入備註"
+          onPress={() => { Keyboard.dismiss(); quickNote(); }} hitSlop={6}>
+          <Ionicons name="flash" size={15} color={c.accentSoft} /><Text style={styles.link}>快速輸入</Text>
+        </Pressable>
+      </View>
+      <EntrySheetTextInput accessibilityLabel="備註" style={[styles.input, styles.notes]} multiline
+        textAlignVertical="top" maxLength={1000} placeholder="補充聯絡人、數量或注意事項…"
+        placeholderTextColor={c.textDim} value={note} onChangeText={setNote} />
+    </>,
+    floor: <>
+      <Text style={styles.label}>樓層</Text>
+      <EntrySheetTextInput accessibilityLabel="樓層" style={styles.input} placeholder="例如 12F、B2 或機房層"
+        placeholderTextColor={c.textDim} value={floor} onChangeText={setFloor} />
+      {!!floorPresets.length && <ScrollView horizontal showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled" contentContainerStyle={styles.floors}>
+        {floorPresets.map(value => <Pressable key={value} accessibilityRole="button"
+          accessibilityState={{ selected: floor === value }} onPress={() => setFloor(value)}
+          style={[styles.floor, floor === value && styles.selected]}>
+          <Text style={floor === value ? styles.link : styles.label}>{value}</Text>
+        </Pressable>)}
+      </ScrollView>}
+    </>,
+  };
+  // Retain a previously saved custom field order, inserting the common deadline
+  // after priority. A new template on either screen uses the same defaults.
+  const keys = Array.from(new Set([...order, ...ENTRY_FIELD_ORDER]));
+  keys.splice(keys.indexOf('priority') + 1, 0, 'due');
+  return <View style={styles.sections}>
+    {keys.map(key => <View key={key} style={styles.section}>{fields[key]}</View>)}
+  </View>;
+}
+
+const styles = StyleSheet.create({
+  sections: { gap: 9 },
+  section: { borderRadius: 13, padding: 10, borderColor: c.border, borderWidth: 1, backgroundColor: c.card, gap: 7 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  label: { color: c.text, fontSize: 14, fontWeight: '700' },
+  clear: { alignSelf: 'flex-end', paddingVertical: 4 },
+  quick: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 },
+  link: { color: c.accentSoft, fontSize: 14, fontWeight: '600' },
+  input: { backgroundColor: c.inset, fontSize: 16, color: c.text, borderRadius: 10, padding: 10, minHeight: 44 },
+  notes: { height: 72, lineHeight: 22 },
+  floors: { gap: 6 },
+  floor: { paddingHorizontal: 12, minHeight: 38, backgroundColor: c.bg, borderRadius: 9, borderWidth: 1,
+    borderColor: c.borderSoft, justifyContent: 'center' },
+  selected: { borderColor: c.accent, backgroundColor: c.accentMuted },
+});

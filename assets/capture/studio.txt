@@ -1,0 +1,733 @@
+((G, R) => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const native = !!window.ReactNativeWebView;
+  const canvas = $('viewport'), stage = $('stage'), ctx = canvas.getContext('2d');
+  const center = rect => ({ x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 });
+  let doc, page, index = 1, base, detail, active, frame, view, gesture, color = '#e32939', weight = 2.6;
+  let tool = 'crop', ppi = 300, format = 'png', shrink = false, dirty = false;
+  let busy = false, toastTimer, redrawId, detailTimer, detailVersion = 0, renderingDetail;
+  const pages = new Map(), touches = new Map();
+  const selected = () => active.now.rect;
+  const limit = 48 * 1024 * 1024;
+  const px = ({ width, height }) => width.toLocaleString('en-US') + ' × ' + height.toLocaleString('en-US') + ' px';
+
+  let requestId = 0;
+  const pending = new Map();
+  window.captureReply = ({ id, error, value }) => {
+    const request = pending.get(id);
+    if (!request) return;
+    clearTimeout(request.timer);
+    pending.delete(id);
+    if (error) request.reject(new Error(error)); else request.resolve(value);
+  };
+  function ask(action, payload = {}) {
+    return new Promise((resolve, reject) => {
+      const id = ++requestId;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error('操作逾時，請再試一次。'));
+      }, ['photo','file','share','save','checkPhotos'].includes(action) ? 900000 : 30000);
+      pending.set(id, { resolve, reject, timer });
+      window.ReactNativeWebView.postMessage(JSON.stringify({ id, action, ...payload }));
+    });
+  }
+  function setDirty(value) {
+    dirty = value;
+    if (native) window.ReactNativeWebView.postMessage(JSON.stringify({ action: 'dirty', value }));
+    else parent.postMessage({ captureDirty: value }, '*');
+  }
+  function toast(text) {
+    clearTimeout(toastTimer);
+    $('toast').textContent = text;
+    $('toast').hidden = false;
+    toastTimer = setTimeout(() => { $('toast').hidden = true; }, 4500);
+  }
+  const progress = text => { $('progress').textContent = text; };
+  async function run(text, fn) {
+    if (busy) return;
+    busy = true;
+    $('busy').hidden = false;
+    $('toast').hidden = true;
+    progress(text);
+    stopGesture();
+    try { await fn(); }
+    catch (error) { toast(error.message || '操作失敗，請再試一次。'); }
+    finally { busy = false; $('busy').hidden = true; }
+  }
+  async function nativePick(source) {
+    const picked = await ask(source);
+    if (!picked) return;
+    try {
+      const data = new Uint8Array(picked.size);
+      for (let offset = 0; offset < data.length;) {
+        const chunk = R.bytes(await ask('read'));
+        if (!chunk.length) throw new Error('無法完整讀取檔案。');
+        data.set(chunk, offset);
+        offset += chunk.length;
+        progress('讀取中 ' + Math.round(offset / data.length * 100) + '%');
+      }
+      return { ...picked, bytes: data, mime: data[0] === 137 ? 'image/png' : 'image/jpeg' };
+    } finally { await ask('reset'); }
+  }
+  function pick(source) {
+    if (native) return run('選取檔案…', async () => {
+      const file = await nativePick(source);
+      if (file) await open(file);
+    });
+    const input = $('browse');
+    input.value = '';
+    input.accept = (source === 'file' ? 'application/pdf,.pdf,' : '') + 'image/jpeg,image/png,.jpg,.jpeg,.png';
+    input.click();
+  }
+  $('browse').onchange = () => {
+    const file = $('browse').files[0];
+    if (!file) return;
+    run('讀取圖面…', async () => {
+      if (!file.size || file.size > limit) throw new Error('請選擇 48 MB 以內且有內容的檔案。');
+      const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      if (!pdf && !/\.(jpg|jpeg|png)$/i.test(file.name)) throw new Error('支援 PDF、JPG 或 PNG。');
+      await open({ name: file.name, pdf, mime: file.type, bytes: new Uint8Array(await file.arrayBuffer()) });
+    });
+  };
+  $('file').onclick = () => pick('file');
+  $('photo').onclick = () => pick('photo');
+  $('demo').onclick = () => run('開啟範例圖…', async () => open(await R.sample()));
+  function showEditor(open) {
+    $('start').hidden = open;
+    $('edit').hidden = !open;
+    $('resume').hidden = !doc;
+  }
+  $('resume').onclick = () => showEditor(true);
+  $('change').onclick = async () => {
+    if (dirty && !(await dialog('更換圖面？', '開啟其他檔案後，這份圖面的框選與標註會清除。'))) return;
+    showEditor(false);
+  };
+  async function open(file) {
+    progress('載入圖面…');
+    const next = await R.open(file);
+    try { await showPage(1, next); }
+    catch (error) { await next.close(); throw error; }
+    $('filename').textContent = file.name;
+    shrink = false;
+    setDirty(false);
+    update();
+  }
+  async function showPage(n, next = doc) {
+    const newPage = await next.at(n);
+    const scale = Math.min(1920 / Math.max(newPage.w, newPage.h), newPage.pdf ? Infinity : 1);
+    const preview = await R.region(newPage, newPage, G.dimensions(newPage, scale));
+    invalidateDetail();
+    if (renderingDetail) await renderingDetail;
+    R.release(base);
+    page?.pdfPage?.cleanup();
+    if (next !== doc) {
+      if (doc) await doc.close();
+      pages.clear();
+      resumePage = 1;
+      $('batchMarks').checked = false;
+      $('batchStatus').hidden = true;
+    }
+    doc = next;
+    base = preview;
+    page = newPage;
+    index = n;
+    if (!pages.has(n)) pages.set(n, {
+      now: { rect: G.bounds(page.w, page.h), marks: [] }, undo: [], redo: [],
+    });
+    active = pages.get(n);
+    shrink = false;
+    $('pager').hidden = doc.count < 2;
+    $('allPages').hidden = !page.pdf;
+    $('bottom').classList.toggle('pdf', page.pdf);
+    $('filename').hidden = doc.count > 1;
+    $('prevPage').disabled = index === 1;
+    $('nextPage').disabled = index === doc.count;
+    $('pageIndex').value = index;
+    $('pages').textContent = '/ ' + doc.count;
+    showEditor(true);
+    choose('crop');
+    resize(true);
+    update();
+  }
+  function go(n) {
+    $('pageIndex').value = index;
+    if (!Number.isInteger(n) || n < 1 || n > doc.count) return toast('請輸入 1 到 ' + doc.count + ' 的頁碼。');
+    if (index !== n) run('切換頁面…', () => showPage(n));
+  }
+  $('prevPage').onclick = () => go(index - 1);
+  $('nextPage').onclick = () => go(index + 1);
+  $('pageIndex').onfocus = e => e.target.select();
+  $('pageIndex').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+  $('pageIndex').onchange = e => go(Number(e.target.value));
+
+  function update() {
+    $('undo').disabled = !active.undo.length;
+    $('redo').disabled = !active.redo.length;
+    $('summary').textContent = format.toUpperCase() + ' · ' + (page.pdf ? plan().ppi + ' PPI' : shrink ? '縮小輸出' : '原始像素');
+    $('pixels').textContent = px(plan());
+    requestDraw();
+  }
+  function edit(now) {
+    active.undo.push(active.now);
+    if (active.undo.length > 60) active.undo.shift();
+    active.now = now;
+    active.redo = [];
+    shrink = false;
+    setDirty(true);
+    update();
+  }
+  function history(from, to) {
+    if (!active[from].length) return;
+    active[to].push(active.now);
+    active.now = active[from].pop();
+    shrink = false;
+    setDirty(true);
+    update();
+  }
+  $('undo').onclick = () => history('undo', 'redo');
+  $('redo').onclick = () => history('redo', 'undo');
+  $('full').onclick = () => {
+    const r = selected();
+    if (r.w !== page.w || r.h !== page.h) edit({ ...active.now, rect: G.bounds(page.w, page.h) });
+    resetView();
+  };
+  function dialog(title, help, placeholder) {
+    const panel = $('note');
+    $('noteTitle').textContent = title;
+    $('noteHelp').textContent = help;
+    const input = $('label');
+    input.hidden = !placeholder;
+    input.value = '';
+    input.placeholder = placeholder || '';
+    $('confirm').textContent = placeholder ? '加入' : '更換';
+    panel.returnValue = '';
+    panel.showModal();
+    if (placeholder) input.focus();
+    return new Promise(resolve => {
+      panel.onclose = () => resolve(panel.returnValue === 'ok' ? (placeholder ? input.value.trim() : true) : null);
+      $('cancel').onclick = () => panel.close();
+      $('textForm').onsubmit = event => {
+        event.preventDefault();
+        if (placeholder && !input.value.trim()) return input.focus();
+        panel.close('ok');
+      };
+    });
+  }
+
+  function resize(reset) {
+    if (!page || stage.clientWidth < 30 || stage.clientHeight < 30) return;
+    const old = frame;
+    frame = G.bounds(stage.clientWidth, stage.clientHeight);
+    const ratio = Math.min(3, window.devicePixelRatio || 1);
+    canvas.width = Math.round(frame.w * ratio);
+    canvas.height = Math.round(frame.h * ratio);
+    if (reset || !old || !view || view.scale <= G.fit(page, old).scale * 1.01) resetView();
+    else {
+      view = G.position(page, frame, view.scale, G.pagePoint(center(old), view), center(frame));
+      requestDraw();
+      refine();
+    }
+  }
+  new ResizeObserver(() => resize(false)).observe(stage);
+  function resetView() {
+    view = G.fit(page, frame);
+    invalidateDetail();
+    requestDraw();
+  }
+  function zoom(factor, pivot = center(frame)) {
+    view = G.position(page, frame, view.scale * factor, G.pagePoint(pivot, view), pivot);
+    requestDraw();
+    refine();
+  }
+  $('plus').onclick = () => zoom(1.6);
+  $('minus').onclick = () => zoom(1 / 1.6);
+  $('fit').onclick = resetView;
+  stage.onwheel = e => {
+    e.preventDefault();
+    if (!busy) zoom(e.deltaY > 0 ? 0.85 : 1.18, local(e));
+  };
+  function invalidateDetail() {
+    clearTimeout(detailTimer);
+    detailVersion++;
+    R.release(detail?.image);
+    detail = undefined;
+  }
+  // Render only the visible tile after the fingers stop. Until then move the
+  // lightweight overview, so even an A0 page can be panned smoothly.
+  function refine() {
+    clearTimeout(detailTimer);
+    const version = ++detailVersion;
+    if (view.scale * canvas.width / frame.w <= base.width / page.w) return;
+    detailTimer = setTimeout(async () => {
+      if (renderingDetail) await renderingDetail;
+      if (version !== detailVersion || busy) return;
+      const rect = G.visible(view, frame, page);
+      const scale = Math.min(2200 / Math.max(rect.w, rect.h), page.pdf ? view.scale * canvas.width / frame.w : 1);
+      renderingDetail = R.region(page, rect, G.dimensions(rect, scale)).then(image => {
+        if (version !== detailVersion) return R.release(image);
+        R.release(detail?.image);
+        detail = { image, rect };
+        requestDraw();
+      }).catch(() => { if (version === detailVersion) toast('細節預覽失敗，請縮小後重試。'); });
+      await renderingDetail;
+    }, 160);
+  }
+  function requestDraw() {
+    if (!redrawId) redrawId = requestAnimationFrame(draw);
+  }
+  function draw() {
+    redrawId = 0;
+    if (!frame || !page || !view) return;
+    $('percent').textContent = Math.round(view.scale / G.fit(page, frame).scale * 100) + '%';
+    ctx.setTransform(canvas.width / frame.w, 0, 0, canvas.height / frame.h, 0, 0);
+    ctx.clearRect(0, 0, frame.w, frame.h);
+    ctx.save();
+    ctx.translate(view.x, view.y);
+    ctx.scale(view.scale, view.scale);
+    ctx.drawImage(base, 0, 0, page.w, page.h);
+    if (detail) {
+      const { image, rect } = detail;
+      ctx.drawImage(image, rect.x, rect.y, rect.w, rect.h);
+    }
+    ctx.beginPath();
+    ctx.rect(0, 0, page.w, page.h);
+    ctx.clip();
+    for (const mark of active.now.marks) R.drawMark(ctx, mark);
+    if (gesture?.mark) R.drawMark(ctx, gesture.mark);
+    ctx.restore();
+    const rect = gesture?.rect || selected();
+    const a = G.projected(rect, view);
+    const w = rect.w * view.scale, h = rect.h * view.scale;
+    ctx.beginPath();
+    ctx.rect(0, 0, frame.w, frame.h);
+    ctx.rect(a.x, a.y, w, h);
+    ctx.fillStyle = 'rgba(0,0,0,.54)';
+    ctx.fill('evenodd');
+    ctx.strokeStyle = '#E9B949';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(a.x, a.y, w, h);
+    if (tool === 'crop') {
+      for (const p of G.corners(rect)) {
+        const point = G.projected(p, view);
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 6, 0, 2 * Math.PI);
+        ctx.fillStyle = '#E9B949';
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#202124';
+        ctx.stroke();
+      }
+      if (w > 62 && h > 62 && (rect.w < page.w || rect.h < page.h)) {
+        const c = G.projected(center(rect), view);
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, 14, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(32,33,36,.75)';
+        ctx.fill();
+        ctx.strokeStyle = 'white';
+        ctx.beginPath();
+        for (let i = 0; i < 4; i++) {
+          const angle = i * Math.PI / 2;
+          const x = Math.cos(angle), y = Math.sin(angle);
+          ctx.moveTo(c.x, c.y);
+          ctx.lineTo(c.x + x * 9, c.y + y * 9);
+          ctx.lineTo(c.x + 6*x + 3*y, c.y + 6*y - 3*x);
+          ctx.moveTo(c.x + 9*x, c.y + 9*y);
+          ctx.lineTo(c.x + 6*x - 3*y, c.y + 6*y + 3*x);
+        }
+        ctx.stroke();
+      }
+    }
+    if (gesture?.rect && rect.w && rect.h) $('pixels').textContent = px(G.outputPlan(rect, page.pdf, ppi));
+  }
+
+  const hints = {
+    crop: '拖曳框選，拉角調整，雙指可放大圖面',
+    pan: '單指移動圖面，雙指縮放',
+    arrow: '從起點拖向要指出的位置',
+    circle: '沿對角線拖曳，圈出要標記的地方',
+    text: '點選要放文字的位置',
+    dim: '拖曳兩端，再手動輸入尺寸和單位',
+  };
+  function choose(next) {
+    stopGesture();
+    tool = next;
+    for (const button of $('tools').children) button.setAttribute('aria-pressed', button.dataset.tool === tool);
+    $('stylebar').hidden = tool === 'crop' || tool === 'pan';
+    $('hint').textContent = hints[tool];
+    stage.style.cursor = tool === 'pan' ? 'grab' : 'crosshair';
+    requestDraw();
+  }
+  for (const button of $('tools').children) button.onclick = () => choose(button.dataset.tool);
+  function appearance() {
+    $('stylebar').replaceChildren();
+    for (const [name, value] of [['紅','#e32939'],['藍','#0065d6'],['綠','#04854e'],['黑','#141617'],
+      ['細',1.6],['中',2.6],['粗',4]]) {
+      const dot = document.createElement('button');
+      if (typeof value === 'string') {
+        const swatch = document.createElement('span');
+        swatch.className = 'swatch';
+        swatch.style.background = value;
+        dot.append(swatch);
+        dot.ariaLabel = name + '色';
+      } else {
+        dot.textContent = name;
+        dot.ariaLabel = name + '線條';
+      }
+      dot.setAttribute('aria-pressed', color === value || weight === value);
+      dot.onclick = () => {
+        if (typeof value === 'string') color = value; else weight = value;
+        appearance();
+      };
+      $('stylebar').append(dot);
+    }
+  }
+  appearance();
+
+  function local(e) {
+    const rect = stage.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+  function stopGesture() {
+    touches.clear();
+    gesture = null;
+    if (page) update();
+  }
+  stage.onpointerdown = e => {
+    if (!page || busy || e.button !== 0 || touches.size >= 2) return;
+    e.preventDefault();
+    const point = local(e);
+    // Keep implicit touch capture on the canvas. Transferring it to the
+    // parent can bubble a lostpointercapture before the first move.
+    canvas.setPointerCapture(e.pointerId);
+    touches.set(e.pointerId, point);
+    if (touches.size === 2) {
+      const [a, b] = [...touches.values()];
+      gesture = { kind: 'pinch', scale: view.scale, pivot: G.pagePoint(G.mid(a, b), view), distance: Math.max(1, G.distance(a, b)) };
+      update();
+      return;
+    }
+    const raw = G.pagePoint(point, view), rect = selected();
+    const start = G.pagePoint(point, view, page);
+    gesture = { kind: tool, start, point, pivot: raw };
+    if (tool === 'crop') {
+      const corners = G.corners(rect);
+      const distances = corners.map(p => G.distance(G.projected(p, view), point));
+      const hit = distances.indexOf(Math.min(...distances));
+      if (distances[hit] <= 20) {
+        gesture.kind = 'resize';
+        gesture.start = corners[(hit + 2) % 4];
+      } else if (Math.min(rect.w, rect.h) * view.scale > 62 && (rect.w < page.w || rect.h < page.h) &&
+        G.distance(G.projected(center(rect), view), point) < 22) gesture.kind = 'shift';
+      else if (!G.inside(raw, page)) gesture.kind = 'pan';
+    } else if (tool !== 'pan' && !G.inside(raw, rect)) {
+      gesture = null;
+      toast('請在黃色框內標註。');
+    }
+  };
+  function move(e) {
+    if (!touches.has(e.pointerId) || !gesture) return;
+    const point = local(e);
+    touches.set(e.pointerId, point);
+    const g = gesture;
+    if (g.kind === 'pinch') {
+      const [a, b] = [...touches.values()];
+      view = G.position(page, frame, g.scale * G.distance(a, b) / g.distance, g.pivot, G.mid(a, b));
+    } else if (g.kind === 'pan') {
+      view = G.position(page, frame, view.scale, g.pivot, point);
+    } else {
+      const end = G.pagePoint(point, view, page);
+      if (g.kind === 'crop' || g.kind === 'resize') g.rect = G.box(g.start, end);
+      else if (g.kind === 'shift') g.rect = G.shift(selected(), { x: end.x - g.start.x, y: end.y - g.start.y }, page);
+      else {
+        const rect = selected();
+        end.x = G.limit(end.x, rect.x, rect.x + rect.w);
+        end.y = G.limit(end.y, rect.y, rect.y + rect.h);
+        g.mark = { kind: g.kind, a: g.start, b: end, color, weight: weight / view.scale };
+      }
+    }
+    requestDraw();
+  }
+  stage.onpointermove = move;
+  stage.onpointerup = async e => {
+    if (!touches.has(e.pointerId)) return;
+    move(e);
+    const g = gesture;
+    stopGesture();
+    if (!g) return;
+    if (g.kind === 'pan' || g.kind === 'pinch') { refine(); return; }
+    if (g.rect) {
+      if (G.distance(local(e), g.point) < 3) return;
+      if (Math.min(g.rect.w, g.rect.h) * view.scale < 9) return toast('範圍太小，請先放大圖面。');
+      if (!page.pdf) {
+        const { x,y,w,h } = g.rect;
+        g.rect = G.box({ x: Math.floor(x), y: Math.floor(y) }, { x: Math.ceil(x + w), y: Math.ceil(y + h) });
+      }
+      edit({ ...active.now, rect: g.rect });
+      $('hint').textContent = '拖動中央移框，拉角調整，框內外都可重新框選';
+    } else if (g.mark) {
+      const mark = g.mark;
+      if (mark.kind !== 'text' && G.distance(mark.a, mark.b) * view.scale < 6) return;
+      if (mark.kind === 'circle' && Math.min(Math.abs(mark.a.x - mark.b.x), Math.abs(mark.a.y - mark.b.y)) * view.scale < 3) return;
+      if (mark.kind === 'text' || mark.kind === 'dim') {
+        mark.text = mark.kind === 'text' ? await dialog('文字標註', '文字從點選位置往右顯示。', '例如  預埋件位置') :
+          await dialog('標註尺寸', '請填入圖面標示或實測值，系統不會推算現場尺寸。', '例如  1,200 mm');
+        if (!mark.text) return;
+      }
+      edit({ ...active.now, marks: [...active.now.marks, mark] });
+    }
+  };
+  stage.onpointercancel = stopGesture;
+  canvas.onlostpointercapture = e => {
+    if (touches.has(e.pointerId) && !canvas.hasPointerCapture(e.pointerId)) stopGesture();
+  };
+  stage.oncontextmenu = e => e.preventDefault();
+
+  let tier = 3;
+  const plan = () => G.outputPlan(selected(), page.pdf, ppi, shrink, tier);
+  const pixelsLabel = n => n >= 100000000 ? Number((n / 100000000).toFixed(3)) + ' 億像素'
+    : n < 10000 ? n.toLocaleString('en-US') + ' 像素'
+    : Math.round(n / 10000).toLocaleString('en-US') + ' 萬像素';
+  const sheet = $('export');
+  function settings() {
+    const original = G.outputPlan(selected(), page.pdf, ppi, false, tier);
+    const size = plan();
+    $('outSize').textContent = px(size) + ' · ' + size.ppi + ' PPI';
+    const count = pixelsLabel(size.width * size.height);
+    const heavy = size.width * size.height > 64000000;
+    $('mode').textContent = size.tooLarge ? '超過目前輸出上限' :
+      [size.tier, count, size.tiled ? '分塊合成單檔' : '直接輸出'].join(' · ');
+    $('budgetLabel').textContent = '輸出上限 · ' + pixelsLabel(G.tiers[tier].pixels);
+    Array.from($('levels').children).forEach((button, i) => button.setAttribute('aria-pressed', i === tier));
+    $('qualityTitle').textContent = page.pdf ? '輸出畫質（PPI）' : '列印密度（PPI）';
+    for (const button of $('quality').children) button.setAttribute('aria-pressed', Number(button.textContent) === ppi);
+    for (const button of $('format').children) button.setAttribute('aria-pressed', button.textContent.toLowerCase() === format);
+    $('oversize').hidden = !original.tooLarge;
+    if (original.tooLarge) {
+      $('limit').textContent = shrink ? '已等比例縮小，保留整個選區。' :
+        (tier < 3 ? '可提高輸出上限，或保留選區、等比例縮小。' : '超過 3.2 億像素或單邊 32,768 px。要維持畫質，請縮小框選範圍。');
+      $('fitSize').textContent = shrink ? '還原原始設定' : '等比例縮小至 ' + px(G.outputPlan(selected(), page.pdf, ppi, true, tier));
+    }
+    $('save').hidden = !native || format === 'pdf';
+    $('share').textContent = native ? (format === 'pdf' ? '分享或儲存 PDF' : '分享・LINE') : '下載 ' + format.toUpperCase();
+    $('share').disabled = $('save').disabled = size.tooLarge;
+    const source = page.pdf ? '依原始 PDF 重繪。' : '調整列印密度不會增加照片細節。';
+    $('explain').textContent = (heavy && !size.tooLarge ? '大型圖面可能需數分鐘，請保持畫面開啟。單檔上限 256 MB。' : '') +
+      source + (format === 'pdf' ? '只保留選區，標註合併為單頁影像。' :
+      format === 'jpg' ? 'JPG 檔案較小，適合分享照片。' : 'PNG 無損壓縮，適合圖面與小字。') +
+      (native ? '分享時可選 LINE 或「儲存到檔案」。' : '');
+    update();
+  }
+  Array.from($('levels').children).forEach((button, i) => {
+    button.onclick = () => { tier = i; shrink = G.outputPlan(selected(), page.pdf, ppi, false, tier).tooLarge; settings(); };
+  });
+  for (const button of $('quality').children) button.onclick = () => { ppi = Number(button.textContent); shrink = false; settings(); };
+  for (const button of $('format').children) button.onclick = () => { format = button.textContent.toLowerCase(); settings(); };
+  $('fitSize').onclick = () => { shrink = !shrink; settings(); };
+  $('next').onclick = () => run('產生預覽…', async () => {
+    const rect = selected();
+    const preview = await R.region(page, rect, G.dimensions(rect, Math.min(940 / rect.w, 720 / rect.h)), active.now.marks);
+    $('preview').replaceChildren(preview);
+    settings();
+    sheet.showModal();
+    sheet.scrollTop = 0;
+  });
+  $('back').onclick = () => sheet.close();
+  sheet.onclose = () => { R.release($('preview').firstChild); $('preview').replaceChildren(); };
+
+  let cancelled = false;
+  $('stopOutput').onclick = () => {
+    cancelled = true;
+    $('stopOutput').disabled = true;
+    progress('正在取消…');
+  };
+  function check() {
+    if (cancelled) throw new Error('已取消輸出，框選與標註已保留。');
+  }
+
+  // Only the current 384 KiB packet crosses the native bridge. Wait for
+  // acknowledgement before reusing it, even when compression runs faster.
+  function destination(kind = format) {
+    let length = 0, used = 0;
+    const packet = new Uint8Array(384 * 1024);
+    const parts = [];
+    async function flush() {
+      if (!used) return;
+      check();
+      const part = new Blob([packet.subarray(0, used)]);
+      used = 0;
+      if (!native) { parts.push(part); return; }
+      const body = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = () => reject(new Error('檔案讀取失敗。'));
+        reader.readAsDataURL(part);
+      });
+      await ask('write', { body });
+    }
+    async function write(bytes) {
+      length += bytes.length;
+      const mb = kind === 'zip' && native ? 1024 : 256;
+      if (length > mb * 1024 * 1024) throw new Error('單檔超過 ' + mb + ' MB，請降低畫質或改用 JPG。');
+      for (let pos = 0; pos < bytes.length;) {
+        const n = Math.min(packet.length - used, bytes.length - pos);
+        packet.set(bytes.subarray(pos, pos + n), used);
+        pos += n;
+        used += n;
+        if (used === packet.length) await flush();
+      }
+    }
+    async function finish(action, batch = false) {
+      await flush();
+      check();
+      if (!batch || action === 'share') $('stopOutput').hidden = $('meter').hidden = true;
+      if (native) {
+        if (!batch || action === 'share') progress(action === 'save' ? '存入相簿…' : '開啟分享選單…');
+        await ask(action, {size: length});
+        if (!batch && action === 'save') toast('已儲存到相簿。');
+      } else {
+        const a = document.createElement('a');
+        const type = {png:'image/png', jpg:'image/jpeg', pdf:'application/pdf', zip:'application/zip'}[kind];
+        a.href = URL.createObjectURL(new Blob(parts, {type}));
+        a.download = (kind === 'zip' ? '整份圖面-' : '圖面擷取-第' + index + '頁-') + Date.now() + '.' + kind;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        if (!batch) toast('已產生 ' + kind.toUpperCase() + '，請查看瀏覽器下載項目。');
+      }
+    }
+    return { write, finish };
+  }
+  function output(action) {
+    const size = plan();
+    if (busy || size.tooLarge) return;
+    sheet.close();
+    run('正在擷取 ' + px(size) + '…', async () => {
+      cancelled = false;
+      $('stopOutput').disabled = false;
+      $('stopOutput').hidden = false;
+      $('meter').hidden = !size.tiled;
+      $('meter').value = 0;
+      const file = destination();
+      try {
+        invalidateDetail();
+        if (renderingDetail) await renderingDetail;
+        if (native) await ask('beginStream', {format});
+        if (size.tiled) {
+          await CaptureTiles.stream(page, selected(), active.now.marks, size, format, file.write, fraction => {
+            check();
+            $('meter').value = fraction;
+            progress('分塊輸出 ' + Math.floor(fraction * 100) + '% · ' + px(size));
+          }, check);
+        } else {
+          const blob = await R.encode(page, selected(), active.now.marks, size, format);
+          check();
+          await file.write(new Uint8Array(await blob.arrayBuffer()));
+        }
+        await file.finish(action);
+      } finally {
+        $('stopOutput').hidden = $('meter').hidden = true;
+        if (native) await ask('reset');
+        refine();
+      }
+    });
+  }
+  $('save').onclick = () => output('save');
+  $('share').onclick = () => output('share');
+
+  const batch = $('batch');
+  let batchFormat = 'png', batchPpi = 300, resumePage = 1;
+  function batchSettings() {
+    $('batchInfo').textContent = doc.count + ' 頁 → ' + doc.count + ' 張 ' + batchFormat.toUpperCase();
+    for (const b of $('batchFormats').children) b.setAttribute('aria-pressed', b.dataset.format === batchFormat);
+    for (const b of $('batchQuality').children) b.setAttribute('aria-pressed', Number(b.textContent) === batchPpi);
+    const size = G.outputPlan(page, true, batchPpi, $('batchFit').checked);
+    const raw = G.outputPlan(page, true, batchPpi);
+    $('batchHint').textContent = '第 ' + index + ' 頁整頁約 ' + px(size) +
+      (raw.tooLarge ? (size.tooLarge ? '（超出上限）' : '（縮至 ' + size.ppi + ' PPI）') : '') +
+      '。每頁上限 3.2 億像素、單邊 32,768 px、256 MB。轉換時請保持畫面開啟。';
+    $('includeMarks').hidden = !Array.from(pages.values()).some(p => p.now.marks.length);
+    $('batchPhotos').hidden = !native;
+    $('batchResume').hidden = !native || resumePage === 1;
+    $('batchResume').textContent = '從第 ' + resumePage + ' 頁繼續存入相簿';
+    $('batchPhotos').textContent = (resumePage > 1 ? '重新從第 1 頁儲存' : '全部存入相簿') + '（' + doc.count + ' 張）';
+    $('batchZip').textContent = native ? '分享 ZIP 或儲存到檔案' : '下載 ZIP（' + doc.count + ' 張）';
+    $('batchZip').classList.toggle('primary', !native);
+  }
+  function showBatch(message) {
+    if (message) {
+      $('batchStatus').hidden = false;
+      $('batchStatus').textContent = message;
+    }
+    batchSettings();
+    batch.showModal();
+    batch.scrollTop = message ? batch.scrollHeight : 0;
+  }
+  $('allPages').onclick = () => { if (page.pdf && !busy) showBatch(); };
+  $('batchBack').onclick = () => batch.close();
+  $('batchFit').onchange = batchSettings;
+  for (const b of $('batchFormats').children) b.onclick = () => { batchFormat = b.dataset.format; batchSettings(); };
+  for (const b of $('batchQuality').children) b.onclick = () => { batchPpi = Number(b.textContent); batchSettings(); };
+  function converting(value) {
+    if (native) window.ReactNativeWebView.postMessage(JSON.stringify({action:'converting', value}));
+    else parent.postMessage({converting:value}, '*');
+  }
+  function convertAll(asZip, first = 1) {
+    if (busy || !page.pdf) return;
+    const marks = $('batchMarks').checked, fit = $('batchFit').checked;
+    batch.close();
+    run('準備轉換 PDF…', async () => {
+      converting(true);
+      cancelled = false;
+      $('stopOutput').disabled = $('stopOutput').hidden = $('meter').hidden = false;
+      $('meter').value = 0;
+      const archive = asZip ? destination('zip') : null;
+      let current = first, completed = first - 1, reduced = 0;
+      try {
+        invalidateDetail();
+        if (renderingDetail) await renderingDetail;
+        if (native) {
+          if (asZip) await ask('beginStream', {format:'zip'});
+          else await ask('checkPhotos');
+        }
+        await CaptureBatch.convert(doc, {format:batchFormat, ppi:batchPpi, fit, first}, {
+          archive: archive?.write,
+          async photo(n, kind) {
+            await ask('beginStream', {format:kind, page:n});
+            const dest = destination(kind);
+            return {write:dest.write, finish:() => dest.finish('save', true)};
+          },
+          marks: n => marks ? pages.get(n)?.now.marks || [] : [],
+          check,
+          progress(n, fraction) {
+            current = n;
+            check();
+            const total = (n-first+fraction) / (doc.count-first+1);
+            $('meter').value = total;
+            progress('轉換第 ' + n + ' / ' + doc.count + ' 頁 · ' + Math.floor(total*100) + '%\n' +
+              (asZip ? '正在建立 ZIP' : '已存入相簿 ' + completed + ' 張'));
+          },
+          complete(n, scaled) { completed = n; if (scaled) reduced++; },
+        });
+        if (asZip) await archive.finish('share', true);
+        else resumePage = 1;
+        $('batchStatus').hidden = true;
+        const result = asZip ? '已產生 ZIP，共 ' + doc.count + ' 張圖片。' : '已存入相簿，共 ' + completed + ' 張圖片。';
+        toast(result + (reduced ? '本次有 ' + reduced + ' 頁已等比例縮小。' : ''));
+      } catch (err) {
+        if (!asZip) resumePage = completed < doc.count ? completed + 1 : 1;
+        const reason = cancelled ? '已取消轉換。' : '第 ' + current + ' 頁未完成。' + err.message;
+        showBatch(reason + (!asZip && completed ? '相簿已保留前 ' + completed + ' 頁。' : ''));
+      } finally {
+        $('stopOutput').hidden = $('meter').hidden = true;
+        converting(false);
+        if (native) await ask('reset');
+        refine();
+      }
+    });
+  }
+  $('batchPhotos').onclick = () => convertAll(false);
+  $('batchResume').onclick = () => convertAll(false, resumePage);
+  $('batchZip').onclick = () => convertAll(true);
+})(CaptureGeometry, CaptureRender);

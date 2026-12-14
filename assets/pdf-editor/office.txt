@@ -1,0 +1,346 @@
+(() => {
+  'use strict';
+
+  const a4 = [595.28, 841.89];
+  const maxPages = 45;
+  const maxUnpacked = 96 * 1024 * 1024;
+
+  function documentKind(name, mime) {
+    const extension = /\.([a-z0-9]+)$/i.exec(name || '')?.[1].toLowerCase();
+    if (extension === 'pdf' || extension === 'docx' || extension === 'xlsx' || extension === 'xls') return extension;
+    if (!extension) return ({
+      'application/pdf': 'pdf',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+      'application/vnd.ms-excel': 'xls',
+    })[mime];
+    return null;
+  }
+
+  const loading = new Map();
+  function loadScript(name, content, globalName) {
+    if (window[globalName]) return Promise.resolve(window[globalName]);
+    if (!loading.has(name)) loading.set(name, new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(new Blob([content], { type: 'text/javascript' }));
+      const script = document.createElement('script');
+      const finish = () => {
+        script.remove();
+        URL.revokeObjectURL(url);
+        if (window[globalName]) resolve(window[globalName]);
+        else reject(new Error('無法載入 ' + name + ' 轉檔工具。'));
+      };
+      script.src = url; script.onload = finish; script.onerror = finish;
+      document.head.append(script);
+    }).catch(error => { loading.delete(name); throw error; }));
+    return loading.get(name);
+  }
+
+  async function checkArchive(data, library, requiredPart) {
+    const archive = await library.loadAsync(data);
+    const entries = Object.values(archive.files).filter(entry => !entry.dir);
+    if (!archive.file(requiredPart)) throw new Error('檔案內容與所選格式不符，請從原始程式重新另存後再匯入。');
+    // JSZip 3.10.1 exposes central-directory sizes here without inflating the entries.
+    if (entries.length > 2500 || entries.some(entry => (entry._data?.uncompressedSize ?? 0) > 32 * 1024 * 1024) ||
+        entries.reduce((size, entry) => size + (entry._data?.uncompressedSize ?? 0), 0) > maxUnpacked) {
+      throw new Error('這份文件內容太大，請分成數份文件後再匯入。');
+    }
+    return archive;
+  }
+
+  async function includeWordBorderColors(archive, original) {
+    const namespace = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    const parts = archive.file(/^word\/(document|styles|header\d+|footer\d+)\.xml$/);
+    let changed = false;
+    for (const part of parts) {
+      const xml = new DOMParser().parseFromString(await part.async('string'), 'application/xml');
+      const borders = ['tblBorders', 'tcBorders', 'pBdr'].flatMap(name => [...xml.getElementsByTagNameNS(namespace, name)]);
+      const defaults = borders.flatMap(border => [...border.children]).filter(side => side.namespaceURI === namespace &&
+        side.getAttributeNS(namespace, 'sz') && !side.hasAttributeNS(namespace, 'color') && !side.hasAttributeNS(namespace, 'themeColor'));
+      if (!defaults.length) continue;
+      // Word uses automatic border color when this optional attribute is absent.
+      for (const side of defaults) side.setAttributeNS(namespace, 'w:color', 'auto');
+      archive.file(part.name, new XMLSerializer().serializeToString(xml));
+      changed = true;
+    }
+    return changed ? archive.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }) : original;
+  }
+
+  function create(tag, text, styles) {
+    const el = document.createElement(tag);
+    if (text != null) el.textContent = text;
+    if (styles) Object.assign(el.style, styles);
+    return el;
+  }
+
+  function findPrintRange(book, sheetName, sheet, sheetIndex, xlsx) {
+    const named = book.Workbook?.Names?.find(item => /^(_xlnm\.)?Print_Area$/i.test(item.Name) &&
+      (item.Sheet === sheetIndex || item.Sheet == null && item.Ref?.slice(0, item.Ref.lastIndexOf('!')).replace(/^'|'$/g, '').replace(/''/g, "'") === sheetName));
+    const singleRange = named?.Ref?.slice(named.Ref.lastIndexOf('!') + 1);
+    const range = singleRange && /^\$?[A-Z]+\$?\d+:\$?[A-Z]+\$?\d+$/i.test(singleRange) ? singleRange : sheet['!ref'];
+    return range ? xlsx.utils.decode_range(range.replace(/\$/g, '')) : null;
+  }
+
+  function axisParts(start, end, sizes, intervalLimit, merges, axis) {
+    const result = [];
+    for (let first = start; first <= end;) {
+      let last = first, total = sizes[first - start];
+      while (last < end && total + sizes[last + 1 - start] <= intervalLimit) {
+        last++;
+        total += sizes[last - start];
+      }
+      // Keep merged headers and large form cells together at print boundaries.
+      const preferred = last;
+      while (last >= first) {
+        const crossed = merges.filter(merge => merge.s[axis] <= last && merge.e[axis] > last);
+        if (!crossed.length) break;
+        last = Math.min(...crossed.map(merge => merge.s[axis])) - 1;
+      }
+      if (last < first) {
+        last = preferred;
+        while (last < end) {
+          const crossed = merges.filter(merge => merge.s[axis] <= last && merge.e[axis] > last);
+          if (!crossed.length) break;
+          last = Math.min(end, Math.max(...crossed.map(merge => merge.e[axis])));
+        }
+      }
+      result.push([first, last]);
+      first = last + 1;
+      if (result.length > maxPages) throw new Error('工作表頁數太多，請先設定較小的列印範圍。');
+    }
+    return result;
+  }
+
+  function sheetPage(sheet, name, range, columns, rows, colPart, rowPart, merges, xlsx, landscape, showName) {
+    const [left, right] = colPart, [top, bottom] = rowPart;
+    const width = (landscape ? a4[1] : a4[0]) / .75;
+    const height = (landscape ? a4[0] : a4[1]) / .75;
+    const page = create('section', null, { width: width + 'px', minHeight: height + 'px', padding: '24px', background: '#fff' });
+    if (showName) page.append(create('p', name, { margin: '0 0 9px', fontWeight: 'bold' }));
+    const table = create('table', null, { borderCollapse: 'collapse', tableLayout: 'fixed', width: '100%', color: '#171717' });
+    const widthTotal = columns.slice(left - range.s.c, right + 1 - range.s.c).reduce((total, col) => total + col, 0);
+    const group = create('colgroup');
+    for (let col = left; col <= right; col++) {
+      group.append(create('col', null, { width: (100 * columns[col - range.s.c] / widthTotal) + '%' }));
+    }
+    const cells = new Map();
+    for (const merge of merges) {
+      const s = { r: Math.max(merge.s.r, top), c: Math.max(merge.s.c, left) };
+      const e = { r: Math.min(merge.e.r, bottom), c: Math.min(merge.e.c, right) };
+      for (let r = s.r; r <= e.r; r++) for (let c = s.c; c <= e.c; c++) {
+        cells.set(r + ':' + c, r === s.r && c === s.c ? { source: merge.s, rows: e.r - r + 1, cols: e.c - c + 1 } : false);
+      }
+    }
+    const body = create('tbody');
+    for (let r = top; r <= bottom; r++) {
+      const row = create('tr', null, { height: rows[r - range.s.r] + 'px' });
+      for (let c = left; c <= right; c++) {
+        const merged = cells.get(r + ':' + c);
+        if (merged === false) continue;
+        const value = sheet[xlsx.utils.encode_cell(merged?.source || { r, c })];
+        const text = value ? value.w ?? xlsx.utils.format_cell(value) : '';
+        const td = create('td', text, { border: '1px solid #595959', padding: '3px 5px', whiteSpace: 'pre-wrap',
+          overflowWrap: 'anywhere', verticalAlign: 'middle', textAlign: value?.t === 'n' ? 'right' : 'left' });
+        if (merged) { td.rowSpan = merged.rows; td.colSpan = merged.cols; }
+        row.append(td);
+      }
+      body.append(row);
+    }
+    table.append(group, body);
+    page.append(table);
+    return page;
+  }
+
+  function renderWorkbook(data, xlsx, host) {
+    const workbook = xlsx.read(data, { type: 'array', cellStyles: true, cellHTML: false, cellFormula: false, dense: false });
+    const pages = [];
+    let renderedCells = 0;
+    for (const [sheetIndex, sheetName] of workbook.SheetNames.entries()) {
+      if (workbook.Workbook?.Sheets?.[sheetIndex]?.Hidden) continue;
+      const sheet = workbook.Sheets[sheetName];
+      const range = sheet && findPrintRange(workbook, sheetName, sheet, sheetIndex, xlsx);
+      if (!range) continue;
+      const columnCount = range.e.c - range.s.c + 1, rowCount = range.e.r - range.s.r + 1;
+      renderedCells += columnCount * rowCount;
+      if (!columnCount || !rowCount || renderedCells > 24000) throw new Error('工作表儲存格太多，請先在 Excel 設定較小的列印範圍。');
+      const columns = Array.from({ length: columnCount }, (_, i) => {
+        const col = sheet['!cols']?.[range.s.c + i];
+        return Math.max(45, Math.min(210, col?.wpx ?? (col?.wch ? col.wch * 8 : 90)));
+      });
+      const rows = Array.from({ length: rowCount }, (_, i) => {
+        const row = sheet['!rows']?.[range.s.r + i];
+        return Math.max(26, Math.min(140, row?.hpx ?? (row?.hpt ? row.hpt / .75 : 30)));
+      });
+      const landscape = columns.reduce((sum, width) => sum + width, 0) > 740;
+      const merges = (sheet['!merges'] || []).filter(merge =>
+        merge.s.r <= range.e.r && merge.e.r >= range.s.r && merge.s.c <= range.e.c && merge.e.c >= range.s.c);
+      const colParts = axisParts(range.s.c, range.e.c, columns, landscape ? 1050 : 740, merges, 'c');
+      const rowParts = axisParts(range.s.r, range.e.r, rows, landscape ? 716 : 1020, merges, 'r');
+      if (pages.length + colParts.length * rowParts.length > maxPages) throw new Error('工作簿頁數太多，請先縮小列印範圍。');
+      const showName = workbook.SheetNames.length > 1 || colParts.length * rowParts.length > 1;
+      for (const rowPart of rowParts) for (const colPart of colParts) {
+        const page = sheetPage(sheet, sheetName, range, columns, rows, colPart, rowPart, merges, xlsx, landscape, showName);
+        host.append(page);
+        pages.push({ node: page, target: landscape ? [...a4].reverse() : a4, split: false });
+      }
+    }
+    return pages;
+  }
+
+  async function renderWord(data, docx, host) {
+    await docx.renderAsync(data, host, host, { className: 'form-office-word', inWrapper: true,
+      renderAltChunks: false, renderComments: false, useBase64URL: true, ignoreLastRenderedPageBreak: false });
+    return [...host.querySelectorAll('section.form-office-word')].map(node => {
+      const rect = node.getBoundingClientRect();
+      const nominalHeight = parseFloat(getComputedStyle(node).minHeight) || rect.height;
+      const width = rect.width;
+      return { node, target: [width * .75, nominalHeight * .75], split: true };
+    });
+  }
+
+  function drawText(ctx, node, style) {
+    if (!node.data.trim()) return;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const rects = range.getClientRects();
+    if (!rects.length) return;
+    ctx.font = [style.fontStyle, style.fontWeight, style.fontSize, style.fontFamily].join(' ');
+    ctx.fillStyle = style.color;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.direction = style.direction;
+    const preserveSpaces = /pre|break-spaces/.test(style.whiteSpace);
+    const paint = (text, rect) => {
+      if (!rect || !rect.width) return;
+      const content = preserveSpaces ? text : text.replace(/\s+/g, ' ').trim();
+      if (content) ctx.fillText(content, rect.left, rect.top + rect.height / 2, rect.width + 0.5);
+    };
+    if (rects.length === 1) { paint(node.data, rects[0]); return; }
+
+    // Use the browser's actual line breaks to keep wrapped text aligned with its cell.
+    let offset = 0, text = '', line;
+    for (const character of node.data) {
+      range.setStart(node, offset);
+      offset += character.length;
+      range.setEnd(node, offset);
+      const rect = range.getBoundingClientRect();
+      if (!rect.height || !rect.width) continue;
+      if (line && Math.abs(rect.top - line.top) > 1) {
+        paint(text, line);
+        text = ''; line = undefined;
+      }
+      if (!line) line = { left: rect.left, right: rect.right, top: rect.top, height: rect.height, width: rect.width };
+      else {
+        line.left = Math.min(line.left, rect.left);
+        line.right = Math.max(line.right, rect.right);
+        line.width = line.right - line.left;
+      }
+      text += character;
+    }
+    paint(text, line);
+  }
+
+  function drawBorders(ctx, rect, style) {
+    for (const [side, x, y, width, height] of [
+      ['Top', rect.left, rect.top, rect.width, 0], ['Bottom', rect.left, rect.bottom, rect.width, 0],
+      ['Left', rect.left, rect.top, 0, rect.height], ['Right', rect.right, rect.top, 0, rect.height],
+    ]) {
+      const thickness = parseFloat(style['border' + side + 'Width']);
+      if (!thickness) continue;
+      ctx.fillStyle = style['border' + side + 'Color'];
+      if (width) ctx.fillRect(x, y - thickness / 2, width, thickness);
+      else ctx.fillRect(x - thickness / 2, y, thickness, height);
+    }
+  }
+
+  function drawPage(node, width, y, height) {
+    const canvas = create('canvas');
+    const scale = Math.min(1.65, 2300 / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext('2d', { alpha: false });
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const rect = node.getBoundingClientRect(), top = rect.top + y;
+    ctx.scale(scale, scale);
+    ctx.translate(-rect.left, -top);
+    const walk = (parent, style) => {
+      for (const child of parent.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) drawText(ctx, child, style);
+        else if (child.nodeType === Node.ELEMENT_NODE) drawElement(child);
+      }
+    };
+    function drawElement(el) {
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') return;
+      const box = el.getBoundingClientRect();
+      if (box.height && (box.bottom < top || box.top > top + height)) return;
+      if (box.width && box.height) {
+        // Collapsed table borders are centered on their cell edges.
+        ctx.fillStyle = style.backgroundColor;
+        ctx.fillRect(box.left, box.top, box.width, box.height);
+        if (el instanceof HTMLImageElement) {
+          if (/^(data:image\/|blob:)/i.test(el.currentSrc) && el.complete && el.naturalWidth) {
+            ctx.drawImage(el, box.left, box.top, box.width, box.height);
+          }
+        }
+      }
+      walk(el, style);
+      if (box.width && box.height) drawBorders(ctx, box, style);
+    }
+    drawElement(node);
+    return canvas;
+  }
+
+  async function createPdf(data, kind, assets, writer, onProgress) {
+    const host = create('div', null, { position: 'absolute', left: '-20000px', top: '0', width: 'max-content',
+      pointerEvents: 'none', zIndex: '-1', color: '#161616', colorScheme: 'light', background: '#fff',
+      font: '14px "PingFang TC", "Microsoft JhengHei", sans-serif' });
+    host.setAttribute('aria-hidden', 'true');
+    host.inert = true;
+    document.body.append(host);
+    try {
+      let archive;
+      if (kind === 'docx' || kind === 'xlsx') {
+        const zip = await loadScript('Office', assets.zip, 'JSZip');
+        try { archive = await checkArchive(data, zip, kind === 'docx' ? 'word/document.xml' : 'xl/workbook.xml'); }
+        catch (error) {
+          if (/檔案|文件/.test(error.message)) throw error;
+          throw new Error('無法開啟這份 Office 文件。請確認檔案完整，且未設定開啟密碼。');
+        }
+      }
+      const pages = kind === 'docx'
+        ? await renderWord(await includeWordBorderColors(archive, data), await loadScript('Word', assets.word, 'docx'), host)
+        : renderWorkbook(data, await loadScript('Excel', assets.sheets, 'XLSX'), host);
+      if (!pages.length) throw new Error('找不到可以轉換的文件內容。');
+      await Promise.all([...host.querySelectorAll('img')].map(image => image.decode().catch(() => {})));
+      await document.fonts?.ready;
+      const pdf = await writer.PDFDocument.create();
+      for (const { node, target, split } of pages) {
+        const rect = node.getBoundingClientRect();
+        const height = Math.ceil(Math.max(rect.height, node.scrollHeight));
+        const width = Math.ceil(Math.max(rect.width, node.scrollWidth));
+        const pageHeight = Math.max(1, Math.ceil(target[1] / .75));
+        if (!width || !height || width > 2600 || height > 75000) throw new Error('文件版面太大，請分頁或縮小列印範圍後再匯入。');
+        const step = split ? pageHeight : height;
+        const totalHeight = step < height && height - step <= 2 ? step : height;
+        for (let y = 0; y < totalHeight; y += step) {
+          if (pdf.getPageCount() >= maxPages) throw new Error('轉換頁數超過 ' + maxPages + ' 頁，請分段匯入。');
+          onProgress(pdf.getPageCount() + 1);
+          const canvas = drawPage(node, width, y, Math.min(step, totalHeight - y));
+          const image = await pdf.embedJpg(canvas.toDataURL('image/jpeg', .92));
+          const page = pdf.addPage(target);
+          const dimensions = image.scaleToFit(target[0], target[1]);
+          page.drawImage(image, { x: (target[0] - dimensions.width) / 2, y: target[1] - dimensions.height, ...dimensions });
+          canvas.width = canvas.height = 0;
+        }
+      }
+      const base64 = await pdf.saveAsBase64();
+      if (base64.length > 44_000_000) throw new Error('轉換後的 PDF 太大，請分段匯入。');
+      return base64;
+    } finally {
+      host.remove();
+    }
+  }
+
+  window.siteOfficeImport = { documentKind, createPdf };
+})();

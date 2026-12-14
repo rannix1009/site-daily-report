@@ -1,3 +1,5 @@
+import { siteOptionBorder } from '@/components/site/siteOptionBorders';
+import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 /**
  * 快速輸入：支援【相機標註】共用詞庫、表單自訂詞庫的預設值設定系統
  * 底部列為防呆預覽 + 複製／傳 LINE
@@ -6,7 +8,8 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from '@react-navigation/native';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+
 import {
   Alert,
   KeyboardAvoidingView,
@@ -14,7 +17,6 @@ import {
   Platform,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -27,7 +29,7 @@ import {
 import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsModal';
 import { FastInputPanel } from '@/components/FastInputPanel';
 import { ClearableTextInput } from '@/components/ClearableTextInput';
-import { getLocalDateString } from '@/lib/dateUtils';
+import { useLocalToday } from '@/hooks/use-local-today';
 import { AppTheme } from '@/constants/app-theme';
 import {
   PROJECT_NAME_KEY,
@@ -40,11 +42,19 @@ import {
   type SitePresetCategory,
 } from '@/lib/sitePresets';
 
+const FAST_INPUT_DRAFT_KEY = 'fastInputDraft_v1';
+
+type FastInputDraft = {
+  reportDate?: string;
+  textContent?: string;
+};
+
 export default function FastInputScreen() {
   const bottomInset = useIosBottomInset(8);
-  const todayStr = useMemo(() => getLocalDateString(new Date()), []);
-
-  const [reportDate, setReportDate] = useState(todayStr);
+  const dockPadding = useInputBottomPadding(Math.max(bottomInset, 12));
+  const today = useLocalToday();
+  const [reportDate, setReportDate] = useState(today);
+  useFocusEffect(useCallback(() => { setReportDate(today); }, [today]));
   const [projectName, setProjectName] = useState('未知');
   const [textContent, setTextContent] = useState('');
   
@@ -54,8 +64,8 @@ export default function FastInputScreen() {
   
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [siteCategories, setSiteCategories] = useState<SitePresetCategory[]>([]);
+  const [draftLoaded, setDraftLoaded] = useState(false);
   const hydratedRef = useRef(false);
-  const lastPresetLoadRef = useRef(0);
 
   const undoStackRef = useRef<string[]>([]);
   const [canUndo, setCanUndo] = useState(false);
@@ -94,20 +104,27 @@ export default function FastInputScreen() {
     let cancelled = false;
     (async () => {
       try {
-        const [cats, prefs] = await Promise.all([
+        const [cats, prefs, draftRaw] = await Promise.all([
           loadSitePresets(),
           loadSiteInputPrefs(),
+          AsyncStorage.getItem(FAST_INPUT_DRAFT_KEY),
         ]);
         if (cancelled) return;
         setSiteCategories(cats);
         setProjectName(prefs.projectName);
         setRememberLastFloor(prefs.rememberLastFloor);
         setDefaultFloor(prefs.defaultFloor || '12');
-        setTextContent('');
-      } catch (e) {
-        console.log('快速輸入載入失敗', e);
-      } finally {
+        if (draftRaw) {
+          const draft = JSON.parse(draftRaw) as FastInputDraft;
+          if (!draft || typeof draft !== 'object' || Array.isArray(draft) || typeof draft.textContent !== 'string') {
+            throw new Error('快速輸入草稿格式無法辨識');
+          }
+          if (typeof draft.textContent === 'string') setTextContent(draft.textContent);
+        }
         hydratedRef.current = true;
+        setDraftLoaded(true);
+      } catch {
+        if (!cancelled) Alert.alert('無法讀取快速輸入草稿', '這次輸入不會自動儲存。請複製文字或重新開啟頁面。');
       }
     })();
     return () => {
@@ -118,9 +135,6 @@ export default function FastInputScreen() {
   useFocusEffect(
     useCallback(() => {
       if (!hydratedRef.current) return;
-      const now = Date.now();
-      if (now - lastPresetLoadRef.current < 30000) return;
-      lastPresetLoadRef.current = now;
       loadSitePresets()
         .then(setSiteCategories)
         .catch((e) => console.log('同步全站 preset 失敗', e));
@@ -144,6 +158,17 @@ export default function FastInputScreen() {
       if (prefsTimerRef.current) clearTimeout(prefsTimerRef.current);
     };
   }, [projectName]);
+
+  useEffect(() => {
+    if (!draftLoaded) return;
+    const timer = setTimeout(() => {
+      const draft: FastInputDraft = { reportDate, textContent };
+      AsyncStorage.setItem(FAST_INPUT_DRAFT_KEY, JSON.stringify(draft)).catch((error) => {
+        console.log('儲存快速輸入草稿失敗', error);
+      });
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [draftLoaded, reportDate, textContent]);
 
   const handleToggleCategory = useCallback((catId: string) => {
     setSiteCategories((prev) => {
@@ -200,15 +225,8 @@ export default function FastInputScreen() {
       items: [...c.items],
       visible: c.visible === false ? false : true,
     }));
+    await saveSitePresets(applied);
     setSiteCategories(applied);
-    try {
-      await saveSitePresets(applied);
-      const reloaded = await loadSitePresets();
-      setSiteCategories(reloaded);
-    } catch (e) {
-      console.log('儲存全站 preset 失敗', e);
-      Alert.alert('儲存警告', '本機寫入可能失敗，畫面已先套用設定');
-    }
 
     setProjectName(prefs.projectName);
     setRememberLastFloor(prefs.rememberLastFloor);
@@ -230,6 +248,7 @@ export default function FastInputScreen() {
         }
       />
 
+      <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <FastInputPanel
         siteCategories={siteCategories}
         onAppend={handleAppend}
@@ -244,11 +263,7 @@ export default function FastInputScreen() {
         rememberLastFloor={rememberLastFloor}
       />
 
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 88 : 0}
-      >
-        <View style={[styles.bottomDockedContainer, { paddingBottom: Math.max(bottomInset, 12) }]}>
+        <View style={[styles.bottomDockedContainer, { paddingBottom: dockPadding }]}>
           <View style={styles.dockedInputWrapper}>
             <ClearableTextInput
               style={styles.dockedInput}
@@ -283,7 +298,7 @@ export default function FastInputScreen() {
             <Text style={[styles.undoDockBtnText, !canUndo && { color: AppTheme.textDim }]}>復原</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.sendButton} onPress={handleCopyToLine} accessibilityLabel="複製並跳轉 LINE">
-            <Ionicons name="paper-plane" size={22} color={AppTheme.white} style={{ marginLeft: 3 }} />
+            <Ionicons name="paper-plane" size={22} color={AppTheme.textOnPrimary} style={{ marginLeft: 3 }} />
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
@@ -325,6 +340,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: AppTheme.accentDeep,
     paddingHorizontal: 6,
+    ...siteOptionBorder,
   },
   newlineDockBtnText: {
     color: AppTheme.white,
@@ -340,6 +356,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: AppTheme.accentDeep,
     paddingHorizontal: 6,
+    ...siteOptionBorder,
   },
   undoDockBtnDisabled: {
     opacity: 0.55,
@@ -370,11 +387,13 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'ios' ? 12 : 10,
   },
   sendButton: {
-    backgroundColor: AppTheme.accentDeep,
+    backgroundColor: AppTheme.primaryFill,
     width: 44,
     height: 44,
     borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
+    ...siteOptionBorder,
+    borderColor: AppTheme.primaryFill,
   },
 });

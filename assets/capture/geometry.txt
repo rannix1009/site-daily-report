@@ -1,0 +1,120 @@
+// All edits live in the rotated page's own space (PDF points or image pixels).
+// Preview zoom and the device pixel ratio never enter the output size.
+const CaptureGeometry = (() => {
+  'use strict';
+  const limit = (x, low, high) => Math.min(high, Math.max(low, x));
+  const bounds = (w, h) => ({ x: 0, y: 0, w, h });
+  const corners = b => [
+    { x: b.x, y: b.y }, { x: b.x + b.w, y: b.y },
+    { x: b.x + b.w, y: b.y + b.h }, { x: b.x, y: b.y + b.h },
+  ];
+  const box = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
+    w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+  const shift = (rect, delta, page) => ({
+    ...rect, x: limit(rect.x + delta.x, 0, page.w - rect.w), y: limit(rect.y + delta.y, 0, page.h - rect.h),
+  });
+  const projected = (p, view) => ({ x: p.x * view.scale + view.x, y: p.y * view.scale + view.y });
+  function pagePoint(p, view, page) {
+    const x = (p.x - view.x) / view.scale, y = (p.y - view.y) / view.scale;
+    return page ? { x: limit(x, 0, page.w), y: limit(y, 0, page.h) } : { x, y };
+  }
+  function fit(rect, frame) {
+    const scale = Math.min((frame.w - 24) / rect.w, (frame.h - 24) / rect.h);
+    return { scale, x: frame.w / 2 - (rect.x + rect.w / 2) * scale, y: frame.h / 2 - (rect.y + rect.h / 2) * scale };
+  }
+  function position(page, frame, scale, pivot, point) {
+    scale = limit(scale, fit(page, frame).scale, fit(page, frame).scale * 48);
+    const axis = (size, length, start, end) => {
+      const extra = size * scale - length;
+      return extra <= -24 ? -extra / 2 : limit(end - start * scale, -extra - 12, 12);
+    };
+    return { scale, x: axis(page.w, frame.w, pivot.x, point.x), y: axis(page.h, frame.h, pivot.y, point.y) };
+  }
+  function visible(view, frame, page) {
+    return box(pagePoint({ x: 0, y: 0 }, view, page), pagePoint({ x: frame.w, y: frame.h }, view, page));
+  }
+  function dimensions(rect, scale) {
+    return { width: Math.max(1, Math.round(rect.w * scale)), height: Math.max(1, Math.round(rect.h * scale)) };
+  }
+  const tiers = [
+    { label: '標準', pixels: 16000000 },
+    { label: '高畫質', pixels: 32000000 },
+    { label: '超高畫質', pixels: 64000000 },
+    { label: '專業', pixels: 320000000 },
+  ];
+  const maxSide = 32768;
+  function outputPlan(rect, isPdf, ppi, fitSize = false, tier = 3) {
+    if (![150, 300, 600, 1200].includes(ppi) || ![rect.w, rect.h].every(n => Number.isFinite(n) && n > 0)) {
+      throw new Error('請重新框選擷取範圍。');
+    }
+    const maxPixels = tiers[tier].pixels;
+    const fits = ({width, height}) => Math.max(width, height) <= maxSide && width * height <= maxPixels;
+    const requested = isPdf ? ppi / 72 : 1;
+    let scale = requested;
+    if (fitSize && !fits(dimensions(rect, requested))) {
+      // Account for rounding on both axes, including very narrow selections.
+      let lo = 0, hi = Math.min(requested, maxSide / Math.max(rect.w, rect.h));
+      for (let i = 0; i < 40; i++) {
+        const mid = (lo + hi) / 2;
+        if (fits(dimensions(rect, mid))) lo = mid;
+        else hi = mid;
+      }
+      scale = lo;
+    }
+    const { width, height } = dimensions(rect, scale);
+    return {
+      width, height, tooLarge: !fits({width,height}),
+      tier: tiers.find(t => width * height <= t.pixels)?.label,
+      tiled: width * height > 8000000 || Math.max(width, height) > 4096,
+      ppi: isPdf ? Math.max(1, Math.round(scale * 72)) : ppi,
+      paperWidth: isPdf ? rect.w : width * 72 / ppi,
+      paperHeight: isPdf ? rect.h : height * 72 / ppi,
+    };
+  }
+
+  // Canvas encoders normally label images 96 dpi. Update the physical density
+  // without recompressing pixel data. Preserve all other PNG chunks.
+  function setDensity(bytes, format, ppi) {
+    const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (format === 'jpg') {
+      if (data.getUint16(0) !== 0xffd8) throw new Error('無法產生 JPG 圖片。');
+      if (data.getUint16(2) === 0xffe0 && data.getUint32(6) === 0x4a464946) {
+        bytes[13] = 1;
+        data.setUint16(14, ppi);
+        data.setUint16(16, ppi);
+        return new Blob([bytes], { type: 'image/jpeg' });
+      }
+      const jfif = new Uint8Array([255,224,0,16,74,70,73,70,0,1,2,1,ppi >> 8,ppi & 255,ppi >> 8,ppi & 255,0,0]);
+      return new Blob([bytes.subarray(0, 2), jfif, bytes.subarray(2)], { type: 'image/jpeg' });
+    }
+    if (data.getUint32(0) !== 0x89504e47) throw new Error('無法產生 PNG 圖片。');
+    const chunk = new Uint8Array(21), phys = new DataView(chunk.buffer);
+    phys.setUint32(0, 9);
+    phys.setUint32(4, 0x70485973);
+    phys.setUint32(8, Math.round(ppi / 0.0254));
+    phys.setUint32(12, Math.round(ppi / 0.0254));
+    chunk[16] = 1;
+    let crc = -1;
+    for (let i = 4; i < 17; i++) {
+      crc ^= chunk[i];
+      for (let k = 0; k < 8; k++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    }
+    phys.setUint32(17, ~crc);
+    let pos = 8;
+    while (pos + 12 <= bytes.length) {
+      const length = data.getUint32(pos) + 12;
+      const type = data.getUint32(pos + 4);
+      if (type === 0x70485973 || type === 0x49444154) {
+        return new Blob([bytes.subarray(0, pos), chunk, bytes.subarray(pos + (type === 0x70485973 ? length : 0))],
+          { type: 'image/png' });
+      }
+      pos += length;
+    }
+    throw new Error('PNG 內容不完整。');
+  }
+  return { bounds, limit, mid, distance, corners, box, inside, shift, projected, pagePoint, fit, position, visible,
+    dimensions, outputPlan, setDensity, tiers, maxSide };
+})();

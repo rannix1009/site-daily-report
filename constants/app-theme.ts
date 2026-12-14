@@ -1,129 +1,153 @@
+const graphite = '#202124';
+const industrialYellow = '#E9B949';
+const frame = '#4B4D51';
+const white = '#FFFFFF';
+
+export function colorWithAlpha(color: string, opacity: number) {
+  return color + Math.round(opacity * 255).toString(16).padStart(2, '0');
+}
+
+const IndustrialGraphite = {
+  bg: graphite,
+  surface: '#27292D',
+  card: '#303236',
+  elevated: '#393B40',
+  inset: '#191A1D',
+  panel: '#2B2D31',
+  panelDeep: '#151619',
+  border: frame,
+  borderMuted: '#55585E',
+  borderSoft: '#42444A',
+  hairline: '#3B3D42',
+  controlBorder: '#8A8D95',
+  text: '#E8E8E5',
+  textSecondary: '#D3D5DA',
+  textMuted: '#C4C6CC',
+  textDim: '#B2B4BA',
+} as const;
+
+export const WEB_APP_MAX_WIDTH = 428;
+
 /**
- * 全站統一：深色咖啡色主題（Deep Coffee）
+ * Plain-string equivalents for JavaScript libraries that cannot parse native
+ * iOS ColorValue objects (for example React Navigation color mixing, Picker,
+ * and the community Slider typings).
+ */
+export const AppThemeHex = IndustrialGraphite;
+
+export function contrastingTextOn(background: string, fallback = '#FFFFFF') {
+  if (!/^#[0-9a-f]{6}$/i.test(background)) return fallback;
+  const [red, green, blue] = [1, 3, 5].map(index => {
+    const value = parseInt(background.slice(index, index + 2), 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  return luminance > 0.179 ? '#000000' : '#FFFFFF';
+}
+
+const accentStrong = '#65521E';
+const accentDeep = '#38352B';
+const success = '#66D6A2';
+const warning = '#FFBD72';
+const danger = '#FF8795';
+const tagPalette: readonly string[] = [
+  '#FF7586', '#FF9C57', '#F6E264', '#D3AE78', '#A5D957', '#52D79B',
+  '#42D5DF', '#67B1FF', '#BC97FF', '#F479C0', '#9FB4CD', '#929EFF', industrialYellow,
+];
+
+/**
+ * Site Daily Report iOS Design System
  *
- * 設計原則（貼合大眾深色 App 喜好）：
- * - 背景用深 espresso，避免純黑刺眼
- * - 主文字奶油色，次要文字暖灰棕，對比足夠
- * - 強調色用焦糖金，溫暖且不刺眼
- * - 成功／危險保留可辨識色相，但飽和度貼暖色系
- * - 狀態色（材料進度）保留語義色相，略降飽和以免跳色
+ * Industrial graphite and yellow shared by native and web.
  */
 export const AppTheme = {
-  /** 最底背景（深 espresso） */
-  bg: '#17110d',
-  /** 導覽列／次層表面 */
-  surface: '#221912',
-  /** 卡片、區塊 */
-  card: '#2a1f18',
-  /** 輸入框、略抬升區塊 */
-  elevated: '#342820',
-  /** 更深一層的內嵌區 */
-  inset: '#1c1510',
-  /** 面板／深一階表面（WebView 表單等） */
-  panel: '#1e130c',
-  /** 區塊分隔深底 */
-  panelDeep: '#1c140f',
-
-  /** 主要邊框 */
-  border: '#4a382c',
-  /** 次要／偏深邊框 */
-  borderMuted: '#3a2b21',
-  /** 細邊框／分隔線 */
-  borderSoft: 'rgba(196, 152, 104, 0.22)',
-  hairline: 'rgba(196, 152, 104, 0.16)',
-
-  /** 奶油主文字 */
-  text: '#f7f0e8',
-  /** 次要文字 */
-  textSecondary: '#c4b0a0',
-  /** 輔助／placeholder */
-  textMuted: '#9a8778',
-  /** 更淡／未選中圖示 */
-  textDim: '#6b5744',
-  /** 反白（按鈕上） */
-  textOnAccent: '#fffaf5',
-  /** 純白（少數高對比） */
-  white: '#ffffff',
-  /** 陰影／遮罩黑 */
+  ...IndustrialGraphite,
+  textOnAccent: IndustrialGraphite.text,
+  primaryFill: industrialYellow,
+  textOnPrimary: graphite,
+  white,
   black: '#000000',
 
-  /** 主強調：焦糖金（全站 Home、主操作） */
-  accent: '#c9955a',
-  /** 深焦糖（主按鈕、選中） */
-  accentStrong: '#a8733d',
-  /** 淺焦糖（圖示、高亮） */
-  accentSoft: '#e0b27a',
-  /** 更深按鈕（次主操作） */
-  accentDeep: '#7d4f26',
-  /** 強調色半透明底 */
-  accentMuted: 'rgba(201, 149, 90, 0.16)',
-  /** 選中圓點／chip */
-  accentPressed: 'rgba(201, 149, 90, 0.28)',
+  accent: industrialYellow,
+  accentStrong,
+  accentSoft: '#F2D58A',
+  accentDeep,
+  accentMuted: colorWithAlpha(industrialYellow, 0.12),
+  accentPressed: colorWithAlpha(industrialYellow, 0.24),
+  accentBorder: colorWithAlpha(industrialYellow, 0.69),
 
-  /** 成功／完成（橄欖綠，貼合暖色系） */
-  success: '#7d9b6a',
-  successStrong: '#6a8758',
-  /** 警告 */
-  warning: '#d4a25a',
-  /** 錯誤／高優先度 */
-  error: '#ff5c5c',
-  /** 危險／刪除 */
-  danger: '#c46b5a',
-  dangerSoft: 'rgba(196, 107, 90, 0.18)',
-  dangerBright: '#e88a7a',
+  // Semantic feedback colors keep status distinct from yellow actions.
+  success,
+  successStrong: '#285844',
+  successSoft: colorWithAlpha(success, 0.15),
+  warning,
+  warningStrong: '#6E481F',
+  warningSoft: colorWithAlpha(warning, 0.15),
+  error: danger,
+  danger,
+  dangerStrong: '#783541',
+  dangerSoft: colorWithAlpha(danger, 0.15),
+  dangerBright: danger,
 
-  /** 遮罩 */
-  overlay: 'rgba(12, 8, 5, 0.72)',
-  /** 模態底 */
-  modal: '#221912',
-
-  /** LINE 送出保留品牌綠，略不搶咖色主調 */
+  overlay: colorWithAlpha(IndustrialGraphite.panelDeep, 0.82),
+  modal: IndustrialGraphite.surface,
   line: '#06C755',
 
-  /** 首頁各模組圖示色：皆落在咖啡暖色帶 */
-  modules: {
-    progress: '#c9955a',
-    explore: '#d4a574',
-    fast_input: '#b8895c',
-    material: '#c4a06a',
-    todo: '#d4b07a',
-    forms: '#b8956a',
-    history: '#c9955a',
-    flashcards: '#c9955a',
-    translate: '#c4a06a',
-  } as const,
-
-  /**
-   * 材料狀態：語義色保留，但略暖化避免冷藍灰跳色
-   * 已到料綠 · 已上樓紫 · 已安裝藍
-   */
   status: {
-    pending: '#3d3229',
-    delivered: '#5a9e6f',
-    on_floor: '#8b6bb8',
-    installed: '#4a7fb5',
+    pending: '#485265',
+    delivered: '#28634D',
+    on_floor: '#594879',
+    installed: '#725820',
   } as const,
 
-  /** 分類色票（暖色為主，少數可辨識對比） */
+  tagPalette,
+
   swatches: [
-    '#c9955a',
-    '#a8733d',
-    '#d4a574',
-    '#b8895c',
-    '#7d9b6a',
-    '#c46b5a',
-    '#8b6bb8',
-    '#4a7fb5',
-    '#d4a25a',
-    '#9a8778',
+    accentStrong, accentDeep, '#725820', '#485265', '#783541',
+    '#6E481F', '#285844', '#594879', '#28565E', '#4B4E53',
   ] as const,
+
+  spacing: {
+    xxs: 4,
+    xs: 8,
+    sm: 12,
+    md: 16,
+    lg: 20,
+    xl: 24,
+    xxl: 32,
+  },
 
   radius: {
     sm: 8,
-    md: 12,
-    lg: 14,
+    md: 10,
+    lg: 12,
     xl: 16,
     pill: 999,
+  },
+
+  control: {
+    minimumHitSize: 44,
+    fieldHeight: 48,
+    buttonHeight: 50,
+    compactButtonHeight: 36,
+  },
+
+  typography: {
+    largeTitle: { fontSize: 34, lineHeight: 41, fontWeight: '700' as const },
+    title1: { fontSize: 28, lineHeight: 34, fontWeight: '700' as const },
+    title2: { fontSize: 22, lineHeight: 28, fontWeight: '700' as const },
+    title3: { fontSize: 20, lineHeight: 25, fontWeight: '600' as const },
+    headline: { fontSize: 17, lineHeight: 22, fontWeight: '600' as const },
+    body: { fontSize: 17, lineHeight: 22, fontWeight: '400' as const },
+    callout: { fontSize: 16, lineHeight: 21, fontWeight: '400' as const },
+    subheadline: { fontSize: 15, lineHeight: 20, fontWeight: '400' as const },
+    footnote: { fontSize: 13, lineHeight: 18, fontWeight: '400' as const },
+    caption: { fontSize: 12, lineHeight: 16, fontWeight: '400' as const },
+  },
+
+  shadow: {
+    card: '0 1px 3px rgba(0, 0, 0, 0.30)',
+    floating: '0 8px 24px rgba(0, 0, 0, 0.42)',
   },
 } as const;
 

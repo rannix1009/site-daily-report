@@ -12,6 +12,8 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { Asset } from 'expo-asset';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { WEBVIEW_KEYBOARD_AWARE_JS } from '@/lib/webViewKeyboard';
 import { readAsStringAsync, EncodingType } from 'expo-file-system/legacy';
 import { Ionicons } from '@expo/vector-icons';
 import { IosNavBar, IosScreen } from '@/components/ios/IosNavBar';
@@ -149,6 +151,8 @@ type Props = {
   htmlSource?: string;
   /** Fallback: result of require('../../assets/html/xxx.html'). */
   assetModule?: number;
+  spreadsheetScript?: number;
+  formDraftKey?: string;
   onBack: () => void;
 };
 
@@ -156,12 +160,17 @@ export default function HtmlWebViewForm({
   title,
   htmlSource,
   assetModule,
+  spreadsheetScript,
+  formDraftKey,
   onBack,
 }: Props) {
   const [htmlString, setHtmlString] = useState<string | null>(htmlSource ?? null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [printing, setPrinting] = useState(false);
   const webViewRef = useRef<WebView>(null);
+  // Earlier HTML templates used an unknown draft format. Keep their entries intact.
+  const fieldsKey = formDraftKey && formDraftKey + '/fields-v1';
+  const [savedFields, setSavedFields] = useState<string | null>(null);
   /** 大 HTML 分塊組裝（printChunk） */
   const printChunksRef = useRef<
     Record<
@@ -209,8 +218,16 @@ export default function HtmlWebViewForm({
         }
         const uri = asset.localUri ?? asset.uri;
         if (!uri) throw new Error('Asset URI is null after downloadAsync');
-        const html = await readAsStringAsync(uri, { encoding: 'utf8' as any });
+        let html = await readAsStringAsync(uri, { encoding: EncodingType.UTF8 });
+        if (spreadsheetScript !== undefined) {
+          const script = Asset.fromModule(spreadsheetScript);
+          await script.downloadAsync();
+          const js = await readAsStringAsync(script.localUri ?? script.uri, { encoding: EncodingType.UTF8 });
+          html = html.replace('<!-- BUNDLED_SHEETJS -->', () => '<script>' + js.replace(/<\/script/gi, '<\\/script') + '</script>');
+        }
+        const fields = fieldsKey ? await AsyncStorage.getItem(fieldsKey) : null;
         if (!cancelled) {
+          setSavedFields(fields);
           setHtmlString(html);
           setLoadError(null);
         }
@@ -222,7 +239,7 @@ export default function HtmlWebViewForm({
     return () => {
       cancelled = true;
     };
-  }, [htmlSource, assetModule]);
+  }, [htmlSource, assetModule, spreadsheetScript, fieldsKey]);
 
   /** 座標總表：用原生選檔讀成 base64/text 再注入 WebView 解析 */
   const handlePickCoordExcel = async () => {
@@ -428,6 +445,10 @@ export default function HtmlWebViewForm({
       const raw = event.nativeEvent.data;
       if (!raw) return;
       const data = JSON.parse(raw);
+      if (data.type === 'saveNamedFields' && fieldsKey && Array.isArray(data.fields)) {
+        await AsyncStorage.setItem(fieldsKey, JSON.stringify(data.fields));
+        return;
+      }
 
       if (data.type === 'pickCoordExcel') {
         await handlePickCoordExcel();
@@ -553,7 +574,7 @@ export default function HtmlWebViewForm({
       <View style={styles.container}>
         {loadError ? (
           <View style={styles.centerBox}>
-            <Ionicons name="alert-circle-outline" size={48} color="#ff6b6b" />
+            <Ionicons name="alert-circle-outline" size={48} color={AppTheme.dangerBright} />
             <Text style={styles.errorText}>載入失敗</Text>
             <Text style={styles.errorDetail}>{loadError}</Text>
           </View>
@@ -576,7 +597,28 @@ export default function HtmlWebViewForm({
             setBuiltInZoomControls={false}
             setDisplayZoomControls={false}
             injectedJavaScriptBeforeContentLoaded={DISABLE_ZOOM_JS + '\ntrue;'}
-            injectedJavaScript={INJECTED_JS}
+            injectedJavaScript={INJECTED_JS + '\n' + WEBVIEW_KEYBOARD_AWARE_JS + (fieldsKey ? `
+              (function () {
+                var fields = function () {
+                  return Array.from(document.querySelectorAll('input[id],textarea[id],select[id]'))
+                    .filter(el => !['file','password','hidden','button','submit'].includes(el.type));
+                };
+                var saved = JSON.parse(${JSON.stringify(savedFields || '[]')});
+                saved.forEach(function (row) {
+                  var el = document.getElementById(row.id);
+                  if (!el || !fields().includes(el)) return;
+                  el.value = row.value;
+                  if (typeof row.checked === 'boolean') el.checked = row.checked;
+                  el.dispatchEvent(new Event('change', {bubbles:true}));
+                });
+                function save() {
+                  var data = fields().map(el => ({id:el.id,value:el.value,checked:el.checked}));
+                  window.ReactNativeWebView.postMessage(JSON.stringify({type:'saveNamedFields',fields:data}));
+                }
+                document.addEventListener('input', save);
+                document.addEventListener('change', save);
+              })(); true;
+            ` : '')}
             onMessage={handleMessage}
             style={styles.webview}
             javaScriptEnabled
@@ -602,7 +644,7 @@ export default function HtmlWebViewForm({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f5f5f5' },
+  container: { flex: 1, backgroundColor: AppTheme.bg },
   webview: { flex: 1 },
   centerBox: {
     flex: 1,
@@ -613,7 +655,7 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   hintText: { color: AppTheme.textSecondary, fontSize: 15 },
-  errorText: { color: '#ff6b6b', fontSize: 18, fontWeight: '700' },
+  errorText: { color: AppTheme.dangerBright, fontSize: 18, fontWeight: '700' },
   errorDetail: {
     color: AppTheme.textSecondary,
     fontSize: 12,

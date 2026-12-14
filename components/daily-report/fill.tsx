@@ -1,0 +1,274 @@
+import Slider from '@react-native-community/slider';
+import type { Ionicons } from '@expo/vector-icons';
+import { useState, type ComponentProps } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppButton } from '@/components/ui/app-button';
+import { AppTheme as c } from '@/constants/app-theme';
+import { getLocalDateString } from '@/lib/dateUtils';
+import {
+  createCrewLine, createRow, isTime, localReportTime, moveReportItem, newReportId, numberFromInput, OTHER_OPTION_PREFIX, simpleReportShowsTime,
+  type CrewLine, type DailyReport, type EntryValue, type InputField, type OutputSettings, type ReportEntry,
+  type ReportField, type ReportRow, type ReportSection,
+} from '@/lib/daily-report/model';
+import { crewCount, crewTotals, formatReportPercent, ratioNumbers, ratioValue, rowsValue, sumValue } from '@/lib/daily-report/output';
+import { isSimplePeopleField, simplePeopleRange, simpleTokenBase, SIMPLE_FIELDS } from '@/lib/daily-report/simple-template';
+import type { OpenReportQuickFill } from './quick-fill';
+import { Choices, Heading, Hint, IconAction, MenuRow, Panel, Reorder, ReportDateInput, ReportInput, ReportTimeInput, Toggle, styles } from './ui';
+
+const peopleSteps = [-10, -5, -1, 1, 5, 10];
+const weatherIcons = new Map<string, ComponentProps<typeof Ionicons>['name']>([
+  ['晴', 'sunny-outline'], ['多雲', 'partly-sunny-outline'], ['陰', 'cloudy-outline'],
+  ['雨', 'rainy-outline'], ['雷陣雨', 'thunderstorm-outline'], ['自訂', 'create-outline'],
+]);
+
+function PeopleCountInput({ label, value, change, settings, required, quickFill }: {
+  label: string; value: string; change: (value: string) => void; settings: OutputSettings; required: boolean;
+  quickFill?: () => void;
+}) {
+  const count = Math.round(numberFromInput(value) ?? 0);
+  const { min, max } = simplePeopleRange(settings);
+  const sliderCount = Math.min(max, Math.max(min, count));
+  return <View style={styles.field}>
+    <ReportInput label={label} value={value} required={required} keyboardType="number-pad" inputMode="numeric" placeholder="輸入人數"
+      quickFill={quickFill}
+      onChangeText={input => {
+        const normalized = input.normalize('NFKC').trim();
+        if (normalized === '' || (/^\d+$/.test(normalized) && Number.isSafeInteger(Number(normalized)))) change(normalized);
+      }} />
+    <View style={peopleStyles.steps}>
+      {peopleSteps.map(step => {
+        const disabled = step < 0 ? count === 0 : count >= Number.MAX_SAFE_INTEGER;
+        return <Pressable key={step} accessibilityRole="button" accessibilityLabel={label + (step < 0 ? ' 減少 ' : ' 增加 ') + Math.abs(step)}
+          disabled={disabled} accessibilityState={{ disabled }}
+          onPress={() => change(String(Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, count + step))))}
+          style={({ pressed }) => [peopleStyles.step, (disabled || pressed) && styles.dim]}>
+          <Text style={peopleStyles.stepText}>{step > 0 ? '+' : '−'}{Math.abs(step)}</Text>
+        </Pressable>;
+      })}
+    </View>
+    <View style={peopleStyles.sliderRow}>
+      <Hint>{min}</Hint>
+      <Slider accessibilityLabel={label + '滑桿'} style={peopleStyles.slider} minimumValue={min} maximumValue={max}
+        accessibilityValue={{ min, max, now: sliderCount }} value={sliderCount} step={1}
+        minimumTrackTintColor={c.accent} maximumTrackTintColor={c.controlBorder} thumbTintColor={c.accent}
+        onValueChange={number => change(String(Math.round(number)))} />
+      <Hint>{max}</Hint>
+    </View>
+  </View>;
+}
+
+export function ValueInput({ field, value, change, settings, label = field.label, quickFill }: {
+  field: Exclude<InputField, { kind: 'sum' }>; value: EntryValue | undefined; change: (value: EntryValue) => void;
+  settings: OutputSettings; label?: string; quickFill?: OpenReportQuickFill;
+}) {
+  const text = typeof value === 'string' ? value : '';
+  if (isSimplePeopleField(field)) {
+    return <PeopleCountInput label={label + (field.unit ? '（' + field.unit + '）' : '')} value={text}
+      quickFill={quickFill && (() => quickFill({ label, value: text, number: 'numeric', apply: change }))}
+      required={field.required} settings={settings} change={change} />;
+  }
+  if (field.kind === 'checkbox') return <Toggle label={label} value={value === true} change={change} />;
+  if (field.kind === 'date') return <ReportDateInput label={label} required={field.required} value={text} onChange={change} />;
+  if (field.kind === 'ratio') {
+    const ratio = ratioValue(value);
+    const computed = ratioNumbers(value);
+    return <View style={styles.field}>
+      <Hint>{label}{field.required ? ' ＊' : ''}</Hint>
+      <View style={styles.rowEnd}>
+        <View style={styles.grow}><ReportInput label="已完成" keyboardType="decimal-pad" value={ratio.done}
+          quickFill={quickFill && (() => quickFill({ label: '已完成', value: ratio.done, number: 'decimal',
+            apply: done => change({ ...ratio, done }) }))}
+          onChangeText={done => change({ ...ratio, done })} /></View>
+        <View style={styles.grow}><ReportInput label="總數量" keyboardType="decimal-pad" value={ratio.total}
+          quickFill={quickFill && (() => quickFill({ label: '總數量', value: ratio.total, number: 'decimal',
+            apply: total => change({ ...ratio, total }) }))}
+          onChangeText={total => change({ ...ratio, total })} /></View>
+      </View>
+      <Hint>{computed && computed.percent !== null ? '完成率 ' + formatReportPercent(computed.percent, settings)
+        : computed?.planned === 0 ? '總數量為 0，完成率留空' : '完成率待計算'}</Hint>
+    </View>;
+  }
+  if (field.kind === 'choice' || field.kind === 'multiple') {
+    const selected = Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+    const other = selected.find(id => id.startsWith(OTHER_OPTION_PREFIX));
+    const choices = field.allowOther ? [...field.options, { id: OTHER_OPTION_PREFIX, label: '自訂' }] : field.options;
+    const weather = field.kind === 'choice' && field.simpleToken && simpleTokenBase(field.simpleToken) === SIMPLE_FIELDS.weather.label;
+    const optionLabel = field.options.find(option => option.id === selected[0])?.label;
+    return <View style={styles.field}>
+      <Choices label={label + (field.required ? ' ＊' : '')}
+        items={weather ? choices.map(choice => ({ ...choice, icon: weatherIcons.get(choice.label.trim()) })) : choices}
+        quickFill={quickFill && field.kind === 'choice' ? () => quickFill({
+          label, value: optionLabel ?? other?.slice(OTHER_OPTION_PREFIX.length) ?? '',
+          suggestions: [...new Set(field.options.map(option => option.label))],
+          validate: field.allowOther ? undefined : input => field.options.some(option => option.label === input.trim()),
+          apply: input => {
+            const name = input.trim();
+            const option = field.options.find(option => option.label === name);
+            change(option ? [option.id] : name && field.allowOther ? [OTHER_OPTION_PREFIX + name] : []);
+          },
+        }) : undefined}
+        active={selected.map(id => id.startsWith(OTHER_OPTION_PREFIX) ? OTHER_OPTION_PREFIX : id)} multi={field.kind === 'multiple'}
+        select={id => {
+          const existing = id === OTHER_OPTION_PREFIX ? other : selected.find(item => item === id);
+          if (existing !== undefined) change(selected.filter(item => item !== existing));
+          else change(field.kind === 'multiple' ? [...selected, id] : [id]);
+        }} />
+      {other !== undefined && <ReportInput label={label + '（自訂）'} value={other.slice(OTHER_OPTION_PREFIX.length)}
+        onChangeText={text => change(selected.map(id => id === other ? OTHER_OPTION_PREFIX + text : id))} />}
+    </View>;
+  }
+  return <ReportInput label={label + (field.unit ? '（' + field.unit + '）' : '')}
+    required={field.required} value={text} onChangeText={change} multiline={field.kind === 'multiline'}
+    quickFill={quickFill && (() => quickFill({
+      label, value: text, apply: change,
+      number: field.kind === 'number' || field.kind === 'percent' ? 'decimal' : undefined,
+      validate: field.kind === 'time' ? isTime
+        : field.kind === 'percent' ? input => (numberFromInput(input) ?? Infinity) <= 100 : undefined,
+    }))}
+    placeholder={field.placeholder || (field.kind === 'time' ? '例如 08:30' : undefined)}
+    keyboardType={field.kind === 'number' || field.kind === 'percent' ? 'decimal-pad' : 'default'} />;
+}
+
+const peopleStyles = StyleSheet.create({
+  steps: { flexDirection: 'row', flexWrap: 'wrap', gap: c.spacing.xxs },
+  step: {
+    minWidth: c.control.minimumHitSize, minHeight: c.control.minimumHitSize, paddingHorizontal: c.spacing.xxs,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: c.inset,
+    borderRadius: c.radius.sm, borderWidth: StyleSheet.hairlineWidth, borderColor: c.borderMuted,
+  },
+  stepText: { ...c.typography.footnote, color: c.accentSoft, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  sliderRow: { flexDirection: 'row', gap: c.spacing.xs, alignItems: 'center' },
+  slider: { minHeight: c.control.minimumHitSize, flex: 1 },
+});
+
+function rowTitle(fields: ReportField[], row: ReportRow, index: number) {
+  const name = fields.map(field => field.kind === 'text' ? row.values[field.id] : undefined)
+    .find(value => typeof value === 'string' && value.trim());
+  return (index + 1) + '. ' + (typeof name === 'string' ? name.trim().slice(0, 45) : '項目');
+}
+
+function RowFields({ fields, row, date, settings, change }: {
+  fields: ReportField[]; row: ReportRow; date: string; settings: OutputSettings; change: (row: ReportRow) => void;
+}) {
+  function set(id: string, value: EntryValue) { change({ ...row, values: { ...row.values, [id]: value } }); }
+  return <View style={styles.field}>
+    {fields.map(field => {
+      const value = row.values[field.id];
+      if (field.kind === 'date' && field.reportDate) return null;
+      if (field.kind === 'group') return <View key={field.id} style={styles.field}>
+        <Heading>{field.label}{field.required ? ' ＊' : ''}</Heading>
+        <RepeatedRows fields={field.fields} rows={rowsValue(value)} date={date} settings={settings} change={rows => set(field.id, rows)} />
+      </View>;
+      if (field.kind === 'sum') {
+        const total = sumValue(field, fields, row);
+        return <Hint key={field.id}>{field.label}　{total === null ? '待計算' : total.toLocaleString('zh-TW') + field.unit}</Hint>;
+      }
+      return <ValueInput key={field.id} field={field} value={value} change={value => set(field.id, value)} settings={settings} />;
+    })}
+  </View>;
+}
+
+function RepeatedRows({ fields, rows, date, settings, change }: {
+  fields: ReportField[]; rows: ReportRow[]; date: string; settings: OutputSettings; change: (rows: ReportRow[]) => void;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  return <View style={styles.field}>
+    {rows.map((row, index) => {
+      const title = rowTitle(fields, row, index);
+      return <View key={row.id} style={styles.field}>
+        <MenuRow title={title} detail={open === row.id ? '填寫中' : undefined}
+          press={() => setOpen(open === row.id ? null : row.id)} />
+        {open === row.id && <View style={styles.field}>
+          <RowFields fields={fields} row={row} date={date} settings={settings}
+            change={updated => change(rows.map(item => item.id === row.id ? updated : item))} />
+          <View style={styles.actions}>
+            <Reorder label={title} index={index} length={rows.length} move={step => change(moveReportItem(rows, index, step))} />
+            <AppButton title="移除這筆" variant="destructive" size="compact"
+              onPress={() => { change(rows.filter(item => item.id !== row.id)); setOpen(null); }} />
+          </View>
+        </View>}
+      </View>;
+    })}
+    <AppButton title="＋ 新增項目" variant="secondary" size="compact" onPress={() => {
+      const row = createRow(fields, date);
+      change([...rows, row]);
+      setOpen(row.id);
+    }} />
+  </View>;
+}
+
+export function CrewEditor({ lines, change, totals }: { lines: CrewLine[]; change: (lines: CrewLine[]) => void; totals: boolean }) {
+  const [open, setOpen] = useState<string | null>(null);
+  return <View style={styles.field}>
+    {lines.map((line, index) => {
+      const title = line.label.trim() || '新工種';
+      const count = crewCount(line);
+      const patch = (value: Partial<CrewLine>) => change(lines.map(item => item.id === line.id ? { ...item, ...value } : item));
+      return <View key={line.id} style={styles.field}>
+        <MenuRow title={title} detail={count === null ? '未填數量' : String(count) + line.unit} press={() => setOpen(open === line.id ? null : line.id)} />
+        {open === line.id && <View style={styles.field}>
+          <View style={styles.rowEnd}>
+            <View style={styles.grow}><ReportInput label="工種名稱" value={line.label} onChangeText={label => patch({ label })} /></View>
+            <View style={{ width: 96 }}><ReportInput label="單位" placeholder="人／工／台" value={line.unit} onChangeText={unit => patch({ unit })} /></View>
+          </View>
+          {line.children.length ? <Hint>子分類合計 {count === null ? '待計算' : count + line.unit}</Hint>
+            : <ReportInput label="出工數量" keyboardType="decimal-pad" value={line.count} onChangeText={count => patch({ count })} />}
+          {line.children.map((child, i) => <View key={child.id} style={styles.rowEnd}>
+            <View style={styles.grow}><ReportInput label={'子分類 ' + (i + 1)} value={child.label}
+              onChangeText={label => patch({ children: line.children.map(item => item.id === child.id ? { ...item, label } : item) })} /></View>
+            <View style={{ width: 84 }}><ReportInput label="數量" keyboardType="decimal-pad" value={child.count}
+              onChangeText={count => patch({ children: line.children.map(item => item.id === child.id ? { ...item, count } : item) })} /></View>
+            <IconAction icon="trash-outline" label={'移除子分類 ' + (child.label || (i + 1))} danger
+              onPress={() => patch({ children: line.children.filter(item => item.id !== child.id) })} />
+          </View>)}
+          <AppButton title="＋ 新增子分類" variant="secondary" size="compact"
+            onPress={() => patch({ children: [...line.children, { id: newReportId(), label: '', count: '' }] })} />
+          <ReportInput label="備註或人員姓名" value={line.note} onChangeText={note => patch({ note })} placeholder="例如 玄修/靜傑" />
+          <View style={styles.actions}>
+            <Reorder label={title} index={index} length={lines.length} move={step => change(moveReportItem(lines, index, step))} />
+            <AppButton title="移除工種" variant="destructive" size="compact"
+              onPress={() => { change(lines.filter(item => item.id !== line.id)); setOpen(null); }} />
+          </View>
+        </View>}
+      </View>;
+    })}
+    {totals && [...crewTotals(lines)].map(([unit, value]) => <Hint key={unit}>合計 {value.toLocaleString('zh-TW')}{unit}</Hint>)}
+    <AppButton title="＋ 新增工種" variant="secondary" size="compact" onPress={() => {
+      const line = createCrewLine();
+      change([...lines, line]);
+      setOpen(line.id);
+    }} />
+  </View>;
+}
+
+function FillSection({ section, entry, date, settings, change }: {
+  section: ReportSection; entry: ReportEntry; date: string; settings: OutputSettings; change: (entry: ReportEntry) => void;
+}) {
+  return <Panel>
+    <Heading>{section.title}</Heading>
+    {section.mode === 'repeat' ? <RepeatedRows fields={section.fields} rows={entry.rows} date={date} settings={settings}
+      change={rows => change({ ...entry, rows })} />
+      : entry.rows[0] && <RowFields fields={section.fields} row={entry.rows[0]} date={date} settings={settings}
+        change={row => change({ ...entry, rows: [row] })} />}
+    {section.crew && <CrewEditor lines={entry.crew} totals={section.crew.showTotals} change={crew => change({ ...entry, crew })} />}
+  </Panel>;
+}
+
+export function DynamicReportForm({ report, change }: { report: DailyReport; change: (next: DailyReport) => void }) {
+  return <>
+    <ReportDateInput label="填報日期" required value={report.date} onChange={date => change({ ...report, date })} />
+    <AppButton title="使用今日日期" size="compact" variant="plain"
+      onPress={() => change({ ...report, date: getLocalDateString(new Date()) })} />
+    {simpleReportShowsTime(report.template) && <>
+      <ReportTimeInput label="填報時間" value={report.time ?? ''} onChange={time => change({ ...report, time })} />
+      <AppButton title="使用現在時間" size="compact" variant="plain"
+        onPress={() => change({ ...report, time: localReportTime() })} />
+    </>}
+    {report.template.sections.filter(section => section.visible && !section.layout
+      && (!report.template.simple || section.fields.length > 0)).map(section => {
+      const entry = report.entries[section.id];
+      return entry && <FillSection key={section.id} section={section} entry={entry} date={report.date} settings={report.template.output}
+        change={value => change({ ...report, entries: { ...report.entries, [section.id]: value } })} />;
+    })}
+  </>;
+}

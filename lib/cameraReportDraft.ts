@@ -1,11 +1,25 @@
+import type { PhotoEditorAnnotation } from '@/components/photo/PhotoEditorModal';
+import type { StampAppearance, StampPosition } from './photoStampPrefs';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { currentMediaUri } from './persistentFiles';
 
 export const CAMERA_REPORT_DRAFT_KEY = 'cameraReportDraft_v1';
 
-/**
- * 相機回報草稿：只存文字欄位，不存照片
- * （舊版 draft 若含 photos 會被忽略）
- */
+export type CameraReportDraftPhoto = {
+  id: string;
+  uri: string;
+  rawUri: string;
+  text: string;
+  width: number;
+  height: number;
+  savedToAlbum: boolean;
+  editorAnnotations?: PhotoEditorAnnotation[];
+  reportStamp?: { text: string; position: StampPosition; appearance: StampAppearance };
+  reportDate?: string;
+  projectName?: string;
+  libraryPhotoId?: string;
+};
+
 export type CameraReportDraft = {
   version: 1;
   updatedAt: number;
@@ -14,6 +28,7 @@ export type CameraReportDraft = {
   floorNumber: string;
   floorWorkItem: string;
   currentBuilding: string;
+  photos: CameraReportDraftPhoto[];
 };
 
 /** 是否有值得保留的文字草稿 */
@@ -21,7 +36,9 @@ export function isMeaningfulDraft(input: {
   floorWorkItem: string;
   currentBuilding?: string;
   floorNumber?: string;
+  photos?: CameraReportDraftPhoto[];
 }): boolean {
+  if (input.photos?.length) return true;
   if (input.floorWorkItem.trim().length > 0) return true;
   // 僅棟別前綴（如 C1-）也算有在編輯
   if ((input.currentBuilding || '').trim().length > 0) return true;
@@ -34,6 +51,7 @@ export function buildDraftPayload(input: {
   floorNumber: string;
   floorWorkItem: string;
   currentBuilding: string;
+  photos: CameraReportDraftPhoto[];
 }): CameraReportDraft {
   return {
     version: 1,
@@ -43,47 +61,27 @@ export function buildDraftPayload(input: {
     floorNumber: input.floorNumber,
     floorWorkItem: input.floorWorkItem,
     currentBuilding: input.currentBuilding,
+    photos: input.photos,
   };
 }
 
 export async function loadCameraReportDraft(): Promise<CameraReportDraft | null> {
-  try {
-    const raw = await AsyncStorage.getItem(CAMERA_REPORT_DRAFT_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as CameraReportDraft & { photos?: unknown };
-    if (!parsed || parsed.version !== 1) return null;
-    // 忽略舊版 photos 欄位
-    if (!isMeaningfulDraft(parsed)) {
-      await clearCameraReportDraft();
-      return null;
-    }
-    return {
-      version: 1,
-      updatedAt: parsed.updatedAt || Date.now(),
-      reportDate: parsed.reportDate || '',
-      projectName: parsed.projectName || '',
-      floorNumber: parsed.floorNumber || '',
-      floorWorkItem: parsed.floorWorkItem || '',
-      currentBuilding: parsed.currentBuilding || '',
-    };
-  } catch (e) {
-    console.log('讀取相機回報草稿失敗', e);
-    return null;
+  const raw = await AsyncStorage.getItem(CAMERA_REPORT_DRAFT_KEY);
+  if (raw === null) return null;
+  const parsed = JSON.parse(raw) as CameraReportDraft;
+  if (parsed?.version !== 1 || typeof parsed.floorWorkItem !== 'string' ||
+      (parsed.photos !== undefined && !Array.isArray(parsed.photos))) {
+    throw new Error('相機草稿格式無法辨識');
   }
+  const photos = (parsed.photos ?? []).map(photo => {
+    if (!photo || typeof photo.uri !== 'string' || !photo.uri) throw new Error('相機草稿的照片格式無法辨識');
+    return { ...photo, uri: currentMediaUri(photo.uri), rawUri: currentMediaUri(photo.rawUri || photo.uri) };
+  });
+  return { ...parsed, photos };
 }
 
 export async function saveCameraReportDraft(draft: CameraReportDraft): Promise<void> {
-  // 明確只寫文字欄位
-  const textOnly: CameraReportDraft = {
-    version: 1,
-    updatedAt: draft.updatedAt || Date.now(),
-    reportDate: draft.reportDate || '',
-    projectName: draft.projectName || '',
-    floorNumber: draft.floorNumber || '',
-    floorWorkItem: draft.floorWorkItem || '',
-    currentBuilding: draft.currentBuilding || '',
-  };
-  await AsyncStorage.setItem(CAMERA_REPORT_DRAFT_KEY, JSON.stringify(textOnly));
+  await AsyncStorage.setItem(CAMERA_REPORT_DRAFT_KEY, JSON.stringify(draft));
 }
 
 export async function clearCameraReportDraft(): Promise<void> {

@@ -1,9 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { AI_CHAT_MODEL } from '@/constants/ai-model';
 
 interface GlobalContextType {
+  settingsStatus: 'loading' | 'ready' | 'error';
   selectedModel: string;
-  setSelectedModel: (model: string) => void;
   userVocabulary: string;
   setUserVocabulary: (vocab: string) => void;
 }
@@ -11,23 +12,15 @@ interface GlobalContextType {
 const GlobalContext = createContext<GlobalContextType | undefined>(undefined);
 
 export const GlobalProvider = ({ children }: { children: React.ReactNode }) => {
-  const [selectedModel, setModel] = useState('gpt-5.6-luna');
   const [userVocabulary, setVocab] = useState('');
+  const [settingsStatus, setSettingsStatus] = useState<GlobalContextType['settingsStatus']>('loading');
 
   useEffect(() => {
-    Promise.all([
-      AsyncStorage.getItem('@global_ai_model'),
-      AsyncStorage.getItem('@user_vocabulary')
-    ]).then(([modelVal, vocabVal]) => {
-      if (modelVal) setModel(modelVal);
+    AsyncStorage.getItem('@user_vocabulary').then((vocabVal) => {
       if (vocabVal) setVocab(vocabVal);
-    });
+      setSettingsStatus('ready');
+    }).catch(() => setSettingsStatus('error'));
   }, []);
-
-  const setSelectedModel = (model: string) => {
-    setModel(model);
-    AsyncStorage.setItem('@global_ai_model', model).catch(() => {});
-  };
 
   const setUserVocabulary = (vocab: string) => {
     setVocab(vocab);
@@ -35,7 +28,7 @@ export const GlobalProvider = ({ children }: { children: React.ReactNode }) => {
   };
 
   return (
-    <GlobalContext.Provider value={{ selectedModel, setSelectedModel, userVocabulary, setUserVocabulary }}>
+    <GlobalContext.Provider value={{ settingsStatus, selectedModel: AI_CHAT_MODEL, userVocabulary, setUserVocabulary }}>
       {children}
     </GlobalContext.Provider>
   );

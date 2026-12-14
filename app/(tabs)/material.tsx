@@ -1,24 +1,32 @@
+import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 /**
  * 材料管控
- * - 子分頁：帷幕單元｜預埋件｜二次件｜樑下件
- * - 帷幕單元：全樓層清單 → 進入樓層詳情（網格／可縮放圖面打點）
+ * 預埋件的樓層、編號、進度標籤、缺失與圖面打點。
  */
 import { IosNavBar, IosNavIconButton, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
-import {
-  DraggablePin,
-  PIN_SIZE_DEFAULT,
-  pinMetrics,
-  type PinSizePx
-} from '@/components/material/MapMarkingStudio';
+import { AppKeyboardAwareScrollView } from '@/components/keyboard/app-keyboard-aware-scroll-view';
+import { PIN_SIZE_DEFAULT } from '@/components/material/MapMarkingStudio';
+import { MaterialPlanEditor, type MaterialPlanPin } from '@/components/material/material-plan-editor';
+import { MaterialCodeGenerator } from '@/components/material/MaterialCodeGenerator';
+import { DraggableSettingsRow } from '@/components/site/SitePresetsSettingsModal';
+import { AppButton } from '@/components/ui/app-button';
+import { isSpecialMaterialFloor, materialFloorNumber, projectMaterialFloors,
+  type MaterialFloorFilter, type MaterialFloorInfoByCategory, type MaterialFloorSort,
+} from '@/lib/materialFloors';
+import { restoreMaterialPlanPositions, type PlanPoint } from '@/lib/materialPlan';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Slider from '@react-native-community/slider';
 import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
-import * as MediaLibrary from 'expo-media-library';
+import {
+  requestPhotoLibraryWritePermissionAsync,
+  savePhotoToLibraryAsync,
+} from '@/lib/photoLibrary';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useGlobalContext } from '@/app/context/GlobalContext';
 import {
   Alert,
   ActivityIndicator,
@@ -37,22 +45,85 @@ import {
   View,
   type GestureResponderEvent,
 } from 'react-native';
-import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import ReanimatedSwipeable, {
+  type SwipeableMethods,
+} from 'react-native-gesture-handler/ReanimatedSwipeable';
+import Animated, {
+  useAnimatedRef,
+  useAnimatedScrollHandler,
+  useSharedValue,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import ViewShot, { captureRef } from 'react-native-view-shot';
 
-import { AppTheme } from '@/constants/app-theme';
-import { fetchAiChat } from '@/lib/aiProxy';
+import { AppTheme, AppThemeHex, colorWithAlpha, contrastingTextOn } from '@/constants/app-theme';
+import { restoreTagColor } from '@/constants/tag-colors';
+import { AppEmptyState } from '@/components/ui/app-empty-state';
+import {
+  cleanupUnreferencedManagedMediaFiles,
+  currentMediaUri,
+  isManagedMediaUri,
+  persistMediaFile,
+} from '@/lib/persistentFiles';
+import { syncMaterialFloorIssuesToVoiceLogs } from '@/lib/voiceLogStorage';
+import { isMaterialRecord, readCustomMaterialNames, readMaterialJson } from '@/lib/materialStorageRecovery';
+import { partitionMaterialCodes } from '@/lib/materialCodeGenerator';
+import { materialStatusRoles, preserveMaterialStatusRoles } from '@/lib/materialStatusOrder';
 
 const SCREEN_W = Dimensions.get('window').width;
 const SCREEN_H = Dimensions.get('window').height;
 const MATERIAL_STORAGE_KEY = 'curtainWallMaterials';
 const FLOOR_IMAGES_KEY = 'curtainWallFloorImages';
+const GENERIC_MATERIALS_KEY = 'materialControlGenericItemsV1';
+const GENERIC_FLOOR_IMAGES_KEY = 'materialControlGenericFloorImagesV1';
+const MATERIAL_FLOORS_KEY = 'materialControlFloorsV1';
+const MATERIAL_FLOOR_INFO_KEY = 'materialControlFloorInfoV1';
+const CUSTOM_MATERIALS_KEY = 'materialControlCategoriesV1';
+const MATERIAL_STATUS_CATEGORIES_KEY = 'materialControlStatusCategoriesV1';
 
-type MaterialTab = 'curtain' | 'embed' | 'secondary' | 'beam';
-type UnitStatus = 'pending' | 'delivered' | 'on_floor' | 'installed';
+type MaterialTab = string;
+type UnitStatus = string;
 type Direction = '東' | '南' | '西' | '北';
+
+type MaterialCategory = {
+  id: MaterialTab;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  kind: 'curtain' | 'generic';
+};
+
+type GenericMaterialRecord = {
+  id: string;
+  code: string;
+  status: UnitStatus;
+  createdAt: number;
+  x?: number;
+  y?: number;
+  hasIssue?: boolean;
+  issueNote?: string;
+  issuePhotos?: string[];
+  issuePhotoDescriptions?: Record<string, string>;
+  issueTags?: string[];
+  issueUpdatedAt?: number;
+};
+
+type GenericMaterialFloorData = Record<string, GenericMaterialRecord[]>;
+type GenericMaterialData = Record<string, GenericMaterialFloorData>;
+type GenericFloorImageData = Record<string, FloorImageData>;
+type MaterialFloorsByCategory = Record<string, string[]>;
+
+type MaterialStatusCategory = {
+  id: UnitStatus;
+  label: string;
+  color: string;
+  textColor: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  initial?: boolean;
+  completed?: boolean;
+};
+type MaterialStatusesByCategory = Record<string, MaterialStatusCategory[]>;
+type MaterialPointDraft = PlanPoint & { code: string; direction: Direction };
+type MaterialItemMenu = { id: string; fromPlan: boolean };
 
 /** 問題類型標籤（可多選） */
 const ISSUE_TAG_OPTIONS = ['玻璃破損', '鋁擠形變形', '漏水', '表面刮傷', '尺寸不符', '其他'] as const;
@@ -64,10 +135,11 @@ type Unit = {
   status: UnitStatus;
   x?: number;
   y?: number;
-  /** 異常標記：不覆蓋 status，可與到料／上樓／安裝並存 */
+  /** 缺失標記：不覆蓋 status，可與到料／上樓／安裝並存 */
   hasIssue?: boolean;
   issueNote?: string;
   issuePhotos?: string[];
+  issuePhotoDescriptions?: Record<string, string>;
   issueTags?: string[];
   issueUpdatedAt?: number;
 };
@@ -85,249 +157,43 @@ export const BLANK_A3_URI = '__blank_a3_landscape__';
 export const BLANK_A4_URI = '__blank_a4_landscape__';
 const A3_LANDSCAPE_RATIO = 420 / 297;
 /**
- * 內部繪圖寬：2× 螢幕，文字／點位先以高解析度畫出，再縮放顯示整圖
- * （小字若直接用 2px 會糊；用 2 倍畫布再 fit 較清楚）
- */
-const A3_PLAN_BASE_W = Math.round(Math.max(SCREEN_W - 24, 1) * 2);
-/** 預覽區可見寬（螢幕可用寬） */
-const A3_VIEW_W = Math.max(1, SCREEN_W - 32);
-/** 預設倍率：整張 A3 入鏡 */
-const A3_FIT_ZOOM = A3_VIEW_W / A3_PLAN_BASE_W;
-/**
  * 上傳圖儲存解析度（較高）
  */
 const A3_EXPORT_W = 1680;
 const A3_EXPORT_H = Math.round(A3_EXPORT_W / A3_LANDSCAPE_RATIO);
 
-// ==========================================
-// AI 萃取邏輯
-// ==========================================
-const extractUnitsByAI = async (base64ImageData: string, selectedModel: string) => {
-  try {
-    const prompt = `你是一個專業的帷幕牆識圖系統。請解析這張單元平面圖，萃取圖面上所有的帷幕單元編號。
-
-【資料萃取規則】
-1. 圖面上的文字格式為：DYT-XXXX(TC1-方位與樓層-序號)。例如：DYT-0381(TC1-N14-42)。
-2. 請忽略括號外的 DYT-XXXX。
-3. 我只需要括號內的完整字串，將其設為 \`id\`。例如：TC1-N14-42。
-4. 請從 \`id\` 中判斷方位，並將其設為 \`direction\`：
-   - 包含 N 轉換為「北」
-   - 包含 S 轉換為「南」
-   - 包含 E 轉換為「東」
-   - 包含 W 轉換為「西」
-5. 擷取 \`id\` 最後的兩位數字，將其設為 \`num\`。例如：42。
-6. 每個單元預設加入一個 \`status\` 欄位，值固定為 "pending"。
-
-【輸出格式要求】
-請務必只回傳純 JSON 格式的陣列，絕對不要包含任何 Markdown 標記，格式必須嚴格如下：
-{
-  "units": [
-    { "id": "TC1-N14-42", "num": "42", "direction": "北", "status": "pending" }
-  ]
-}`;
-    const reqBody: any = {
-        model: selectedModel,
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: prompt },
-              {
-                type: 'image_url',
-                image_url: {
-                  url: `data:image/jpeg;base64,${base64ImageData}`,
-                },
-              },
-            ],
-          }
-        ],
-      };
-      if (!selectedModel.includes('luna') && !selectedModel.includes('o1')) {
-        (reqBody as any).temperature = 0.1;
-        (reqBody as any).response_format = { type: 'json_object' };
-      }
-
-      const response = await fetchAiChat(reqBody);
-
-    const data = await response.json();
-    if (!response.ok) {
-      throw new Error(data.error?.message || `OpenAI API Error: ${response.status}`);
-    }
-
-    const jsonText = data.choices?.[0]?.message?.content || '{}';
-    const cleanedText = jsonText.replace(/```json/gi, '').replace(/```/g, '').trim();
-    const parsed = JSON.parse(cleanedText);
-    return parsed.units || [];
-  } catch (error) {
-    console.error("AI 讀圖失敗:", error);
-    throw error;
-  }
+type MaterialIssueTarget = {
+  categoryId: string;
+  categoryLabel: string;
+  kind: MaterialCategory['kind'];
+  floorKey: string;
+  itemId: string;
 };
 
-const fineTuneUnitsByAI = async (prompt: string, currentUnits: Unit[], selectedModel: string) => {
-  try {
-    const systemPrompt = `你是一個帷幕營造廠的 AI 助理。目前系統中有一組帷幕單元的資料陣列。
-請根據使用者的指令，直接對這組資料進行修改（例如：新增單元、刪除單元、修改方位等）。
-
-【資料格式參考】
-{ "id": "TC1-N14-42", "num": "42", "direction": "北", "status": "pending" }
-(確保 status 預設皆為 pending，direction 為 北/南/東/西，num 為兩位數字串)
-
-【輸出格式要求】
-請務必只回傳純 JSON 格式，包含修改後的完整單元陣列，絕對不要包含 Markdown 標記。格式如下：
-{
-  "units": [
-    ...修改後的所有單元...
-  ]
-}
-
-目前的單元資料為：
-${JSON.stringify(currentUnits, null, 2)}`;
-
-    const reqBody: any = {
-      model: selectedModel,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: prompt }
-      ]
-    };
-    if (!selectedModel.includes('luna') && !selectedModel.includes('o1')) {
-      reqBody.temperature = 0.2;
-      reqBody.response_format = { type: 'json_object' };
-    }
-
-    const response = await fetchAiChat(reqBody);
-
-    const data = await response.json();
-    if (!response.ok) {
-      throw new Error(data.error?.message || `OpenAI API Error: ${response.status}`);
-    }
-
-    const jsonText = data.choices?.[0]?.message?.content || '{}';
-    const cleanedText = jsonText.replace(/```json/gi, '').replace(/```/g, '').trim();
-    const parsed = JSON.parse(cleanedText);
-    return parsed.units || currentUnits;
-  } catch (error) {
-    console.error("AI 微調失敗:", error);
-    throw error;
-  }
+type StampHistorySnapshot = {
+  categoryId: string;
+  categoryLabel: string;
+  kind: MaterialCategory['kind'];
+  floorKey: string;
+  items: (Unit | GenericMaterialRecord)[];
 };
-
-/**
- * 逆時針橢圓佈點：E 右、N 上、W 左、S 下
- * - 單環；約 144 樘滿配時四向弧段接成完整橢圓
- * - 同向序號相鄰、單元貼單元
- * - 東／西若不足滿配：不整弧拉開，改以滿配間距靠南收合（單元貼單元）
- * - 東向：小號偏南；西向：大號偏南
- * - 北／南：仍均勻排滿該向弧段
- */
-function autoLayoutUnitsOnEllipse(units: Unit[]): Unit[] {
-  const dirOrder: Direction[] = ['東', '北', '西', '南'];
-  /** 各向弧段 [起角, 迄角]（數學角：0=東、π/2=北、π=西、3π/2=南） */
-  const sectors: Record<Direction, [number, number]> = {
-    // 東：南端 → 北端（a0 靠南）
-    東: [-Math.PI / 4 + 0.08, Math.PI / 4 - 0.08],
-    // 北：東端 → 西端
-    北: [Math.PI / 4 + 0.08, (3 * Math.PI) / 4 - 0.08],
-    // 西：北端 → 南端（a1 靠南）
-    西: [(3 * Math.PI) / 4 + 0.08, (5 * Math.PI) / 4 - 0.08],
-    // 南：西端 → 東端
-    南: [(5 * Math.PI) / 4 + 0.08, (7 * Math.PI) / 4 - 0.08],
-  };
-
-  /** 整圈滿配片數（原為 144，調小以些微加大每個單元編號的間距） */
-  const ELLIPSE_FULL_COUNT = 85;
-
-  const byDir: Record<Direction, Unit[]> = { 東: [], 南: [], 西: [], 北: [] };
-  const others: Unit[] = [];
-  units.forEach((u) => {
-    if (byDir[u.direction]) byDir[u.direction].push(u);
-    else others.push(u);
-  });
-  dirOrder.forEach((d) => {
-    byDir[d].sort(
-      (a, b) => parseInt(a.num, 10) - parseInt(b.num, 10) || a.num.localeCompare(b.num)
-    );
-  });
-
-  const pos = new Map<string, { x: number; y: number }>();
-  // 單環、在 A3 內盡量放大橢圓（不超出圖面）
-  const rx = 36;
-  const ry = 16;
-  const cx = 50;
-  const cy = 50;
-
-  const placeAt = (id: string, θ: number) => {
-    const x = cx + rx * Math.cos(θ);
-    const y = cy - ry * Math.sin(θ);
-    pos.set(id, {
-      x: Math.round(Math.min(98, Math.max(2, x)) * 10) / 10,
-      y: Math.round(Math.min(98, Math.max(2, y)) * 10) / 10,
-    });
-  };
-
-  dirOrder.forEach((d) => {
-    const list = byDir[d];
-    const n = list.length;
-    if (n === 0) return;
-    const [a0, a1] = sectors[d];
-    const span = a1 - a0;
-    // 該向滿配容量 ∝ 弧長占比；至少 1
-    const sideCap = Math.max(1, Math.round(ELLIPSE_FULL_COUNT * (span / (2 * Math.PI))));
-    // 少於滿配時仍用「滿配間距」緊貼，不整弧拉開
-    const step = span / Math.max(n, sideCap);
-
-    const hasNorth = byDir['北'].length > 0;
-    const unusedSpan = Math.max(0, span - n * step);
-
-    if (d === '東') {
-      // 若有北向則置中，否則靠南（a0 為南端）
-      const offset = hasNorth ? unusedSpan / 2 : 0;
-      list.forEach((u, i) => {
-        placeAt(u.id, a0 + offset + step * (i + 0.5));
-      });
-      return;
-    }
-
-    if (d === '西') {
-      // 若有北向則置中，否則靠南（a1 為南端）
-      const offset = hasNorth ? unusedSpan / 2 : unusedSpan;
-      // i=0 小號偏北，往北序號遞減
-      list.forEach((u, i) => {
-        placeAt(u.id, a0 + offset + step * (i + 0.5));
-      });
-      return;
-    }
-
-    // 北／南：均勻排滿該向弧段
-    list.forEach((u, i) => {
-      const t = n === 1 ? 0.5 : (i + 0.5) / n;
-      placeAt(u.id, a0 + span * t);
-    });
-  });
-
-  others.forEach((u, i) => {
-    const θ = (2 * Math.PI * i) / Math.max(1, others.length);
-    placeAt(u.id, θ);
-  });
-
-  return units.map((u) => {
-    const p = pos.get(u.id);
-    return p ? { ...u, x: p.x, y: p.y } : { ...u };
-  });
-}
-
-/** 北／南標籤旋轉 90°，減少左右相撞；東／西維持水平 */
-function isVerticalPinLabel(direction: Direction | string) {
-  return direction === '北' || direction === '南';
-}
 
 /** 空白 A3 底圖元件（預覽與工作室共用；大像素畫布） */
-function BlankA3Plan({ width, height, floorTitle }: { width: number; height: number; floorTitle?: string }) {
+function BlankA3Plan({
+  width,
+  height,
+  floorTitle,
+  planTitle,
+}: {
+  width: number;
+  height: number;
+  floorTitle?: string;
+  planTitle?: string;
+}) {
   return (
     <View style={{ width, height, backgroundColor: AppTheme.text, overflow: 'hidden' }}>
       {/* 淡格線 */}
-      <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
+      <View style={StyleSheet.absoluteFill} pointerEvents="none">
         {[0.25, 0.5, 0.75].map((p) => (
           <View
             key={`v${p}`}
@@ -337,7 +203,7 @@ function BlankA3Plan({ width, height, floorTitle }: { width: number; height: num
               top: 0,
               bottom: 0,
               width: StyleSheet.hairlineWidth,
-              backgroundColor: 'rgba(74,56,44,0.12)',
+              backgroundColor: colorWithAlpha(AppTheme.border, 0.12),
             }}
           />
         ))}
@@ -350,27 +216,12 @@ function BlankA3Plan({ width, height, floorTitle }: { width: number; height: num
               left: 0,
               right: 0,
               height: StyleSheet.hairlineWidth,
-              backgroundColor: 'rgba(74,56,44,0.12)',
+              backgroundColor: colorWithAlpha(AppTheme.border, 0.12),
             }}
           />
         ))}
       </View>
-      {/* 橢圓參考框（與自動佈點對齊，貼近 A3 可用區） */}
-      <View
-        pointerEvents="none"
-        style={{
-          position: 'absolute',
-          left: width * 0.10,
-          top: height * 0.29,
-          width: width * 0.80,
-          height: height * 0.44,
-          borderRadius: width * 0.40,
-          borderWidth: 1.5,
-          borderColor: 'rgba(168,115,61,0.35)',
-          borderStyle: 'dashed',
-        }}
-      />
-      {floorTitle ? (
+      {floorTitle || planTitle ? (
         <Text
           style={{
             position: 'absolute',
@@ -384,13 +235,13 @@ function BlankA3Plan({ width, height, floorTitle }: { width: number; height: num
             fontWeight: '800',
           }}
         >
-          {floorTitle} 帷幕單元平面圖
+          {planTitle || `${floorTitle} 帷幕單元平面圖`}
         </Text>
       ) : null}
       {/* 方位標註 */}
       {(
         [
-          { t: 'N 北', top: height * 0.08, left: 0, right: 0 },
+          { t: 'N 北', top: height * 0.135, left: 0, right: 0 },
           { t: 'S 南', top: height * 0.9, left: 0, right: 0 },
         ] as const
       ).map((l) => (
@@ -445,41 +296,59 @@ function isBlankPlanUri(uri?: string) {
   return uri === BLANK_A3_URI || uri === BLANK_A4_URI;
 }
 
-/**
- * 狀態色：
- * - 已到料 = 綠
- * - 已上樓 = 紫
- * - 已安裝 = 藍
- * 層級：已安裝 ⊃ 已上樓 ⊃ 已到料
- */
-const STATUS_CONFIG: Record<
-  UnitStatus,
-  { label: string; color: string; textColor: string; icon: any }
-> = {
-  pending: { label: '未到料', color: '#3d3229', textColor: AppTheme.textSecondary, icon: 'ellipse-outline' },
-  delivered: { label: '已到料', color: '#5a9e6f', textColor: AppTheme.white, icon: 'cube-outline' },
-  on_floor: { label: '已上樓', color: '#8b6bb8', textColor: AppTheme.white, icon: 'arrow-up-outline' },
-  installed: { label: '已安裝', color: AppTheme.status.installed, textColor: AppTheme.white, icon: 'checkmark-circle-outline' },
+/** 預設進度類別；使用者可在各材料子分頁的齒輪設定中改名、新增或刪除。 */
+const STATUS_CONFIG: Record<string, MaterialStatusCategory> = {
+  pending: { id: 'pending', label: '未到料', color: AppTheme.status.pending, textColor: AppThemeHex.textSecondary, icon: 'ellipse-outline' },
+  delivered: { id: 'delivered', label: '到料', color: AppTheme.status.delivered, textColor: AppTheme.white, icon: 'cube-outline' },
+  on_floor: { id: 'on_floor', label: '上樓', color: AppTheme.status.on_floor, textColor: AppTheme.white, icon: 'arrow-up-outline' },
+  installed: { id: 'installed', label: '安裝', color: AppTheme.status.installed, textColor: AppTheme.white, icon: 'checkmark-circle-outline' },
 };
-
-/** 統計用：較高狀態自動涵蓋較低狀態 */
-function statusAtLeast(status: UnitStatus, min: UnitStatus): boolean {
-  const rank: Record<UnitStatus, number> = {
-    pending: 0,
-    delivered: 1,
-    on_floor: 2,
-    installed: 3,
-  };
-  return rank[status] >= rank[min];
-}
+const DEFAULT_STATUS_CATEGORIES = Object.values(STATUS_CONFIG);
+const STATUS_COLOR_OPTIONS = [...new Set([...Object.values(AppTheme.status), ...AppTheme.tagPalette])];
+const previousStatusColors: Record<string, string> = {
+  '#505764': AppTheme.status.pending,
+  '#425D4B': AppTheme.status.delivered,
+  '#605470': AppTheme.status.on_floor,
+  '#71513F': AppTheme.status.installed,
+  '#3C6186': AppTheme.status.pending,
+  '#237847': AppTheme.status.delivered,
+  '#8041CB': AppTheme.status.on_floor,
+  '#BF5210': AppTheme.status.installed,
+  '#475365': AppTheme.status.pending,
+  '#34634F': AppTheme.status.delivered,
+  '#605182': AppTheme.status.on_floor,
+  '#A45116': AppTheme.status.installed,
+  '#783A14': AppTheme.tagPalette[1],
+  '#835939': AppTheme.tagPalette[3],
+  '#64748B': AppTheme.tagPalette[10],
+  '#8B4050': AppTheme.tagPalette[0],
+  '#785324': AppTheme.tagPalette[2],
+  '#476769': AppTheme.tagPalette[6],
+  '#3D3229': AppTheme.status.pending,
+  '#75675D': AppTheme.status.pending,
+  '#5A9E6F': AppTheme.status.delivered,
+  '#657E53': AppTheme.status.delivered,
+  '#8B6BB8': AppTheme.status.on_floor,
+  '#775E86': AppTheme.status.on_floor,
+  '#A65F32': AppTheme.status.installed,
+  '#365E98': AppTheme.status.installed,
+  '#2A4A78': AppTheme.status.pending,
+  '#425E86': AppTheme.tagPalette[7],
+  '#4B5C74': AppTheme.tagPalette[10],
+  '#344153': AppTheme.status.pending,
+  '#B8783E': AppTheme.tagPalette[1],
+  '#B05B63': AppTheme.tagPalette[0],
+};
+const FALLBACK_STATUS_CONFIG: MaterialStatusCategory = {
+  id: 'unknown',
+  label: '未分類',
+  color: AppTheme.status.pending,
+  textColor: AppTheme.white,
+  icon: 'ellipse-outline',
+};
 
 const DIRECTIONS: Direction[] = ['東', '南', '西', '北'];
 const DIR_LETTER: Record<Direction, string> = { 東: 'E', 南: 'S', 西: 'W', 北: 'N' };
-const unitShortLabel = (u: { num: string; direction: Direction }) =>
-  `${DIR_LETTER[u.direction]}${u.num}`;
-
-const FLOOR_MIN = 6;
-const FLOOR_MAX = 53;
 
 /** 區間單元快速生成：編號範圍 */
 const GEN_NUM_MIN = 1;
@@ -522,6 +391,12 @@ function normalizeBaseUnitId(floorKey: string, id: string): string {
 }
 
 type FloorListGroup = { title: string; from: number; to: number; keys: string[] };
+type FloorAddMode = 'single' | 'range' | 'special';
+const floorFilters = { all: '全部樓層', issues: '只看有缺失', special: '只看特殊樓層' } as const;
+const floorSorts = { manual: '手動順序', descending: '樓層由高到低', newest: '最新新增優先', specialFirst: '特殊樓層優先' } as const;
+const floorNameKey = (name: string) => name.normalize('NFKC').trim().toLocaleLowerCase();
+const reservedFloorNames = new Set(['__start__', '__end__', '__proto__', 'constructor', 'prototype']);
+type FloorInsertAnchor = '__start__' | '__end__' | string;
 
 /** 每 10 層一組（6~10、11~20…），起底單元含在對應組內且在插入樓層上方 */
 function buildFloorListGroups(): FloorListGroup[] {
@@ -543,59 +418,117 @@ function buildFloorListGroups(): FloorListGroup[] {
   });
 }
 const FLOOR_LIST_GROUPS = buildFloorListGroups();
+const DEFAULT_MATERIAL_FLOORS = FLOOR_LIST_GROUPS.flatMap((group) => group.keys);
 
-const MATERIAL_TABS: { id: MaterialTab; label: string; icon: any }[] = [
-  { id: 'curtain', label: '帷幕單元', icon: 'grid-outline' },
-  { id: 'embed', label: '預埋件', icon: 'hardware-chip-outline' },
-  { id: 'secondary', label: '二次件', icon: 'construct-outline' },
-  { id: 'beam', label: '樑下件', icon: 'git-commit-outline' },
-];
+function insertFloorsAtAnchor(
+  currentFloors: string[],
+  floorNames: string[],
+  anchor: FloorInsertAnchor
+): string[] {
+  const uniqueNames = floorNames.filter(
+    (floorName, index) =>
+      floorName.trim().length > 0 &&
+      floorNames.findIndex((candidate) => candidate.toLocaleLowerCase() === floorName.toLocaleLowerCase()) === index &&
+      !currentFloors.some((floor) => floor.toLocaleLowerCase() === floorName.toLocaleLowerCase())
+  );
+  if (uniqueNames.length === 0) return currentFloors;
+  if (anchor === '__start__') return [...uniqueNames, ...currentFloors];
+  if (anchor === '__end__') return [...currentFloors, ...uniqueNames];
+  const anchorIndex = currentFloors.indexOf(anchor);
+  if (anchorIndex < 0) return [...currentFloors, ...uniqueNames];
+  return [
+    ...currentFloors.slice(0, anchorIndex + 1),
+    ...uniqueNames,
+    ...currentFloors.slice(anchorIndex + 1),
+  ];
+}
 
-/** 所有平面圖統一用高解析 A3 畫布 */
-const planBaseWidth = (_uri?: string) => A3_PLAN_BASE_W;
-/** 預設 fit（整圖）→ 再放大；數值為相對內部畫布的倍率 */
-const ZOOM_LEVELS = (() => {
-  const fit = Math.round(A3_FIT_ZOOM * 1000) / 1000;
-  const raw = [fit, fit * 1.5, fit * 2, fit * 2.5, 1, 1.5, 2, 3];
-  const uniq = Array.from(new Set(raw.map((z) => Math.round(z * 1000) / 1000)))
-    .filter((z) => z >= fit - 0.001)
-    .sort((a, b) => a - b);
-  return uniq as number[];
-})();
+type MaterialFloorDragPosition = { y: number; height: number };
+
+function moveArrayItem<T>(items: T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) {
+    return items;
+  }
+  const next = [...items];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
+}
+
+const EMBEDDED_MATERIAL: MaterialCategory = {
+  id: 'embed', label: '預埋件', icon: 'hardware-chip-outline', kind: 'generic',
+};
+const createDefaultFloorsByCategory = (categories: MaterialCategory[]): MaterialFloorsByCategory =>
+  Object.fromEntries(categories.map((category) => [category.id, category.id === 'embed' ? [...DEFAULT_MATERIAL_FLOORS] : []]));
+
+const createDefaultStatusesByCategory = (
+  categories: MaterialCategory[]
+): MaterialStatusesByCategory =>
+  Object.fromEntries(
+    categories.map((category) => [
+      category.id,
+      DEFAULT_STATUS_CATEGORIES.map((status) => ({ ...status })),
+    ])
+  );
 
 /**
  * 將上傳圖縮放並置入 A3 橫向比例（等比 contain，不變形）
  * 回傳可顯示的 uri；顯示時外框固定 A3 比例 + contain
  */
-async function normalizeImageToA3(uri: string): Promise<{ uri: string; ratio: number }> {
-  try {
-    // 先讀尺寸：用一次 manip 取得
-    const probe = await ImageManipulator.manipulateAsync(uri, [], {
-      compress: 1,
-      format: ImageManipulator.SaveFormat.JPEG,
-    });
-    const srcW = probe.width || A3_EXPORT_W;
-    const srcH = probe.height || A3_EXPORT_H;
-    // 等比縮放，最長邊不超過 A3 框
-    const scale = Math.min(A3_EXPORT_W / srcW, A3_EXPORT_H / srcH, 1);
-    const newW = Math.max(1, Math.round(srcW * scale));
-    const newH = Math.max(1, Math.round(srcH * scale));
+async function normalizeImageToA3(uri: string) {
+  const preview = await ImageManipulator.ImageManipulator.manipulate(uri).renderAsync();
+  const scale = Math.min(A3_EXPORT_W / preview.width, A3_EXPORT_H / preview.height, 1);
+  const image = scale < 1
+    ? await ImageManipulator.ImageManipulator.manipulate(preview)
+      .resize({ width: Math.max(1, Math.round(preview.width * scale)) }).renderAsync()
+    : preview;
+  const web = Platform.OS === 'web';
+  const saved = await image.saveAsync({ base64: web, compress: 0.88, format: ImageManipulator.SaveFormat.JPEG });
+  if (web && saved.uri.startsWith('blob:')) URL.revokeObjectURL(saved.uri);
+  if (web && !saved.base64) throw new Error('無法準備圖面。');
+  return {
+    uri: web ? 'data:image/jpeg;base64,' + saved.base64 : await persistMediaFile(saved.uri, 'materialPlans', 'plan'),
+    ratio: A3_LANDSCAPE_RATIO,
+  };
+}
 
-    const resized =
-      newW === srcW && newH === srcH
-        ? probe
-        : await ImageManipulator.manipulateAsync(
-            probe.uri,
-            [{ resize: { width: newW, height: newH } }],
-            { compress: 0.88, format: ImageManipulator.SaveFormat.JPEG }
-          );
+type IssuePhotoCarrier = {
+  issuePhotos?: string[];
+  issuePhotoDescriptions?: Record<string, string>;
+};
 
-    // 顯示比例固定為 A3（圖在畫布內 contain，不拉伸）
-    return { uri: resized.uri, ratio: A3_LANDSCAPE_RATIO };
-  } catch (e) {
-    console.log('normalizeImageToA3 failed', e);
-    return { uri, ratio: A3_LANDSCAPE_RATIO };
+async function migrateIssuePhotoCarrier<T extends IssuePhotoCarrier>(item: T): Promise<[T, boolean]> {
+  const originalPhotos = Array.isArray(item.issuePhotos) ? item.issuePhotos : [];
+  if (originalPhotos.length === 0) return [item, false];
+
+  let changed = false;
+  const nextDescriptions: Record<string, string> = {};
+  const nextPhotos: string[] = [];
+  for (const uri of originalPhotos) {
+    let persistedUri = uri;
+    try {
+      if (typeof uri === 'string' && uri && !isManagedMediaUri(uri, 'materialIssuePhotos')) {
+        persistedUri = await persistMediaFile(uri, 'materialIssuePhotos', 'issue');
+        changed = true;
+      }
+    } catch (error) {
+      // Keep the URI so an unavailable file does not erase the issue record.
+      console.log('遷移材料缺失照片失敗', error);
+    }
+    nextPhotos.push(persistedUri);
+    const description = item.issuePhotoDescriptions?.[uri];
+    if (description) nextDescriptions[persistedUri] = description;
   }
+
+  if (!changed) return [item, false];
+  return [
+    {
+      ...item,
+      issuePhotos: nextPhotos,
+      issuePhotoDescriptions: nextDescriptions,
+    },
+    true,
+  ];
 }
 
 /** 平面圖底：空白 A3 或上傳圖（contain 置中於 A3 框） */
@@ -604,23 +537,31 @@ function PlanSurface({
   width,
   height,
   floorTitle,
+  planTitle,
+  onLoad,
+  onError,
 }: {
   uri: string;
   width: number;
   height: number;
   floorTitle?: string;
+  planTitle?: string;
+  onLoad(): void;
+  onError(): void;
 }) {
   if (isBlankPlanUri(uri)) {
-    return <BlankA3Plan width={width} height={height} floorTitle={floorTitle} />;
+    return <BlankA3Plan width={width} height={height} floorTitle={floorTitle} planTitle={planTitle} />;
   }
   return (
     <View style={{ width, height, backgroundColor: AppTheme.text, overflow: 'hidden' }}>
       <Image
-        source={{ uri }}
+        source={{ uri: currentMediaUri(uri) }}
         style={{ width, height }}
         resizeMode="contain"
+        onLoad={onLoad}
+        onError={onError}
       />
-      {floorTitle ? (
+      {floorTitle || planTitle ? (
         <Text
           pointerEvents="none"
           style={{
@@ -629,23 +570,94 @@ function PlanSurface({
             left: 0,
             right: 0,
             textAlign: 'center',
-            color: 'rgba(107,87,68,0.75)',
+            color: colorWithAlpha(AppTheme.textMuted, 0.75),
             fontSize: Math.max(10, width * 0.014),
             fontWeight: '700',
           }}
         >
-          {floorTitle} 帷幕單元平面圖
+          {planTitle || `${floorTitle} 帷幕單元平面圖`}
         </Text>
       ) : null}
     </View>
   );
 }
 
+function FloorViewOption({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress}
+    style={[styles.floorOption, selected && styles.floorModeButtonActive]}>
+    <Text style={[styles.floorModeButtonText, selected && styles.floorModeButtonTextActive]}>{label}</Text>
+  </Pressable>;
+}
+
 export default function MaterialScreen() {
-  const { selectedModel } = useGlobalContext();
   const bottomInset = useIosBottomInset(16);
   const safeInsets = useSafeAreaInsets();
-  const [materialTab, setMaterialTab] = useState<MaterialTab>('curtain');
+  const managerPadding = useInputBottomPadding(Math.max(safeInsets.bottom, 16));
+  const issuePadding = useInputBottomPadding(Math.max(bottomInset, 16));
+  const genericPadding = useInputBottomPadding(bottomInset + 24);
+  const listPadding = useInputBottomPadding(bottomInset + 16);
+  const [materialTab, setMaterialTab] = useState<MaterialTab>('');
+  const [materialLoad, setMaterialLoad] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [materialRecovered, setMaterialRecovered] = useState(false);
+  const [materialCategories, setMaterialCategories] = useState<MaterialCategory[]>([EMBEDDED_MATERIAL]);
+  const [newMaterialVisible, setNewMaterialVisible] = useState(false);
+  const [newMaterialName, setNewMaterialName] = useState('');
+  const [newMaterialError, setNewMaterialError] = useState('');
+  const [addingMaterial, setAddingMaterial] = useState(false);
+  const materialWriteLock = useRef(false);
+  const [genericMaterialData, setGenericMaterialData] = useState<GenericMaterialData>({});
+  const [genericFloorImages, setGenericFloorImages] = useState<GenericFloorImageData>({});
+  const [materialSettings, setMaterialSettings] = useState(false);
+  const settingsWriteLock = useRef(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [materialFloorsByCategory, setMaterialFloorsByCategory] = useState<MaterialFloorsByCategory>(
+    () => createDefaultFloorsByCategory([EMBEDDED_MATERIAL])
+  );
+  const [floorInfoByCategory, setFloorInfoByCategory] = useState<MaterialFloorInfoByCategory>({});
+  const floorWriteLock = useRef(false);
+  const [floorOptionsOrigin, setFloorOptionsOrigin] = useState<'list' | 'manager' | null>(null);
+  const [floorViews, setFloorViews] = useState<Record<string, { filter: MaterialFloorFilter; sort: MaterialFloorSort }>>({});
+  const { filter: floorFilter, sort: floorSort } = floorViews[materialTab] ?? { filter: 'all', sort: 'manual' };
+  const manualFloorView = floorFilter === 'all' && floorSort === 'manual';
+  const materialFloors = useMemo(
+    () => materialFloorsByCategory[materialTab] || [],
+    [materialFloorsByCategory, materialTab]
+  );
+  const [materialStatusesByCategory, setMaterialStatusesByCategory] =
+    useState<MaterialStatusesByCategory>(
+      () => createDefaultStatusesByCategory([EMBEDDED_MATERIAL])
+    );
+  const activeStatusCategories = materialStatusesByCategory[materialTab]?.length
+    ? materialStatusesByCategory[materialTab]
+    : DEFAULT_STATUS_CATEGORIES;
+  const [newStatusName, setNewStatusName] = useState('');
+  const [editingStatusId, setEditingStatusId] = useState<string | null>(null);
+  const [statusPaletteId, setStatusPaletteId] = useState<string | null>(null);
+  const [statusDragging, setStatusDragging] = useState(false);
+  const statusScroll = useAnimatedRef<Animated.ScrollView>();
+  const statusScrollOffset = useSharedValue(0);
+  const statusContentHeight = useSharedValue(0);
+  const statusDragPositions = useSharedValue<MaterialFloorDragPosition[]>([]);
+  const statusDropMarker = useSharedValue<{ index: number; after: boolean } | null>(null);
+  const onStatusScroll = useAnimatedScrollHandler(event => { statusScrollOffset.value = event.contentOffset.y; });
+  const [floorManagerVisible, setFloorManagerVisible] = useState(false);
+  const [floorReordering, setFloorReordering] = useState(false);
+  const [newFloorName, setNewFloorName] = useState('');
+  const [floorAddMode, setFloorAddMode] = useState<FloorAddMode>('single');
+  const [rangeFloorStart, setRangeFloorStart] = useState('59');
+  const [rangeFloorEnd, setRangeFloorEnd] = useState('70');
+  const [floorInsertAnchor, setFloorInsertAnchor] = useState<FloorInsertAnchor>('__end__');
+  const [floorPositionPickerVisible, setFloorPositionPickerVisible] = useState(false);
+  const [floorPositionSearch, setFloorPositionSearch] = useState('');
+  const [movingFloorName, setMovingFloorName] = useState<string | null>(null);
+  const [floorListDragging, setFloorListDragging] = useState(false);
+  const floorManagerScrollRef = useAnimatedRef<Animated.ScrollView>();
+  const floorManagerScrollOffset = useSharedValue(0);
+  const floorManagerContentHeight = useSharedValue(0);
+  const floorDragPositions = useSharedValue<MaterialFloorDragPosition[]>([]);
+  const floorDropIndicator = useSharedValue<{ index: number; after: boolean } | null>(null);
+  const [editingFloorName, setEditingFloorName] = useState<string | null>(null);
+  const [editingFloorValue, setEditingFloorValue] = useState('');
   /** null = 樓層清單；有值 = 該樓詳情 */
   const [detailFloor, setDetailFloor] = useState<string | null>(null);
 
@@ -653,12 +665,14 @@ export default function MaterialScreen() {
   const [floorImages, setFloorImages] = useState<FloorImageData>({});
 
   const [activeDirection, setActiveDirection] = useState<Direction | '全部'>('全部');
-  /** 狀態印章 或 異常印章（issue 不覆蓋 status） */
+  /** 狀態印章或缺失印章（issue 不覆蓋 status） */
   const [activeAction, setActiveAction] = useState<UnitStatus | 'issue' | null>(null);
   const [viewMode, setViewMode] = useState<'grid' | 'map'>('grid');
   /** 網格印章滑動中：鎖住外層 ScrollView，避免跟手勢搶 */
   const [gridPainting, setGridPainting] = useState(false);
   const floorDataRef = useRef(floorData);
+  const genericMaterialDataRef = useRef(genericMaterialData);
+  const [genericGridWidth, setGenericGridWidth] = useState(0);
   /** 網格格位座標（相對 gridContainer，供滑動命中） */
   const cellLayoutsRef = useRef<Map<string, { x: number; y: number; w: number; h: number }>>(
     new Map()
@@ -676,43 +690,39 @@ export default function MaterialScreen() {
     armed: boolean;
   }>({ timer: null, startPageX: 0, startPageY: 0, moved: false, armed: false });
   const [bindingUnitId, setBindingUnitId] = useState<string | null>(null);
-  const mapShotRef = useRef<any>(null);
-
-  // ── 手勢畫布（內嵌縮放／打點，取代 Studio Modal） ──────────────────────
-  /** 畫布縮放下限：整張圖入鏡 */
-  const MAP_CHROME_H = 340; // NavBar + TabBar + ActionRow + Slider + Chips + PinToolRow
-  const MAP_CANVAS_H = Math.max(200, SCREEN_H - MAP_CHROME_H);
-
-  // 以 A3 橫向比例估算初始 fitScale（樓層切換時由 useEffect 重置）
-  const _initFit = Math.min(SCREEN_W / A3_PLAN_BASE_W, MAP_CANVAS_H / (A3_PLAN_BASE_W / A3_LANDSCAPE_RATIO), 1);
-  const mapScale = useSharedValue(_initFit);
-  const mapScaleSaved = useSharedValue(_initFit);
-  const mapTx = useSharedValue(0);
-  const mapTy = useSharedValue(0);
-  const mapTxSaved = useSharedValue(0);
-  const mapTySaved = useSharedValue(0);
-  const [mapPinDragging, setMapPinDragging] = useState(false);
-  const suppressMapTapRef = useRef(0);
-
-  /** 樓層分組收合：key = group.title，true = 展開 */
-  const [groupExpanded, setGroupExpanded] = useState<Record<string, boolean>>(() => {
-    const init: Record<string, boolean> = {};
-    FLOOR_LIST_GROUPS.forEach((g) => {
-      init[g.title] = true;
-    });
-    return init;
+  const [pointDraft, setPointDraft] = useState<MaterialPointDraft | null>(null);
+  const [itemMenu, setItemMenu] = useState<MaterialItemMenu | null>(null);
+  const [pointSaving, setPointSaving] = useState(false);
+  const [pointNotice, setPointNotice] = useState('');
+  const [planLoading, setPlanLoading] = useState(false);
+  const [planNotice, setPlanNotice] = useState('');
+  const [planRevision, setPlanRevision] = useState(0);
+  const mapWriteLock = useRef(false);
+  const afterItemMenu = useRef<(() => void) | null>(null);
+  const floorManagerScrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      floorManagerScrollOffset.value = event.contentOffset.y;
+    },
   });
-  const [issueSectionOpen, setIssueSectionOpen] = useState(true);
+  const getActiveStatusConfig = useCallback(
+    (statusId: UnitStatus): MaterialStatusCategory =>
+      activeStatusCategories.find((status) => status.id === statusId) ||
+      STATUS_CONFIG[statusId] ||
+      { ...FALLBACK_STATUS_CONFIG, id: statusId },
+    [activeStatusCategories]
+  );
+  const statusRoles = materialStatusRoles(activeStatusCategories);
+  const completedStatusId = statusRoles.completed ?? 'installed';
+  const initialStatusId = statusRoles.initial ?? 'pending';
+  const [issuePageOpen, setIssuePageOpen] = useState(false);
 
-  /** 異常回報編輯 */
-  const [issueModal, setIssueModal] = useState<{
-    floorKey: string;
-    unitId: string;
-  } | null>(null);
+  /** 缺失回報編輯 */
+  const [issueModal, setIssueModal] = useState<MaterialIssueTarget | null>(null);
   const [issueDraftNote, setIssueDraftNote] = useState('');
   const [issueDraftTags, setIssueDraftTags] = useState<string[]>([]);
   const [issueDraftPhotos, setIssueDraftPhotos] = useState<string[]>([]);
-  /** 異常照片全螢幕預覽 uri */
+  const [issueDraftPhotoDescriptions, setIssueDraftPhotoDescriptions] = useState<Record<string, string>>({});
+  /** 缺失照片全螢幕預覽 uri */
   const [issuePhotoPreviewUri, setIssuePhotoPreviewUri] = useState<string | null>(null);
   const [issuePhotoSaving, setIssuePhotoSaving] = useState(false);
 
@@ -723,25 +733,6 @@ export default function MaterialScreen() {
 
   const genStartNum = parseGenNumInput(genStart);
   const genEndNum = parseGenNumInput(genEnd);
-
-  const [aiPrompt, setAiPrompt] = useState('');
-  const [isAILoading, setIsAILoading] = useState(false);
-
-  const handleAIFineTune = async () => {
-    if (!detailFloor || !aiPrompt.trim()) return;
-    setIsAILoading(true);
-    try {
-      const currentUnits = floorData[detailFloor] || [];
-      const updatedUnits = await fineTuneUnitsByAI(aiPrompt, currentUnits, selectedModel);
-      setFloorData(prev => ({ ...prev, [detailFloor]: updatedUnits }));
-      setAiPrompt('');
-      Alert.alert('成功', 'AI 已經為您更新單元配置。');
-    } catch (e) {
-      Alert.alert('錯誤', 'AI 微調失敗，請稍後再試。');
-    } finally {
-      setIsAILoading(false);
-    }
-  };
 
   /** 設定起始編號（1~50），必要時同步拉高結束 */
   const setGenStartNum = useCallback((raw: number) => {
@@ -763,13 +754,29 @@ export default function MaterialScreen() {
     });
   }, []);
 
-  const [pinSize, setPinSize] = useState<PinSizePx>(PIN_SIZE_DEFAULT);
+  const [pinSize, setPinSize] = useState(PIN_SIZE_DEFAULT + 4);
   const [canPinUndo, setCanPinUndo] = useState(false);
   const pinUndoStackRef = useRef<Unit[][]>([]);
+  const [canGenericPinUndo, setCanGenericPinUndo] = useState(false);
+  const genericPinUndoStackRef = useRef<GenericMaterialRecord[][]>([]);
+  const stampUndoStackRef = useRef<StampHistorySnapshot[]>([]);
+  const stampRedoStackRef = useRef<StampHistorySnapshot[]>([]);
+  const stampGestureHistoryCapturedRef = useRef(false);
+  const [canStampUndo, setCanStampUndo] = useState(false);
+  const [canStampRedo, setCanStampRedo] = useState(false);
 
   useEffect(() => {
     loadData();
+    // 首次進入時讀取一次；loadData 會同步執行舊資料遷移，不應隨畫面狀態重跑。
   }, []);
+
+  useFocusEffect(useCallback(() => {
+    setMaterialTab('');
+    setDetailFloor(null);
+    setIssuePageOpen(false);
+    setBindingUnitId(null);
+    setViewMode('grid');
+  }, []));
 
   useEffect(() => {
     if (!detailFloor) return;
@@ -779,11 +786,162 @@ export default function MaterialScreen() {
   }, [detailFloor, genDirection]);
 
   const loadData = async () => {
+    setMaterialLoad('loading');
     try {
-      const savedData = await AsyncStorage.getItem(MATERIAL_STORAGE_KEY);
-      const savedImages = await AsyncStorage.getItem(FLOOR_IMAGES_KEY);
-      let data: FloorData = savedData ? JSON.parse(savedData) : {};
-      let images: FloorImageData = savedImages ? JSON.parse(savedImages) : {};
+      const [savedData, savedImages, savedGenericData, savedGenericFloorImages, savedFloors, savedStatuses, savedMaterials, savedFloorInfo] = await Promise.all([
+        AsyncStorage.getItem(MATERIAL_STORAGE_KEY),
+        AsyncStorage.getItem(FLOOR_IMAGES_KEY),
+        AsyncStorage.getItem(GENERIC_MATERIALS_KEY),
+        AsyncStorage.getItem(GENERIC_FLOOR_IMAGES_KEY),
+        AsyncStorage.getItem(MATERIAL_FLOORS_KEY),
+        AsyncStorage.getItem(MATERIAL_STATUS_CATEGORIES_KEY),
+        AsyncStorage.getItem(CUSTOM_MATERIALS_KEY),
+        AsyncStorage.getItem(MATERIAL_FLOOR_INFO_KEY),
+      ]);
+      const recovery = new Map<string, string>();
+      const preserve = (key: string, raw: string | null) => () => {
+        if (raw !== null) recovery.set(key, raw);
+      };
+      const readRecord = (key: string, raw: string | null) => readMaterialJson(raw, isMaterialRecord, preserve(key, raw)) ?? {};
+      const recoverCategories = preserve(CUSTOM_MATERIALS_KEY, savedMaterials);
+      const customMaterials = readCustomMaterialNames(readMaterialJson(savedMaterials, Array.isArray, recoverCategories) ?? [], recoverCategories);
+      const categories: MaterialCategory[] = [EMBEDDED_MATERIAL, ...customMaterials.map(item => ({
+        ...item, icon: 'cube-outline' as const, kind: 'generic' as const,
+      }))];
+      const loadedFloorInfo = readRecord(MATERIAL_FLOOR_INFO_KEY, savedFloorInfo) as MaterialFloorInfoByCategory;
+      const rawUnits = readRecord(MATERIAL_STORAGE_KEY, savedData);
+      let data: FloorData = Object.fromEntries(Object.entries(rawUnits).flatMap(([floor, units]) => {
+        if (!Array.isArray(units)) {
+          preserve(MATERIAL_STORAGE_KEY, savedData)();
+          return [];
+        }
+        const valid = units.filter(unit => isMaterialRecord(unit) && typeof unit.id === 'string');
+        if (valid.length !== units.length) preserve(MATERIAL_STORAGE_KEY, savedData)();
+        return [[floor, valid as Unit[]]];
+      }));
+      const readPlanEntries = (value: Record<string, unknown>, recover: () => void): FloorImageData =>
+        Object.fromEntries(Object.entries(value).flatMap(([floor, image]) => {
+          if (isMaterialRecord(image) && typeof image.uri === 'string' && typeof image.ratio === 'number') {
+            return [[floor, { uri: image.uri, ratio: image.ratio }]];
+          }
+          recover();
+          return [];
+        }));
+      let images = readPlanEntries(readRecord(FLOOR_IMAGES_KEY, savedImages), preserve(FLOOR_IMAGES_KEY, savedImages));
+      let loadedGenericData: GenericMaterialData = {};
+      let loadedGenericFloorImages: GenericFloorImageData = {};
+      let migratedGenericData = false;
+      const sanitizeFloorList = (value: unknown): string[] =>
+        Array.isArray(value)
+          ? Array.from(
+              new Set(
+                value
+                  .filter((floor): floor is string => typeof floor === 'string' && floor.trim().length > 0)
+                  .map((floor) => floor.trim())
+              )
+            )
+          : [];
+      let loadedFloorsByCategory = createDefaultFloorsByCategory(categories);
+      if (savedFloors) {
+        const parsedFloors = readMaterialJson(savedFloors,
+          (value): value is unknown[] | Record<string, unknown> => Array.isArray(value) || isMaterialRecord(value),
+          preserve(MATERIAL_FLOORS_KEY, savedFloors));
+        if (Array.isArray(parsedFloors)) {
+          const legacyFloors = sanitizeFloorList(parsedFloors);
+          loadedFloorsByCategory = Object.fromEntries(
+            categories.map((category) => [
+              category.id,
+              legacyFloors.length > 0 ? [...legacyFloors] : [...DEFAULT_MATERIAL_FLOORS],
+            ])
+          );
+        } else if (parsedFloors && typeof parsedFloors === 'object') {
+          for (const [id, floors] of Object.entries(parsedFloors)) {
+            const valid = sanitizeFloorList(floors);
+            if (Array.isArray(floors)) loadedFloorsByCategory[id] = valid;
+          }
+        }
+      }
+
+      const sanitizeStatusCategories = (value: unknown): MaterialStatusCategory[] => {
+        if (!Array.isArray(value)) return [];
+        const ids = new Set<string>();
+        return value
+          .filter(
+            (status): status is MaterialStatusCategory =>
+              !!status &&
+              typeof status.id === 'string' &&
+              status.id.trim().length > 0 &&
+              typeof status.label === 'string' &&
+              status.label.trim().length > 0 &&
+              typeof status.color === 'string' &&
+              typeof status.textColor === 'string' &&
+              typeof status.icon === 'string'
+          )
+          .filter((status) => {
+            if (ids.has(status.id)) return false;
+            ids.add(status.id);
+            return true;
+          })
+          .map((status) => {
+            const color = previousStatusColors[status.color.toUpperCase()] ?? restoreTagColor(status.color, status.color);
+            return { ...status, label: status.label.trim(), color, textColor: contrastingTextOn(color, status.textColor) };
+          });
+      };
+      let loadedStatusesByCategory = createDefaultStatusesByCategory(categories);
+      if (savedStatuses) {
+        const parsedStatuses = readRecord(MATERIAL_STATUS_CATEGORIES_KEY, savedStatuses);
+        if (parsedStatuses && typeof parsedStatuses === 'object') {
+          for (const [id, entries] of Object.entries(parsedStatuses)) {
+            const valid = sanitizeStatusCategories(entries);
+            if (valid.length) loadedStatusesByCategory[id] = valid;
+          }
+        }
+      }
+      if (savedGenericData) {
+        const parsedGenericData = readRecord(GENERIC_MATERIALS_KEY, savedGenericData);
+        if (parsedGenericData && typeof parsedGenericData === 'object') {
+          const recover = preserve(GENERIC_MATERIALS_KEY, savedGenericData);
+          const sanitizeRecords = (records: unknown): GenericMaterialRecord[] => {
+            if (!Array.isArray(records)) { recover(); return []; }
+            const valid = records.filter(record => isMaterialRecord(record) && typeof record.id === 'string' &&
+              typeof record.code === 'string' && record.code.trim() && typeof record.status === 'string' && record.status.trim());
+            if (valid.length !== records.length) recover();
+            return valid as GenericMaterialRecord[];
+          };
+          const sanitizedData: GenericMaterialData = Object.fromEntries(
+            Object.entries(parsedGenericData).map(([categoryId, categoryData]) => {
+              if (Array.isArray(categoryData)) {
+                migratedGenericData = true;
+                const categoryFloors = loadedFloorsByCategory[categoryId] || [...DEFAULT_MATERIAL_FLOORS];
+                if (!categoryFloors.includes('6F')) categoryFloors.push('6F');
+                loadedFloorsByCategory[categoryId] = categoryFloors;
+                return [categoryId, { '6F': sanitizeRecords(categoryData) }];
+              }
+              if (!isMaterialRecord(categoryData)) { recover(); return [categoryId, {}]; }
+              return [
+                categoryId,
+                Object.fromEntries(
+                  Object.entries(categoryData).map(([floorName, records]) => [
+                    floorName,
+                    sanitizeRecords(records),
+                  ])
+                ),
+              ];
+            })
+          );
+          loadedGenericData = sanitizedData;
+        }
+      }
+
+      if (savedGenericFloorImages) {
+        const parsedGenericImages = readRecord(GENERIC_FLOOR_IMAGES_KEY, savedGenericFloorImages);
+        const recover = preserve(GENERIC_FLOOR_IMAGES_KEY, savedGenericFloorImages);
+        loadedGenericFloorImages = Object.fromEntries(Object.entries(parsedGenericImages).map(([categoryId, floorEntries]) => {
+          if (isMaterialRecord(floorEntries)) return [categoryId, readPlanEntries(floorEntries, recover)];
+          recover();
+          return [categoryId, {}];
+        }));
+      }
 
       // 舊「起始／6F起底」→「5F起底」等
       let migrated = false;
@@ -825,14 +983,121 @@ export default function MaterialScreen() {
         }
       });
 
+      // 舊資料中的自訂樓層只補回所屬材料，避免不同子分頁再度共用樓層設定。
+      const curtainFloors = loadedFloorsByCategory.curtain || [...DEFAULT_MATERIAL_FLOORS];
+      [...Object.keys(data), ...Object.keys(images)].forEach((floorName) => {
+        const normalized = floorName.trim();
+        if (normalized && !curtainFloors.includes(normalized)) curtainFloors.push(normalized);
+      });
+      loadedFloorsByCategory.curtain = curtainFloors;
+      Object.entries(loadedGenericData).forEach(([categoryId, floorRecords]) => {
+        const categoryFloors = loadedFloorsByCategory[categoryId] || [...DEFAULT_MATERIAL_FLOORS];
+        [
+          ...Object.keys(floorRecords),
+          ...Object.keys(loadedGenericFloorImages[categoryId] || {}),
+        ].forEach((floorName) => {
+          const normalized = floorName.trim();
+          if (normalized && !categoryFloors.includes(normalized)) categoryFloors.push(normalized);
+        });
+        loadedFloorsByCategory[categoryId] = categoryFloors;
+      });
+
+      // Upgrade historical picker/cache URIs before they can disappear. New media
+      // is already written to these folders; this pass protects existing records.
+      let persistentMediaMigrated = false;
+      const migratePlanImages = async (source: FloorImageData): Promise<FloorImageData> => {
+        const entries = await Promise.all(
+          Object.entries(source).map(async ([floorName, image]) => {
+            try {
+              if (Platform.OS === 'web' || !image?.uri || isBlankPlanUri(image.uri) || isManagedMediaUri(image.uri, 'materialPlans')) {
+                return [floorName, image] as const;
+              }
+              const uri = await persistMediaFile(image.uri, 'materialPlans', 'plan');
+              persistentMediaMigrated = true;
+              return [
+                floorName,
+                { ...image, uri },
+              ] as const;
+            } catch (error) {
+              console.log('遷移材料平面圖失敗', error);
+              return [floorName, image] as const;
+            }
+          })
+        );
+        return Object.fromEntries(entries);
+      };
+
+      images = await migratePlanImages(images);
+      loadedGenericFloorImages = Object.fromEntries(
+        await Promise.all(
+          Object.entries(loadedGenericFloorImages).map(async ([categoryId, floorImages]) => [
+            categoryId,
+            await migratePlanImages(floorImages),
+          ])
+        )
+      );
+
+      const migrateIssuePhotos = async <T extends IssuePhotoCarrier>(items: T[]) => {
+        if (Platform.OS === 'web') return items;
+        const migratedItems = await Promise.all(items.map(migrateIssuePhotoCarrier));
+        if (migratedItems.some(([, didMigrate]) => didMigrate)) persistentMediaMigrated = true;
+        return migratedItems.map(([item]) => item);
+      };
+
+      data = Object.fromEntries(
+        await Promise.all(
+          Object.entries(data).map(async ([floorName, units]) => [
+            floorName,
+            await migrateIssuePhotos(Array.isArray(units) ? units : []),
+          ])
+        )
+      );
+      loadedGenericData = Object.fromEntries(
+        await Promise.all(
+          Object.entries(loadedGenericData).map(async ([categoryId, floorRecords]) => [
+            categoryId,
+            Object.fromEntries(
+              await Promise.all(
+                Object.entries(floorRecords).map(async ([floorName, records]) => [
+                  floorName,
+                  await migrateIssuePhotos(Array.isArray(records) ? records : []),
+                ])
+              )
+            ),
+          ])
+        )
+      );
+
+      await Promise.all([...recovery].map(async ([key, raw]) => {
+        const backup = 'materialReadRecoveryV1:' + key;
+        const previous = await AsyncStorage.getItem(backup);
+        if (previous === raw) return;
+        await AsyncStorage.setItem(previous === null ? backup : backup + ':' + Date.now(), raw);
+      }));
+
       setFloorData(data);
       setFloorImages(images);
-      if (migrated) {
-        AsyncStorage.setItem(MATERIAL_STORAGE_KEY, JSON.stringify(data)).catch(() => {});
-        AsyncStorage.setItem(FLOOR_IMAGES_KEY, JSON.stringify(images)).catch(() => {});
+      setGenericMaterialData(loadedGenericData);
+      setGenericFloorImages(loadedGenericFloorImages);
+      setMaterialCategories(categories);
+      setFloorInfoByCategory(loadedFloorInfo || {});
+      setMaterialFloorsByCategory(loadedFloorsByCategory);
+      setMaterialStatusesByCategory(loadedStatusesByCategory);
+      AsyncStorage.setItem(MATERIAL_FLOORS_KEY, JSON.stringify(loadedFloorsByCategory)).catch(() => {});
+      AsyncStorage.setItem(MATERIAL_STATUS_CATEGORIES_KEY, JSON.stringify(loadedStatusesByCategory)).catch(() => {});
+      if (migrated || migratedGenericData || persistentMediaMigrated) {
+        AsyncStorage.multiSet([
+          [MATERIAL_STORAGE_KEY, JSON.stringify(data)],
+          [FLOOR_IMAGES_KEY, JSON.stringify(images)],
+          [GENERIC_MATERIALS_KEY, JSON.stringify(loadedGenericData)],
+          [GENERIC_FLOOR_IMAGES_KEY, JSON.stringify(loadedGenericFloorImages)],
+        ]).catch(() => {});
       }
+      setMaterialRecovered(recovery.size > 0);
+      setMaterialLoad('ready');
     } catch (e) {
       console.log('讀取資料失敗', e);
+      setMaterialLoad('failed');
     }
   };
 
@@ -846,12 +1111,933 @@ export default function MaterialScreen() {
     floorDataRef.current = floorData;
   }, [floorData]);
 
-  const saveImages = async (newImages: FloorImageData) => {
-    setFloorImages(newImages);
-    await AsyncStorage.setItem(FLOOR_IMAGES_KEY, JSON.stringify(newImages));
+  const saveGenericMaterialData = async (next: GenericMaterialData) => {
+    genericMaterialDataRef.current = next;
+    setGenericMaterialData(next);
+    await AsyncStorage.setItem(GENERIC_MATERIALS_KEY, JSON.stringify(next));
+  };
+
+  useEffect(() => {
+    genericMaterialDataRef.current = genericMaterialData;
+  }, [genericMaterialData]);
+
+  const saveNewMaterial = async () => {
+    const label = newMaterialName.normalize('NFKC').trim();
+    if (!label || materialWriteLock.current) return;
+    if (materialCategories.some(category => floorNameKey(category.label) === floorNameKey(label))) {
+      setNewMaterialError('這個材料名稱已存在。');
+      return;
+    }
+    const next: MaterialCategory = { id: 'custom-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+      label, icon: 'cube-outline', kind: 'generic' };
+    const categories = [...materialCategories, next];
+    materialWriteLock.current = true;
+    setAddingMaterial(true);
+    try {
+      await AsyncStorage.setItem(CUSTOM_MATERIALS_KEY, JSON.stringify(categories.filter(category => category.id !== 'embed')));
+      setMaterialCategories(categories);
+      Keyboard.dismiss();
+      setNewMaterialVisible(false);
+    } catch {
+      setNewMaterialError('新增失敗，請再試一次。');
+    } finally {
+      materialWriteLock.current = false;
+      setAddingMaterial(false);
+    }
+  };
+
+  const setFloorView = (filter: MaterialFloorFilter, sort: MaterialFloorSort) => {
+    if (filter === floorFilter && sort === floorSort) return;
+    floorDragPositions.value = [];
+    setFloorViews(current => ({ ...current, [materialTab]: { filter, sort } }));
+  };
+
+  const saveMaterialFloors = async (next: string[], added: string[] = [], special = false) => {
+    const nextByCategory = { ...materialFloorsByCategory, [materialTab]: next };
+    if (added.length) {
+      const addedAt = Date.now();
+      const nextInfo = { ...floorInfoByCategory, [materialTab]: {
+        ...floorInfoByCategory[materialTab],
+        ...Object.fromEntries(added.map(name => [name, { addedAt, ...(special ? { special: true } : {}) }])),
+      } };
+      await AsyncStorage.multiSet([
+        [MATERIAL_FLOORS_KEY, JSON.stringify(nextByCategory)], [MATERIAL_FLOOR_INFO_KEY, JSON.stringify(nextInfo)],
+      ]);
+      setFloorInfoByCategory(nextInfo);
+    } else {
+      await AsyncStorage.setItem(MATERIAL_FLOORS_KEY, JSON.stringify(nextByCategory));
+    }
+    setMaterialFloorsByCategory(nextByCategory);
+  };
+
+  const saveMaterialStatuses = useCallback(async (next: MaterialStatusCategory[]) => {
+    const nextByCategory = { ...materialStatusesByCategory, [materialTab]: preserveMaterialStatusRoles(next, activeStatusCategories) };
+    await AsyncStorage.setItem(MATERIAL_STATUS_CATEGORIES_KEY, JSON.stringify(nextByCategory));
+    setMaterialStatusesByCategory(nextByCategory);
+  }, [activeStatusCategories, materialStatusesByCategory, materialTab]);
+
+  const addMaterialFloor = async () => {
+    if (floorWriteLock.current) return;
+    const floorName = newFloorName.normalize('NFKC').trim();
+    if (!floorName || reservedFloorNames.has(floorNameKey(floorName))) {
+      Alert.alert('請輸入有效的樓層名稱', '例如 B2F、1F、屋突層或機房層。');
+      return;
+    }
+    if (materialFloors.some(floor => floorNameKey(floor) === floorNameKey(floorName))) {
+      Alert.alert('樓層已存在', `「${floorName}」已經在樓層清單中。`);
+      return;
+    }
+    floorWriteLock.current = true;
+    try {
+      await saveMaterialFloors(insertFloorsAtAnchor(materialFloors, [floorName], floorInsertAnchor), [floorName], floorAddMode === 'special');
+      if (floorFilter === 'issues' || (floorFilter === 'special' && floorAddMode === 'single' && materialFloorNumber(floorName) !== null)) {
+        setFloorView('all', floorSort);
+      }
+      setNewFloorName('');
+      Keyboard.dismiss();
+    } catch (error) {
+      console.log('新增材料樓層失敗', error);
+      Alert.alert('新增失敗', '目前無法儲存此樓層，請再試一次。');
+    } finally {
+      floorWriteLock.current = false;
+    }
+  };
+
+  const addMaterialFloorRange = async () => {
+    if (floorWriteLock.current) return;
+    const start = Number.parseInt(rangeFloorStart, 10);
+    const end = Number.parseInt(rangeFloorEnd, 10);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 1 || end < 1) {
+      Alert.alert('請輸入正確樓層區間', '起始與結束樓層請輸入大於 0 的整數。');
+      return;
+    }
+    if (start > end) {
+      Alert.alert('樓層區間錯誤', '起始樓層不可大於結束樓層。');
+      return;
+    }
+    if (end - start + 1 > 200) {
+      Alert.alert('一次最多新增 200 層', '請縮小樓層區間後再試一次。');
+      return;
+    }
+
+    const requestedFloors = Array.from({ length: end - start + 1 }, (_, index) => `${start + index}F`);
+    const existingFloors = new Set(materialFloors.map(floorNameKey));
+    const newFloors = requestedFloors.filter(floorName => !existingFloors.has(floorNameKey(floorName)));
+    if (newFloors.length === 0) {
+      Alert.alert('區間已經存在', `${start}F～${end}F 都已經在樓層清單中。`);
+      return;
+    }
+
+    floorWriteLock.current = true;
+    try {
+      await saveMaterialFloors(insertFloorsAtAnchor(materialFloors, newFloors, floorInsertAnchor), newFloors);
+      if (floorFilter !== 'all') setFloorView('all', floorSort);
+      Keyboard.dismiss();
+      Alert.alert(
+        '區間新增完成',
+        `已新增 ${newFloors.length} 個樓層${newFloors.length < requestedFloors.length ? '，重複樓層已自動略過。' : '。'}`
+      );
+    } catch (error) {
+      console.log('批次新增材料樓層失敗', error);
+      Alert.alert('新增失敗', '目前無法儲存此樓層區間，請再試一次。');
+    } finally {
+      floorWriteLock.current = false;
+    }
+  };
+
+  const openFloorPositionPickerForAdd = () => {
+    setMovingFloorName(null);
+    setFloorPositionSearch('');
+    setFloorPositionPickerVisible(true);
+  };
+
+  const openFloorPositionPickerForMove = (floorName: string) => {
+    setMovingFloorName(floorName);
+    setFloorPositionSearch('');
+    setFloorPositionPickerVisible(true);
+  };
+
+  const closeFloorPositionPicker = () => {
+    Keyboard.dismiss();
+    setFloorPositionPickerVisible(false);
+    setMovingFloorName(null);
+    setFloorPositionSearch('');
+  };
+
+  const closeFloorManager = () => {
+    Keyboard.dismiss();
+    cancelRenameMaterialFloor();
+    setFloorPositionPickerVisible(false);
+    setMovingFloorName(null);
+    setFloorPositionSearch('');
+    setFloorListDragging(false);
+    setFloorOptionsOrigin(null);
+    setFloorManagerVisible(false);
+    setFloorReordering(false);
+  };
+
+  const openFloorReordering = () => {
+    Keyboard.dismiss();
+    setFloorView('all', 'manual');
+    setFloorOptionsOrigin(null);
+    setFloorReordering(true);
+    setFloorManagerVisible(true);
+  };
+
+  const closeFloorOptions = () => {
+    if (floorOptionsOrigin === 'list') closeFloorManager();
+    else setFloorOptionsOrigin(null);
+  };
+
+  const selectFloorPosition = async (anchor: FloorInsertAnchor) => {
+    if (floorWriteLock.current) return;
+    if (!movingFloorName) {
+      setFloorInsertAnchor(anchor);
+      setFloorPositionPickerVisible(false);
+      setFloorPositionSearch('');
+      return;
+    }
+
+    const floorsWithoutMoving = materialFloors.filter((floor) => floor !== movingFloorName);
+    const nextFloors = insertFloorsAtAnchor(floorsWithoutMoving, [movingFloorName], anchor);
+    floorWriteLock.current = true;
+    try {
+      await saveMaterialFloors(nextFloors);
+      setFloorView('all', 'manual');
+      setFloorPositionPickerVisible(false);
+      setMovingFloorName(null);
+      setFloorPositionSearch('');
+    } catch (error) {
+      console.log('移動材料樓層失敗', error);
+      Alert.alert('移動失敗', '目前無法儲存新的樓層順序，請再試一次。');
+    } finally {
+      floorWriteLock.current = false;
+    }
+  };
+
+  const handleFloorDragActiveChange = useCallback((active: boolean) => {
+    setFloorListDragging(active);
+  }, []);
+
+  const handleFloorDragMove = useCallback(
+    (from: number, to: number) => {
+      if (from === to || !manualFloorView || floorWriteLock.current) return;
+      const previousFloors = materialFloors;
+      const nextFloors = moveArrayItem(previousFloors, from, to);
+      const nextByCategory = { ...materialFloorsByCategory, [materialTab]: nextFloors };
+      floorWriteLock.current = true;
+      setMaterialFloorsByCategory(nextByCategory);
+      AsyncStorage.setItem(MATERIAL_FLOORS_KEY, JSON.stringify(nextByCategory)).catch((error) => {
+        console.log('拖曳移動材料樓層失敗', error);
+        setMaterialFloorsByCategory((current) => ({ ...current, [materialTab]: previousFloors }));
+        Alert.alert('移動失敗', '目前無法儲存新的樓層順序，請再試一次。');
+      }).finally(() => { floorWriteLock.current = false; });
+    },
+    [manualFloorView, materialFloors, materialFloorsByCategory, materialTab]
+  );
+
+  const deleteMaterialFloor = (floorName: string) => {
+    const isCurtainCategory = materialTab === 'curtain';
+    const itemCount = isCurtainCategory
+      ? floorData[floorName]?.length || 0
+      : genericMaterialData[materialTab]?.[floorName]?.length || 0;
+    const hasImage = isCurtainCategory
+      ? !!floorImages[floorName]
+      : !!genericFloorImages[materialTab]?.[floorName];
+    const dataSummary = [
+      itemCount > 0 ? `${itemCount} 筆${activeMaterialCategory?.label || '材料'}` : null,
+      hasImage ? '1 張樓層圖面' : null,
+    ].filter(Boolean).join('、');
+
+    Alert.alert(
+      `刪除 ${floorName}？`,
+      dataSummary
+        ? `此樓層包含${dataSummary}，刪除後無法復原。`
+        : `此樓層尚無材料資料，刪除後只會從「${activeMaterialCategory?.label || '目前材料'}」移除。`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '刪除',
+          style: 'destructive',
+          onPress: async () => {
+            if (floorWriteLock.current) return;
+            floorWriteLock.current = true;
+            const nextFloors = materialFloors.filter((floor) => floor !== floorName);
+            const nextFloorsByCategory = {
+              ...materialFloorsByCategory,
+              [materialTab]: nextFloors,
+            };
+            const nextFloorData = { ...floorData };
+            const nextFloorImages = { ...floorImages };
+            const nextGenericData = { ...genericMaterialData };
+            const nextGenericFloorImages = { ...genericFloorImages };
+            const nextFloorInfo = { ...floorInfoByCategory[materialTab] };
+            delete nextFloorInfo[floorName];
+            const nextInfoByCategory = { ...floorInfoByCategory, [materialTab]: nextFloorInfo };
+            if (isCurtainCategory) {
+              delete nextFloorData[floorName];
+              delete nextFloorImages[floorName];
+            } else {
+              const nextCategoryRecords = { ...(nextGenericData[materialTab] || {}) };
+              delete nextCategoryRecords[floorName];
+              nextGenericData[materialTab] = nextCategoryRecords;
+              const nextCategoryImages = { ...(nextGenericFloorImages[materialTab] || {}) };
+              delete nextCategoryImages[floorName];
+              nextGenericFloorImages[materialTab] = nextCategoryImages;
+            }
+
+            try {
+              await Promise.all([
+                AsyncStorage.setItem(MATERIAL_FLOORS_KEY, JSON.stringify(nextFloorsByCategory)),
+                AsyncStorage.setItem(MATERIAL_FLOOR_INFO_KEY, JSON.stringify(nextInfoByCategory)),
+                AsyncStorage.setItem(MATERIAL_STORAGE_KEY, JSON.stringify(nextFloorData)),
+                AsyncStorage.setItem(FLOOR_IMAGES_KEY, JSON.stringify(nextFloorImages)),
+                AsyncStorage.setItem(GENERIC_MATERIALS_KEY, JSON.stringify(nextGenericData)),
+                AsyncStorage.setItem(GENERIC_FLOOR_IMAGES_KEY, JSON.stringify(nextGenericFloorImages)),
+              ]);
+              setFloorInfoByCategory(nextInfoByCategory);
+              setMaterialFloorsByCategory(nextFloorsByCategory);
+              floorDataRef.current = nextFloorData;
+              setFloorData(nextFloorData);
+              setFloorImages(nextFloorImages);
+              setGenericMaterialData(nextGenericData);
+              setGenericFloorImages(nextGenericFloorImages);
+              const deletedCategory = materialCategories.find((item) => item.id === materialTab);
+              if (deletedCategory) {
+                await syncIssueRecordsForFloor(deletedCategory, floorName, []);
+              }
+              if (floorInsertAnchor === floorName) setFloorInsertAnchor('__end__');
+              if (editingFloorName === floorName) cancelRenameMaterialFloor();
+              if (detailFloor === floorName) setDetailFloor(null);
+            } catch (error) {
+              console.log('刪除材料樓層失敗', error);
+              Alert.alert('刪除失敗', '目前無法刪除此樓層，請再試一次。');
+            } finally {
+              floorWriteLock.current = false;
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const beginRenameMaterialFloor = (floorName: string) => {
+    setEditingFloorName(floorName);
+    setEditingFloorValue(floorName);
+  };
+
+  const cancelRenameMaterialFloor = () => {
+    setEditingFloorName(null);
+    setEditingFloorValue('');
+  };
+
+  const renameMaterialFloor = async () => {
+    if (!editingFloorName || floorWriteLock.current) return;
+    const nextName = editingFloorValue.normalize('NFKC').trim();
+    if (!nextName || reservedFloorNames.has(floorNameKey(nextName))) {
+      Alert.alert('請輸入有效的樓層名稱');
+      return;
+    }
+    if (nextName === editingFloorName) {
+      cancelRenameMaterialFloor();
+      return;
+    }
+    if (
+      materialFloors.some(
+        (floor) =>
+          floor !== editingFloorName && floorNameKey(floor) === floorNameKey(nextName)
+      )
+    ) {
+      Alert.alert('樓層名稱重複', `「${nextName}」已經存在。`);
+      return;
+    }
+
+    const nextFloors = materialFloors.map((floor) =>
+      floor === editingFloorName ? nextName : floor
+    );
+    const nextFloorsByCategory = {
+      ...materialFloorsByCategory,
+      [materialTab]: nextFloors,
+    };
+    const nextFloorData = { ...floorData };
+    const nextFloorImages = { ...floorImages };
+    const nextGenericData = { ...genericMaterialData };
+    const nextGenericFloorImages = { ...genericFloorImages };
+    const nextFloorInfo = { ...floorInfoByCategory[materialTab] };
+    if (Object.hasOwn(nextFloorInfo, editingFloorName)) {
+      nextFloorInfo[nextName] = nextFloorInfo[editingFloorName];
+      delete nextFloorInfo[editingFloorName];
+    }
+    const nextInfoByCategory = { ...floorInfoByCategory, [materialTab]: nextFloorInfo };
+    if (materialTab === 'curtain') {
+      const sourceUnits = floorData[editingFloorName] || [];
+      const targetUnits = floorData[nextName] || [];
+      const unitIds = new Set(targetUnits.map((unit) => unit.id));
+      const mergedUnits = [
+        ...targetUnits,
+        ...sourceUnits.filter((unit) => !unitIds.has(unit.id)),
+      ];
+      delete nextFloorData[editingFloorName];
+      if (mergedUnits.length > 0) nextFloorData[nextName] = mergedUnits;
+      const sourceImage = nextFloorImages[editingFloorName];
+      delete nextFloorImages[editingFloorName];
+      if (sourceImage && !nextFloorImages[nextName]) nextFloorImages[nextName] = sourceImage;
+    } else {
+      const categoryRecords = genericMaterialData[materialTab] || {};
+      const sourceRecords = categoryRecords[editingFloorName] || [];
+      const targetRecords = categoryRecords[nextName] || [];
+      const codes = new Set(targetRecords.map((record) => record.code.toLocaleUpperCase()));
+      const mergedRecords = [
+        ...targetRecords,
+        ...sourceRecords.filter((record) => !codes.has(record.code.toLocaleUpperCase())),
+      ];
+      const nextCategoryRecords = { ...categoryRecords };
+      delete nextCategoryRecords[editingFloorName];
+      if (mergedRecords.length > 0) nextCategoryRecords[nextName] = mergedRecords;
+      nextGenericData[materialTab] = nextCategoryRecords;
+      const categoryImages = genericFloorImages[materialTab] || {};
+      const nextCategoryImages = { ...categoryImages };
+      const sourceImage = nextCategoryImages[editingFloorName];
+      delete nextCategoryImages[editingFloorName];
+      if (sourceImage && !nextCategoryImages[nextName]) nextCategoryImages[nextName] = sourceImage;
+      nextGenericFloorImages[materialTab] = nextCategoryImages;
+    }
+
+    floorWriteLock.current = true;
+    try {
+      await Promise.all([
+        AsyncStorage.setItem(MATERIAL_FLOORS_KEY, JSON.stringify(nextFloorsByCategory)),
+        AsyncStorage.setItem(MATERIAL_FLOOR_INFO_KEY, JSON.stringify(nextInfoByCategory)),
+        AsyncStorage.setItem(MATERIAL_STORAGE_KEY, JSON.stringify(nextFloorData)),
+        AsyncStorage.setItem(FLOOR_IMAGES_KEY, JSON.stringify(nextFloorImages)),
+        AsyncStorage.setItem(GENERIC_MATERIALS_KEY, JSON.stringify(nextGenericData)),
+        AsyncStorage.setItem(GENERIC_FLOOR_IMAGES_KEY, JSON.stringify(nextGenericFloorImages)),
+      ]);
+      setMaterialFloorsByCategory(nextFloorsByCategory);
+      setFloorInfoByCategory(nextInfoByCategory);
+      floorDataRef.current = nextFloorData;
+      setFloorData(nextFloorData);
+      setFloorImages(nextFloorImages);
+      setGenericMaterialData(nextGenericData);
+      setGenericFloorImages(nextGenericFloorImages);
+      const renamedCategory = materialCategories.find((item) => item.id === materialTab);
+      if (renamedCategory) {
+        const renamedItems = renamedCategory.kind === 'curtain'
+          ? nextFloorData[nextName] || []
+          : nextGenericData[renamedCategory.id]?.[nextName] || [];
+        await syncMaterialFloorIssuesToVoiceLogs({
+          categoryId: renamedCategory.id,
+          categoryLabel: renamedCategory.label,
+          floorKey: editingFloorName,
+          issues: [],
+        });
+        await syncMaterialFloorIssuesToVoiceLogs({
+          categoryId: renamedCategory.id,
+          categoryLabel: renamedCategory.label,
+          floorKey: nextName,
+          issues: renamedItems
+            .filter((item) => item.hasIssue)
+            .map((item) => ({
+              itemId: item.id,
+              materialCode: 'code' in item ? item.code : item.id,
+              note: item.issueNote,
+              photoUris: item.issuePhotos,
+              photoDescriptions: item.issuePhotoDescriptions,
+            })),
+        });
+      }
+      if (floorInsertAnchor === editingFloorName) setFloorInsertAnchor(nextName);
+      if (detailFloor === editingFloorName) setDetailFloor(nextName);
+      cancelRenameMaterialFloor();
+    } catch (error) {
+      console.log('重新命名材料樓層失敗', error);
+      Alert.alert('修改失敗', '資料尚未變更，請再試一次。');
+    } finally {
+      floorWriteLock.current = false;
+    }
+  };
+
+  const activeMaterialCategory = materialCategories.find(
+    (category) => category.id === materialTab
+  );
+  const activeGenericFloorData = useMemo(
+    () =>
+      activeMaterialCategory?.kind === 'generic'
+        ? genericMaterialData[activeMaterialCategory.id] || {}
+        : {},
+    [activeMaterialCategory, genericMaterialData]
+  );
+  const activeGenericRecords = useMemo(
+    () =>
+      activeMaterialCategory?.kind === 'generic' && detailFloor
+        ? activeGenericFloorData[detailFloor] || []
+        : [],
+    [activeGenericFloorData, activeMaterialCategory?.kind, detailFloor]
+  );
+  const activeGenericFloorImage =
+    activeMaterialCategory?.kind === 'generic' && detailFloor
+      ? genericFloorImages[activeMaterialCategory.id]?.[detailFloor]
+      : undefined;
+
+  const cloneIssueItems = useCallback(
+    (items: readonly (Unit | GenericMaterialRecord)[]): (Unit | GenericMaterialRecord)[] =>
+      items.map((item) => ({
+        ...item,
+        issuePhotos: [...(item.issuePhotos || [])],
+        issueTags: [...(item.issueTags || [])],
+        issuePhotoDescriptions: { ...(item.issuePhotoDescriptions || {}) },
+      })),
+    []
+  );
+
+  const syncIssueRecordsForFloor = useCallback(
+    (category: MaterialCategory, floorKey: string, items: (Unit | GenericMaterialRecord)[]) =>
+      syncMaterialFloorIssuesToVoiceLogs({
+        categoryId: category.id,
+        categoryLabel: category.label,
+        floorKey,
+        issues: items
+          .filter((item) => item.hasIssue)
+          .map((item) => ({
+            itemId: item.id,
+            materialCode: 'code' in item ? item.code : item.id,
+            note: item.issueNote,
+            photoUris: item.issuePhotos,
+            photoDescriptions: item.issuePhotoDescriptions,
+          })),
+      }).catch((error) => console.log('同步缺失至 AI 語音備忘錄失敗', error)),
+    []
+  );
+
+  const makeStampSnapshot = useCallback((): StampHistorySnapshot | null => {
+    if (!detailFloor || !activeMaterialCategory) return null;
+    const items = activeMaterialCategory.kind === 'curtain'
+      ? floorDataRef.current[detailFloor] || []
+      : genericMaterialDataRef.current[activeMaterialCategory.id]?.[detailFloor] || [];
+    return {
+      categoryId: activeMaterialCategory.id,
+      categoryLabel: activeMaterialCategory.label,
+      kind: activeMaterialCategory.kind,
+      floorKey: detailFloor,
+      items: cloneIssueItems(items),
+    };
+  }, [activeMaterialCategory, cloneIssueItems, detailFloor]);
+
+  const pushStampHistory = useCallback(() => {
+    const snapshot = makeStampSnapshot();
+    if (!snapshot) return;
+    stampUndoStackRef.current = [...stampUndoStackRef.current.slice(-29), snapshot];
+    stampRedoStackRef.current = [];
+    setCanStampUndo(true);
+    setCanStampRedo(false);
+  }, [makeStampSnapshot]);
+
+  const applyStampSnapshot = useCallback(
+    async (snapshot: StampHistorySnapshot) => {
+      const category = materialCategories.find((item) => item.id === snapshot.categoryId);
+      if (!category) return;
+      const snapshotById = new Map(snapshot.items.map((item) => [item.id, item]));
+      const restoreStampFields = <T extends Unit | GenericMaterialRecord>(item: T): T => {
+        const saved = snapshotById.get(item.id);
+        if (!saved) return item;
+        const {
+          hasIssue: _hasIssue,
+          issueNote: _issueNote,
+          issuePhotos: _issuePhotos,
+          issuePhotoDescriptions: _issuePhotoDescriptions,
+          issueTags: _issueTags,
+          issueUpdatedAt: _issueUpdatedAt,
+          ...base
+        } = item;
+        return {
+          ...base,
+          status: saved.status,
+          ...(saved.hasIssue
+            ? {
+                hasIssue: true,
+                issueNote: saved.issueNote,
+                issuePhotos: [...(saved.issuePhotos || [])],
+                issuePhotoDescriptions: { ...(saved.issuePhotoDescriptions || {}) },
+                issueTags: [...(saved.issueTags || [])],
+                issueUpdatedAt: saved.issueUpdatedAt,
+              }
+            : {}),
+        } as T;
+      };
+      if (snapshot.kind === 'curtain') {
+        const current = floorDataRef.current[snapshot.floorKey] || [];
+        const restored = current.map(restoreStampFields);
+        await saveData({ ...floorDataRef.current, [snapshot.floorKey]: restored });
+        await syncIssueRecordsForFloor(category, snapshot.floorKey, restored);
+      } else {
+        const data = genericMaterialDataRef.current;
+        const current = data[snapshot.categoryId]?.[snapshot.floorKey] || [];
+        const restored = current.map(restoreStampFields);
+        await saveGenericMaterialData({
+          ...data,
+          [snapshot.categoryId]: {
+            ...(data[snapshot.categoryId] || {}),
+            [snapshot.floorKey]: restored,
+          },
+        });
+        await syncIssueRecordsForFloor(category, snapshot.floorKey, restored);
+      }
+    },
+    [materialCategories, syncIssueRecordsForFloor]
+  );
+
+  const handleStampUndo = useCallback(() => {
+    const previous = stampUndoStackRef.current.at(-1);
+    const current = makeStampSnapshot();
+    if (!previous || !current) return;
+    stampUndoStackRef.current = stampUndoStackRef.current.slice(0, -1);
+    stampRedoStackRef.current = [...stampRedoStackRef.current.slice(-29), current];
+    setCanStampUndo(stampUndoStackRef.current.length > 0);
+    setCanStampRedo(true);
+    applyStampSnapshot(previous).catch(() => Alert.alert('復原失敗', '無法復原上一個印章動作，請再試一次。'));
+  }, [applyStampSnapshot, makeStampSnapshot]);
+
+  const handleStampRedo = useCallback(() => {
+    const next = stampRedoStackRef.current.at(-1);
+    const current = makeStampSnapshot();
+    if (!next || !current) return;
+    stampRedoStackRef.current = stampRedoStackRef.current.slice(0, -1);
+    stampUndoStackRef.current = [...stampUndoStackRef.current.slice(-29), current];
+    setCanStampRedo(stampRedoStackRef.current.length > 0);
+    setCanStampUndo(true);
+    applyStampSnapshot(next).catch(() => Alert.alert('重做失敗', '無法套用下一個印章動作，請再試一次。'));
+  }, [applyStampSnapshot, makeStampSnapshot]);
+
+  useEffect(() => {
+    stampUndoStackRef.current = [];
+    stampRedoStackRef.current = [];
+    setCanStampUndo(false);
+    setCanStampRedo(false);
+  }, [detailFloor, materialTab]);
+  const [settingsNotice, setSettingsNotice] = useState('');
+
+  const closeMaterialSettings = () => {
+    if (settingsWriteLock.current) return;
+    Keyboard.dismiss();
+    setMaterialSettings(false);
+  };
+
+  const openMaterialSettings = () => {
+    setSettingsNotice('');
+    setNewStatusName('');
+    setEditingStatusId(null);
+    setStatusPaletteId(null);
+    setStatusDragging(false);
+    statusDropMarker.value = null;
+    statusDragPositions.value = [];
+    setMaterialSettings(true);
+  };
+
+  const writeMaterialSettings = useCallback(async (work: () => Promise<void>, errorMessage: string) => {
+    if (settingsWriteLock.current) return;
+    settingsWriteLock.current = true;
+    setSavingSettings(true);
+    setSettingsNotice('');
+    try {
+      await work();
+    } catch (error) {
+      console.log('寫入材料設定失敗', error);
+      setSettingsNotice(errorMessage);
+    } finally {
+      settingsWriteLock.current = false;
+      setSavingSettings(false);
+    }
+  }, []);
+
+  const saveStatusLabel = () => {
+    const label = newStatusName.trim();
+    if (!materialTab || !label) return;
+    if (activeStatusCategories.some((status) => status.id !== editingStatusId &&
+      status.label.normalize('NFKC').toLocaleLowerCase() === label.normalize('NFKC').toLocaleLowerCase())) {
+      setSettingsNotice('此材料已有同名標籤。');
+      return;
+    }
+    void writeMaterialSettings(async () => {
+      const colorChoices = STATUS_COLOR_OPTIONS;
+      const color = colorChoices.find((option) => !activeStatusCategories.some((status) => status.color === option)) ??
+        colorChoices[activeStatusCategories.length % colorChoices.length];
+      const newStatus: MaterialStatusCategory = {
+        id: 'status_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+        label, color, textColor: contrastingTextOn(color), icon: 'ellipse-outline',
+      };
+      const next = editingStatusId
+        ? activeStatusCategories.map((status) => status.id === editingStatusId ? { ...status, label } : status)
+        : [...activeStatusCategories, newStatus];
+      await saveMaterialStatuses(next);
+      setEditingStatusId(null);
+      setNewStatusName('');
+      Keyboard.dismiss();
+    }, '無法儲存進度標籤，請再試一次。');
+  };
+
+  const moveStatus = useCallback((from: number, to: number) => {
+    if (from === to || !activeStatusCategories[from] || !activeStatusCategories[to]) return;
+    const next = [...activeStatusCategories];
+    const [status] = next.splice(from, 1);
+    next.splice(to, 0, status);
+    void writeMaterialSettings(() => saveMaterialStatuses(next), '無法儲存標籤順序，請再試一次。');
+  }, [activeStatusCategories, saveMaterialStatuses, writeMaterialSettings]);
+
+  function changeStatusColor(id: string, color: string) {
+    const next = activeStatusCategories.map(status =>
+      status.id === id ? { ...status, color, textColor: contrastingTextOn(color) } : status);
+    void writeMaterialSettings(() => saveMaterialStatuses(next), '無法儲存標籤顏色，請再試一次。');
+  }
+
+  const removeStatusCategory = (status: MaterialStatusCategory) => {
+    if (activeStatusCategories.length <= 1) {
+      setSettingsNotice('每種材料至少要保留一個進度標籤。');
+      return;
+    }
+    const remaining = activeStatusCategories.filter((item) => item.id !== status.id);
+    const fallback = remaining.find(item => item.id === initialStatusId) ?? remaining[0];
+    const title = '刪除「' + status.label + '」？';
+    const message = '使用此標籤的編號會改成「' + fallback.label + '」。';
+    const remove = () => void writeMaterialSettings(async () => {
+      const nextStatuses = { ...materialStatusesByCategory,
+        [materialTab]: preserveMaterialStatusRoles(remaining, activeStatusCategories) };
+      const reassign = <T extends { status: string }>(rows: Record<string, T[]>) =>
+        Object.fromEntries(Object.entries(rows).map(([floor, items]) => [floor,
+          items.map((item) => item.status === status.id ? { ...item, status: fallback.id } : item)]));
+      if (materialTab === 'curtain') {
+        const next = reassign(floorDataRef.current);
+        await AsyncStorage.multiSet([[MATERIAL_STORAGE_KEY, JSON.stringify(next)],
+          [MATERIAL_STATUS_CATEGORIES_KEY, JSON.stringify(nextStatuses)]]);
+        floorDataRef.current = next;
+        setFloorData(next);
+      } else {
+        const all = genericMaterialDataRef.current;
+        const next = { ...all, [materialTab]: reassign(all[materialTab] || {}) };
+        await AsyncStorage.multiSet([[GENERIC_MATERIALS_KEY, JSON.stringify(next)],
+          [MATERIAL_STATUS_CATEGORIES_KEY, JSON.stringify(nextStatuses)]]);
+        genericMaterialDataRef.current = next;
+        setGenericMaterialData(next);
+      }
+      setMaterialStatusesByCategory(nextStatuses);
+      if (activeAction === status.id) setActiveAction(null);
+      if (statusPaletteId === status.id) setStatusPaletteId(null);
+      if (editingStatusId === status.id) {
+        setEditingStatusId(null);
+        setNewStatusName('');
+      }
+    }, '無法刪除標籤，請再試一次。');
+    if (Platform.OS === 'web') {
+      if (window.confirm(title + '\n' + message)) remove();
+    } else {
+      Alert.alert(title, message, [{ text: '取消', style: 'cancel' }, { text: '刪除', style: 'destructive', onPress: remove }]);
+    }
+  };
+
+  const generateGenericMaterials = async (requested: string[]) => {
+    if (!activeMaterialCategory || activeMaterialCategory.kind !== 'generic' || !detailFloor) return 0;
+    const category = activeMaterialCategory.id;
+    const stored = genericMaterialDataRef.current;
+    const floors = stored[category] ?? {};
+    const existing = floors[detailFloor] ?? [];
+    const { additions } = partitionMaterialCodes(requested, existing.map(record => record.code));
+    if (!additions.length) return 0;
+    const createdAt = Date.now();
+    const batch = createdAt.toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+    const newRecords = additions.map((code, index) => ({
+      id: category + '-' + batch + '-' + index,
+      code,
+      status: initialStatusId,
+      createdAt,
+    }));
+    const next = { ...stored, [category]: { ...floors, [detailFloor]: [...existing, ...newRecords] } };
+    await AsyncStorage.setItem(GENERIC_MATERIALS_KEY, JSON.stringify(next));
+    genericMaterialDataRef.current = next;
+    setGenericMaterialData(next);
+    return newRecords.length;
+  };
+
+  const updateGenericMaterialStatus = async (recordId: string, status: UnitStatus) => {
+    if (!activeMaterialCategory || activeMaterialCategory.kind !== 'generic' || !detailFloor) return;
+    pushStampHistory();
+    const nextRecords = activeGenericRecords.map((record) =>
+      record.id === recordId ? { ...record, status } : record
+    );
+    try {
+      await saveGenericMaterialData({
+        ...genericMaterialData,
+        [activeMaterialCategory.id]: {
+          ...activeGenericFloorData,
+          [detailFloor]: nextRecords,
+        },
+      });
+    } catch (error) {
+      console.log('更新材料狀態失敗', error);
+      Alert.alert('更新失敗', '目前無法儲存材料狀態。');
+    }
+  };
+
+  const saveActiveGenericRecords = useCallback(
+    async (nextRecords: GenericMaterialRecord[]) => {
+      if (!activeMaterialCategory || activeMaterialCategory.kind !== 'generic' || !detailFloor) return;
+      await saveGenericMaterialData({
+        ...genericMaterialData,
+        [activeMaterialCategory.id]: {
+          ...(genericMaterialData[activeMaterialCategory.id] || {}),
+          [detailFloor]: nextRecords,
+        },
+      });
+    },
+    [activeMaterialCategory, detailFloor, genericMaterialData]
+  );
+
+  const pushGenericPinUndo = useCallback(() => {
+    genericPinUndoStackRef.current = [
+      ...genericPinUndoStackRef.current.slice(-29),
+      activeGenericRecords.map((record) => ({ ...record })),
+    ];
+    setCanGenericPinUndo(true);
+  }, [activeGenericRecords]);
+
+  const handleGenericPinUndo = useCallback(() => {
+    const stack = genericPinUndoStackRef.current;
+    if (stack.length === 0) return;
+    const previous = stack[stack.length - 1];
+    genericPinUndoStackRef.current = stack.slice(0, -1);
+    setCanGenericPinUndo(genericPinUndoStackRef.current.length > 0);
+    saveActiveGenericRecords(restoreMaterialPlanPositions(activeGenericRecords, previous)).catch(() => {
+      Alert.alert('復原失敗', '目前無法還原上一個打點位置。');
+    });
+  }, [activeGenericRecords, saveActiveGenericRecords]);
+
+  const placeGenericPinAt = useCallback(
+    (recordId: string, xPct: number, yPct: number) => {
+      const recordIndex = activeGenericRecords.findIndex((record) => record.id === recordId);
+      if (recordIndex < 0) return;
+      pushGenericPinUndo();
+      const nextRecords = activeGenericRecords.map((record) =>
+        record.id === recordId ? { ...record, x: xPct, y: yPct } : record
+      );
+      saveActiveGenericRecords(nextRecords).catch(() => {
+        Alert.alert('打點失敗', '目前無法儲存此點位。');
+      });
+      setBindingUnitId(null);
+    },
+    [activeGenericRecords, pushGenericPinUndo, saveActiveGenericRecords]
+  );
+
+  const moveGenericPinAt = useCallback(
+    (recordId: string, xPct: number, yPct: number) => {
+      if (!activeGenericRecords.some((record) => record.id === recordId)) return;
+      pushGenericPinUndo();
+      saveActiveGenericRecords(
+        activeGenericRecords.map((record) =>
+          record.id === recordId ? { ...record, x: xPct, y: yPct } : record
+        )
+      ).catch(() => {
+        Alert.alert('移動失敗', '目前無法儲存新的點位。');
+      });
+    },
+    [activeGenericRecords, pushGenericPinUndo, saveActiveGenericRecords]
+  );
+
+  const clearAllGenericPins = useCallback(() => {
+    if (!activeGenericRecords.some((record) => record.x !== undefined)) {
+      Alert.alert('提示', '目前沒有任何打點');
+      return;
+    }
+    Alert.alert('清除全部打點', '編號與進度狀態會保留，只清除圖面上的點位。', [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '清除打點',
+        style: 'destructive',
+        onPress: () => {
+          pushGenericPinUndo();
+          const cleared = activeGenericRecords.map((record) => {
+            const { x: _x, y: _y, ...rest } = record;
+            return rest;
+          });
+          saveActiveGenericRecords(cleared).catch(() => {
+            Alert.alert('清除失敗', '目前無法清除點位。');
+          });
+          setBindingUnitId(null);
+        },
+      },
+    ]);
+  }, [activeGenericRecords, pushGenericPinUndo, saveActiveGenericRecords]);
+
+  const removeGenericMaterialRecord = (record: GenericMaterialRecord) => {
+    if (!activeMaterialCategory || activeMaterialCategory.kind !== 'generic' || !detailFloor) return;
+    Alert.alert('刪除材料編號', `確定刪除「${record.code}」？`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '刪除',
+        style: 'destructive',
+        onPress: () => {
+          const nextRecords = activeGenericRecords.filter((item) => item.id !== record.id);
+          saveGenericMaterialData({
+            ...genericMaterialData,
+            [activeMaterialCategory.id]: {
+              ...activeGenericFloorData,
+              [detailFloor]: nextRecords,
+            },
+          })
+            .then(() => syncIssueRecordsForFloor(activeMaterialCategory, detailFloor, nextRecords))
+            .catch((error) => {
+              console.log('刪除材料編號失敗', error);
+              Alert.alert('刪除失敗', '目前無法刪除此編號。');
+            });
+        },
+      },
+    ]);
+  };
+
+  const clearAllGenericMaterialRecords = () => {
+    if (!activeMaterialCategory || activeMaterialCategory.kind !== 'generic' || !detailFloor) return;
+    if (activeGenericRecords.length === 0) {
+      Alert.alert('目前沒有編號', `${activeMaterialCategory.label}／${detailFloor} 尚未建立任何編號。`);
+      return;
+    }
+    Alert.alert(
+      '清除全部編號？',
+      `將刪除「${activeMaterialCategory.label}／${detailFloor}」共 ${activeGenericRecords.length} 筆編號與打點。\n\n樓層與圖面底圖會保留，此動作無法復原。`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '清除全部',
+          style: 'destructive',
+          onPress: () => {
+            saveActiveGenericRecords([])
+              .then(() => {
+                syncIssueRecordsForFloor(activeMaterialCategory, detailFloor, []);
+                setBindingUnitId(null);
+                genericPinUndoStackRef.current = [];
+                setCanGenericPinUndo(false);
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+              })
+              .catch(() => Alert.alert('清除失敗', '目前無法清除全部編號，請再試一次。'));
+          },
+        },
+      ]
+    );
+  };
+
+  const handleGenericGridRecordPress = (record: GenericMaterialRecord) => {
+    if (activeAction === 'issue' && activeMaterialCategory && detailFloor) {
+      toggleMaterialIssue(activeMaterialCategory, detailFloor, record.id, true);
+      return;
+    }
+    if (activeAction) {
+      if (record.status !== activeAction) {
+        updateGenericMaterialStatus(record.id, activeAction);
+        Haptics.selectionAsync().catch(() => {});
+      }
+      return;
+    }
+    setItemMenu({ id: record.id, fromPlan: false });
   };
 
   const openFloorDetail = (floorKey: string) => {
+    setIssuePageOpen(false);
     setDetailFloor(floorKey);
     setActiveDirection('全部');
     setBindingUnitId(null);
@@ -859,6 +2045,8 @@ export default function MaterialScreen() {
     setViewMode('grid');
     pinUndoStackRef.current = [];
     setCanPinUndo(false);
+    genericPinUndoStackRef.current = [];
+    setCanGenericPinUndo(false);
   };
 
   const backToFloorList = () => {
@@ -867,6 +2055,8 @@ export default function MaterialScreen() {
     setActiveAction(null);
     pinUndoStackRef.current = [];
     setCanPinUndo(false);
+    genericPinUndoStackRef.current = [];
+    setCanGenericPinUndo(false);
   };
 
   /** 打點操作前快照（供復原） */
@@ -887,8 +2077,9 @@ export default function MaterialScreen() {
     const prev = stack[stack.length - 1];
     pinUndoStackRef.current = stack.slice(0, -1);
     setCanPinUndo(pinUndoStackRef.current.length > 0);
-    saveData({ ...floorData, [detailFloor]: prev });
-  }, [detailFloor, floorData]);
+    const current = floorDataRef.current;
+    void saveData({ ...current, [detailFloor]: restoreMaterialPlanPositions(current[detailFloor] || [], prev) });
+  }, [detailFloor]);
 
   const clearAllPins = useCallback(() => {
     if (!detailFloor) return;
@@ -926,23 +2117,7 @@ export default function MaterialScreen() {
       floorUnits[idx] = { ...floorUnits[idx], x: xPct, y: yPct };
       saveData({ ...floorData, [detailFloor]: floorUnits });
 
-      // 自動下一個未打點
-      let nextUnitId: string | null = null;
-      for (let i = idx + 1; i < floorUnits.length; i++) {
-        if (floorUnits[i].x === undefined) {
-          nextUnitId = floorUnits[i].id;
-          break;
-        }
-      }
-      if (!nextUnitId) {
-        for (let i = 0; i < idx; i++) {
-          if (floorUnits[i].x === undefined) {
-            nextUnitId = floorUnits[i].id;
-            break;
-          }
-        }
-      }
-      setBindingUnitId(nextUnitId);
+      setBindingUnitId(null);
     },
     [detailFloor, floorData, pushPinUndo]
   );
@@ -961,154 +2136,6 @@ export default function MaterialScreen() {
     [detailFloor, floorData, pushPinUndo]
   );
 
-  /**
-   * 自動佈點：A3 橫向大畫布 + 逆時針橢圓（E右 N上 W左 S下）
-   * A3 用更大像素寬，同樣 % 座標實際距離更大 → 點較不重疊
-   */
-  const applyEllipseLayout = (units: Unit[], forceBlankA3: boolean) => {
-    if (!detailFloor) return;
-    pushPinUndo();
-    if (forceBlankA3 || !floorImages[detailFloor] || isBlankPlanUri(floorImages[detailFloor]?.uri)) {
-      saveImages({
-        ...floorImages,
-        [detailFloor]: { uri: BLANK_A3_URI, ratio: A3_LANDSCAPE_RATIO },
-      });
-    }
-    const laid = autoLayoutUnitsOnEllipse(units);
-    saveData({ ...floorData, [detailFloor]: laid });
-    setBindingUnitId(null);
-    setViewMode('map');
-    // 整圖入鏡（高解析畫布 × fit 倍率）
-    // 高解析畫布下用稍大內部字級，螢幕上看起來仍小但較清楚
-    if (laid.length >= 80) setPinSize(5);
-    else if (laid.length >= 40) setPinSize(6);
-    else if (laid.length >= 20) setPinSize(7);
-    else setPinSize(8);
-  };
-
-  const handleAutoLayoutEllipse = () => {
-    if (!detailFloor) return;
-    const units = floorData[detailFloor] || [];
-    if (units.length === 0) {
-      Alert.alert('尚無單元', '請先生成單元再自動佈點');
-      return;
-    }
-
-    if (floorImages[detailFloor] && !isBlankPlanUri(floorImages[detailFloor].uri)) {
-      Alert.alert(
-        '自動佈點',
-        '目前已有上傳的平面圖。\n\n• 僅重排座標：保留照片底圖\n• 改用 A3 空白示意圖：換成大圖白紙橢圓佈點（較不重疊）',
-        [
-          { text: '取消', style: 'cancel' },
-          {
-            text: '僅重排座標',
-            onPress: () => applyEllipseLayout(units, false),
-          },
-          {
-            text: '改用 A3 空白',
-            onPress: () => applyEllipseLayout(units, true),
-          },
-        ]
-      );
-      return;
-    }
-
-    Alert.alert(
-      '自動佈點（A3 橢圓）',
-      `將建立 A3 橫向大圖（可捲動），並為 ${units.length} 個單元自動排點。\n北／南標籤旋轉 90° 顯示完整編號。`,
-      [
-        { text: '取消', style: 'cancel' },
-        { text: '開始', onPress: () => applyEllipseLayout(units, true) },
-      ]
-    );
-  };
-
-  const ensureBlankA3 = () => {
-    if (!detailFloor) return;
-    Alert.alert('使用 A3 空白平面圖', '將以 A3 橫向大圖白紙作為底圖（可再自動佈點）。', [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '使用 A3 空白圖',
-        onPress: () => {
-          saveImages({
-            ...floorImages,
-            [detailFloor]: { uri: BLANK_A3_URI, ratio: A3_LANDSCAPE_RATIO },
-          });
-        },
-      },
-    ]);
-  };
-
-// ==========================================
-  // AI 讀圖與自動建檔功能
-  // ==========================================
-  const handleAIUploadAndExtract = async () => {
-    if (!detailFloor) return;
-    const { status } = await MediaLibrary.requestPermissionsAsync();
-    if (status !== 'granted') {
-      Alert.alert('需要相簿權限', '請開啟權限以上傳底圖');
-      return;
-    }
-
-    try {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 0.8,
-        // 🌟 關鍵修改：直接請相簿回傳 Base64 密碼，繞過 FileSystem 的地雷
-        base64: true, 
-      });
-      if (result.canceled || !result.assets?.length) return;
-
-      const asset = result.assets[0];
-
-      // 防呆：確保真的有拿到 Base64
-      if (!asset.base64) {
-        Alert.alert('發生錯誤', '無法取得圖片編碼，請換一張圖試試。');
-        return;
-      }
-
-      Alert.alert("處理中", "AI 正在判讀施工圖紙，可能需要幾十秒，請稍候...");
-
-      // 1. 呼叫 Gemini AI 萃取單元 (直接傳入 base64)
-      const newUnits = await extractUnitsByAI(asset.base64, selectedModel);
-
-      // 2. 將圖片轉換為適合 A3 的比例格式
-      const normalized = await normalizeImageToA3(asset.uri);
-
-      // 3. 將圖片儲存為本樓層底圖
-      saveImages({
-        ...floorImages,
-        [detailFloor]: {
-          uri: normalized.uri,
-          ratio: A3_LANDSCAPE_RATIO,
-        },
-      });
-
-      // 4. 與現有的單元資料合併（防呆避免重複寫入）
-      const existingUnits = floorData[detailFloor] || [];
-      const mergedUnits = [...existingUnits];
-      let addedCount = 0;
-
-      newUnits.forEach((newUnit: any) => {
-        if (!mergedUnits.some((u) => u.id === newUnit.id)) {
-          mergedUnits.push(newUnit);
-          addedCount++;
-        }
-      });
-
-      saveData({ ...floorData, [detailFloor]: mergedUnits });
-
-      Alert.alert(
-        'AI 建檔成功',
-        `成功從圖紙中萃取並載入 ${addedCount} 片單元！\n請點擊上方的「自動佈點」按鈕來排列這些單元。`
-      );
-
-    } catch (e) {
-      console.log('AI 上傳萃取失敗', e);
-      Alert.alert('發生錯誤', 'AI 判讀失敗，請檢查網路、AI Proxy 後端設定或圖檔清晰度。');
-    }
-  };
-  
   const handleGenerateUnits = () => {
     if (!detailFloor) return;
     const start = parseGenNumInput(genStart);
@@ -1134,7 +2161,7 @@ export default function MaterialScreen() {
         id: `${genPrefix.trim()}${numStr}${baseSuffix}`,
         num: numStr,
         direction: genDirection,
-        status: 'pending',
+        status: initialStatusId,
       });
     }
 
@@ -1157,77 +2184,183 @@ export default function MaterialScreen() {
 
   const updateUnitStatus = (index: number, newStatus: UnitStatus) => {
     if (!detailFloor) return;
+    pushStampHistory();
     const floorUnits = [...(floorData[detailFloor] || [])];
     floorUnits[index].status = newStatus;
     saveData({ ...floorData, [detailFloor]: floorUnits });
   };
 
-  const toggleUnitIssue = (floorKey: string, unitId: string, openEditor = true) => {
-    const floorUnits = [...(floorData[floorKey] || [])];
-    const idx = floorUnits.findIndex((u) => u.id === unitId);
+  const getIssueRecord = (target: MaterialIssueTarget) =>
+    target.kind === 'curtain'
+      ? (floorDataRef.current[target.floorKey] || []).find((item) => item.id === target.itemId)
+      : (genericMaterialDataRef.current[target.categoryId]?.[target.floorKey] || [])
+          .find((item) => item.id === target.itemId);
+
+  const openIssueEditor = (target: MaterialIssueTarget) => {
+    const item = getIssueRecord(target);
+    if (!item) return;
+    setIssueModal(target);
+    setIssueDraftNote(item.issueNote || '');
+    setIssueDraftTags([...(item.issueTags || [])]);
+    setIssueDraftPhotos([...(item.issuePhotos || [])]);
+    setIssueDraftPhotoDescriptions({ ...(item.issuePhotoDescriptions || {}) });
+  };
+
+  const toggleMaterialIssue = (
+    category: MaterialCategory,
+    floorKey: string,
+    itemId: string,
+    openEditor = true,
+    captureHistory = true
+  ) => {
+    const target: MaterialIssueTarget = {
+      categoryId: category.id,
+      categoryLabel: category.label,
+      kind: category.kind,
+      floorKey,
+      itemId,
+    };
+    const current = category.kind === 'curtain'
+      ? floorDataRef.current[floorKey] || []
+      : genericMaterialDataRef.current[category.id]?.[floorKey] || [];
+    const items = cloneIssueItems(current);
+    const idx = items.findIndex((item) => item.id === itemId);
     if (idx < 0) return;
-    const u = floorUnits[idx];
-    if (u.hasIssue) {
-      // 已標記：再開編輯；長按／清單可清除
-      if (openEditor) openIssueEditor(floorKey, unitId);
+    if (items[idx].hasIssue) {
+      if (openEditor) openIssueEditor(target);
       return;
     }
-    floorUnits[idx] = {
-      ...u,
+    if (captureHistory) pushStampHistory();
+    items[idx] = {
+      ...items[idx],
       hasIssue: true,
-      issueTags: u.issueTags || [],
-      issueNote: u.issueNote || '',
-      issuePhotos: u.issuePhotos || [],
+      issueTags: items[idx].issueTags || [],
+      issueNote: items[idx].issueNote || '',
+      issuePhotos: items[idx].issuePhotos || [],
+      issuePhotoDescriptions: items[idx].issuePhotoDescriptions || {},
       issueUpdatedAt: Date.now(),
     };
-    saveData({ ...floorData, [floorKey]: floorUnits });
-    if (openEditor) openIssueEditor(floorKey, unitId);
+    if (category.kind === 'curtain') {
+      saveData({ ...floorDataRef.current, [floorKey]: items as Unit[] }).catch(() => {});
+    } else {
+      const data = genericMaterialDataRef.current;
+      saveGenericMaterialData({
+        ...data,
+        [category.id]: { ...(data[category.id] || {}), [floorKey]: items as GenericMaterialRecord[] },
+      }).catch(() => {});
+    }
+    syncIssueRecordsForFloor(category, floorKey, items);
+    if (openEditor) requestAnimationFrame(() => openIssueEditor(target));
   };
 
-  const openIssueEditor = (floorKey: string, unitId: string) => {
-    const u = (floorData[floorKey] || []).find((x) => x.id === unitId);
-    if (!u) return;
-    setIssueModal({ floorKey, unitId });
-    setIssueDraftNote(u.issueNote || '');
-    setIssueDraftTags([...(u.issueTags || [])]);
-    setIssueDraftPhotos([...(u.issuePhotos || [])]);
+  const toggleUnitIssue = (floorKey: string, unitId: string, openEditor = true) => {
+    if (activeMaterialCategory) toggleMaterialIssue(activeMaterialCategory, floorKey, unitId, openEditor);
   };
 
-  const saveIssueEditor = () => {
+  const handleMaterialNumberLongPress = (
+    category: MaterialCategory,
+    floorKey: string,
+    itemId: string
+  ) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    toggleMaterialIssue(category, floorKey, itemId, true, false);
+  };
+
+  const saveIssueEditor = async () => {
     if (!issueModal) return;
-    const { floorKey, unitId } = issueModal;
-    const floorUnits = [...(floorData[floorKey] || [])];
-    const idx = floorUnits.findIndex((u) => u.id === unitId);
+    const category = materialCategories.find((item) => item.id === issueModal.categoryId);
+    if (!category) return;
+    const current = issueModal.kind === 'curtain'
+      ? floorDataRef.current[issueModal.floorKey] || []
+      : genericMaterialDataRef.current[issueModal.categoryId]?.[issueModal.floorKey] || [];
+    const items = cloneIssueItems(current);
+    const idx = items.findIndex((item) => item.id === issueModal.itemId);
     if (idx < 0) return;
-    floorUnits[idx] = {
-      ...floorUnits[idx],
+    const previousIssuePhotos = [...(items[idx].issuePhotos || [])];
+    items[idx] = {
+      ...items[idx],
       hasIssue: true,
       issueNote: issueDraftNote.trim(),
       issueTags: [...issueDraftTags],
       issuePhotos: [...issueDraftPhotos],
+      issuePhotoDescriptions: Object.fromEntries(
+        Object.entries(issueDraftPhotoDescriptions)
+          .filter(([uri, value]) => issueDraftPhotos.includes(uri) && value.trim())
+          .map(([uri, value]) => [uri, value.trim()])
+      ),
       issueUpdatedAt: Date.now(),
     };
-    saveData({ ...floorData, [floorKey]: floorUnits });
+    if (issueModal.kind === 'curtain') {
+      await saveData({ ...floorDataRef.current, [issueModal.floorKey]: items as Unit[] });
+    } else {
+      const data = genericMaterialDataRef.current;
+      await saveGenericMaterialData({
+        ...data,
+        [issueModal.categoryId]: {
+          ...(data[issueModal.categoryId] || {}),
+          [issueModal.floorKey]: items as GenericMaterialRecord[],
+        },
+      });
+    }
+    await syncIssueRecordsForFloor(category, issueModal.floorKey, items);
+    await cleanupUnreferencedManagedMediaFiles(previousIssuePhotos).catch((error) => {
+      console.log('清理未使用材料缺失照片失敗', error);
+    });
+    stampUndoStackRef.current = [];
+    stampRedoStackRef.current = [];
+    setCanStampUndo(false);
+    setCanStampRedo(false);
     setIssuePhotoPreviewUri(null);
     setIssueModal(null);
   };
 
   const clearIssueFlag = () => {
     if (!issueModal) return;
-    const { floorKey, unitId } = issueModal;
-    Alert.alert('解除異常', '確定移除此單元的異常標記與備註／照片？', [
+    Alert.alert('解除缺失', '確定移除此材料的缺失標記、備註與照片？', [
       { text: '取消', style: 'cancel' },
       {
         text: '解除',
         style: 'destructive',
-        onPress: () => {
-          const floorUnits = [...(floorData[floorKey] || [])];
-          const idx = floorUnits.findIndex((u) => u.id === unitId);
+        onPress: async () => {
+          const category = materialCategories.find((item) => item.id === issueModal.categoryId);
+          if (!category) return;
+          const current = issueModal.kind === 'curtain'
+            ? floorDataRef.current[issueModal.floorKey] || []
+            : genericMaterialDataRef.current[issueModal.categoryId]?.[issueModal.floorKey] || [];
+          const items = cloneIssueItems(current);
+          const idx = items.findIndex((item) => item.id === issueModal.itemId);
           if (idx < 0) return;
-          const { hasIssue: _h, issueNote: _n, issuePhotos: _p, issueTags: _t, issueUpdatedAt: _u, ...rest } =
-            floorUnits[idx];
-          floorUnits[idx] = rest as Unit;
-          saveData({ ...floorData, [floorKey]: floorUnits });
+          const removedIssuePhotos = [...(items[idx].issuePhotos || [])];
+          const {
+            hasIssue: _h,
+            issueNote: _n,
+            issuePhotos: _p,
+            issuePhotoDescriptions: _d,
+            issueTags: _t,
+            issueUpdatedAt: _u,
+            ...rest
+          } = items[idx];
+          items[idx] = rest as Unit | GenericMaterialRecord;
+          if (issueModal.kind === 'curtain') {
+            await saveData({ ...floorDataRef.current, [issueModal.floorKey]: items as Unit[] });
+          } else {
+            const data = genericMaterialDataRef.current;
+            await saveGenericMaterialData({
+              ...data,
+              [issueModal.categoryId]: {
+                ...(data[issueModal.categoryId] || {}),
+                [issueModal.floorKey]: items as GenericMaterialRecord[],
+              },
+            });
+          }
+          await syncIssueRecordsForFloor(category, issueModal.floorKey, items);
+          await cleanupUnreferencedManagedMediaFiles(removedIssuePhotos).catch((error) => {
+            console.log('清理未使用材料缺失照片失敗', error);
+          });
+          stampUndoStackRef.current = [];
+          stampRedoStackRef.current = [];
+          setCanStampUndo(false);
+          setCanStampRedo(false);
           setIssuePhotoPreviewUri(null);
           setIssueModal(null);
         },
@@ -1236,8 +2369,8 @@ export default function MaterialScreen() {
   };
 
   const addIssuePhoto = async () => {
-    const { status } = await MediaLibrary.requestPermissionsAsync();
-    if (status !== 'granted') {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
       Alert.alert('需要相簿權限', '請允許讀取相簿以附加問題照片');
       return;
     }
@@ -1248,64 +2381,79 @@ export default function MaterialScreen() {
       selectionLimit: 6,
     });
     if (result.canceled || !result.assets?.length) return;
-    setIssueDraftPhotos((prev) => {
-      const next = [...prev];
-      result.assets.forEach((a) => {
-        if (a.uri && !next.includes(a.uri)) next.push(a.uri);
-      });
-      return next.slice(0, 12);
-    });
+    try {
+      const persistedUris: string[] = [];
+      for (const asset of result.assets) {
+        if (asset.uri) {
+          persistedUris.push(await persistMediaFile(asset.uri, 'materialIssuePhotos', 'issue'));
+        }
+      }
+      setIssueDraftPhotos((prev) => Array.from(new Set([...prev, ...persistedUris])).slice(0, 12));
+    } catch (error) {
+      console.log('保存材料缺失照片失敗', error);
+      Alert.alert('照片未保存', '無法將照片寫入 App 文件目錄，請再試一次。');
+    }
   };
 
-  /** 複製異常回報文字資訊（樓層／單元／類型／備註） */
+  /** 複製缺失回報文字資訊（材料／樓層／編號／類型／備註） */
   const copyIssueTextInfo = async () => {
     if (!issueModal) return;
     const tags =
       issueDraftTags.length > 0 ? issueDraftTags.join('、') : '（未選）';
     const note = issueDraftNote.trim() || '（無）';
     const text = [
+      `材料：${issueModal.categoryLabel}`,
       `樓層：${issueModal.floorKey}`,
-      `單元編號：${issueModal.unitId}`,
+      `材料編號：${issueModal.itemId}`,
       `問題類型：${tags}`,
       `備註說明：${note}`,
+      ...issueDraftPhotos.flatMap((uri, index) => {
+        const description = issueDraftPhotoDescriptions[uri]?.trim();
+        return description ? [`照片${index + 1}說明：${description}`] : [];
+      }),
     ].join('\n');
     try {
       await Clipboard.setStringAsync(text);
-      Alert.alert('已複製', '異常回報文字資訊已複製到剪貼簿');
+      Alert.alert('已複製', '缺失回報文字資訊已複製到剪貼簿');
     } catch {
       Alert.alert('複製失敗', '無法寫入剪貼簿，請再試一次');
     }
   };
 
-  /** 將異常照片存入裝置相簿 */
+  /** 將缺失照片存入裝置相簿 */
   const downloadIssuePhoto = async (uri: string) => {
     if (!uri || issuePhotoSaving) return;
     setIssuePhotoSaving(true);
     try {
-      const { status } = await MediaLibrary.requestPermissionsAsync();
-      if (status !== 'granted') {
+      const writePermissionGranted = await requestPhotoLibraryWritePermissionAsync();
+      if (!writePermissionGranted) {
         Alert.alert('需要相簿權限', '請允許存取相簿以下載照片');
         return;
       }
-      await MediaLibrary.saveToLibraryAsync(uri);
+      await savePhotoToLibraryAsync(uri);
       Alert.alert('已下載', '照片已儲存到相簿');
     } catch (e) {
-      console.log('下載異常照片失敗', e);
+      console.log('下載缺失照片失敗', e);
       Alert.alert('下載失敗', '無法儲存照片，請確認權限後再試');
     } finally {
       setIssuePhotoSaving(false);
     }
   };
 
-  /** 刪除異常照片（需確認，防誤觸） */
+  /** 刪除缺失照片（需確認，防誤觸） */
   const removeIssuePhoto = (uri: string) => {
-    Alert.alert('刪除照片', '確定移除此張異常照片？此操作儲存後才會永久生效。', [
+    Alert.alert('刪除照片', '確定移除此張缺失照片？此操作儲存後才會永久生效。', [
       { text: '取消', style: 'cancel' },
       {
         text: '刪除',
         style: 'destructive',
         onPress: () => {
           setIssueDraftPhotos((prev) => prev.filter((p) => p !== uri));
+          setIssueDraftPhotoDescriptions((prev) => {
+            const next = { ...prev };
+            delete next[uri];
+            return next;
+          });
           setIssuePhotoPreviewUri((cur) => (cur === uri ? null : cur));
         },
       },
@@ -1334,10 +2482,18 @@ export default function MaterialScreen() {
   const handleUnitPress = (unitIndex: number, currentUnit: Unit) => {
     if (!detailFloor) return;
 
-    // 異常印章：只切換 hasIssue，不改 status
+    // 缺失印章：只切換 hasIssue，不改 status
     if (activeAction === 'issue') {
       if (currentUnit.hasIssue) {
-        openIssueEditor(detailFloor, currentUnit.id);
+        if (activeMaterialCategory) {
+          openIssueEditor({
+            categoryId: activeMaterialCategory.id,
+            categoryLabel: activeMaterialCategory.label,
+            kind: activeMaterialCategory.kind,
+            floorKey: detailFloor,
+            itemId: currentUnit.id,
+          });
+        }
       } else {
         toggleUnitIssue(detailFloor, currentUnit.id, true);
       }
@@ -1345,69 +2501,98 @@ export default function MaterialScreen() {
     }
 
     if (!activeAction) {
-      Alert.alert(
-        `${currentUnit.direction}向 · ${unitShortLabel(currentUnit)}`,
-        `完整編號：${currentUnit.id}${currentUnit.hasIssue ? '\n⚠ 已標記異常' : ''}\n請選擇：`,
-        (Object.keys(STATUS_CONFIG) as UnitStatus[])
-          .map((statusKey) => ({
-            text: STATUS_CONFIG[statusKey].label,
-            onPress: () => updateUnitStatus(unitIndex, statusKey),
-          }))
-          .concat([
-            {
-              text: currentUnit.hasIssue ? '編輯異常紀錄' : '標記異常',
-              onPress: () => toggleUnitIssue(detailFloor, currentUnit.id, true),
-            } as any,
-            {
-              text: '移除圖釘位置 (重新標記)',
-              style: 'destructive',
-              onPress: () => handleRemoveDotWithUndo(currentUnit.id),
-            } as any,
-            { text: '取消', style: 'cancel', onPress: () => {} } as any,
-          ])
-      );
+      setItemMenu({ id: currentUnit.id, fromPlan: false });
       return;
     }
     if (currentUnit.status !== activeAction) updateUnitStatus(unitIndex, activeAction);
   };
 
   /**
-   * 網格印章滑動：以最新 floorDataRef 寫入，避免連續標記時狀態互蓋
-   * 異常印章滑動只標記、不開編輯視窗
+   * 網格印章滑動：依目前材料類別寫入最新 ref，避免連續標記時狀態互蓋。
+   * 所有材料都支援缺失印章與進度顏色。
    */
-  const applyStampPaintToUnit = useCallback(
-    (unitId: string) => {
-      if (!detailFloor || !activeAction) return;
-      if (paintVisitedRef.current.has(unitId)) return;
-      paintVisitedRef.current.add(unitId);
+  const applyStampPaintToGridItem = useCallback(
+    (itemId: string) => {
+      if (!detailFloor || !activeAction || !activeMaterialCategory) return;
 
+      if (activeMaterialCategory.kind === 'generic') {
+        if (paintVisitedRef.current.has(itemId)) return;
+        paintVisitedRef.current.add(itemId);
+        const data = genericMaterialDataRef.current;
+        const categoryData = data[activeMaterialCategory.id] || {};
+        const records = [...(categoryData[detailFloor] || [])];
+        const recordIndex = records.findIndex((record) => record.id === itemId);
+        if (recordIndex < 0) return;
+        const record = records[recordIndex];
+        if (activeAction === 'issue') {
+          if (record.hasIssue) return;
+        } else if (record.status === activeAction) {
+          return;
+        }
+        if (!stampGestureHistoryCapturedRef.current) {
+          pushStampHistory();
+          stampGestureHistoryCapturedRef.current = true;
+        }
+        records[recordIndex] = activeAction === 'issue'
+          ? {
+              ...record,
+              hasIssue: true,
+              issueTags: record.issueTags || [],
+              issueNote: record.issueNote || '',
+              issuePhotos: record.issuePhotos || [],
+              issuePhotoDescriptions: record.issuePhotoDescriptions || {},
+              issueUpdatedAt: Date.now(),
+            }
+          : { ...record, status: activeAction };
+        const next = {
+          ...data,
+          [activeMaterialCategory.id]: {
+            ...categoryData,
+            [detailFloor]: records,
+          },
+        };
+        genericMaterialDataRef.current = next;
+        setGenericMaterialData(next);
+        AsyncStorage.setItem(GENERIC_MATERIALS_KEY, JSON.stringify(next)).catch(() => {});
+        if (activeAction === 'issue') syncIssueRecordsForFloor(activeMaterialCategory, detailFloor, records);
+        return;
+      }
+
+      if (paintVisitedRef.current.has(itemId)) return;
+      paintVisitedRef.current.add(itemId);
       const data = floorDataRef.current;
       const floorUnits = [...(data[detailFloor] || [])];
-      const idx = floorUnits.findIndex((u) => u.id === unitId);
-      if (idx < 0) return;
-      const u = floorUnits[idx];
+      const unitIndex = floorUnits.findIndex((unit) => unit.id === itemId);
+      if (unitIndex < 0) return;
+      const unit = floorUnits[unitIndex];
 
       if (activeAction === 'issue') {
-        if (u.hasIssue) return;
-        floorUnits[idx] = {
-          ...u,
+        if (unit.hasIssue) return;
+        floorUnits[unitIndex] = {
+          ...unit,
           hasIssue: true,
-          issueTags: u.issueTags || [],
-          issueNote: u.issueNote || '',
-          issuePhotos: u.issuePhotos || [],
+          issueTags: unit.issueTags || [],
+          issueNote: unit.issueNote || '',
+          issuePhotos: unit.issuePhotos || [],
           issueUpdatedAt: Date.now(),
         };
       } else {
-        if (u.status === activeAction) return;
-        floorUnits[idx] = { ...u, status: activeAction };
+        if (unit.status === activeAction) return;
       }
+
+      if (!stampGestureHistoryCapturedRef.current) {
+        pushStampHistory();
+        stampGestureHistoryCapturedRef.current = true;
+      }
+      if (activeAction !== 'issue') floorUnits[unitIndex] = { ...unit, status: activeAction };
 
       const next = { ...data, [detailFloor]: floorUnits };
       floorDataRef.current = next;
       setFloorData(next);
       AsyncStorage.setItem(MATERIAL_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+      if (activeAction === 'issue') syncIssueRecordsForFloor(activeMaterialCategory, detailFloor, floorUnits);
     },
-    [activeAction, detailFloor]
+    [activeAction, activeMaterialCategory, detailFloor, pushStampHistory, syncIssueRecordsForFloor]
   );
 
   /** location 相對 gridContainer */
@@ -1442,6 +2627,7 @@ export default function MaterialScreen() {
     gridPaintingRef.current = false;
     setGridPainting(false);
     paintVisitedRef.current = new Set();
+    stampGestureHistoryCapturedRef.current = false;
   }, [clearGridTouchTimer]);
 
   /** 以螢幕座標換算到網格後蓋章（捲動後仍正確） */
@@ -1450,15 +2636,15 @@ export default function MaterialScreen() {
       const node = gridViewRef.current as View | null;
       if (!node?.measureInWindow) {
         const id = hitTestGridUnit(pageX, pageY);
-        if (id) applyStampPaintToUnit(id);
+        if (id) applyStampPaintToGridItem(id);
         return;
       }
       node.measureInWindow((gx, gy) => {
         const id = hitTestGridUnit(pageX - gx, pageY - gy);
-        if (id) applyStampPaintToUnit(id);
+        if (id) applyStampPaintToGridItem(id);
       });
     },
-    [applyStampPaintToUnit, hitTestGridUnit]
+    [applyStampPaintToGridItem, hitTestGridUnit]
   );
 
   const armGridPaint = useCallback(
@@ -1476,6 +2662,7 @@ export default function MaterialScreen() {
   const onGridTouchStart = useCallback(
     (e: GestureResponderEvent) => {
       if (!activeAction) return;
+      stampGestureHistoryCapturedRef.current = false;
       const { pageX, pageY } = e.nativeEvent;
       clearGridTouchTimer();
       gridTouchRef.current.startPageX = pageX;
@@ -1550,207 +2737,198 @@ export default function MaterialScreen() {
     }
   }, [activeAction, clearGridTouchTimer]);
 
-  // ── 手勢畫布邏輯（與 MapMarkingStudio 相同算法） ──────────────────────
-  // 目前選定樓層的畫布尺寸
-  const _mapRatio = (detailFloor && floorImages[detailFloor]?.ratio) ? floorImages[detailFloor].ratio! : A3_LANDSCAPE_RATIO;
-  const mapBaseW = A3_PLAN_BASE_W;
-  const mapBaseH = mapBaseW / _mapRatio;
-
-  const _mapFitScale = Math.min(SCREEN_W / mapBaseW, MAP_CANVAS_H / mapBaseH, 1);
-
-  // 切換樓層時重置畫布視角
-  useEffect(() => {
-    const fit = Math.min(SCREEN_W / mapBaseW, MAP_CANVAS_H / mapBaseH, 1);
-    mapScale.value = fit;
-    mapScaleSaved.value = fit;
-    mapTx.value = 0;
-    mapTy.value = 0;
-    mapTxSaved.value = 0;
-    mapTySaved.value = 0;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detailFloor]);
-
-  const mapClampPan = (s: number, x: number, y: number) => {
-    'worklet';
-    const maxX = (mapBaseW * (s - 1)) / 2 + mapBaseW * 0.15;
-    const maxY = (mapBaseH * (s - 1)) / 2 + mapBaseH * 0.15;
-    return {
-      x: Math.min(maxX, Math.max(-maxX, x)),
-      y: Math.min(maxY, Math.max(-maxY, y)),
-    };
-  };
-
-  const placeFromGestureTap = (localX: number, localY: number, s: number, ox: number, oy: number) => {
-    if (Date.now() < suppressMapTapRef.current) return;
-    if (!bindingUnitId) return;
-    const cx = mapBaseW / 2;
-    const cy = mapBaseH / 2;
-    const imgX = (localX - cx - ox) / s + cx;
-    const imgY = (localY - cy - oy) / s + cy;
-    const xPct = Math.min(100, Math.max(0, (imgX / mapBaseW) * 100));
-    const yPct = Math.min(100, Math.max(0, (imgY / mapBaseH) * 100));
-    placePinAt(bindingUnitId, xPct, yPct);
-  };
-
-  const mapPinch = Gesture.Pinch()
-    .onUpdate((e) => {
-      const next = Math.min(5, Math.max(_mapFitScale, mapScaleSaved.value * e.scale));
-      mapScale.value = next;
-      const p = mapClampPan(next, mapTx.value, mapTy.value);
-      mapTx.value = p.x;
-      mapTy.value = p.y;
-    })
-    .onEnd(() => {
-      mapScaleSaved.value = mapScale.value;
-      mapTxSaved.value = mapTx.value;
-      mapTySaved.value = mapTy.value;
-    });
-
-  const mapPan = Gesture.Pan()
-    .minPointers(1)
-    .maxPointers(1)
-    .activeOffsetX([-5, 5])
-    .activeOffsetY([-5, 5])
-    .enabled(!mapPinDragging)
-    .onUpdate((e) => {
-      const p = mapClampPan(mapScale.value, mapTxSaved.value + e.translationX, mapTySaved.value + e.translationY);
-      mapTx.value = p.x;
-      mapTy.value = p.y;
-    })
-    .onEnd(() => {
-      mapTxSaved.value = mapTx.value;
-      mapTySaved.value = mapTy.value;
-    });
-
-  const mapTap = Gesture.Tap()
-    .maxDuration(250)
-    .enabled(!mapPinDragging)
-    .onEnd((e) => {
-      runOnJS(placeFromGestureTap)(e.x, e.y, mapScale.value, mapTx.value, mapTy.value);
-    });
-
-  const mapComposed = Gesture.Simultaneous(mapPinch, Gesture.Exclusive(mapPan, mapTap));
-
-  const mapAnimStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateX: mapTx.value },
-      { translateY: mapTy.value },
-      { scale: mapScale.value },
-    ],
-  }));
-
-  const resetMapView = () => {
-    const fit = Math.min(SCREEN_W / mapBaseW, MAP_CANVAS_H / mapBaseH, 1);
-    mapScale.value = fit;
-    mapScaleSaved.value = fit;
-    mapTx.value = 0;
-    mapTy.value = 0;
-    mapTxSaved.value = 0;
-    mapTySaved.value = 0;
-  };
-
-  const handleMapPinPress = (unitId: string) => {
-    suppressMapTapRef.current = Date.now() + 350;
-    const idx = currentUnits.findIndex((u) => u.id === unitId);
-    if (idx >= 0) handleUnitPress(idx, currentUnits[idx]);
-  };
-
-  const handleMapPinDragActive = (active: boolean) => {
-    if (active) suppressMapTapRef.current = Date.now() + 350;
-    setMapPinDragging(active);
-  };
-
   const handleRemoveDotWithUndo = (unitId: string) => {
     pushPinUndo();
     handleRemoveDot(unitId);
   };
 
-  const pickFloorImage = async () => {
-    if (!detailFloor) return;
-    const { status } = await MediaLibrary.requestPermissionsAsync();
-    if (status !== 'granted') {
-      Alert.alert('需要相簿權限', '請開啟權限以上傳底圖');
-      return;
+  const changeFloorPlan = async (pickImage: boolean) => {
+    if (!detailFloor || !activeMaterialCategory || mapWriteLock.current) return;
+    const floor = detailFloor;
+    const category = activeMaterialCategory;
+    mapWriteLock.current = true;
+    setPlanLoading(true);
+    setPlanNotice('');
+    try {
+      let plan: FloorImageData[string] = { uri: BLANK_A3_URI, ratio: A3_LANDSCAPE_RATIO };
+      if (pickImage) {
+        const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+        if (result.canceled || !result.assets[0]) return;
+        plan = await normalizeImageToA3(result.assets[0].uri);
+      }
+      if (category.kind === 'curtain') {
+        const next = { ...floorImages, [floor]: plan };
+        await AsyncStorage.setItem(FLOOR_IMAGES_KEY, JSON.stringify(next));
+        setFloorImages(next);
+      } else {
+        const next = { ...genericFloorImages, [category.id]: { ...genericFloorImages[category.id], [floor]: plan } };
+        await AsyncStorage.setItem(GENERIC_FLOOR_IMAGES_KEY, JSON.stringify(next));
+        setGenericFloorImages(next);
+      }
+      setPlanRevision((revision) => revision + 1);
+    } catch (error) {
+      console.log('儲存材料底圖失敗', error);
+      setPlanNotice('無法儲存圖面，請換一張圖片再試。');
+    } finally {
+      mapWriteLock.current = false;
+      setPlanLoading(false);
     }
-    Alert.alert(
-      '選擇平面圖',
-      '上傳後會自動縮放並套入 A3 橫向大畫布（等比不變形），打點較不擠。\n\n請用 PNG／JPG（PDF 請先轉圖）。',
-      [
-        { text: '取消', style: 'cancel' },
-        {
-          text: '從相簿選圖',
-          onPress: async () => {
-            try {
-              const result = await ImagePicker.launchImageLibraryAsync({
-                mediaTypes: ['images'],
-                quality: 1,
-              });
-              if (result.canceled || !result.assets?.length) return;
-              const asset = result.assets[0];
-              // 標準化為 A3 比例框架 + 合理解析度
-              const normalized = await normalizeImageToA3(asset.uri);
-              saveImages({
-                ...floorImages,
-                [detailFloor]: {
-                  uri: normalized.uri,
-                  ratio: A3_LANDSCAPE_RATIO,
-                },
-              });
-              Alert.alert(
-                '已套用 A3',
-                '平面圖已調整為 A3 比例高解析畫布，預設顯示整圖。\n可雙指放大細看。'
-              );
-            } catch (e) {
-              console.log('上傳平面圖失敗', e);
-              Alert.alert('上傳失敗', '請再試一次');
-            }
-          },
-        },
-      ]
-    );
   };
 
-  const handleExportMap = async () => {
-    if (!mapShotRef.current) {
-      Alert.alert('匯出失敗', '尚未載入地圖，請稍後再試');
+  const addPointFromPlan = (point: PlanPoint) => {
+    if (!detailFloor || !activeMaterialCategory || mapWriteLock.current || pointDraft) return;
+    if (bindingUnitId) {
+      if (activeMaterialCategory.kind === 'curtain') placePinAt(bindingUnitId, point.x, point.y);
+      else placeGenericPinAt(bindingUnitId, point.x, point.y);
       return;
     }
+    setPointNotice('');
+    setPointDraft({ ...point, code: '', direction: activeDirection === '全部' ? genDirection : activeDirection });
+  };
+
+  const savePointDraft = async () => {
+    if (!pointDraft || !detailFloor || !activeMaterialCategory || mapWriteLock.current) return;
+    const code = pointDraft.code.normalize('NFKC').trim();
+    if (!code) return;
+    const normalizedCode = code.toLocaleLowerCase();
+    const { x, y, direction } = pointDraft;
+    const floor = detailFloor;
+    const status = initialStatusId;
+    mapWriteLock.current = true;
+    setPointSaving(true);
+    setPointNotice('');
     try {
-      // width/height 指定最終輸出尺寸，react-native-view-shot 會自動縮放
-      const uri = await captureRef(mapShotRef, {
-        format: 'png',
-        quality: 1,
-        width: A3_EXPORT_W,
-        height: A3_EXPORT_H,
-      });
-      if (!uri) {
-        Alert.alert('匯出失敗', '請稍後再試');
-        return;
+      if (activeMaterialCategory.kind === 'curtain') {
+        const current = floorDataRef.current;
+        const units = current[floor] || [];
+        const existing = units.find((unit) => unit.id.normalize('NFKC').toLocaleLowerCase() === normalizedCode);
+        if (existing && Number.isFinite(existing.x) && Number.isFinite(existing.y)) {
+          setPointNotice('這個編號已有點位，可在圖面上拖曳移動。');
+          return;
+        }
+        const nextUnits = existing
+          ? units.map((unit) => unit.id === existing.id ? { ...unit, x, y } : unit)
+          : [...units, { id: code, num: code.split('-').filter(Boolean).pop() || code, direction, status, x, y }];
+        const next = { ...current, [floor]: nextUnits };
+        await AsyncStorage.setItem(MATERIAL_STORAGE_KEY, JSON.stringify(next));
+        pushPinUndo();
+        floorDataRef.current = next;
+        setFloorData(next);
+      } else {
+        const id = activeMaterialCategory.id;
+        const current = genericMaterialDataRef.current;
+        const floors = current[id] || {};
+        const records = floors[floor] || [];
+        const existing = records.find((record) => record.code.normalize('NFKC').toLocaleLowerCase() === normalizedCode);
+        if (existing && Number.isFinite(existing.x) && Number.isFinite(existing.y)) {
+          setPointNotice('這個編號已有點位，可在圖面上拖曳移動。');
+          return;
+        }
+        const nextRecords = existing
+          ? records.map((record) => record.id === existing.id ? { ...record, x, y } : record)
+          : [...records, { id: 'map_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+            code, status, createdAt: Date.now(), x, y }];
+        const next = { ...current, [id]: { ...floors, [floor]: nextRecords } };
+        await AsyncStorage.setItem(GENERIC_MATERIALS_KEY, JSON.stringify(next));
+        pushGenericPinUndo();
+        genericMaterialDataRef.current = next;
+        setGenericMaterialData(next);
       }
-      if (Platform.OS !== 'web') {
-        await MediaLibrary.saveToLibraryAsync(uri);
-        Alert.alert('匯出成功', '高解析平面圖已儲存至相簿');
-      }
-    } catch (e) {
-      console.error('exportMap error:', e);
-      Alert.alert('發生錯誤', '匯出失敗，請稍後再試');
+      Keyboard.dismiss();
+      setPointDraft(null);
+    } catch (error) {
+      console.log('儲存材料點位失敗', error);
+      setPointNotice('無法儲存點位，請再試一次。');
+    } finally {
+      mapWriteLock.current = false;
+      setPointSaving(false);
     }
+  };
+
+  const closeItemMenu = (then?: () => void) => {
+    if (then && Platform.OS === 'ios') afterItemMenu.current = then;
+    setItemMenu(null);
+    if (then && Platform.OS !== 'ios') then();
+  };
+
+  const updateItemLabel = (itemId: string, status: string) => {
+    setItemMenu(null);
+    if (activeMaterialCategory?.kind === 'curtain') {
+      const index = currentUnits.findIndex((unit) => unit.id === itemId);
+      if (index !== -1) updateUnitStatus(index, status);
+    } else {
+      void updateGenericMaterialStatus(itemId, status);
+    }
+  };
+
+  const removeOnePoint = (id: string) => {
+    if (activeMaterialCategory?.kind === 'curtain') {
+      handleRemoveDotWithUndo(id);
+      return;
+    }
+    pushGenericPinUndo();
+    void saveActiveGenericRecords(activeGenericRecords.map((record) =>
+      record.id === id ? { ...record, x: undefined, y: undefined } : record))
+      .catch(() => Alert.alert('清除失敗', '目前無法清除此點位。'));
+  };
+
+  const renderMaterialPlan = (category: MaterialCategory, floor: string) => {
+    const curtain = category.kind === 'curtain';
+    const plan = curtain ? floorImages[floor] : activeGenericFloorImage;
+    const title = `${category.label} · ${floor}`;
+    const colorPin = (status: string) => {
+      const config = getActiveStatusConfig(status);
+      return { color: config.color, textColor: config.textColor };
+    };
+    const pins: MaterialPlanPin[] = curtain
+      ? currentUnits.map((unit) => ({ ...unit, label: unit.id, ...colorPin(unit.status) }))
+      : activeGenericRecords.map((record) => ({ ...record, num: record.code, direction: '東', label: record.code, ...colorPin(record.status) }));
+    return (
+      <MaterialPlanEditor key={`${category.id}:${floor}:${planRevision}`}
+        title={title} ratio={plan?.ratio} blank={isBlankPlanUri(plan?.uri)}
+        pins={pins} legend={activeStatusCategories} selectedId={bindingUnitId}
+        pinSize={pinSize} canUndo={curtain ? canPinUndo : canGenericPinUndo}
+        loading={planLoading} planNotice={planNotice}
+        renderSurface={plan ? (width, height, onLoad, onError) => (
+          <PlanSurface uri={plan.uri} width={width} height={height} planTitle={title} onLoad={onLoad} onError={onError} />
+        ) : undefined}
+        onPickImage={() => void changeFloorPlan(true)}
+        onCreateBlank={() => void changeFloorPlan(false)}
+        onSelect={setBindingUnitId} onPlace={addPointFromPlan}
+        onMovePin={curtain ? movePinAt : moveGenericPinAt}
+        onTapPin={(id) => setItemMenu({ id, fromPlan: true })}
+        onPinSizeChange={setPinSize}
+        onUndo={curtain ? handlePinUndo : handleGenericPinUndo}
+        onClear={curtain ? clearAllPins : clearAllGenericPins} />
+    );
   };
 
   const clearFloorData = () => {
     if (!detailFloor) return;
+    const count = floorData[detailFloor]?.length || 0;
+    if (count === 0) {
+      Alert.alert('目前沒有編號', `帷幕單元／${detailFloor} 尚未建立任何編號。`);
+      return;
+    }
     Alert.alert(
-      '重設確認',
-      `確定清空「${detailFloor}」所有單元與打點？`,
+      '清除全部編號？',
+      `將刪除「帷幕單元／${detailFloor}」共 ${count} 筆編號與打點。\n\n樓層與圖面底圖會保留，此動作無法復原。`,
       [
         { text: '取消', style: 'cancel' },
         {
-          text: '確定清空',
+          text: '清除全部',
           style: 'destructive',
           onPress: () => {
             const newData = { ...floorData };
             delete newData[detailFloor];
             saveData(newData);
+            if (activeMaterialCategory) {
+              syncIssueRecordsForFloor(activeMaterialCategory, detailFloor, []);
+            }
+            setBindingUnitId(null);
+            pinUndoStackRef.current = [];
+            setCanPinUndo(false);
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
           },
         },
       ]
@@ -1764,7 +2942,7 @@ export default function MaterialScreen() {
       if (count === 0) {
         return { count: 0, installed: 0, mapped: 0, pct: 0, empty: true, hasImage: !!floorImages[floorKey] };
       }
-      const installed = units.filter((u) => u.status === 'installed').length;
+      const installed = units.filter((u) => u.status === completedStatusId).length;
       const mapped = units.filter((u) => u.x !== undefined).length;
       return {
         count,
@@ -1775,52 +2953,520 @@ export default function MaterialScreen() {
         hasImage: !!floorImages[floorKey],
       };
     },
-    [floorData, floorImages]
+    [completedStatusId, floorData, floorImages]
   );
 
   const currentUnits = detailFloor ? floorData[detailFloor] || [] : [];
   const displayUnits = currentUnits.filter(
     (u) => activeDirection === '全部' || u.direction === activeDirection
   );
-  const unboundUnits = currentUnits.filter((u) => u.x === undefined);
   const totalCount = currentUnits.length;
-  // 已安裝計入已上樓、已到料；已上樓計入已到料
-  const deliveredCount = currentUnits.filter((u) => statusAtLeast(u.status, 'delivered')).length;
-  const onFloorCount = currentUnits.filter((u) => statusAtLeast(u.status, 'on_floor')).length;
-  const installedCount = currentUnits.filter((u) => statusAtLeast(u.status, 'installed')).length;
+  const currentStatusCounts = Object.fromEntries(
+    activeStatusCategories.map((status) => [
+      status.id,
+      currentUnits.filter((unit) => unit.status === status.id).length,
+    ])
+  ) as Record<string, number>;
+  const completedCount = currentStatusCounts[completedStatusId] || 0;
   const issueCountOnFloor = currentUnits.filter((u) => u.hasIssue).length;
 
-  /** 全案異常單元彙整（樓層清單用） */
-  const allIssueItems = useMemo(() => {
-    const items: { floorKey: string; unit: Unit }[] = [];
-    Object.entries(floorData).forEach(([floorKey, units]) => {
-      units.forEach((u) => {
-        if (u.hasIssue) items.push({ floorKey, unit: u });
+  /** 目前材料分類的缺失彙整；自訂材料分類會自動共用此頁面。 */
+  const activeIssueItems = useMemo(() => {
+    if (!activeMaterialCategory) return [];
+    const items: {
+      target: MaterialIssueTarget;
+      code: string;
+      status: UnitStatus;
+      note?: string;
+      photos: string[];
+      photoDescriptions: Record<string, string>;
+      tags: string[];
+      updatedAt: number;
+    }[] = [];
+    const source: Record<string, (Unit | GenericMaterialRecord)[]> = activeMaterialCategory.kind === 'curtain'
+      ? floorData
+      : genericMaterialData[activeMaterialCategory.id] || {};
+    Object.entries(source).forEach(([floorKey, floorItems]) => {
+      floorItems.forEach((item) => {
+        if (!item.hasIssue) return;
+        items.push({
+          target: {
+            categoryId: activeMaterialCategory.id,
+            categoryLabel: activeMaterialCategory.label,
+            kind: activeMaterialCategory.kind,
+            floorKey,
+            itemId: item.id,
+          },
+          code: 'code' in item ? item.code : item.id,
+          status: item.status,
+          note: item.issueNote,
+          photos: item.issuePhotos || [],
+          photoDescriptions: item.issuePhotoDescriptions || {},
+          tags: item.issueTags || [],
+          updatedAt: item.issueUpdatedAt || 0,
+        });
       });
     });
     items.sort((a, b) => {
-      const ta = a.unit.issueUpdatedAt || 0;
-      const tb = b.unit.issueUpdatedAt || 0;
-      return tb - ta;
+      return b.updatedAt - a.updatedAt;
     });
     return items;
-  }, [floorData]);
+  }, [activeMaterialCategory, floorData, genericMaterialData]);
 
-  // —— 子分頁：預埋／二次／樑下佔位 ——
-  const renderPlaceholderTab = (title: string, hint: string) => (
-    <View style={styles.placeholderBox}>
-      <Ionicons name="construct-outline" size={48} color={AppTheme.textDim} />
-      <Text style={styles.placeholderTitle}>{title}</Text>
-      <Text style={styles.placeholderHint}>{hint}</Text>
+  const floorIssueCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { target } of activeIssueItems) counts.set(target.floorKey, (counts.get(target.floorKey) || 0) + 1);
+    return counts;
+  }, [activeIssueItems]);
+  const activeFloorInfo = floorInfoByCategory[materialTab];
+  const shownFloors = useMemo(() => projectMaterialFloors(materialFloors, activeFloorInfo || {},
+    floorIssueCounts, floorFilter, floorSort), [materialFloors, activeFloorInfo, floorIssueCounts, floorFilter, floorSort]);
+  const floorViewLabel = [floorFilter !== 'all' ? floorFilters[floorFilter] : '', floorSort !== 'manual' ? floorSorts[floorSort] : '']
+    .filter(Boolean).join(' · ');
+  const renderFloorMarks = (name: string) => {
+    const count = floorIssueCounts.get(name) ?? 0;
+    return <>
+      {isSpecialMaterialFloor(name, activeFloorInfo?.[name]) && <Text style={styles.specialFloorMark}>特殊</Text>}
+      {count > 0 && <Text style={styles.floorIssueMark}>缺失 {count}</Text>}
+    </>;
+  };
+  const renderEmptyFloors = () => (
+    <AppEmptyState icon="layers-outline"
+      title={materialFloors.length ? '沒有符合條件的樓層' : '還沒有樓層'}
+      message={materialFloors.length ? '到「篩選與排序」切換顯示條件。' : '從「管理樓層」加入要追蹤的樓層。'} />
+  );
+
+  const renderGenericMaterialDetail = (category: MaterialCategory) => {
+    if (!detailFloor) return null;
+    const records = genericMaterialData[category.id]?.[detailFloor] || [];
+    const statusCounts = Object.fromEntries(
+      activeStatusCategories.map((status) => [
+        status.id,
+        records.filter((record) => record.status === status.id).length,
+      ])
+    ) as Record<string, number>;
+    const genericGridCellWidth = genericGridWidth > 0
+      ? Math.max(1, (genericGridWidth - 5 * 5) / 6)
+      : undefined;
+    const genericStampMode = !!activeAction;
+    return (
+      <GestureHandlerRootView style={{ flex: 1 }}>
+      <AppKeyboardAwareScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={[styles.genericPageContent, { paddingBottom: genericPadding }]}
+        bottomOffset={8}
+        scrollEnabled={!gridPainting}
+        onScrollBeginDrag={() => {
+          if (!gridPaintingRef.current) {
+            clearGridTouchTimer();
+            gridTouchRef.current.moved = true;
+          }
+        }}
+      >
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <View style={styles.genericStatsCard}>
+            {[
+              { id: 'total', label: '總數', value: records.length, color: AppTheme.text },
+              ...activeStatusCategories.map((status) => ({
+                id: status.id,
+                label: status.label,
+                value: statusCounts[status.id] || 0,
+                color: status.color,
+              })),
+            ].map((item, index) => (
+              <React.Fragment key={item.id}>
+                {index > 0 && <View style={styles.genericStatDivider} />}
+                <View style={styles.genericStatItem}>
+                  <Text style={[styles.genericStatValue, { color: item.color }]}>{item.value}</Text>
+                  <Text style={styles.genericStatLabel}>{item.label}</Text>
+                </View>
+              </React.Fragment>
+            ))}
+          </View>
+        </ScrollView>
+
+        <MaterialCodeGenerator key={category.id + ':' + detailFloor} category={category.label} floor={detailFloor}
+          existingCodes={records.map(record => record.code)} onAdd={generateGenericMaterials} />
+
+        <View style={styles.quickActionContainer}>
+          <Text style={styles.sectionTitle}>快速印章</Text>
+          <Text style={styles.stampPaintHint}>
+            {activeAction
+              ? '輕點標記一個 · 長按後滑動可連續標記多個 · 可正常上下捲動'
+              : '先選擇進度或缺失，再點選下方編號；切換到圖面後也可直接點圖釘更新。'}
+          </Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8 }}
+          >
+            <TouchableOpacity
+              style={[styles.actionBtn, activeAction === null && styles.actionBtnActive]}
+              onPress={() => setActiveAction(null)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: activeAction === null }}
+            >
+              <Text style={[styles.actionBtnText, activeAction === null && { color: AppTheme.white }]}>關閉印章</Text>
+            </TouchableOpacity>
+            {activeStatusCategories.map((status) => {
+              const selected = activeAction === status.id;
+              return (
+                <TouchableOpacity
+                  key={status.id}
+                  style={[
+                    styles.actionBtn,
+                    { borderColor: status.color },
+                    selected && { backgroundColor: status.color },
+                  ]}
+                  onPress={() => setActiveAction(selected ? null : status.id)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`${status.label}快速印章`}
+                >
+                  <Ionicons name={status.icon} size={14} color={selected ? status.textColor : AppTheme.textSecondary} />
+                  <Text style={[styles.actionBtnText, { color: selected ? status.textColor : AppTheme.textSecondary }]}>
+                    {status.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+            <TouchableOpacity
+              style={[
+                styles.actionBtn,
+                { borderColor: AppTheme.danger },
+                activeAction === 'issue' && { backgroundColor: AppTheme.dangerStrong },
+              ]}
+              onPress={() => setActiveAction(activeAction === 'issue' ? null : 'issue')}
+              accessibilityRole="button"
+              accessibilityState={{ selected: activeAction === 'issue' }}
+              accessibilityLabel="缺失快速印章"
+            >
+              <Ionicons name="alert-circle" size={14} color={activeAction === 'issue' ? AppTheme.white : AppTheme.danger} />
+              <Text style={[styles.actionBtnText, { color: activeAction === 'issue' ? AppTheme.white : AppTheme.danger }]}>缺失</Text>
+            </TouchableOpacity>
+          </ScrollView>
+          <View style={styles.stampHistoryRow}>
+            <TouchableOpacity
+              style={[styles.stampHistoryButton, !canStampUndo && styles.stampHistoryButtonDisabled]}
+              onPress={handleStampUndo}
+              disabled={!canStampUndo}
+            >
+              <Ionicons name="arrow-undo" size={16} color={canStampUndo ? AppTheme.accentSoft : AppTheme.textDim} />
+              <Text style={[styles.stampHistoryText, !canStampUndo && styles.stampHistoryTextDisabled]}>上一動</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.stampHistoryButton, !canStampRedo && styles.stampHistoryButtonDisabled]}
+              onPress={handleStampRedo}
+              disabled={!canStampRedo}
+            >
+              <Text style={[styles.stampHistoryText, !canStampRedo && styles.stampHistoryTextDisabled]}>下一動</Text>
+              <Ionicons name="arrow-redo" size={16} color={canStampRedo ? AppTheme.accentSoft : AppTheme.textDim} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {viewMode === 'grid' && (
+          <>
+            <View style={styles.genericListHeader}>
+              <View>
+                <Text style={styles.genericListTitle}>已建立編號</Text>
+                <Text style={styles.genericListCount}>
+                  {records.length} 筆 · 點選修改 · 長按新增缺失
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={[styles.clearAllCodesButton, records.length === 0 && styles.clearAllCodesButtonDisabled]}
+                onPress={clearAllGenericMaterialRecords}
+                disabled={records.length === 0}
+                accessibilityRole="button"
+                accessibilityLabel={`清除 ${category.label} ${detailFloor} 全部編號`}
+              >
+                <Ionicons name="trash-outline" size={15} color={records.length ? AppTheme.danger : AppTheme.textDim} />
+                <Text style={[styles.clearAllCodesText, records.length === 0 && { color: AppTheme.textDim }]}>清除全部</Text>
+              </TouchableOpacity>
+            </View>
+            {records.length === 0 ? (
+              <AppEmptyState
+                icon="cube-outline"
+                title={`尚未建立${category.label}`}
+                message={`請使用上方「批次生成編號」，建立 ${detailFloor} 的第一批編號`}
+              />
+            ) : (
+              <View
+                ref={gridViewRef}
+                collapsable={false}
+                style={[styles.gridContainer, styles.genericGridContainer]}
+                onLayout={(event) => {
+                  const nextWidth = Math.round(event.nativeEvent.layout.width * 10) / 10;
+                  if (nextWidth > 0 && Math.abs(nextWidth - genericGridWidth) > 0.5) {
+                    setGenericGridWidth(nextWidth);
+                  }
+                }}
+                onStartShouldSetResponder={() => gridPaintingRef.current}
+                onMoveShouldSetResponder={() => gridPaintingRef.current}
+                onResponderTerminationRequest={() => !gridPaintingRef.current}
+                onResponderMove={onGridPaintMove}
+                onResponderRelease={endGridPaint}
+                onResponderTerminate={endGridPaint}
+                onTouchStart={genericStampMode ? onGridTouchStart : undefined}
+                onTouchMove={genericStampMode ? onGridTouchMove : undefined}
+                onTouchEnd={genericStampMode ? onGridTouchEnd : undefined}
+                onTouchCancel={genericStampMode ? endGridPaint : undefined}
+              >
+                {(() => {
+                  displayUnitIdsRef.current = new Set(records.map((record) => record.id));
+                  for (const id of [...cellLayoutsRef.current.keys()]) {
+                    if (!displayUnitIdsRef.current.has(id)) cellLayoutsRef.current.delete(id);
+                  }
+                  return null;
+                })()}
+                {records.map((record) => {
+                  const status = getActiveStatusConfig(record.status);
+                  return (
+                    <Pressable
+                      key={record.id}
+                      collapsable={false}
+                      pointerEvents={genericStampMode ? 'none' : 'auto'}
+                      style={[
+                        styles.unitBox,
+                        styles.genericUnitBox,
+                        genericGridCellWidth ? { width: genericGridCellWidth } : null,
+                        { backgroundColor: status.color },
+                        record.hasIssue && styles.unitBoxIssue,
+                        activeAction === record.status && styles.unitBoxStampMatch,
+                      ]}
+                      onLayout={(event) => {
+                        const { x, y, width, height } = event.nativeEvent.layout;
+                        if (width > 0 && height > 0) {
+                          cellLayoutsRef.current.set(record.id, { x, y, w: width, h: height });
+                        }
+                      }}
+                      onPress={genericStampMode ? undefined : () => handleGenericGridRecordPress(record)}
+                      onLongPress={
+                        genericStampMode
+                          ? undefined
+                          : () => handleMaterialNumberLongPress(category, detailFloor, record.id)
+                      }
+                      delayLongPress={420}
+                      accessible
+                      accessibilityRole="button"
+                      accessibilityLabel={`${record.code}，${status.label}${activeAction ? '，點選套用快速印章' : ''}`}
+                    >
+                      <View style={styles.unitBoxInner} pointerEvents="none">
+                        <Text
+                          style={[styles.genericUnitBoxCode, { color: status.textColor }]}
+                          numberOfLines={2}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.38}
+                          allowFontScaling={false}
+                        >
+                          {record.code}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+          </>
+        )}
+
+      </AppKeyboardAwareScrollView>
+      </GestureHandlerRootView>
+    );
+  };
+
+  const renderIssueEntry = (category: MaterialCategory) => (
+    <TouchableOpacity
+      style={styles.issuePageEntry}
+      onPress={() => setIssuePageOpen(true)}
+      activeOpacity={0.76}
+      accessibilityRole="button"
+      accessibilityLabel={`${category.label}缺失，共 ${activeIssueItems.length} 件`}
+    >
+      <View style={styles.issuePageEntryIcon}>
+        <Ionicons name="alert-circle" size={21} color={AppTheme.danger} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.issuePageEntryTitle}>缺失</Text>
+        <Text style={styles.issuePageEntrySubtitle}>
+          {activeIssueItems.length === 0
+            ? '尚無缺失 · 可在材料編號使用「缺失」印章標記'
+            : `${activeIssueItems.length} 件待處理 · 可加入備註、照片與照片說明`}
+        </Text>
+      </View>
+      {activeIssueItems.length > 0 && (
+        <View style={styles.issuePageCountBadge}>
+          <Text style={styles.issuePageCountText}>{activeIssueItems.length}</Text>
+        </View>
+      )}
+      <Ionicons name="chevron-forward" size={18} color={AppTheme.textMuted} />
+    </TouchableOpacity>
+  );
+
+  const renderMaterialIssuePage = (category: MaterialCategory) => (
+    <ScrollView
+      style={{ flex: 1 }}
+      contentContainerStyle={[styles.issuePageContent, { paddingBottom: genericPadding }]}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.issuePageHeaderCard}>
+        <Ionicons name="alert-circle" size={22} color={AppTheme.danger} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.issuePageHeaderTitle}>{category.label}缺失</Text>
+          <Text style={styles.issuePageHeaderSubtitle}>儲存後會同步到 AI 語音備忘錄，並自動加上「缺失」標籤。</Text>
+        </View>
+      </View>
+      {activeIssueItems.length === 0 ? (
+        <AppEmptyState
+          icon="checkmark-circle-outline"
+          title="目前沒有缺失"
+          message="回到樓層，在快速印章選擇「缺失」後點選材料編號即可新增"
+        />
+      ) : (
+        activeIssueItems.map((item) => (
+          <TouchableOpacity
+            key={`${item.target.floorKey}_${item.target.itemId}`}
+            style={styles.issuePageCard}
+            onPress={() => openIssueEditor(item.target)}
+            activeOpacity={0.78}
+          >
+            <View style={styles.issuePageCardTop}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.issuePageCardCode}>{item.code}</Text>
+                <Text style={styles.issuePageCardMeta}>
+                  {item.target.floorKey} · {getActiveStatusConfig(item.status).label}
+                  {item.tags.length ? ` · ${item.tags.join('、')}` : ''}
+                </Text>
+              </View>
+              <Ionicons name="create-outline" size={19} color={AppTheme.danger} />
+            </View>
+            {!!item.note && <Text style={styles.issuePageCardNote} numberOfLines={3}>{item.note}</Text>}
+            {item.photos.length > 0 && (
+              <Text style={styles.issuePageCardPhotos}>
+                {item.photos.length} 張照片
+                {Object.keys(item.photoDescriptions).length > 0
+                  ? ` · ${Object.keys(item.photoDescriptions).length} 則照片說明`
+                  : ''}
+              </Text>
+            )}
+          </TouchableOpacity>
+        ))
+      )}
+    </ScrollView>
+  );
+
+  const renderGenericFloorRow = (category: MaterialCategory, floorName: string) => {
+    const records = genericMaterialData[category.id]?.[floorName] || [];
+    const hasMapImage = !!genericFloorImages[category.id]?.[floorName];
+    const completed = records.filter((record) => record.status === completedStatusId).length;
+    const progress = records.length > 0 ? Math.round((completed / records.length) * 100) : 0;
+    const statusSummary = activeStatusCategories
+      .map((status) => `${status.label} ${records.filter((record) => record.status === status.id).length}`)
+      .join(' · ');
+
+    return (
+      <ReanimatedSwipeable
+        key={floorName}
+        friction={1.8}
+        rightThreshold={48}
+        overshootRight={false}
+        containerStyle={styles.floorSwipeContainer}
+        renderRightActions={(_progress, _translation, methods: SwipeableMethods) => (
+          <TouchableOpacity
+            style={styles.floorSwipeDelete}
+            onPress={() => {
+              methods.close();
+              deleteMaterialFloor(floorName);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`刪除${floorName}`}
+          >
+            <Ionicons name="trash-outline" size={20} color={AppTheme.white} />
+            <Text style={styles.floorSwipeDeleteText}>刪除</Text>
+          </TouchableOpacity>
+        )}
+      >
+      <TouchableOpacity
+        style={[styles.floorListRow, records.length > 0 && styles.floorListRowHasData]}
+        onPress={() => openFloorDetail(floorName)}
+        activeOpacity={0.75}
+        accessibilityRole="button"
+        accessibilityLabel={`${category.label} ${floorName}，${records.length} 筆`}
+      >
+        <View style={styles.floorListLeft}>
+          <Text style={[styles.floorListTitle, records.length > 0 && { color: AppTheme.accentSoft }]}>
+            {floorName}
+          </Text>
+          <Text style={styles.floorListMeta}>
+            {records.length === 0
+              ? `尚未建立${category.label}`
+              : `${records.length} 筆 · ${statusSummary}`}
+          </Text>
+        </View>
+        <View style={styles.floorListBadges}>
+          {renderFloorMarks(floorName)}
+          {hasMapImage && (
+            <View style={styles.badgeMap}>
+              <Ionicons name="image" size={12} color={AppTheme.accentSoft} />
+            </View>
+          )}
+          {records.length > 0 && (
+            <View style={styles.miniProgressTrack}>
+              <View style={[styles.miniProgressFill, { width: `${progress}%` }]} />
+            </View>
+          )}
+          <Ionicons name="chevron-forward" size={18} color={AppTheme.textMuted} />
+        </View>
+      </TouchableOpacity>
+      </ReanimatedSwipeable>
+    );
+  };
+
+  const renderFloorListIntro = (message: string) => (
+    <View style={styles.floorListIntroRow}>
+      <Text style={styles.floorListIntroText}>{message}</Text>
     </View>
+  );
+
+  const renderGenericFloorList = (category: MaterialCategory) => (
+    <ScrollView
+      style={{ flex: 1 }}
+      contentContainerStyle={{ paddingBottom: listPadding, paddingTop: 8 }}
+      showsVerticalScrollIndicator={false}
+    >
+      {renderIssueEntry(category)}
+      {renderFloorListIntro(`點選樓層進入${category.label}管理 · 樓層往左滑可刪除`)}
+      {shownFloors.length ? shownFloors.map(floorName => renderGenericFloorRow(category, floorName)) : renderEmptyFloors()}
+    </ScrollView>
   );
 
   const renderFloorRow = (key: string, indented?: boolean) => {
     const s = floorSummary(key);
     const isBase = isBaseUnitFloor(key);
     return (
-      <TouchableOpacity
+      <ReanimatedSwipeable
         key={key}
+        friction={1.8}
+        rightThreshold={48}
+        overshootRight={false}
+        containerStyle={styles.floorSwipeContainer}
+        renderRightActions={(_progress, _translation, methods: SwipeableMethods) => (
+          <TouchableOpacity
+            style={styles.floorSwipeDelete}
+            onPress={() => {
+              methods.close();
+              deleteMaterialFloor(key);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`刪除${key}`}
+          >
+            <Ionicons name="trash-outline" size={20} color={AppTheme.white} />
+            <Text style={styles.floorSwipeDeleteText}>刪除</Text>
+          </TouchableOpacity>
+        )}
+      >
+      <TouchableOpacity
         style={[
           styles.floorListRow,
           !s.empty && styles.floorListRowHasData,
@@ -1843,10 +3489,11 @@ export default function MaterialScreen() {
           <Text style={styles.floorListMeta}>
             {s.empty
               ? '尚未建立單元'
-              : `${s.count} 片 · 安裝 ${s.pct}% · 打點 ${s.mapped}`}
+              : `${s.count} 片 · ${getActiveStatusConfig(completedStatusId).label} ${s.pct}% · 打點 ${s.mapped}`}
           </Text>
         </View>
         <View style={styles.floorListBadges}>
+          {renderFloorMarks(key)}
           {!s.empty && (
             <View style={styles.badgeHas}>
               <Text style={styles.badgeHasText}>有資料</Text>
@@ -1865,110 +3512,21 @@ export default function MaterialScreen() {
           <Ionicons name="chevron-forward" size={18} color={AppTheme.textMuted} />
         </View>
       </TouchableOpacity>
+      </ReanimatedSwipeable>
     );
   };
 
-  // —— 帷幕：樓層清單（每 10 層一組可收合；異常追蹤置頂） ——
+  // —— 帷幕：樓層清單 ——
   const renderCurtainFloorList = () => (
     <ScrollView
       style={{ flex: 1 }}
-      contentContainerStyle={{ paddingBottom: bottomInset + 16, paddingTop: 8 }}
+      contentContainerStyle={{ paddingBottom: listPadding, paddingTop: 8 }}
       showsVerticalScrollIndicator={false}
     >
-      <Text style={styles.listIntro}>
-        點選樓層進入管理 · 已有單元／平面圖會標示
-      </Text>
+      {activeMaterialCategory && renderIssueEntry(activeMaterialCategory)}
+      {renderFloorListIntro('點選樓層進入管理 · 樓層往左滑可刪除')}
 
-      {/* 異常追蹤 */}
-      <View style={styles.issueSectionBlock}>
-        <TouchableOpacity
-          style={styles.groupHeaderRow}
-          onPress={() => setIssueSectionOpen((v) => !v)}
-          activeOpacity={0.75}
-        >
-          <View style={{ flex: 1 }}>
-            <Text style={styles.issueSectionTitle}>⚠ 異常追蹤</Text>
-            <Text style={styles.issueSectionSub}>
-              {allIssueItems.length === 0
-                ? '尚無標記 · 在樓層內用「異常」印章標示'
-                : `${allIssueItems.length} 件待追蹤 · 可附照片與備註`}
-            </Text>
-          </View>
-          <View style={styles.collapseBtn}>
-            <Ionicons
-              name={issueSectionOpen ? 'chevron-up' : 'chevron-down'}
-              size={18}
-              color={AppTheme.accentSoft}
-            />
-            <Text style={styles.collapseBtnText}>{issueSectionOpen ? '收起' : '展開'}</Text>
-          </View>
-        </TouchableOpacity>
-        {issueSectionOpen &&
-          (allIssueItems.length === 0 ? (
-            <Text style={styles.issueEmptyHint}>
-              進入樓層 → 選印章「異常」→ 點單元 → 填寫類型／備註／照片
-            </Text>
-          ) : (
-            allIssueItems.map(({ floorKey, unit }) => (
-              <TouchableOpacity
-                key={`${floorKey}_${unit.id}`}
-                style={styles.issueCard}
-                onPress={() => openIssueEditor(floorKey, unit.id)}
-                activeOpacity={0.8}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.issueCardTitle}>
-                    {floorKey} · {unit.id}
-                  </Text>
-                  <Text style={styles.issueCardMeta}>
-                    {unit.direction}向 · {STATUS_CONFIG[unit.status].label}
-                    {unit.issueTags?.length ? ` · ${unit.issueTags.join('、')}` : ''}
-                  </Text>
-                  {!!unit.issueNote && (
-                    <Text style={styles.issueCardNote} numberOfLines={2}>
-                      {unit.issueNote}
-                    </Text>
-                  )}
-                  {!!unit.issuePhotos?.length && (
-                    <Text style={styles.issueCardPhotos}>
-                      📷 {unit.issuePhotos.length} 張照片
-                    </Text>
-                  )}
-                </View>
-                <Ionicons name="create-outline" size={18} color={AppTheme.danger} />
-              </TouchableOpacity>
-            ))
-          ))}
-      </View>
-
-      {FLOOR_LIST_GROUPS.map((group) => {
-        const open = groupExpanded[group.title] !== false;
-        return (
-          <View key={group.title} style={styles.floorGroupBlock}>
-            <TouchableOpacity
-              style={styles.groupHeaderRow}
-              onPress={() =>
-                setGroupExpanded((prev) => ({
-                  ...prev,
-                  [group.title]: !open,
-                }))
-              }
-              activeOpacity={0.75}
-            >
-              <Text style={styles.listSectionLabelInline}>{group.title}</Text>
-              <View style={styles.collapseBtn}>
-                <Ionicons
-                  name={open ? 'chevron-up' : 'chevron-down'}
-                  size={18}
-                  color={AppTheme.accentSoft}
-                />
-                <Text style={styles.collapseBtnText}>{open ? '收起' : '展開'}</Text>
-              </View>
-            </TouchableOpacity>
-            {open && group.keys.map((key) => renderFloorRow(key, true))}
-          </View>
-        );
-      })}
+      {shownFloors.length ? shownFloors.map(floorName => renderFloorRow(floorName)) : renderEmptyFloors()}
     </ScrollView>
   );
 
@@ -1976,10 +3534,10 @@ export default function MaterialScreen() {
   const renderCurtainDetail = () => {
     if (!detailFloor) return null;
     return (
-      <ScrollView
+      <AppKeyboardAwareScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingBottom: bottomInset + 16 }}
-        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: listPadding }}
+        bottomOffset={8}
         nestedScrollEnabled
         scrollEnabled={!gridPainting}
         onScrollBeginDrag={() => {
@@ -2074,7 +3632,7 @@ export default function MaterialScreen() {
                 value={genStartNum}
                 onValueChange={(v) => setGenStartNum(v)}
                 minimumTrackTintColor={AppTheme.accentSoft}
-                maximumTrackTintColor={AppTheme.border}
+                maximumTrackTintColor={AppThemeHex.border}
                 thumbTintColor={AppTheme.accentSoft}
               />
             </View>
@@ -2126,7 +3684,7 @@ export default function MaterialScreen() {
                 value={genEndNum}
                 onValueChange={(v) => setGenEndNum(v)}
                 minimumTrackTintColor={AppTheme.accent}
-                maximumTrackTintColor={AppTheme.border}
+                maximumTrackTintColor={AppThemeHex.border}
                 thumbTintColor={AppTheme.accent}
               />
             </View>
@@ -2155,64 +3713,67 @@ export default function MaterialScreen() {
         </View>
 
         {totalCount === 0 ? (
-          <View style={styles.emptyContainer}>
-            <Ionicons name="layers-outline" size={48} color={AppTheme.textDim} />
-            <Text style={styles.emptyText}>此樓層尚未生成單元</Text>
-            <Text style={styles.emptySubText}>請上方指定方向與起訖後生成</Text>
-          </View>
+          <AppEmptyState
+            icon="layers-outline"
+            title="此樓層尚未生成單元"
+            message="請在上方指定方向與起訖後生成"
+          />
         ) : (
           <>
-            <View style={styles.statsCard}>
-              <View style={styles.statsRow}>
-                <View style={styles.statItem}>
-                  <Text style={styles.statValue}>{totalCount}</Text>
-                  <Text style={styles.statLabel}>總片數</Text>
+            <>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.curtainStatsScrollContent}
+              >
+                <View style={styles.genericStatsCard}>
+                  {[
+                    { id: 'total', label: '總數', value: totalCount, color: AppTheme.text },
+                    ...activeStatusCategories.map((status) => ({
+                      id: status.id,
+                      label: status.label,
+                      value: currentStatusCounts[status.id] || 0,
+                      color: status.color,
+                    })),
+                  ].map((item, index) => (
+                    <React.Fragment key={item.id}>
+                      {index > 0 && <View style={styles.genericStatDivider} />}
+                      <View style={styles.genericStatItem}>
+                        <Text style={[styles.genericStatValue, { color: item.color }]}>{item.value}</Text>
+                        <Text style={styles.genericStatLabel}>{item.label}</Text>
+                      </View>
+                    </React.Fragment>
+                  ))}
                 </View>
-                <View style={styles.statDivider} />
-                <View style={styles.statItem}>
-                  <Text style={[styles.statValue, { color: STATUS_CONFIG.delivered.color }]}>
-                    {deliveredCount}
+              </ScrollView>
+              <View style={styles.curtainProgressSummary}>
+                {issueCountOnFloor > 0 && (
+                  <Text style={styles.issueStatLine}>
+                    ⚠ 本樓缺失 {issueCountOnFloor} 片（不影響上方進度色）
                   </Text>
-                  <Text style={styles.statLabel}>已到料</Text>
-                </View>
-                <View style={styles.statDivider} />
-                <View style={styles.statItem}>
-                  <Text style={[styles.statValue, { color: STATUS_CONFIG.on_floor.color }]}>
-                    {onFloorCount}
-                  </Text>
-                  <Text style={styles.statLabel}>已上樓</Text>
-                </View>
-                <View style={styles.statDivider} />
-                <View style={styles.statItem}>
-                  <Text style={[styles.statValue, { color: STATUS_CONFIG.installed.color }]}>
-                    {installedCount}
-                  </Text>
-                  <Text style={styles.statLabel}>已安裝</Text>
+                )}
+                <View style={[styles.progressTrack, issueCountOnFloor === 0 && { marginTop: 0 }]}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        width: `${totalCount > 0 ? (completedCount / totalCount) * 100 : 0}%`,
+                        backgroundColor: getActiveStatusConfig(completedStatusId).color,
+                      },
+                    ]}
+                  />
                 </View>
               </View>
-              {issueCountOnFloor > 0 && (
-                <Text style={styles.issueStatLine}>
-                  ⚠ 本樓異常 {issueCountOnFloor} 片（不影響上方進度色）
-                </Text>
-              )}
-              <View style={styles.progressTrack}>
-                <View
-                  style={[
-                    styles.progressFill,
-                    { width: `${totalCount > 0 ? (installedCount / totalCount) * 100 : 0}%` },
-                  ]}
-                />
-              </View>
-            </View>
+            </>
 
             <View style={styles.quickActionContainer}>
               <Text style={styles.sectionTitle}>
-                快速印章（狀態會改色；「異常」只加標記不覆蓋狀態）
+                快速印章（狀態會改色；「缺失」只加標記不覆蓋狀態）
               </Text>
               {!!activeAction && (
                 <Text style={styles.stampPaintHint}>
                   輕點標記一樘 · 長按後滑動可連續多樘 · 可正常上下捲動
-                  {activeAction === 'issue' ? '（異常只標記不開編輯）' : ''}
+                  {activeAction === 'issue' ? '（缺失只標記不開編輯）' : ''}
                 </Text>
               )}
               <ScrollView
@@ -2228,21 +3789,20 @@ export default function MaterialScreen() {
                     關閉印章
                   </Text>
                 </TouchableOpacity>
-                {(Object.keys(STATUS_CONFIG) as UnitStatus[]).map((status) => {
-                  const isActive = activeAction === status;
-                  const cfg = STATUS_CONFIG[status];
+                {activeStatusCategories.map((cfg) => {
+                  const isActive = activeAction === cfg.id;
                   return (
                     <TouchableOpacity
-                      key={status}
+                      key={cfg.id}
                       style={[
                         styles.actionBtn,
                         { borderColor: cfg.color },
                         isActive && { backgroundColor: cfg.color },
                       ]}
-                      onPress={() => setActiveAction(isActive ? null : status)}
+                      onPress={() => setActiveAction(isActive ? null : cfg.id)}
                     >
-                      <Ionicons name={cfg.icon} size={14} color={isActive ? AppTheme.white : cfg.color} />
-                      <Text style={[styles.actionBtnText, { color: isActive ? AppTheme.white : cfg.color }]}>
+                      <Ionicons name={cfg.icon} size={14} color={isActive ? cfg.textColor : AppTheme.textSecondary} />
+                      <Text style={[styles.actionBtnText, { color: isActive ? cfg.textColor : AppTheme.textSecondary }]}>
                         {cfg.label}
                       </Text>
                     </TouchableOpacity>
@@ -2267,35 +3827,50 @@ export default function MaterialScreen() {
                       { color: activeAction === 'issue' ? AppTheme.white : AppTheme.danger },
                     ]}
                   >
-                    異常
+                    缺失
                   </Text>
                 </TouchableOpacity>
               </ScrollView>
-            </View>
-
-            <View style={styles.viewModeToggleRow}>
-              <TouchableOpacity
-                style={[styles.viewModeBtn, viewMode === 'grid' && styles.viewModeBtnActive]}
-                onPress={() => setViewMode('grid')}
-              >
-                <Ionicons name="grid" size={16} color={viewMode === 'grid' ? AppTheme.white : AppTheme.textSecondary} />
-                <Text style={[styles.viewModeBtnText, viewMode === 'grid' && { color: AppTheme.white }]}>
-                  網格清單
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.viewModeBtn, viewMode === 'map' && styles.viewModeBtnActive]}
-                onPress={() => setViewMode('map')}
-              >
-                <Ionicons name="map" size={16} color={viewMode === 'map' ? AppTheme.white : AppTheme.textSecondary} />
-                <Text style={[styles.viewModeBtnText, viewMode === 'map' && { color: AppTheme.white }]}>
-                  圖面打點
-                </Text>
-              </TouchableOpacity>
+              <View style={styles.stampHistoryRow}>
+                <TouchableOpacity
+                  style={[styles.stampHistoryButton, !canStampUndo && styles.stampHistoryButtonDisabled]}
+                  onPress={handleStampUndo}
+                  disabled={!canStampUndo}
+                >
+                  <Ionicons name="arrow-undo" size={16} color={canStampUndo ? AppTheme.accentSoft : AppTheme.textDim} />
+                  <Text style={[styles.stampHistoryText, !canStampUndo && styles.stampHistoryTextDisabled]}>上一動</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.stampHistoryButton, !canStampRedo && styles.stampHistoryButtonDisabled]}
+                  onPress={handleStampRedo}
+                  disabled={!canStampRedo}
+                >
+                  <Text style={[styles.stampHistoryText, !canStampRedo && styles.stampHistoryTextDisabled]}>下一動</Text>
+                  <Ionicons name="arrow-redo" size={16} color={canStampRedo ? AppTheme.accentSoft : AppTheme.textDim} />
+                </TouchableOpacity>
+              </View>
             </View>
 
             {viewMode === 'grid' && (
               <>
+                <View style={styles.curtainGridHeader}>
+                  <View>
+                    <Text style={styles.genericListTitle}>已建立編號</Text>
+                    <Text style={styles.genericListCount}>
+                      {currentUnits.length} 筆 · 點選修改狀態 · 長按新增缺失
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={[styles.clearAllCodesButton, currentUnits.length === 0 && styles.clearAllCodesButtonDisabled]}
+                    onPress={clearFloorData}
+                    disabled={currentUnits.length === 0}
+                    accessibilityRole="button"
+                    accessibilityLabel={`清除帷幕單元 ${detailFloor} 全部編號`}
+                  >
+                    <Ionicons name="trash-outline" size={15} color={currentUnits.length ? AppTheme.danger : AppTheme.textDim} />
+                    <Text style={[styles.clearAllCodesText, currentUnits.length === 0 && { color: AppTheme.textDim }]}>清除全部</Text>
+                  </TouchableOpacity>
+                </View>
                 <View style={styles.directionTabs}>
                   {(['全部', ...DIRECTIONS] as const).map((dir) => (
                     <TouchableOpacity
@@ -2336,10 +3911,10 @@ export default function MaterialScreen() {
                   })()}
                   {displayUnits.map((unit) => {
                     const realIndex = currentUnits.findIndex((u) => u.id === unit.id);
-                    const cfg = STATUS_CONFIG[unit.status];
+                    const cfg = getActiveStatusConfig(unit.status);
                     const stampMode = !!activeAction;
                     return (
-                      <View
+                      <Pressable
                         key={unit.id}
                         collapsable={false}
                         // 印章模式：觸控交給外層網格，才能區分捲動／輕點／長按刷
@@ -2365,16 +3940,17 @@ export default function MaterialScreen() {
                             });
                           }
                         }}
-                        {...(!stampMode
-                          ? {
-                              onStartShouldSetResponder: () => true,
-                              onResponderRelease: () => handleUnitPress(realIndex, unit),
-                            }
-                          : {})}
+                        onPress={stampMode ? undefined : () => handleUnitPress(realIndex, unit)}
+                        onLongPress={
+                          stampMode || !activeMaterialCategory
+                            ? undefined
+                            : () => handleMaterialNumberLongPress(activeMaterialCategory, detailFloor, unit.id)
+                        }
+                        delayLongPress={420}
                       >
                         {unit.hasIssue && (
                           <View style={styles.unitIssueBadge}>
-                            <Text style={styles.unitIssueBadgeText}>異</Text>
+                            <Text style={styles.unitIssueBadgeText}>缺</Text>
                           </View>
                         )}
                         <View style={styles.unitBoxInner} pointerEvents="none">
@@ -2397,365 +3973,744 @@ export default function MaterialScreen() {
                             {unit.num}
                           </Text>
                         </View>
-                      </View>
+                      </Pressable>
                     );
                   })}
                 </View>
               </>
             )}
 
-            {viewMode === 'map' && (
-              <View style={styles.mapSectionContainer}>
-                <View style={styles.bindingPanel}>
-                  <Text style={styles.sectionTitle}>
-                    尚未打點 · 已選：
-                    {(() => {
-                      const u = currentUnits.find((x) => x.id === bindingUnitId);
-                      return u ? unitShortLabel(u) : '無';
-                    })()}
-                  </Text>
-                  {unboundUnits.length > 0 ? (
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={{ gap: 6, paddingVertical: 8 }}
-                    >
-                      {unboundUnits.map((u) => (
-                        <TouchableOpacity
-                          key={u.id}
-                          style={[
-                            styles.unboundChip,
-                            bindingUnitId === u.id && styles.unboundChipActive,
-                          ]}
-                          onPress={() =>
-                            setBindingUnitId(bindingUnitId === u.id ? null : u.id)
-                          }
-                        >
-                          <Text
-                            style={[
-                              styles.unboundChipText,
-                              bindingUnitId === u.id && { color: AppTheme.white },
-                            ]}
-                          >
-                            {unitShortLabel(u)}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
-                    </ScrollView>
-                  ) : (
-                    <Text style={styles.emptySubText}>本樓層單元皆已打點</Text>
-                  )}
-                </View>
-
-                {/* 打點工具：復原／清除 */}
-                <View style={styles.pinToolRow}>
-                  <TouchableOpacity
-                    style={[styles.pinToolBtn, !canPinUndo && styles.pinToolBtnDisabled]}
-                    onPress={handlePinUndo}
-                    disabled={!canPinUndo}
-                  >
-                    <Ionicons
-                      name="arrow-undo"
-                      size={16}
-                      color={canPinUndo ? AppTheme.accentSoft : AppTheme.textDim}
-                    />
-                    <Text
-                      style={[styles.pinToolBtnText, !canPinUndo && { color: AppTheme.textDim }]}
-                    >
-                      復原上一步
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.pinToolBtn, styles.pinToolBtnDanger]}
-                    onPress={clearAllPins}
-                  >
-                    <Ionicons name="trash-outline" size={16} color={AppTheme.danger} />
-                    <Text style={[styles.pinToolBtnText, { color: AppTheme.danger }]}>
-                      清除全部打點
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
-                {/* 自動佈點（A3 大圖橢圓） */}
-                <TouchableOpacity
-                  style={styles.autoLayoutBtn}
-                  onPress={handleAutoLayoutEllipse}
-                  activeOpacity={0.85}
-                >
-                  <Ionicons name="ellipse-outline" size={22} color={AppTheme.inset} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.autoLayoutTitle}>自動佈點 · A3 橢圓</Text>
-                    <Text style={styles.autoLayoutSub}>
-                      單環 · 東小號偏南 · 西大號偏南 · 東西少量時靠南收合
-                    </Text>
-                  </View>
-                  <Ionicons name="flash" size={18} color={AppTheme.inset} />
-                </TouchableOpacity>
-
-                {/* AI 微調輸入框 */}
-                <View style={styles.aiFineTuneContainer}>
-                  <TextInput
-                    style={styles.aiFineTuneInput}
-                    placeholder="輸入 AI 微調指令 (如：新增東向單元E1~E5)"
-                    placeholderTextColor={AppTheme.textDim}
-                    value={aiPrompt}
-                    onChangeText={setAiPrompt}
-                    editable={!isAILoading}
-                    returnKeyType="send"
-                    onSubmitEditing={handleAIFineTune}
-                  />
-                  <TouchableOpacity
-                    style={[styles.aiFineTuneBtn, isAILoading && { opacity: 0.5 }]}
-                    onPress={handleAIFineTune}
-                    disabled={isAILoading || !aiPrompt.trim()}
-                  >
-                    {isAILoading ? (
-                      <ActivityIndicator size="small" color={AppTheme.white} />
-                    ) : (
-                      <Ionicons name="sparkles" size={18} color={AppTheme.white} />
-                    )}
-                  </TouchableOpacity>
-                </View>
-
-                {!floorImages[detailFloor] ? (
-                  <View style={styles.uploadMapContainer}>
-                    <Ionicons name="image-outline" size={48} color={AppTheme.textDim} />
-                    <Text style={styles.emptyText}>尚未設定平面圖</Text>
-                    <TouchableOpacity style={styles.uploadMapBtn} onPress={handleAutoLayoutEllipse}>
-                      <Text style={styles.uploadMapBtnText}>自動佈點（A3 空白橢圓）</Text>
-                    </TouchableOpacity>
-                    
-                    <TouchableOpacity
-                      style={[styles.uploadMapBtn, { backgroundColor: AppTheme.status.installed, marginTop: 10 }]}
-                      onPress={handleAIUploadAndExtract}
-                    >
-                      <Text style={styles.uploadMapBtnText}>✨ AI 讀圖並自動建檔（需連線）</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[styles.uploadMapBtn, { backgroundColor: AppTheme.border, marginTop: 10 }]}
-                      onPress={pickFloorImage}
-                    >
-                      <Text style={styles.uploadMapBtnText}>上傳實景平面圖（PNG／JPG）</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={{ marginTop: 12 }} onPress={ensureBlankA3}>
-                      <Text style={{ color: AppTheme.accentSoft, fontWeight: '700', fontSize: 13 }}>
-                        僅建立 A3 空白大圖（稍後手動打點）
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  <View style={{ flex: 1, minHeight: MAP_CANVAS_H }}>
-                    {/* 工具列：換圖 | 重排橢圓 | 輸出 */}
-                    <View style={styles.mapActionRow}>
-                      <TouchableOpacity style={styles.changeMapBtn} onPress={pickFloorImage}>
-                        <Ionicons name="refresh-outline" size={14} color={AppTheme.textSecondary} />
-                        <Text style={styles.changeMapBtnText}>換圖</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity style={styles.changeMapBtn} onPress={handleAutoLayoutEllipse}>
-                        <Ionicons name="ellipse-outline" size={14} color={AppTheme.accentSoft} />
-                        <Text style={[styles.changeMapBtnText, { color: AppTheme.accentSoft }]}>重排橢圓</Text>
-                      </TouchableOpacity>
-                      <View style={{ flex: 1 }} />
-                      <TouchableOpacity style={styles.exportMapBtn} onPress={handleExportMap}>
-                        <Ionicons name="share-outline" size={14} color={AppTheme.white} />
-                        <Text style={styles.exportMapBtnText}>輸出</Text>
-                      </TouchableOpacity>
-                    </View>
-
-                    {/* 點位大小拉桿 */}
-                    <View style={{ flexDirection: 'row', alignItems: 'center', marginHorizontal: 16, marginBottom: 12 }}>
-                      <Text style={{ fontSize: 13, color: AppTheme.textSecondary, marginRight: 8, fontWeight: '600' }}>點位大小</Text>
-                      <Text style={{ fontSize: 14, color: AppTheme.accentSoft, marginRight: 12, fontWeight: '700', width: 20 }}>{Math.round(pinSize)}</Text>
-                      <Slider
-                        style={{ flex: 1, height: 30 }}
-                        minimumValue={3}
-                        maximumValue={20}
-                        step={1}
-                        value={pinSize}
-                        onValueChange={setPinSize}
-                        minimumTrackTintColor={AppTheme.accentSoft}
-                        maximumTrackTintColor="#f0e6dd"
-                        thumbTintColor={AppTheme.accentSoft}
-                      />
-                    </View>
-
-                    {/* 手勢畫布 */}
-                    <GestureHandlerRootView style={{ flex: 1, overflow: 'hidden', backgroundColor: '#e8ddd3', borderRadius: 12, marginHorizontal: 16, marginBottom: 16, justifyContent: 'center', alignItems: 'center' }}>
-                      <GestureDetector gesture={mapComposed}>
-                        <Animated.View style={[{ width: mapBaseW, height: mapBaseH, backgroundColor: AppTheme.white }, mapAnimStyle]}>
-                          <ViewShot ref={mapShotRef} options={{ format: 'png', quality: 1, ...(Platform.OS === 'ios' ? { useRenderInContext: true } : {}) }} style={{ width: mapBaseW, height: mapBaseH }}>
-                            <PlanSurface uri={floorImages[detailFloor].uri} width={mapBaseW} height={mapBaseH} floorTitle={`C1-${detailFloor}`} />
-                            {currentUnits.filter((u) => u.x !== undefined).map((u) => {
-                              return (
-                                <DraggablePin
-                                  key={u.id}
-                                  unit={u}
-                                  pin={pinMetrics(pinSize)}
-                                  baseW={mapBaseW}
-                                  baseH={mapBaseH}
-                                  scale={mapScale}
-                                  onMove={(id, x, y) => movePinAt(id, x, y)}
-                                  onPress={handleMapPinPress}
-                                  onDragActiveChange={handleMapPinDragActive}
-                                />
-                              );
-                            })}
-
-                            {/* ── 圖例（匯出圖面正中央） ── */}
-                            {(() => {
-                              const fs = Math.max(8, Math.min(20, mapBaseW * 0.016));
-                              const pillH = Math.max(12, Math.min(24, mapBaseW * 0.022));
-                              const pillW = Math.max(36, Math.min(60, mapBaseW * 0.055));
-                              const gap = Math.max(4, mapBaseW * 0.008);
-                              const pad = Math.max(8, mapBaseW * 0.016);
-                              const borderR = pillH * 0.35;
-                              return (
-                                <View
-                                  style={{
-                                    position: 'absolute',
-                                    left: 0,
-                                    right: 0,
-                                    top: 0,
-                                    bottom: 0,
-                                    justifyContent: 'center',
-                                    alignItems: 'center',
-                                  }}
-                                  pointerEvents="none"
-                                >
-                                  <View
-                                    style={{
-                                      backgroundColor: 'rgba(255,255,255,0.88)',
-                                      borderRadius: Math.max(6, mapBaseW * 0.01),
-                                      borderWidth: 1,
-                                      borderColor: 'rgba(0,0,0,0.12)',
-                                      padding: pad * 1.2,
-                                      minWidth: mapBaseW * 0.18,
-                                    }}
-                                  >
-                                    <Text
-                                      style={{
-                                        fontSize: fs * 0.85,
-                                        fontWeight: '700',
-                                        color: AppTheme.textMuted,
-                                        letterSpacing: 0.5,
-                                        marginBottom: gap * 0.8,
-                                        textAlign: 'center',
-                                      }}
-                                      allowFontScaling={false}
-                                    >
-                                      圖例 LEGEND
-                                    </Text>
-                                    {(Object.entries(STATUS_CONFIG) as [UnitStatus, typeof STATUS_CONFIG[UnitStatus]][]).map(
-                                      ([key, cfg]) => (
-                                        <View key={key} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: gap * 0.6 }}>
-                                          <View style={{ width: pillW, height: pillH, borderRadius: borderR, backgroundColor: cfg.color, justifyContent: 'center', alignItems: 'center', marginRight: gap * 1.5 }}>
-                                            <Text style={{ color: cfg.textColor, fontSize: fs * 0.7, fontWeight: '700' }} allowFontScaling={false}>{cfg.label.slice(1)}</Text>
-                                          </View>
-                                          <Text style={{ fontSize: fs, color: AppTheme.textDim, fontWeight: '500' }} allowFontScaling={false}>{cfg.label}</Text>
-                                        </View>
-                                      )
-                                    )}
-                                  </View>
-                                </View>
-                              );
-                            })()}
-                          </ViewShot>
-                        </Animated.View>
-                      </GestureDetector>
-                      <TouchableOpacity style={{ position: 'absolute', right: 12, top: 12, backgroundColor: 'rgba(255,255,255,0.8)', padding: 8, borderRadius: 20 }} onPress={resetMapView} hitSlop={8}>
-                        <Ionicons name="scan-outline" size={20} color={AppTheme.accentSoft} />
-                      </TouchableOpacity>
-                      <Text style={{ position: 'absolute', bottom: 12, alignSelf: 'center', backgroundColor: 'rgba(255,255,255,0.85)', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, fontSize: 11, color: '#665', overflow: 'hidden' }}>雙指縮放 · 空白處平移 · 點擊打點 · 拖曳點位移動</Text>
-                    </GestureHandlerRootView>
-                  </View>
-
-                )}
-              </View>
-
-            )}
-
-            <View style={{ alignItems: 'center', marginTop: 28, marginBottom: 24 }}>
-              <TouchableOpacity onPress={clearFloorData}>
-                <Text style={{ color: AppTheme.danger, fontWeight: '600', fontSize: 14 }}>
-                  ⚠️ 清空本樓層單元
-                </Text>
-              </TouchableOpacity>
-            </View>
           </>
         )}
-      </ScrollView>
+      </AppKeyboardAwareScrollView>
     );
   };
 
-  const navTitle =
-    materialTab === 'curtain'
-      ? detailFloor
-        ? detailFloor
-        : '帷幕單元'
-      : MATERIAL_TABS.find((t) => t.id === materialTab)?.label || '材料管控';
+  const navTitle = issuePageOpen
+    ? `${activeMaterialCategory?.label || '材料'}缺失`
+    : detailFloor || activeMaterialCategory?.label || '材料管控';
+  const menuItem = itemMenu && (activeMaterialCategory?.kind === 'curtain'
+    ? currentUnits.find((item) => item.id === itemMenu.id)
+    : activeGenericRecords.find((item) => item.id === itemMenu.id));
+  const closeMaterialSheet = () => {
+    if (savingSettings || pointSaving) return;
+    if (pointDraft) { Keyboard.dismiss(); setPointDraft(null); }
+    else if (itemMenu) closeItemMenu();
+    else closeMaterialSettings();
+  };
+
+  const requestCloseFloorManager = () => {
+    if (floorPositionPickerVisible) closeFloorPositionPicker();
+    else if (floorOptionsOrigin) closeFloorOptions();
+    else closeFloorManager();
+  };
+
+  const floorManagerContent = floorManagerVisible && (
+    <>
+            {floorPositionPickerVisible ? (
+              <>
+                <View style={styles.materialManagerHeader}>
+                  <TouchableOpacity
+                    style={styles.materialManagerClose}
+                    onPress={closeFloorPositionPicker}
+                    accessibilityRole="button"
+                    accessibilityLabel="返回管理樓層"
+                  >
+                    <Ionicons name="chevron-back" size={22} color={AppTheme.accentSoft} />
+                  </TouchableOpacity>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.materialManagerTitle}>
+                      {movingFloorName ? `移動 ${movingFloorName}` : '選擇插入位置'}
+                    </Text>
+                    <Text style={styles.materialManagerSubtitle}>
+                      選擇要放在哪個樓層之後，即可安插在兩個樓層之間
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.materialManagerClose}
+                    onPress={closeFloorManager}
+                    accessibilityRole="button"
+                    accessibilityLabel="關閉樓層管理"
+                  >
+                    <Ionicons name="close" size={22} color={AppTheme.textSecondary} />
+                  </TouchableOpacity>
+                </View>
+
+                <TextInput
+                  style={styles.floorPositionSearch}
+                  value={floorPositionSearch}
+                  onChangeText={setFloorPositionSearch}
+                  placeholder="搜尋樓層"
+                  placeholderTextColor={AppTheme.textMuted}
+                  returnKeyType="search"
+                  autoCapitalize="characters"
+                  accessibilityLabel="搜尋插入位置樓層"
+                />
+
+                <ScrollView
+                  style={[styles.floorPositionList, floorReordering && styles.floorOrderScreen]}
+                  contentContainerStyle={{ gap: 7, paddingBottom: 8 }}
+                  keyboardShouldPersistTaps="handled"
+                  showsVerticalScrollIndicator={false}
+                >
+                  {floorPositionSearch.trim().length === 0 && (
+                    <TouchableOpacity
+                      style={[
+                        styles.floorPositionOption,
+                        !movingFloorName && floorInsertAnchor === '__start__' && styles.floorPositionOptionActive,
+                      ]}
+                      onPress={() => selectFloorPosition('__start__')}
+                      accessibilityRole="button"
+                      accessibilityLabel="放在清單最前面"
+                    >
+                      <Ionicons name="play-skip-back" size={18} color={AppTheme.accentSoft} />
+                      <Text style={styles.floorPositionOptionText}>清單最前面</Text>
+                      {!movingFloorName && floorInsertAnchor === '__start__' && (
+                        <Ionicons name="checkmark-circle" size={20} color={AppTheme.accentSoft} />
+                      )}
+                    </TouchableOpacity>
+                  )}
+
+                  {materialFloors
+                    .filter((floorName) => floorName !== movingFloorName)
+                    .filter((floorName) =>
+                      floorName.toLocaleLowerCase().includes(floorPositionSearch.trim().toLocaleLowerCase())
+                    )
+                    .map((floorName) => {
+                      const active = !movingFloorName && floorInsertAnchor === floorName;
+                      return (
+                        <TouchableOpacity
+                          key={floorName}
+                          style={[styles.floorPositionOption, active && styles.floorPositionOptionActive]}
+                          onPress={() => selectFloorPosition(floorName)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`放在 ${floorName} 之後`}
+                        >
+                          <View style={styles.floorPositionOrderBadge}>
+                            <Text style={styles.floorPositionOrderBadgeText}>
+                              {materialFloors.indexOf(floorName) + 1}
+                            </Text>
+                          </View>
+                          <Text style={styles.floorPositionOptionText}>在 {floorName} 之後</Text>
+                          {active && <Ionicons name="checkmark-circle" size={20} color={AppTheme.accentSoft} />}
+                        </TouchableOpacity>
+                      );
+                    })}
+
+                  {floorPositionSearch.trim().length === 0 && (
+                    <TouchableOpacity
+                      style={[
+                        styles.floorPositionOption,
+                        !movingFloorName && floorInsertAnchor === '__end__' && styles.floorPositionOptionActive,
+                      ]}
+                      onPress={() => selectFloorPosition('__end__')}
+                      accessibilityRole="button"
+                      accessibilityLabel="放在清單最後"
+                    >
+                      <Ionicons name="play-skip-forward" size={18} color={AppTheme.accentSoft} />
+                      <Text style={styles.floorPositionOptionText}>清單最後</Text>
+                      {!movingFloorName && floorInsertAnchor === '__end__' && (
+                        <Ionicons name="checkmark-circle" size={20} color={AppTheme.accentSoft} />
+                      )}
+                    </TouchableOpacity>
+                  )}
+                </ScrollView>
+              </>
+            ) : floorOptionsOrigin ? (
+              <>
+                <View style={styles.materialManagerHeader}>
+                  <Text style={[styles.materialManagerTitle, styles.flexLabel]}>篩選與排序</Text>
+                  <TouchableOpacity style={styles.materialManagerClose} onPress={closeFloorOptions}
+                    accessibilityRole="button" accessibilityLabel="關閉樓層篩選與排序">
+                    <Ionicons name="close" size={22} color={AppTheme.textSecondary} />
+                  </TouchableOpacity>
+                </View>
+                <ScrollView style={styles.settingsScroller} contentContainerStyle={styles.floorOptions}>
+                  <Text style={styles.settingsSectionTitle}>顯示樓層</Text>
+                  <View style={styles.floorOptionChips}>
+                    {(Object.keys(floorFilters) as MaterialFloorFilter[]).map(filter => (
+                      <FloorViewOption key={filter} label={floorFilters[filter]} selected={floorFilter === filter}
+                        onPress={() => setFloorView(filter, floorSort)} />
+                    ))}
+                  </View>
+                  <Text style={styles.settingsSectionTitle}>排序方式</Text>
+                  <View style={styles.floorOptionChips}>
+                    {(Object.keys(floorSorts) as MaterialFloorSort[]).map(sort => (
+                      <FloorViewOption key={sort} label={floorSorts[sort]} selected={floorSort === sort}
+                        onPress={() => setFloorView(floorFilter, sort)} />
+                    ))}
+                  </View>
+                  {floorSort === 'newest' && <Text style={styles.materialManagerRowMeta}>有新增時間的樓層排在前面。</Text>}
+                  <AppButton title="完成" onPress={closeFloorOptions} />
+                </ScrollView>
+              </>
+            ) : (
+              <>
+            <View style={styles.materialManagerHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.materialManagerTitle}>{floorReordering ? '調整樓層順序' : '管理樓層'}</Text>
+                <Text style={styles.materialManagerSubtitle}>
+                  {activeMaterialCategory?.label || '目前材料'} · {shownFloors.length} / {materialFloors.length} 層
+                </Text>
+              </View>
+              {!floorReordering && <AppButton title="篩選與排序" variant="plain" size="compact" onPress={() => {
+                Keyboard.dismiss();
+                setFloorOptionsOrigin('manager');
+              }} />}
+              <TouchableOpacity
+                style={styles.materialManagerClose}
+                onPress={closeFloorManager}
+                accessibilityRole="button"
+                accessibilityLabel="關閉樓層管理"
+              >
+                <Ionicons name="close" size={22} color={AppTheme.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            {!floorReordering && <>
+            <View style={styles.floorModeControl}>
+              {([
+                ['single', '單一樓層'],
+                ['range', '區間新增'],
+                ['special', '特殊樓層'],
+              ] as const).map(([mode, label]) => {
+                const active = floorAddMode === mode;
+                return (
+                  <TouchableOpacity
+                    key={mode}
+                    style={[styles.floorModeButton, active && styles.floorModeButtonActive]}
+                    onPress={() => setFloorAddMode(mode)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                  >
+                    <Text style={[styles.floorModeButtonText, active && styles.floorModeButtonTextActive]}>
+                      {label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {floorAddMode !== 'range' ? (
+              <View style={styles.addMaterialRow}>
+                <TextInput
+                  style={styles.addMaterialInput}
+                  value={newFloorName}
+                  onChangeText={setNewFloorName}
+                  accessibilityLabel={floorAddMode === 'special' ? '特殊樓層名稱' : '樓層名稱'}
+                  placeholder={floorAddMode === 'special' ? '例如 屋突層、機房層' : '例如 12F、B2F'}
+                  placeholderTextColor={AppTheme.textMuted}
+                  returnKeyType="done"
+                  onSubmitEditing={addMaterialFloor}
+                  maxLength={24}
+                  autoCapitalize="characters"
+                />
+                <TouchableOpacity
+                  style={styles.addMaterialButton}
+                  onPress={addMaterialFloor}
+                  accessibilityRole="button"
+                  accessibilityLabel={floorAddMode === 'special' ? '新增特殊樓層' : '新增樓層'}
+                >
+                  <Ionicons name="add" size={20} color={AppTheme.white} />
+                  <Text style={styles.addMaterialButtonText}>新增</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={styles.floorRangeAddRow}>
+                <View style={styles.floorRangeField}>
+                  <Text style={styles.floorRangeLabel}>起始樓層</Text>
+                  <View style={styles.floorRangeInputWrap}>
+                    <TextInput
+                      style={styles.floorRangeInput}
+                      value={rangeFloorStart}
+                      onChangeText={(value) => setRangeFloorStart(value.replace(/\D/g, '').slice(0, 3))}
+                      keyboardType="number-pad"
+                      selectTextOnFocus
+                      accessibilityLabel="區間起始樓層"
+                    />
+                    <Text style={styles.floorRangeUnit}>F</Text>
+                  </View>
+                </View>
+                <Ionicons name="arrow-forward" size={18} color={AppTheme.textMuted} />
+                <View style={styles.floorRangeField}>
+                  <Text style={styles.floorRangeLabel}>結束樓層</Text>
+                  <View style={styles.floorRangeInputWrap}>
+                    <TextInput
+                      style={styles.floorRangeInput}
+                      value={rangeFloorEnd}
+                      onChangeText={(value) => setRangeFloorEnd(value.replace(/\D/g, '').slice(0, 3))}
+                      keyboardType="number-pad"
+                      selectTextOnFocus
+                      accessibilityLabel="區間結束樓層"
+                    />
+                    <Text style={styles.floorRangeUnit}>F</Text>
+                  </View>
+                </View>
+                <TouchableOpacity
+                  style={styles.floorRangeAddButton}
+                  onPress={addMaterialFloorRange}
+                  accessibilityRole="button"
+                  accessibilityLabel="快速新增樓層區間"
+                >
+                  <Ionicons name="flash" size={18} color={AppTheme.white} />
+                  <Text style={styles.floorRangeAddButtonText}>建立</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            <TouchableOpacity
+              style={styles.floorPlacementSelector}
+              onPress={openFloorPositionPickerForAdd}
+              accessibilityRole="button"
+              accessibilityLabel="選擇新樓層插入位置"
+            >
+              <View style={styles.floorPlacementIcon}>
+                <Ionicons name="swap-vertical" size={17} color={AppTheme.accentSoft} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.floorPlacementLabel}>新樓層插入位置</Text>
+                <Text style={styles.floorPlacementValue}>
+                  {floorInsertAnchor === '__start__'
+                    ? '清單最前面'
+                    : floorInsertAnchor === '__end__'
+                      ? '清單最後'
+                      : `在 ${floorInsertAnchor} 之後`}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={AppTheme.textMuted} />
+            </TouchableOpacity>
+            </>}
+
+            <Animated.ScrollView
+              key={materialTab + ':' + floorFilter + ':' + floorSort}
+              ref={floorManagerScrollRef}
+              style={styles.materialManagerList}
+              contentContainerStyle={{ gap: 4, paddingBottom: 6 }}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              scrollEnabled={!floorListDragging}
+              onScroll={floorManagerScrollHandler}
+              scrollEventThrottle={16}
+              onContentSizeChange={(_, height) => {
+                floorManagerContentHeight.value = height;
+              }}
+            >
+              {!shownFloors.length && renderEmptyFloors()}
+              {shownFloors.map((floorName, floorIndex) => {
+                const itemCount = materialTab === 'curtain'
+                  ? floorData[floorName]?.length || 0
+                  : genericMaterialData[materialTab]?.[floorName]?.length || 0;
+                const isEditing = editingFloorName === floorName;
+                return (
+                  <DraggableSettingsRow
+                    key={floorName}
+                    index={floorIndex}
+                    count={shownFloors.length}
+                    estimatedRowHeight={56}
+                    disabled={!manualFloorView || !!editingFloorName}
+                    positions={floorDragPositions}
+                    scrollRef={floorManagerScrollRef}
+                    scrollOffset={floorManagerScrollOffset}
+                    scrollContentHeight={floorManagerContentHeight}
+                    onMove={handleFloorDragMove}
+                    onDragActiveChange={handleFloorDragActiveChange}
+                    moveLabel={floorName}
+                    accessibleMove
+                    pressDelay={Platform.OS === 'web' ? 0 : 180}
+                    dropIndicator={floorDropIndicator}
+                    rowStyle={styles.materialManagerRow}
+                    handleStyle={[styles.floorDragHandle, !manualFloorView && styles.inactiveFloorDragHandle]}
+                  >
+                    {isEditing ? (
+                      <View style={styles.floorEditContent}>
+                        <TextInput
+                          style={styles.floorEditInput}
+                          value={editingFloorValue}
+                          onChangeText={setEditingFloorValue}
+                          autoFocus
+                          selectTextOnFocus
+                          returnKeyType="done"
+                          onSubmitEditing={renameMaterialFloor}
+                          maxLength={24}
+                          autoCapitalize="characters"
+                          accessibilityLabel={`修改 ${floorName} 樓層名稱`}
+                        />
+                        <View style={styles.floorEditActions}>
+                          <TouchableOpacity
+                            style={styles.floorEditCancelButton}
+                            onPress={cancelRenameMaterialFloor}
+                            accessibilityRole="button"
+                            accessibilityLabel="取消修改樓層"
+                          >
+                            <Text style={styles.floorEditCancelText}>取消</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.floorEditSaveButton}
+                            onPress={renameMaterialFloor}
+                            accessibilityRole="button"
+                            accessibilityLabel="儲存樓層名稱"
+                          >
+                            <Text style={styles.floorEditSaveText}>儲存</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    ) : (
+                      <>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.materialManagerRowTitle}>{floorName}</Text>
+                          <View style={styles.floorOptionChips}>{renderFloorMarks(floorName)}</View>
+                          <Text style={styles.materialManagerRowMeta}>
+                            {activeMaterialCategory?.label || '材料'} {itemCount} 筆
+                            {floorSort === 'newest' && activeFloorInfo?.[floorName]?.addedAt
+                              ? ' · ' + new Date(activeFloorInfo[floorName].addedAt).toLocaleDateString('zh-TW') : ''}
+                          </Text>
+                        </View>
+                        <View style={styles.floorRowActions}>
+                          <TouchableOpacity
+                            style={styles.floorMoveButton}
+                            onPress={() => openFloorPositionPickerForMove(floorName)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`移動 ${floorName}`}
+                          >
+                            <Ionicons name="swap-vertical" size={18} color={AppTheme.textSecondary} />
+                          </TouchableOpacity>
+                          {!floorReordering && <><TouchableOpacity
+                            style={styles.floorRenameButton}
+                            onPress={() => beginRenameMaterialFloor(floorName)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`修改 ${floorName}`}
+                          >
+                            <Ionicons name="pencil-outline" size={18} color={AppTheme.accentSoft} />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.floorDeleteButton}
+                            onPress={() => deleteMaterialFloor(floorName)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`刪除 ${floorName}`}
+                          >
+                            <Ionicons name="trash-outline" size={18} color={AppTheme.dangerBright} />
+                          </TouchableOpacity></>}
+                        </View>
+                      </>
+                    )}
+                  </DraggableSettingsRow>
+                );
+              })}
+            </Animated.ScrollView>
+            <Text style={styles.floorManagerFootnote}>{manualFloorView
+              ? (Platform.OS === 'web' ? '拖動左側把手，或點右側的移動按鈕指定位置。' : '長按左側把手後拖動，或點右側的移動按鈕指定位置。')
+              : '目前依條件排序。用「調整順序」開啟完整清單，或點右側移動按鈕指定位置。'}</Text>
+            {floorReordering && <AppButton title="完成" onPress={closeFloorManager} />}
+              </>
+            )}
+    </>
+  );
+
+  if (floorManagerVisible && floorReordering) {
+    return (
+      <GestureHandlerRootView style={styles.floorOrderScreen}>
+        <IosScreen style={{ paddingTop: safeInsets.top }}>
+          <KeyboardAvoidingView
+            style={styles.floorOrderScreen}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          >
+            <View style={[styles.floorOrderBody, { paddingBottom: managerPadding }]}>
+              {floorManagerContent}
+            </View>
+          </KeyboardAvoidingView>
+        </IosScreen>
+      </GestureHandlerRootView>
+    );
+  }
 
   return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <IosScreen>
       <IosNavBar
         title={navTitle}
-        subtitle={
-          materialTab === 'curtain' && !detailFloor
-            ? '選擇樓層管理單元與平面圖'
-            : materialTab === 'curtain' && detailFloor
-              ? '網格清單／圖面打點'
-              : '材料控管子模組'
-        }
-        leftExtra={
-          materialTab === 'curtain' && detailFloor ? (
-            <IosNavIconButton accessibilityLabel="回樓層清單" onPress={backToFloorList}>
-              <Ionicons name="chevron-back" size={24} color={AppTheme.accentSoft} />
-            </IosNavIconButton>
+        subtitle={detailFloor && !issuePageOpen ? activeMaterialCategory?.label : undefined}
+        showHome={!activeMaterialCategory}
+        leftExtra={activeMaterialCategory ? (
+          <IosNavIconButton
+            accessibilityLabel={detailFloor || issuePageOpen ? '返回樓層清單' : '返回材料清單'}
+            onPress={() => {
+              if (issuePageOpen) setIssuePageOpen(false);
+              else if (detailFloor) backToFloorList();
+              else setMaterialTab('');
+            }}
+          >
+            <Ionicons name="chevron-back" size={24} color={AppTheme.accentSoft} />
+          </IosNavIconButton>
+        ) : undefined}
+        right={
+          activeMaterialCategory && !issuePageOpen ? (
+            <AppButton title="標籤" accessibilityLabel={`管理 ${activeMaterialCategory.label} 的進度標籤`}
+              variant="plain" size="compact" onPress={openMaterialSettings} />
           ) : undefined
         }
-      >
-        {/* 四大子分頁（詳情中仍可切換，會離開詳情） */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.tabBar}
-        >
-          {MATERIAL_TABS.map((tab) => {
-            const active = materialTab === tab.id;
+      />
+
+      {!activeMaterialCategory && (
+        materialLoad === 'loading' ? <ActivityIndicator color={AppTheme.accentSoft} style={styles.materialLoading} /> :
+        materialLoad === 'failed' ? <View style={styles.materialEmpty}>
+          <AppEmptyState icon="alert-circle-outline" title="無法讀取材料資料" message="請重新讀取後再開始編輯。" />
+          <AppButton title="重新讀取" variant="secondary" onPress={() => void loadData()} />
+        </View> :
+        <>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.materialIndex}
+          showsVerticalScrollIndicator={false}>
+          {materialRecovered && <Text accessibilityRole="alert" style={styles.materialManagerRowMeta}>
+            部分舊資料格式異常，已保留原始資料。可先使用已讀取的材料。
+          </Text>}
+          {materialCategories.map((category) => {
+            const floors = category.kind === 'curtain' ? floorData : genericMaterialData[category.id] || {};
+            const count = Object.values(floors).reduce((total, records) => total + records.length, 0);
             return (
-              <TouchableOpacity
-                key={tab.id}
-                style={[styles.tabChip, active && styles.tabChipActive]}
+              <Pressable key={category.id} accessibilityRole="button" accessibilityLabel={category.label}
                 onPress={() => {
-                  setMaterialTab(tab.id);
-                  if (tab.id !== 'curtain') setDetailFloor(null);
+                  setDetailFloor(null);
+                  setIssuePageOpen(false);
+                  setFloorInsertAnchor('__end__');
+                  floorDragPositions.value = [];
+                  setMaterialTab(category.id);
                 }}
-              >
-                <Ionicons
-                  name={tab.icon}
-                  size={14}
-                  color={active ? AppTheme.inset : AppTheme.textSecondary}
-                />
-                <Text style={[styles.tabChipText, active && styles.tabChipTextActive]}>
-                  {tab.label}
-                </Text>
-              </TouchableOpacity>
+                style={({ pressed }) => [styles.materialIndexRow, pressed && styles.rowPressed]}>
+                <View style={styles.materialManagerRowIcon}>
+                  <Ionicons name={category.icon} size={22} color={AppTheme.accentSoft} />
+                </View>
+                <View style={styles.flexLabel}>
+                  <Text style={styles.materialIndexTitle}>{category.label}</Text>
+                  <Text style={styles.materialManagerRowMeta}>{count ? `${count} 筆編號` : '尚無編號'}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color={AppTheme.accentSoft} />
+              </Pressable>
             );
           })}
         </ScrollView>
-      </IosNavBar>
+        <View style={[styles.materialFooter, { paddingBottom: bottomInset }]}>
+          <AppButton title="新增材料" icon={<Ionicons name="add" size={22} color={AppTheme.textOnPrimary} />} onPress={() => {
+            setNewMaterialName(''); setNewMaterialError(''); setNewMaterialVisible(true);
+          }} />
+        </View>
+        </>
+      )}
 
-      {materialTab === 'curtain' && !detailFloor && renderCurtainFloorList()}
-      {materialTab === 'curtain' && detailFloor && renderCurtainDetail()}
-      {materialTab === 'embed' &&
-        renderPlaceholderTab('預埋件', '預埋件進度管控將在此管理（規劃中）')}
-      {materialTab === 'secondary' &&
-        renderPlaceholderTab('二次件', '二次件進度管控將在此管理（規劃中）')}
-      {materialTab === 'beam' &&
-        renderPlaceholderTab('樑下件', '樑下件進度管控將在此管理（規劃中）')}
+      {activeMaterialCategory && !detailFloor && !issuePageOpen && (
+        <View style={styles.materialScopeActions}>
+          <View style={styles.flexLabel}>
+            <Text style={styles.settingsSectionTitle}>樓層</Text>
+            {!!floorViewLabel && <Text style={styles.settingsSectionSubtitle}>{floorViewLabel}</Text>}
+          </View>
+          <View style={styles.materialScopeButtons}>
+            <AppButton title="篩選與排序" variant="plain" size="compact"
+              icon={<Ionicons name="filter-outline" size={16} color={AppTheme.accent} />} onPress={() => {
+                setFloorOptionsOrigin('list');
+                setFloorManagerVisible(true);
+              }} />
+            {materialFloors.length > 1 && <AppButton title="調整順序" variant="plain" size="compact"
+              icon={<Ionicons name="reorder-three-outline" size={19} color={AppTheme.accent} />} onPress={openFloorReordering} />}
+            <AppButton title="管理樓層" variant="secondary" size="compact"
+              icon={<Ionicons name="layers-outline" size={16} color={AppTheme.accent} />} onPress={() => setFloorManagerVisible(true)} />
+          </View>
+        </View>
+      )}
+      {activeMaterialCategory && detailFloor && !issuePageOpen && (
+        <View style={styles.materialModeRow}>
+          {(['grid', 'map'] as const).map((mode) => {
+            const selected = mode === viewMode;
+            const label = mode === 'grid' ? '網格清單' : '圖面打點';
+            return (
+              <Pressable key={mode} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }}
+                disabled={planLoading}
+                onPress={() => {
+                  if (selected) return;
+                  Keyboard.dismiss();
+                  setBindingUnitId(null);
+                  setActiveAction(null);
+                  setPlanNotice('');
+                  setViewMode(mode);
+                }}
+                style={[styles.viewModeBtn, selected && styles.viewModeBtnActive]}>
+                <Ionicons name={mode === 'grid' ? 'grid-outline' : 'map-outline'} size={17}
+                  color={selected ? AppTheme.white : AppTheme.textSecondary} />
+                <Text style={[styles.viewModeBtnText, selected && styles.modeSelectedText]}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+      {issuePageOpen && activeMaterialCategory && renderMaterialIssuePage(activeMaterialCategory)}
+      {!issuePageOpen && activeMaterialCategory?.kind === 'curtain' && !detailFloor && renderCurtainFloorList()}
+      {!issuePageOpen && activeMaterialCategory?.kind === 'generic' && !detailFloor && renderGenericFloorList(activeMaterialCategory)}
+      {!issuePageOpen && activeMaterialCategory && detailFloor && (
+        viewMode === 'map' ? renderMaterialPlan(activeMaterialCategory, detailFloor) :
+        activeMaterialCategory.kind === 'curtain' ? renderCurtainDetail() : renderGenericMaterialDetail(activeMaterialCategory)
+      )}
 
+      <Modal visible={!!(materialSettings || pointDraft || itemMenu)} transparent animationType="slide"
+        onRequestClose={closeMaterialSheet} onDismiss={() => {
+          const after = afterItemMenu.current;
+          afterItemMenu.current = null;
+          after?.();
+        }}>
+        <GestureHandlerRootView style={styles.sheetGestureRoot}>
+        <KeyboardAvoidingView style={styles.materialManagerOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={closeMaterialSheet} accessible={false} />
+          <View accessibilityViewIsModal style={[styles.materialManagerSheet, { paddingBottom: managerPadding }]}>
+            <View style={styles.materialManagerHeader}>
+              <View style={styles.flexLabel}>
+                <Text accessibilityRole="header" style={styles.materialManagerTitle}>
+                  {pointDraft ? '新增圖面點位' : menuItem ? ('code' in menuItem ? menuItem.code : menuItem.id) :
+                    materialSettings ? '進度標籤' : ''}
+                </Text>
+                {materialSettings && <Text style={styles.materialManagerSubtitle}>{activeMaterialCategory?.label}</Text>}
+              </View>
+              <AppButton title="關閉" variant="plain" size="compact" disabled={savingSettings || pointSaving} onPress={closeMaterialSheet} />
+            </View>
+            <Animated.ScrollView ref={statusScroll} style={styles.settingsScroller} contentContainerStyle={styles.settingsContent}
+              scrollEnabled={!statusDragging || !materialSettings} keyboardShouldPersistTaps="handled"
+              onScroll={onStatusScroll} scrollEventThrottle={16} onContentSizeChange={(_, height) => { statusContentHeight.value = height; }}>
+              {!!materialSettings && !!settingsNotice &&
+                <Text accessibilityLiveRegion="polite" style={styles.settingsFeedback}>{settingsNotice}</Text>}
+              {materialSettings && activeMaterialCategory && <>
+                <Text style={styles.settingsSectionSubtitle}>每個編號可選一個進度標籤。缺失可另外標記。</Text>
+                <Text style={styles.settingsSectionTitle}>{editingStatusId ? '編輯標籤名稱' : '新增標籤'}</Text>
+                <View style={styles.labelEditor}>
+                  <TextInput style={[styles.addMaterialInput, styles.flexLabel]} value={newStatusName} onChangeText={setNewStatusName}
+                    placeholder="例如 已查驗、已滿焊" placeholderTextColor={AppTheme.textMuted} accessibilityLabel="進度標籤名稱"
+                    returnKeyType="done" onSubmitEditing={saveStatusLabel} maxLength={20} editable={!savingSettings} />
+                  <AppButton title={editingStatusId ? '儲存' : '新增'} loading={savingSettings}
+                    disabled={!newStatusName.trim()} onPress={saveStatusLabel} size="compact" />
+                  {editingStatusId && <AppButton title="取消" size="compact" variant="plain" disabled={savingSettings}
+                    onPress={() => { setEditingStatusId(null); setNewStatusName(''); }} />}
+                </View>
+                <View style={styles.statusRows}>{activeStatusCategories.map((status, index) => (
+                  <DraggableSettingsRow key={status.id} index={index} count={activeStatusCategories.length} estimatedRowHeight={59}
+                    scrollRef={statusScroll} scrollOffset={statusScrollOffset} scrollContentHeight={statusContentHeight}
+                    positions={statusDragPositions} dropIndicator={statusDropMarker} onMove={moveStatus}
+                    onDragActiveChange={setStatusDragging} moveLabel={status.label} accessibleMove
+                    disabled={savingSettings} pressDelay={Platform.OS === 'web' ? 0 : 180}
+                    rowStyle={styles.materialManagerRow} handleStyle={styles.statusHandle}
+                    below={statusPaletteId === status.id ? <View style={styles.statusPalette}>
+                      {[...new Set([status.color, ...STATUS_COLOR_OPTIONS])].map((color, colorIndex) => (
+                        <Pressable key={color} accessibilityRole="button" accessibilityLabel={`${status.label} 色票 ${colorIndex + 1}`}
+                          accessibilityState={{ selected: status.color === color }} disabled={savingSettings}
+                          onPress={() => changeStatusColor(status.id, color)} style={styles.statusSwatch}>
+                          <View style={[styles.statusSwatchDot, { backgroundColor: color }]}>
+                            {status.color === color && <Ionicons name="checkmark" size={17} color={contrastingTextOn(color)} />}
+                          </View>
+                        </Pressable>
+                      ))}
+                    </View> : undefined}>
+                    <View style={[styles.statusManagerDot, { backgroundColor: status.color }]} />
+                    <View style={styles.flexLabel}>
+                      <Text style={styles.materialManagerRowTitle}>{status.label}</Text>
+                      {status.id === completedStatusId && <Text style={styles.materialManagerRowMeta}>完成統計</Text>}
+                    </View>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`編輯 ${status.label} 的顏色`}
+                      accessibilityState={{ expanded: statusPaletteId === status.id }} disabled={savingSettings}
+                      style={styles.statusSwatch} onPress={() => setStatusPaletteId(current => current === status.id ? null : status.id)}>
+                      <Ionicons name="color-palette-outline" size={20} color={AppTheme.accentSoft} />
+                    </Pressable>
+                    <AppButton title="編輯" accessibilityLabel={`編輯 ${status.label}`} size="compact" variant="plain"
+                      disabled={savingSettings} onPress={() => {
+                        setEditingStatusId(status.id); setNewStatusName(status.label); setSettingsNotice('');
+                      }} />
+                    <AppButton title="刪除" accessibilityLabel={`刪除 ${status.label}`} size="compact" variant="destructive"
+                      disabled={savingSettings} onPress={() => removeStatusCategory(status)} />
+                  </DraggableSettingsRow>
+                ))}</View>
+              </>}
+              {pointDraft && <>
+                <Text style={styles.settingsSectionTitle}>完整編號</Text>
+                <TextInput style={styles.addMaterialInput} value={pointDraft.code} maxLength={72}
+                  placeholder={activeMaterialCategory?.kind === 'curtain' ? '例如 TC1-W12-01' : '例如 PJ-01'}
+                  placeholderTextColor={AppTheme.textMuted} accessibilityLabel="完整編號" autoCapitalize="characters"
+                  autoCorrect={false} editable={!pointSaving} returnKeyType="done" onSubmitEditing={() => void savePointDraft()}
+                  onChangeText={(code) => { setPointNotice(''); setPointDraft((draft) => draft && { ...draft, code }); }} />
+                {activeMaterialCategory?.kind === 'curtain' && <View style={styles.labelEditor}>
+                  {DIRECTIONS.map((direction) => (
+                    <AppButton key={direction} title={direction + '向'} disabled={pointSaving}
+                      size="compact" variant={pointDraft.direction === direction ? 'primary' : 'secondary'}
+                      onPress={() => setPointDraft((draft) => draft && { ...draft, direction })} />
+                  ))}
+                </View>}
+                {!!pointNotice && <Text accessibilityLiveRegion="polite" style={styles.settingsFeedback}>{pointNotice}</Text>}
+                <AppButton title="儲存點位" disabled={!pointDraft.code.trim()} loading={pointSaving} onPress={() => void savePointDraft()} />
+              </>}
+              {itemMenu && menuItem && <>
+                <Text style={styles.settingsSectionTitle}>套用進度標籤</Text>
+                {activeStatusCategories.map((status) => (
+                  <Pressable key={status.id} accessibilityRole="button" accessibilityState={{ selected: menuItem.status === status.id }}
+                    style={styles.materialManagerRow} onPress={() => updateItemLabel(menuItem.id, status.id)}>
+                    <View style={[styles.statusManagerDot, { backgroundColor: status.color }]} />
+                    <Text style={[styles.materialManagerRowTitle, styles.flexLabel]}>{status.label}</Text>
+                    {menuItem.status === status.id && <Ionicons name="checkmark" size={20} color={AppTheme.accentSoft} />}
+                  </Pressable>
+                ))}
+                <AppButton title={menuItem.hasIssue ? '編輯缺失紀錄' : '標記缺失'} variant="secondary" onPress={() => {
+                  if (activeMaterialCategory && detailFloor) {
+                    closeItemMenu(() => toggleMaterialIssue(activeMaterialCategory, detailFloor, menuItem.id, true));
+                  }
+                }} />
+                {(itemMenu.fromPlan || !('code' in menuItem)) && Number.isFinite(menuItem.x) &&
+                  <AppButton title="清除此點位" variant="destructive" onPress={() => { setItemMenu(null); removeOnePoint(menuItem.id); }} />}
+                {!itemMenu.fromPlan && 'code' in menuItem &&
+                  <AppButton title="刪除此編號" variant="destructive" onPress={() => closeItemMenu(() => removeGenericMaterialRecord(menuItem))} />}
+              </>}
+            </Animated.ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+        </GestureHandlerRootView>
+      </Modal>
 
-      {/* 異常回報編輯 */}
+      <Modal visible={newMaterialVisible} animationType="slide" transparent
+        onRequestClose={() => { if (!addingMaterial) setNewMaterialVisible(false); }}>
+        <KeyboardAvoidingView style={styles.materialManagerOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View accessibilityViewIsModal style={[styles.materialManagerSheet, { paddingBottom: managerPadding }]}>
+            <View style={styles.materialManagerHeader}>
+              <Text style={[styles.materialManagerTitle, styles.flexLabel]}>新增材料</Text>
+              <TouchableOpacity style={styles.materialManagerClose} accessibilityRole="button" accessibilityLabel="關閉新增材料"
+                disabled={addingMaterial} onPress={() => { Keyboard.dismiss(); setNewMaterialVisible(false); }}>
+                <Ionicons name="close" size={22} color={AppTheme.textSecondary} />
+              </TouchableOpacity>
+            </View>
+            <View style={styles.newMaterialForm}>
+              <Text style={styles.settingsSectionTitle}>材料名稱</Text>
+              <TextInput style={[styles.addMaterialInput, styles.newMaterialInput]} value={newMaterialName}
+                onChangeText={name => { setNewMaterialName(name); setNewMaterialError(''); }}
+                accessibilityLabel="材料名稱" placeholder="例如 玻璃、鋼構、消防配管" placeholderTextColor={AppTheme.textMuted}
+                maxLength={32} editable={!addingMaterial} returnKeyType="done" onSubmitEditing={saveNewMaterial} />
+              {!!newMaterialError && <Text accessibilityRole="alert" style={styles.settingsFeedback}>{newMaterialError}</Text>}
+              <AppButton title="建立材料" loading={addingMaterial} disabled={!newMaterialName.trim()} onPress={saveNewMaterial} />
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      <Modal
+        visible={floorManagerVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={requestCloseFloorManager}
+      >
+        <GestureHandlerRootView style={{ flex: 1 }}>
+          <KeyboardAvoidingView
+            style={styles.materialManagerOverlay}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          >
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={closeFloorManager}
+          />
+          <View style={[styles.materialManagerSheet, { paddingBottom: managerPadding }]}>
+            {floorManagerContent}
+          </View>
+          </KeyboardAvoidingView>
+        </GestureHandlerRootView>
+      </Modal>
+
+      {/* 缺失回報編輯 */}
       <Modal
         visible={!!issueModal}
         animationType="slide"
@@ -2773,7 +4728,6 @@ export default function MaterialScreen() {
           <KeyboardAvoidingView
             style={styles.issueModalKav}
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
           >
             <View style={styles.issueModalOverlay}>
               {/* 點擊上方遮罩：先收鍵盤，再關閉 */}
@@ -2785,9 +4739,9 @@ export default function MaterialScreen() {
                   setIssueModal(null);
                 }}
               />
-              <View style={[styles.issueModalCard, { paddingBottom: Math.max(bottomInset, 16) }]}>
+              <View style={[styles.issueModalCard, { paddingBottom: issuePadding }]}>
                 <View style={styles.issueModalHeader}>
-                  <Text style={styles.issueModalTitle}>異常回報</Text>
+                  <Text style={styles.issueModalTitle}>缺失紀錄</Text>
                   <TouchableOpacity
                     onPress={() => {
                       Keyboard.dismiss();
@@ -2810,7 +4764,7 @@ export default function MaterialScreen() {
                       bounces={false}
                     >
                       <Text style={styles.issueModalUnit}>
-                        {issueModal.floorKey} · {issueModal.unitId}
+                        {issueModal.categoryLabel} · {issueModal.floorKey} · {issueModal.itemId}
                       </Text>
                       <TouchableOpacity
                         style={styles.issueCopyBtn}
@@ -2861,7 +4815,7 @@ export default function MaterialScreen() {
                         <Ionicons name="chevron-down" size={16} color={AppTheme.accentSoft} />
                         <Text style={styles.issueKeyboardDismissText}>收起鍵盤</Text>
                       </TouchableOpacity>
-                      <Text style={styles.issueModalLabel}>照片（點縮圖可放大）</Text>
+                      <Text style={styles.issueModalLabel}>照片與說明（點縮圖可放大）</Text>
                       <ScrollView
                         horizontal
                         showsHorizontalScrollIndicator={false}
@@ -2884,6 +4838,17 @@ export default function MaterialScreen() {
                                   <Ionicons name="expand-outline" size={14} color={AppTheme.white} />
                                 </View>
                               </Pressable>
+                              <TextInput
+                                style={styles.issuePhotoDescriptionInput}
+                                value={issueDraftPhotoDescriptions[uri] || ''}
+                                onChangeText={(value) =>
+                                  setIssueDraftPhotoDescriptions((prev) => ({ ...prev, [uri]: value }))
+                                }
+                                placeholder="輸入照片說明"
+                                placeholderTextColor={AppTheme.textMuted}
+                                multiline
+                                textAlignVertical="top"
+                              />
                               <View style={styles.issuePhotoBtnRow}>
                                 <TouchableOpacity
                                   style={styles.issuePhotoActionBtn}
@@ -2922,7 +4887,7 @@ export default function MaterialScreen() {
                           clearIssueFlag();
                         }}
                       >
-                        <Text style={styles.issueClearBtnText}>解除異常</Text>
+                        <Text style={styles.issueClearBtnText}>解除缺失</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
                         style={styles.issueSaveBtn}
@@ -3008,59 +4973,447 @@ export default function MaterialScreen() {
       </Modal>
 
     </IosScreen>
+    </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
-  aiFineTuneContainer: {
+  materialLoading: { marginTop: 36 },
+  materialEmpty: { paddingHorizontal: 20, paddingTop: 24, gap: 10 },
+  materialIndex: { paddingTop: 12, paddingHorizontal: 16, gap: 9 },
+  materialIndexRow: {
+    minHeight: 68, borderRadius: 12, borderWidth: 1, borderColor: AppTheme.border,
+    backgroundColor: AppTheme.card, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12,
+  },
+  materialIndexTitle: { ...AppTheme.typography.headline, color: AppTheme.text, marginBottom: 2 },
+  rowPressed: { opacity: 0.7 },
+  flexLabel: { flex: 1, minWidth: 0 },
+  materialFooter: { paddingHorizontal: 16, paddingTop: 10, backgroundColor: AppTheme.surface,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: AppTheme.border },
+  materialScopeActions: {
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6,
+    paddingVertical: 8, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: AppTheme.border,
+  },
+  materialScopeButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, maxWidth: '100%' },
+  sheetGestureRoot: { flex: 1 },
+  materialModeRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 5 },
+  modeSelectedText: { color: AppTheme.white },
+  settingsScroller: { flexGrow: 0, flexShrink: 1 },
+  settingsContent: { gap: 9, paddingBottom: 4 },
+  settingsFeedback: { color: AppTheme.dangerBright, fontSize: 13, lineHeight: 19 },
+  newMaterialForm: { gap: 9, paddingVertical: 8 },
+  newMaterialInput: { flex: 0, fontSize: 16 },
+  floorOptions: { gap: 10, paddingVertical: 10 },
+  floorOptionChips: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5 },
+  floorOption: { minHeight: 40, paddingHorizontal: 10, justifyContent: 'center', borderRadius: 10,
+    borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.card },
+  specialFloorMark: { color: AppTheme.accentSoft, fontSize: 11, fontWeight: '700' },
+  floorIssueMark: { color: AppTheme.dangerBright, fontSize: 11, fontWeight: '700' },
+  labelEditor: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+
+
+  materialManagerOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: AppTheme.overlay,
+  },
+  floorOrderScreen: { flex: 1 },
+  floorOrderBody: { flex: 1, paddingTop: 4, paddingHorizontal: 14 },
+  materialManagerSheet: {
+    maxHeight: '90%',
+    paddingTop: 8,
+    paddingHorizontal: 16,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    backgroundColor: AppTheme.surface,
+    borderWidth: 1,
+    borderColor: AppTheme.borderSoft,
+  },
+  materialManagerHeader: {
+    minHeight: 54,
     flexDirection: 'row',
     alignItems: 'center',
-    marginHorizontal: 16,
-    marginBottom: 16,
-    backgroundColor: AppTheme.white,
+    gap: 12,
+  },
+  materialManagerTitle: { color: AppTheme.text, fontSize: 20, fontWeight: '800' },
+  materialManagerSubtitle: { color: AppTheme.textMuted, fontSize: 12, marginTop: 3 },
+  materialManagerClose: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 22,
+    backgroundColor: AppTheme.card,
+  },
+  addMaterialRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginVertical: 10 },
+  addMaterialInput: {
+    flex: 1,
+    minHeight: 46,
+    paddingHorizontal: 13,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: AppTheme.border,
-    padding: 4,
-  },
-  aiFineTuneInput: {
-    flex: 1,
-    height: 40,
-    paddingHorizontal: 12,
-    fontSize: 14,
+    backgroundColor: AppTheme.inset,
     color: AppTheme.text,
+    fontSize: 15,
   },
-  aiFineTuneBtn: {
-    width: 40,
-    height: 40,
+  addMaterialButton: {
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: AppTheme.accentStrong,
+  },
+  addMaterialButtonText: { color: AppTheme.white, fontSize: 14, fontWeight: '800' },
+  settingsSectionTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '800' },
+  settingsSectionSubtitle: { color: AppTheme.textMuted, fontSize: 11, marginTop: 2 },
+  statusManagerDot: { width: 13, height: 13, borderRadius: 7 },
+  statusRows: { gap: 7 },
+  statusHandle: { backgroundColor: 'transparent', marginRight: 0 },
+  statusPalette: { flexDirection: 'row', flexWrap: 'wrap', padding: 4, marginTop: 4, borderRadius: 10,
+    borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.inset },
+  statusSwatch: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  statusSwatchDot: { width: 27, height: 27, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  materialManagerList: { flex: 1, marginTop: 4 },
+  materialManagerRow: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
     borderRadius: 10,
-    backgroundColor: AppTheme.status.installed,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  tabBar: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingBottom: 10,
-  },
-  tabChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
     backgroundColor: AppTheme.card,
+    borderWidth: 1,
+    borderColor: AppTheme.borderSoft,
+  },
+  materialManagerRowIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: AppTheme.accentMuted,
+  },
+  materialManagerRowTitle: { color: AppTheme.text, fontSize: 14, fontWeight: '700' },
+  materialManagerRowMeta: { color: AppTheme.textMuted, fontSize: 10, marginTop: 1 },
+  floorModeControl: {
+    flexDirection: 'row',
+    gap: 4,
+    padding: 4,
+    marginTop: 8,
+    borderRadius: 12,
+    backgroundColor: AppTheme.inset,
+    borderWidth: 1,
+    borderColor: AppTheme.borderSoft,
+  },
+  floorModeButton: {
+    flex: 1,
+    minHeight: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 9,
+  },
+  floorModeButtonActive: { backgroundColor: AppTheme.accentStrong },
+  floorModeButtonText: { color: AppTheme.textMuted, fontSize: 14, fontWeight: '700' },
+  floorModeButtonTextActive: { color: AppTheme.white },
+  floorRangeAddRow: {
+    minHeight: 68,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+    marginVertical: 10,
+  },
+  floorRangeField: { flex: 1, gap: 5 },
+  floorRangeLabel: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '700' },
+  floorRangeInputWrap: {
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+    backgroundColor: AppTheme.inset,
+    paddingHorizontal: 10,
+  },
+  floorRangeInput: {
+    flex: 1,
+    color: AppTheme.text,
+    fontSize: 16,
+    fontWeight: '800',
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
+  },
+  floorRangeUnit: { color: AppTheme.textMuted, fontSize: 14, fontWeight: '700' },
+  floorRangeAddButton: {
+    minWidth: 76,
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    borderRadius: 12,
+    backgroundColor: AppTheme.accentStrong,
+  },
+  floorRangeAddButtonText: { color: AppTheme.white, fontSize: 14, fontWeight: '800' },
+  floorPlacementSelector: {
+    minHeight: 58,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    marginBottom: 10,
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: AppTheme.accentPressed,
+    backgroundColor: AppTheme.accentMuted,
+  },
+  floorPlacementIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: AppTheme.card,
+  },
+  floorPlacementLabel: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '700' },
+  floorPlacementValue: { color: AppTheme.text, fontSize: 14, fontWeight: '800', marginTop: 2 },
+  floorEditContent: { flex: 1, gap: 8 },
+  floorEditInput: {
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: AppTheme.accentSoft,
+    backgroundColor: AppTheme.inset,
+    color: AppTheme.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  floorEditActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
+  floorEditCancelButton: {
+    minWidth: 68,
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: AppTheme.inset,
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
-  tabChipActive: {
-    backgroundColor: AppTheme.accentSoft,
-    borderColor: AppTheme.accentSoft,
+  floorEditCancelText: { color: AppTheme.textSecondary, fontSize: 14, fontWeight: '700' },
+  floorEditSaveButton: {
+    minWidth: 68,
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: AppTheme.accentStrong,
   },
-  tabChipText: { color: AppTheme.textSecondary, fontSize: 13, fontWeight: '700' },
-  tabChipTextActive: { color: AppTheme.inset },
+  floorEditSaveText: { color: AppTheme.white, fontSize: 14, fontWeight: '800' },
+  floorDragHandle: {
+    width: 44,
+    height: 44,
+    marginRight: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 9,
+    backgroundColor: AppTheme.accentMuted,
+  },
+  inactiveFloorDragHandle: { opacity: 0.38 },
+  floorRowActions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  floorMoveButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: AppTheme.inset,
+  },
+  floorMoveButtonText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
+  floorRenameButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: AppTheme.accentMuted,
+  },
+  floorRenameButtonText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '800' },
+  floorDeleteButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: colorWithAlpha(AppTheme.danger, 0.1),
+  },
+  floorManagerFootnote: {
+    color: AppTheme.textMuted,
+    fontSize: 11,
+    lineHeight: 17,
+    paddingHorizontal: 4,
+    paddingTop: 5,
+  },
+  floorPositionSearch: {
+    minHeight: 46,
+    paddingHorizontal: 13,
+    marginVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+    backgroundColor: AppTheme.inset,
+    color: AppTheme.text,
+    fontSize: 15,
+  },
+  floorPositionList: { flexGrow: 0, marginTop: 4 },
+  floorPositionOption: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: AppTheme.borderSoft,
+    backgroundColor: AppTheme.card,
+  },
+  floorPositionOptionActive: {
+    borderColor: AppTheme.accentSoft,
+    backgroundColor: AppTheme.accentMuted,
+  },
+  floorPositionOptionText: { flex: 1, color: AppTheme.text, fontSize: 14, fontWeight: '700' },
+  floorPositionOrderBadge: {
+    minWidth: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+    borderRadius: 9,
+    backgroundColor: AppTheme.inset,
+  },
+  floorPositionOrderBadgeText: {
+    color: AppTheme.textMuted,
+    fontSize: 10,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+
+  genericPageContent: { paddingTop: 12, paddingHorizontal: 14, gap: 12 },
+  genericStatsCard: {
+    minHeight: 78,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    borderRadius: 14,
+    backgroundColor: AppTheme.card,
+    borderWidth: 1,
+    borderColor: AppTheme.borderSoft,
+  },
+  genericStatItem: { minWidth: 76, alignItems: 'center' },
+  genericStatValue: { color: AppTheme.text, fontSize: 21, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  genericStatLabel: { color: AppTheme.textMuted, fontSize: 11, marginTop: 3, fontWeight: '600' },
+  genericStatDivider: { width: StyleSheet.hairlineWidth, height: 34, backgroundColor: AppTheme.border },
+  curtainStatsScrollContent: { paddingHorizontal: 16 },
+  curtainProgressSummary: {
+    marginHorizontal: 16,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: AppTheme.card,
+    borderWidth: 1,
+    borderColor: AppTheme.borderSoft,
+  },
+  genericListHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 2 },
+  genericListTitle: { color: AppTheme.text, fontSize: 17, fontWeight: '800' },
+  genericListCount: { color: AppTheme.textMuted, fontSize: 12, fontWeight: '700' },
+  curtainGridHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 16,
+    marginTop: 16,
+  },
+  clearAllCodesButton: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colorWithAlpha(AppTheme.danger, 0.28),
+    backgroundColor: colorWithAlpha(AppTheme.danger, 0.1),
+  },
+  clearAllCodesButtonDisabled: { opacity: 0.5, borderColor: AppTheme.borderSoft, backgroundColor: AppTheme.inset },
+  clearAllCodesText: { color: AppTheme.danger, fontSize: 12, fontWeight: '800' },
+  genericGridContainer: { width: '100%', paddingHorizontal: 0 },
+  genericUnitBox: { paddingHorizontal: 3, paddingVertical: 4 },
+  genericUnitBoxCode: {
+    width: '100%',
+    flexShrink: 1,
+    fontSize: 10,
+    lineHeight: 11,
+    fontWeight: '900',
+    textAlign: 'center',
+    includeFontPadding: false,
+  },
+  genericRecordCard: {
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: AppTheme.card,
+    borderWidth: 1,
+    borderColor: AppTheme.borderSoft,
+  },
+  genericRecordTop: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10 },
+  genericDragHandle: {
+    width: 34,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 9,
+    backgroundColor: AppTheme.accentMuted,
+  },
+  genericRecordIcon: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 9,
+    backgroundColor: AppTheme.accentMuted,
+  },
+  genericRecordCode: { flex: 1, color: AppTheme.text, fontSize: 16, fontWeight: '800' },
+  genericRecordStampTarget: { flex: 1, minHeight: 44, justifyContent: 'center' },
+  genericRecordCurrentStatus: { fontSize: 10, fontWeight: '800', marginTop: 2 },
+  genericMoveActions: { flexDirection: 'row', gap: 2 },
+  genericMoveButton: {
+    width: 34,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 9,
+    backgroundColor: AppTheme.inset,
+  },
+  genericMoveButtonDisabled: { opacity: 0.4 },
+  genericDeleteButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
+  genericStatusRow: { flexDirection: 'row', gap: 7 },
+  genericStatusChip: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+    backgroundColor: AppTheme.inset,
+  },
+  genericStatusText: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '700' },
 
   listIntro: {
     color: AppTheme.textMuted,
@@ -3068,6 +5421,28 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     marginBottom: 10,
   },
+  floorListIntroRow: {
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    marginBottom: 4,
+  },
+  floorListIntroText: { flex: 1, color: AppTheme.textMuted, fontSize: 12, lineHeight: 17 },
+  manageFloorButton: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: AppTheme.accentPressed,
+    backgroundColor: AppTheme.accentMuted,
+  },
+  manageFloorButtonText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '800' },
   listSectionLabel: {
     color: AppTheme.accentSoft,
     fontSize: 13,
@@ -3107,7 +5482,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     paddingBottom: 6,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(74,56,44,0.6)',
+    borderBottomColor: colorWithAlpha(AppTheme.border, 0.6),
   },
   issueSectionBlock: {
     marginHorizontal: 12,
@@ -3115,8 +5490,8 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(196,107,90,0.4)',
-    backgroundColor: 'rgba(196,107,90,0.08)',
+    borderColor: colorWithAlpha(AppTheme.danger, 0.4),
+    backgroundColor: colorWithAlpha(AppTheme.danger, 0.08),
   },
   issueSectionTitle: {
     color: AppTheme.dangerBright,
@@ -3146,21 +5521,95 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: AppTheme.surface,
     borderWidth: 1,
-    borderColor: 'rgba(196,107,90,0.35)',
+    borderColor: colorWithAlpha(AppTheme.danger, 0.35),
   },
   issueCardTitle: { color: AppTheme.text, fontSize: 13, fontWeight: '800' },
   issueCardMeta: { color: AppTheme.textSecondary, fontSize: 11, marginTop: 3, fontWeight: '600' },
   issueCardNote: { color: AppTheme.textMuted, fontSize: 12, marginTop: 4, lineHeight: 17 },
   issueCardPhotos: { color: AppTheme.accentSoft, fontSize: 11, marginTop: 4, fontWeight: '700' },
+  issuePageEntry: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 10,
+    marginBottom: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colorWithAlpha(AppTheme.danger, 0.44),
+    backgroundColor: colorWithAlpha(AppTheme.danger, 0.1),
+  },
+  issuePageEntryIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colorWithAlpha(AppTheme.danger, 0.16),
+  },
+  issuePageEntryTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '800' },
+  issuePageEntrySubtitle: { color: AppTheme.textMuted, fontSize: 11, lineHeight: 16, marginTop: 2 },
+  issuePageCountBadge: {
+    minWidth: 24,
+    height: 24,
+    paddingHorizontal: 6,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: AppTheme.dangerStrong,
+  },
+  issuePageCountText: { color: AppTheme.white, fontSize: 11, fontWeight: '800' },
+  issuePageContent: { paddingHorizontal: 12, paddingTop: 10, gap: 8 },
+  issuePageHeaderCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 13,
+    marginBottom: 4,
+    borderRadius: 12,
+    backgroundColor: AppTheme.card,
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+  },
+  issuePageHeaderTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '800' },
+  issuePageHeaderSubtitle: { color: AppTheme.textMuted, fontSize: 11, lineHeight: 16, marginTop: 2 },
+  issuePageCard: {
+    padding: 13,
+    borderRadius: 12,
+    backgroundColor: AppTheme.card,
+    borderWidth: 1,
+    borderColor: colorWithAlpha(AppTheme.danger, 0.36),
+  },
+  issuePageCardTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  issuePageCardCode: { color: AppTheme.text, fontSize: 14, fontWeight: '800' },
+  issuePageCardMeta: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '600', marginTop: 3 },
+  issuePageCardNote: { color: AppTheme.textSecondary, fontSize: 12, lineHeight: 18, marginTop: 8 },
+  issuePageCardPhotos: { color: AppTheme.accentSoft, fontSize: 11, fontWeight: '700', marginTop: 8 },
+  floorSwipeContainer: {
+    overflow: 'hidden',
+    marginHorizontal: 10,
+    marginBottom: 3,
+    borderRadius: 10,
+  },
+  floorSwipeDelete: {
+    width: 82,
+    borderRadius: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    backgroundColor: AppTheme.dangerStrong,
+  },
+  floorSwipeDeleteText: { color: AppTheme.white, fontSize: 12, fontWeight: '800' },
   floorListRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginHorizontal: 12,
-    marginBottom: 6,
-    paddingVertical: 12,
-    paddingHorizontal: 12,
+    marginHorizontal: 0,
+    marginBottom: 0,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
     backgroundColor: AppTheme.card,
-    borderRadius: 12,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
@@ -3171,31 +5620,31 @@ const styles = StyleSheet.create({
   },
   floorListRowBase: {
     borderStyle: 'dashed',
-    borderColor: 'rgba(201,149,90,0.45)',
+    borderColor: colorWithAlpha(AppTheme.accent, 0.45),
   },
   floorListRowHasData: {
-    borderColor: 'rgba(224, 178, 122, 0.45)',
+    borderColor: AppTheme.accentPressed,
     backgroundColor: AppTheme.surface,
   },
   floorListLeft: { flex: 1 },
-  floorListTitle: { color: AppTheme.text, fontSize: 16, fontWeight: '800' },
-  floorListTitleBase: { fontSize: 14, color: AppTheme.accentSoft },
-  floorListMeta: { color: AppTheme.textMuted, fontSize: 11, marginTop: 3, fontWeight: '600' },
+  floorListTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '800' },
+  floorListTitleBase: { fontSize: 13, color: AppTheme.accentSoft },
+  floorListMeta: { color: AppTheme.textMuted, fontSize: 10, marginTop: 2, fontWeight: '600' },
   floorListBadges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   badgeHas: {
-    backgroundColor: 'rgba(111, 155, 92, 0.25)',
+    backgroundColor: colorWithAlpha(AppTheme.success, 0.25),
     borderRadius: 6,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderWidth: 1,
-    borderColor: 'rgba(111, 155, 92, 0.5)',
+    borderColor: colorWithAlpha(AppTheme.success, 0.5),
   },
-  badgeHasText: { color: '#9bc48a', fontSize: 10, fontWeight: '800' },
+  badgeHasText: { color: AppTheme.success, fontSize: 10, fontWeight: '800' },
   badgeMap: {
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: 'rgba(224, 178, 122, 0.15)',
+    backgroundColor: AppTheme.accentMuted,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3206,7 +5655,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.border,
     overflow: 'hidden',
   },
-  miniProgressFill: { height: '100%', backgroundColor: '#6f9b5c', borderRadius: 3 },
+  miniProgressFill: { height: '100%', backgroundColor: AppTheme.success, borderRadius: 3 },
 
   placeholderBox: {
     flex: 1,
@@ -3268,7 +5717,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 8,
   },
-  genDirBtnActive: { backgroundColor: AppTheme.accent, borderColor: AppTheme.accent },
+  genDirBtnActive: { backgroundColor: AppTheme.accentStrong, borderColor: AppTheme.accent },
   genDirBtnText: { color: AppTheme.textSecondary, fontWeight: '600', fontSize: 13 },
   genDirBtnTextActive: { color: AppTheme.white },
   rangeControls: { marginTop: 14, gap: 14 },
@@ -3302,7 +5751,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: AppTheme.card,
     borderWidth: 1,
-    borderColor: '#5a4638',
+    borderColor: AppTheme.border,
     alignItems: 'center',
   },
   rangeStepBtnDisabled: {
@@ -3352,17 +5801,6 @@ const styles = StyleSheet.create({
   emptyText: { color: AppTheme.textSecondary, fontSize: 15, fontWeight: '600', marginTop: 12 },
   emptySubText: { color: AppTheme.textMuted, fontSize: 12, textAlign: 'center', marginTop: 6, lineHeight: 18 },
 
-  statsCard: {
-    backgroundColor: AppTheme.card,
-    marginHorizontal: 16,
-    borderRadius: 12,
-    padding: 16,
-  },
-  statsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  statItem: { alignItems: 'center', flex: 1 },
-  statValue: { fontSize: 22, fontWeight: '800', color: AppTheme.text },
-  statLabel: { fontSize: 11, color: AppTheme.textSecondary, marginTop: 4, fontWeight: '600' },
-  statDivider: { width: 1, height: 26, backgroundColor: AppTheme.border },
   progressTrack: {
     height: 6,
     backgroundColor: AppTheme.border,
@@ -3387,13 +5825,27 @@ const styles = StyleSheet.create({
   },
   actionBtnActive: { backgroundColor: AppTheme.textDim, borderColor: AppTheme.textDim },
   actionBtnText: { fontSize: 12, fontWeight: '700', color: AppTheme.textSecondary },
-
-  viewModeToggleRow: {
+  stampHistoryRow: {
     flexDirection: 'row',
-    paddingHorizontal: 16,
-    marginTop: 16,
+    justifyContent: 'flex-end',
     gap: 8,
+    marginTop: 9,
   },
+  stampHistoryButton: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 13,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+    backgroundColor: AppTheme.card,
+  },
+  stampHistoryButtonDisabled: { opacity: 0.45 },
+  stampHistoryText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '800' },
+  stampHistoryTextDisabled: { color: AppTheme.textDim },
   viewModeBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -3425,7 +5877,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
-  dirTabActive: { backgroundColor: AppTheme.accent, borderColor: AppTheme.accent },
+  dirTabActive: { backgroundColor: AppTheme.accentStrong, borderColor: AppTheme.accent },
   dirTabText: { color: AppTheme.textSecondary, fontWeight: '600', fontSize: 12 },
   dirTabTextActive: { color: AppTheme.white },
 
@@ -3436,7 +5888,7 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   unitBox: {
-    width: (SCREEN_W - 24 - 5 * 5) / 6,
+    width: Platform.OS === 'web' ? '15%' : (SCREEN_W - 24 - 5 * 5) / 6,
     aspectRatio: 0.92,
     justifyContent: 'center',
     alignItems: 'center',
@@ -3466,7 +5918,7 @@ const styles = StyleSheet.create({
     top: 1,
     right: 1,
     zIndex: 2,
-    backgroundColor: AppTheme.danger,
+    backgroundColor: AppTheme.dangerStrong,
     borderRadius: 4,
     paddingHorizontal: 3,
     paddingVertical: 1,
@@ -3487,10 +5939,10 @@ const styles = StyleSheet.create({
   },
   issueStampBtn: {
     borderColor: AppTheme.danger,
-    backgroundColor: 'rgba(196,107,90,0.12)',
+    backgroundColor: colorWithAlpha(AppTheme.danger, 0.12),
   },
   issueStampBtnActive: {
-    backgroundColor: AppTheme.danger,
+    backgroundColor: AppTheme.dangerStrong,
     borderColor: AppTheme.danger,
   },
   issueModalKav: {
@@ -3498,7 +5950,7 @@ const styles = StyleSheet.create({
   },
   issueModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(12,8,5,0.78)',
+    backgroundColor: colorWithAlpha(AppTheme.panelDeep, 0.78),
     justifyContent: 'flex-end',
   },
   issueModalDismissArea: {
@@ -3561,7 +6013,7 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.border,
   },
   issueTagChipOn: {
-    backgroundColor: 'rgba(196,107,90,0.25)',
+    backgroundColor: colorWithAlpha(AppTheme.danger, 0.25),
     borderColor: AppTheme.danger,
   },
   issueTagText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '600' },
@@ -3593,18 +6045,32 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   issuePhotoCard: {
-    width: 88,
+    width: 144,
   },
   issuePhotoPress: {
-    width: 88,
-    height: 88,
+    width: 144,
+    height: 100,
     borderRadius: 10,
     overflow: 'hidden',
     backgroundColor: AppTheme.bg,
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
-  issuePhoto: { width: 88, height: 88 },
+  issuePhoto: { width: 144, height: 100 },
+  issuePhotoDescriptionInput: {
+    minHeight: 54,
+    maxHeight: 82,
+    marginTop: 7,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+    backgroundColor: AppTheme.bg,
+    color: AppTheme.text,
+    fontSize: 11,
+    lineHeight: 15,
+  },
   issuePhotoZoomHint: {
     position: 'absolute',
     right: 4,
@@ -3612,7 +6078,7 @@ const styles = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: 'rgba(12,8,5,0.72)',
+    backgroundColor: colorWithAlpha(AppTheme.panelDeep, 0.72),
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3634,8 +6100,8 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.border,
   },
   issuePhotoDelBtn: {
-    borderColor: 'rgba(196,107,90,0.55)',
-    backgroundColor: 'rgba(196,107,90,0.12)',
+    borderColor: colorWithAlpha(AppTheme.danger, 0.55),
+    backgroundColor: colorWithAlpha(AppTheme.danger, 0.12),
   },
   issuePhotoActionBtnText: {
     color: AppTheme.accentSoft,
@@ -3656,10 +6122,14 @@ const styles = StyleSheet.create({
   },
   issuePhotoAddText: { color: AppTheme.accentSoft, fontSize: 10, fontWeight: '700', marginTop: 2 },
   issuePhotoPreviewRoot: {
-    ...StyleSheet.absoluteFillObject,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
     zIndex: 50,
     elevation: 50,
-    backgroundColor: 'rgba(8,6,4,0.96)',
+    backgroundColor: colorWithAlpha(AppTheme.panelDeep, 0.96),
   },
   issuePhotoPreviewTop: {
     flexDirection: 'row',
@@ -3713,8 +6183,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(196,107,90,0.55)',
-    backgroundColor: 'rgba(196,107,90,0.12)',
+    borderColor: colorWithAlpha(AppTheme.danger, 0.55),
+    backgroundColor: colorWithAlpha(AppTheme.danger, 0.12),
   },
   issuePhotoPreviewTrashText: {
     color: AppTheme.dangerBright,
@@ -3723,7 +6193,7 @@ const styles = StyleSheet.create({
   },
   issuePhotoPreviewHint: {
     textAlign: 'center',
-    color: 'rgba(196,176,160,0.75)',
+    color: colorWithAlpha(AppTheme.textSecondary, 0.75),
     fontSize: 12,
     fontWeight: '600',
     paddingHorizontal: 16,
@@ -3760,167 +6230,5 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     width: '100%',
     includeFontPadding: false,
-  },
-
-  mapSectionContainer: { marginHorizontal: 16, marginTop: 16 },
-  pinToolRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 12,
-  },
-  pinToolBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: 10,
-    backgroundColor: AppTheme.card,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-  },
-  pinToolBtnDisabled: { opacity: 0.55 },
-  pinToolBtnDanger: { borderColor: 'rgba(196,107,90,0.45)' },
-  pinToolBtnText: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '700' },
-  autoLayoutBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: AppTheme.accent,
-    borderRadius: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    marginBottom: 12,
-  },
-  autoLayoutTitle: { color: AppTheme.inset, fontSize: 15, fontWeight: '800' },
-  autoLayoutSub: { color: 'rgba(28,21,16,0.72)', fontSize: 11, fontWeight: '600', marginTop: 2 },
-  studioEnterBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: AppTheme.accentSoft,
-    borderRadius: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    marginBottom: 12,
-  },
-  studioEnterTitle: { color: AppTheme.inset, fontSize: 15, fontWeight: '800' },
-  studioEnterSub: { color: 'rgba(28,21,16,0.7)', fontSize: 11, fontWeight: '600', marginTop: 2 },
-  bindingPanel: {
-    backgroundColor: AppTheme.card,
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-    marginBottom: 12,
-  },
-  unboundChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    backgroundColor: AppTheme.bg,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-  },
-  unboundChipActive: { backgroundColor: AppTheme.accent, borderColor: AppTheme.accent },
-  unboundChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '600' },
-  uploadMapContainer: {
-    backgroundColor: AppTheme.card,
-    borderRadius: 12,
-    padding: 32,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-    borderStyle: 'dashed',
-  },
-  uploadMapBtn: {
-    backgroundColor: AppTheme.accent,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 8,
-    marginTop: 16,
-  },
-  uploadMapBtnText: { color: AppTheme.white, fontWeight: 'bold' },
-  mapActionRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  changeMapBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 },
-  changeMapBtnText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '600' },
-  zoomControls: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  zoomBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 8,
-    backgroundColor: AppTheme.card,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  zoomLabelBtn: {
-    paddingHorizontal: 10,
-    height: 34,
-    borderRadius: 8,
-    backgroundColor: AppTheme.surface,
-    borderWidth: 1,
-    borderColor: AppTheme.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  zoomLabelText: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '800' },
-  exportMapBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: AppTheme.success,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-  },
-  exportMapBtnText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
-  zoomHint: {
-    color: AppTheme.textMuted,
-    fontSize: 11,
-    marginBottom: 8,
-    fontWeight: '600',
-  },
-  /** 視窗高度依可見寬 × A3 比例，預設整圖入鏡 */
-  mapViewport: {
-    width: '100%',
-    height: Math.round(A3_VIEW_W / A3_LANDSCAPE_RATIO) + 4,
-    borderRadius: 10,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-    backgroundColor: AppTheme.bg,
-  },
-  mapDotContainer: {
-    position: 'absolute',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  mapDot: {
-    paddingHorizontal: 5,
-    borderWidth: 1,
-    borderColor: AppTheme.textOnAccent,
-    elevation: 3,
-    shadowColor: AppTheme.black,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.35,
-    shadowRadius: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  mapDotInnerText: {
-    fontWeight: '800',
-    letterSpacing: 0,
-    includeFontPadding: false,
-    textAlign: 'center',
-    width: '100%',
   },
 });

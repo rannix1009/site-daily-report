@@ -1,0 +1,337 @@
+import { Ionicons } from '@expo/vector-icons';
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { AppTheme as c, colorWithAlpha } from '@/constants/app-theme';
+import type { PatternDropPart } from '@/lib/daily-report/layout';
+import {
+  replaceSimpleSelection, simpleCardCaretStops, simpleEditLine, simpleMarker, simplePatternParts, simpleTextCharacters, simpleTextLines,
+  type SimplePatternPart, type SimpleSelection,
+} from '@/lib/daily-report/simple-template';
+import { ReportDragTarget, type DragView, type ReportDrag } from './drag-target';
+import { AutoGrowingTextInput } from './auto-growing-text-input';
+import { IconAction, styles } from './ui';
+
+export type PatternCard = {
+  label: string; color: string; icon: ComponentProps<typeof Ionicons>['name']; number?: number; edit?: (ordinal?: number) => void;
+};
+
+export function patternCardLabel(card: PatternCard) {
+  return card.label + (card.number === undefined ? '' : ' ' + card.number);
+}
+
+type DisplayPart = SimplePatternPart | (SimpleSelection & { kind: 'editing' });
+type CharacterBounds = Map<number, PatternDropPart>;
+type TextPart = Extract<SimplePatternPart, { kind: 'text' }>;
+type EditText = (range: SimpleSelection, caret: number, width: number) => void;
+type DropRegistration = { characters: CharacterBounds; key: string; row: boolean };
+export type RegisterPatternDropPart = (range: SimpleSelection, view: DragView | null, options?: DropRegistration) => void;
+
+const patternLineHeight = 24;
+const plainBottomPadding = 32;
+const plainVerticalInsets = c.spacing.xs + plainBottomPadding + 2 * StyleSheet.hairlineWidth;
+
+function PatternLine({ range, literals, register, children, guide = false, row = true }: {
+  range: SimpleSelection; literals: TextPart[]; register: RegisterPatternDropPart;
+  children: (bounds: CharacterBounds) => ReactNode; guide?: boolean; row?: boolean;
+}) {
+  const { start, end } = range;
+  const bounds = useRef<CharacterBounds>(new Map());
+  useLayoutEffect(() => {
+    for (const offset of bounds.current.keys()) {
+      if (!literals.some(part => offset >= part.start && offset < part.end)) bounds.current.delete(offset);
+    }
+  }, [literals]);
+  const key = (guide ? 'guide:' : 'line:') + start;
+  return <View style={local.line} collapsable={false}
+    ref={view => register({ start, end }, view, { characters: bounds.current, key, row })}>
+    {children(bounds.current)}
+  </View>;
+}
+
+function PatternLiteral({ part, bounds, edit }: { part: TextPart; bounds: CharacterBounds; edit?: EditText }) {
+  const characters = useMemo(() => simpleTextCharacters(part.text, part.start), [part.text, part.start]);
+  return <>{characters.map((character, index) => {
+    const first = index === 0 && !!edit;
+    return <Text key={character.start + ':' + character.text} style={local.glyph}
+      accessible={first} accessibilityRole={first ? 'button' : undefined}
+      accessibilityLabel={first ? '編輯文字 ' + part.text : undefined}
+      onLayout={({ nativeEvent: { layout } }) => {
+        bounds.set(character.start, { ...layout, start: character.start, end: character.end, character: true });
+      }}
+      onPress={edit ? ({ nativeEvent: { locationX } }) => {
+        const width = bounds.get(character.start)?.width ?? 0;
+        const caret = locationX < width / 2 ? character.start : character.end;
+        const totalWidth = characters.reduce((sum, item) => sum + (bounds.get(item.start)?.width ?? 0), 0);
+        edit(part, caret, totalWidth);
+      } : undefined}>
+      {character.text === ' ' ? '\u00a0' : character.text === '\t' ? '\u00a0\u00a0\u00a0\u00a0' : character.text}
+    </Text>;
+  })}</>;
+}
+
+function PatternTextGuide({ text, offset, show, style, register, rows = false }: {
+  text: string; offset: number; show: boolean; style?: StyleProp<ViewStyle>; register: RegisterPatternDropPart; rows?: boolean;
+}) {
+  return <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+    style={[StyleSheet.absoluteFillObject, style, !show && local.hidden]}>
+    {simpleTextLines(text, offset).map(line => {
+      const part = { ...line, kind: 'text' } as const;
+      return <PatternLine key={line.start} range={line} literals={[part]} register={register} guide row={rows}>
+        {bounds => <PatternLiteral part={part} bounds={bounds} />}
+      </PatternLine>;
+    })}
+  </View>;
+}
+
+function documentLines(text: string, editing: SimpleSelection | null) {
+  const parts: DisplayPart[] = editing ? [
+    ...simplePatternParts(text.slice(0, editing.start)),
+    { ...editing, kind: 'editing' },
+    ...simplePatternParts(text.slice(editing.end), editing.end),
+  ] : simplePatternParts(text);
+  const lines: { start: number; parts: DisplayPart[] }[] = [{ start: 0, parts: [] }];
+  for (const part of parts) {
+    if (part.kind !== 'text') {
+      lines[lines.length - 1].parts.push(part);
+      continue;
+    }
+    simpleTextLines(part.text, part.start).forEach((fragment, index) => {
+      if (index > 0) lines.push({ start: fragment.start, parts: [] });
+      if (fragment.text) lines[lines.length - 1].parts.push({ ...fragment, kind: 'text' });
+    });
+  }
+  return lines;
+}
+
+function textRangeAt(text: string, offset: number): SimpleSelection {
+  const literal = simplePatternParts(text).find(part => part.kind === 'text' && part.start <= offset && offset <= part.end);
+  if (literal?.kind === 'text') {
+    const line = simpleTextLines(literal.text, literal.start).find(line => line.start <= offset && offset <= line.end);
+    if (line) return { start: line.start, end: line.end };
+  }
+  return { start: offset, end: offset };
+}
+
+export function SimplePatternPreview({ text, cards, numbers }: {
+  text: string; cards: ReadonlyMap<string, PatternCard>; numbers: ReadonlyMap<number, number>;
+}) {
+  return <View style={local.document}>
+    {simpleTextLines(text).map(line => <View key={line.start} style={[local.line, local.previewLine]}>
+      {simplePatternParts(line.text, line.start).map(part => {
+        const card = part.kind === 'card' ? cards.get(part.token) : undefined;
+        if (!card) return <Text key={part.start} style={[local.text, local.previewText]}>
+          {part.kind === 'text' ? part.text.replace(/\t/g, '\u00a0\u00a0\u00a0\u00a0').replace(/ /g, '\u00a0') : simpleMarker(part.token)}
+        </Text>;
+        const label = patternCardLabel({ ...card, number: numbers.get(part.start) });
+        return <View key={part.start} style={[local.card, local.previewCard,
+          { borderColor: card.color, backgroundColor: colorWithAlpha(card.color, 0.12) }]}>
+          <Ionicons accessible={false} name={card.icon} size={15} color={card.color} />
+          <Text style={[local.cardNumber, local.previewText, { color: card.color }]}>{label}</Text>
+        </View>;
+      })}
+    </View>)}
+  </View>;
+}
+
+export function SimplePatternDocument({ text, cards, initialCaret, initialFocus, label, placeholder, onChange, onSelect, onFocusChange,
+  registerDropPart, showDropGuide, dragCard, movingCard, cardNumbers }: {
+  text: string; cards: ReadonlyMap<string, PatternCard>; initialCaret?: SimpleSelection;
+  initialFocus?: boolean; onFocusChange: (focused: boolean) => void;
+  label: string; placeholder: string; onChange: (value: string) => void; onSelect: (value: SimpleSelection) => void;
+  registerDropPart: RegisterPatternDropPart;
+  showDropGuide: boolean;
+  dragCard: (card: PatternCard, range: SimpleSelection) => ReportDrag;
+  movingCard?: SimpleSelection;
+  cardNumbers: ReadonlyMap<number, number>;
+}) {
+  const [rawCaret, setRawCaret] = useState(initialCaret);
+  const [anchor, setAnchor] = useState(initialCaret?.end ?? text.length);
+  const [editing, setEditing] = useState<(SimpleSelection & { width?: number; session: number }) | null>(() => initialFocus && cards.size
+    ? { ...textRangeAt(text, anchor), session: 0 } : null);
+  const [editCaret, setEditCaret] = useState<SimpleSelection | undefined>(() => editing
+    ? { start: anchor - editing.start, end: anchor - editing.start } : undefined);
+  const activeSelection = useRef<SimpleSelection>(editCaret ?? { start: 0, end: 0 });
+  const editSession = useRef(0);
+  const parts = useMemo(() => simplePatternParts(text), [text]);
+
+  function select(selection: SimpleSelection) {
+    setAnchor(selection.end);
+    onSelect(selection);
+  }
+
+  function beginText({ start, end }: SimpleSelection, caret = end, width?: number) {
+    const session = editing?.start === start && editing.end === end ? editing.session : ++editSession.current;
+    setEditing({ start, end, width, session });
+    activeSelection.current = { start: caret - start, end: caret - start };
+    setEditCaret(activeSelection.current);
+    select({ start: caret, end: caret });
+  }
+
+  function focusAt(offset: number) {
+    beginText(textRangeAt(text, offset), offset);
+  }
+
+  function remove(range: SimpleSelection) {
+    const next = replaceSimpleSelection(text, '', range);
+    setEditing(null);
+    setRawCaret(next.selection);
+    select(next.selection);
+    onChange(next.text);
+  }
+
+  if (!cards.size) return <View>
+    <AutoGrowingTextInput autoFocus={initialFocus} accessibilityLabel={label} value={text}
+      lineHeight={patternLineHeight} verticalInsets={plainVerticalInsets}
+      placeholder={placeholder} placeholderTextColor={c.textDim} autoCorrect={false} smartInsertDelete={false}
+      selection={rawCaret} caretHidden={showDropGuide}
+      style={[styles.input, styles.multiline, local.plain, showDropGuide && local.transparentText]}
+      onFocus={() => onFocusChange(true)} onBlur={() => onFocusChange(false)}
+      onPressIn={() => setRawCaret(undefined)} onChangeText={value => { setRawCaret(undefined); onChange(value); }}
+      onSelectionChange={({ nativeEvent: { selection } }) => {
+        if (rawCaret && (rawCaret.start !== selection.start || rawCaret.end !== selection.end)) return;
+        select(selection);
+        if (rawCaret) setRawCaret(undefined);
+      }} />
+    <PatternTextGuide text={text} offset={0} show={showDropGuide} style={local.plainDropLines} register={registerDropPart} rows />
+  </View>;
+
+  const { before, after } = simpleCardCaretStops(parts, anchor, token => cards.has(token));
+  return <View style={local.document} accessibilityLabel={label}>
+    <View style={local.caretActions}>
+      <Text style={[styles.hint, styles.grow]}>跨卡片移動游標</Text>
+      <IconAction icon="arrow-back" label="游標移到上一張卡片之前" disabled={before === undefined}
+        onPress={() => { if (before !== undefined) focusAt(before); }} />
+      <IconAction icon="arrow-forward" label="游標移到下一張卡片之後" disabled={after === undefined}
+        onPress={() => { if (after !== undefined) focusAt(after); }} />
+    </View>
+    {documentLines(text, editing).map(line => <PatternLine key={line.start}
+      range={{ start: line.start, end: line.parts.at(-1)?.end ?? line.start }}
+      literals={line.parts.filter(part => part.kind === 'text')} register={registerDropPart}>
+      {bounds => <>
+      <Pressable accessibilityRole="button" accessibilityLabel={line.parts.length ? '在這行末尾輸入' : '在空白行輸入文字'}
+        accessible={!line.parts.length} style={[StyleSheet.absoluteFillObject, local.emptyLine]}
+        onPress={() => focusAt(line.parts.at(-1)?.end ?? line.start)}>
+        {anchor === line.start && !editing && <View pointerEvents="none" style={local.blankCaret} />}
+      </Pressable>
+      {line.parts.map(part => {
+        if (part.kind === 'editing') {
+          const value = text.slice(part.start, part.end);
+          const session = editing?.session;
+          return <View key="editing" style={[local.inlineSlot, { flexBasis: Math.max(22, editing?.width ?? 0) }]}>
+            <AutoGrowingTextInput key={session} autoFocus accessibilityLabel={label} value={value} lineHeight={patternLineHeight}
+              autoCorrect={false} smartInsertDelete={false} selection={editCaret} caretHidden={showDropGuide}
+              style={[local.text, local.inlineInput, showDropGuide && local.transparentText]}
+              onFocus={() => onFocusChange(true)} onBlur={() => {
+                if (editSession.current !== session) return;
+                onFocusChange(false);
+                setEditing(current => current?.session === session ? null : current);
+              }}
+              onKeyPress={event => {
+                if (event.nativeEvent.key !== 'Backspace' || editSession.current !== session ||
+                  activeSelection.current.start !== 0 || activeSelection.current.end !== 0) return;
+                const separator = text.slice(Math.max(0, part.start - 2), part.start).match(/(?:\r\n|[\r\n])$/)?.[0];
+                if (!separator) return;
+                if (Platform.OS === 'web') event.preventDefault();
+                const join = part.start - separator.length;
+                const next = replaceSimpleSelection(text, '', { start: join, end: part.start });
+                beginText(textRangeAt(next.text, join), join);
+                onChange(next.text);
+              }}
+              onPressIn={() => setEditCaret(undefined)} onChangeText={nextValue => {
+                if (editSession.current !== session) return;
+                const next = replaceSimpleSelection(text, nextValue, part);
+                if (/[\r\n]/.test(nextValue)) {
+                  const { start, end, caret } = simpleEditLine(value, nextValue, part.start, activeSelection.current);
+                  beginText({ start, end }, caret);
+                } else {
+                  setEditCaret(undefined);
+                  setEditing(current => current && { ...current, end: part.start + nextValue.length });
+                }
+                onChange(next.text);
+              }}
+              onSelectionChange={({ nativeEvent: { selection } }) => {
+                if (editSession.current !== session) return;
+                if (editCaret && (editCaret.start !== selection.start || editCaret.end !== selection.end)) return;
+                activeSelection.current = selection;
+                setEditCaret(undefined);
+                select({ start: part.start + selection.start, end: part.start + selection.end });
+              }} />
+            <PatternTextGuide text={value} offset={part.start} show={showDropGuide} register={registerDropPart} />
+          </View>;
+        }
+        if (part.kind === 'text') return <PatternLiteral key={part.start} part={part} bounds={bounds} edit={beginText} />;
+        const base = cards.get(part.token);
+        if (!base) return null;
+        const card = { ...base, number: cardNumbers.get(part.start) };
+        const beforeFirst = anchor === 0 && part.start === 0;
+        const selected = !editing && (anchor === part.end || beforeFirst);
+        const cardLabel = patternCardLabel(card);
+        const moving = movingCard?.start === part.start && movingCard.end === part.end;
+        return <View key={part.start} collapsable={false} ref={view => registerDropPart(part, view)} style={[local.card,
+          { borderColor: card.color, backgroundColor: colorWithAlpha(card.color, selected ? 0.24 : 0.12) },
+          moving && local.movingCard]}>
+          <ReportDragTarget accessibilityLabel={cardLabel + ' 卡片'} drag={dragCard(card, part)} webDragAxis="both"
+            accessibilityHint={card.edit ? '點一下編輯，長按可移動卡片' : '點一下可在卡片後方輸入，長按可移動卡片'}
+            accessibilityState={{ selected }}
+            accessibilityActions={[{ name: 'typeBefore', label: '在卡片前輸入' }, { name: 'typeAfter', label: '在卡片後輸入' }]}
+            onAccessibilityAction={event => {
+              if (event.nativeEvent.actionName === 'typeBefore') focusAt(part.start);
+              if (event.nativeEvent.actionName === 'typeAfter') focusAt(part.end);
+            }}
+            style={local.cardBody} onPress={() => card.edit ? card.edit(card.number) : focusAt(part.end)}>
+            <Ionicons name={card.icon} size={16} color={card.color} />
+            {card.number !== undefined && <Text style={[local.cardNumber, { color: card.color }]}>{card.number}</Text>}
+          </ReportDragTarget>
+          <Pressable accessibilityRole="button" accessibilityLabel={'移除 ' + cardLabel + ' 卡片'}
+            hitSlop={3} style={local.remove} onPress={() => remove(part)}>
+            <Ionicons name="close" size={15} color={card.color} />
+          </Pressable>
+          {selected && <View pointerEvents="none" style={[local.caret,
+            beforeFirst ? local.leadingCaret : local.trailingCaret, { backgroundColor: card.color }]} />}
+        </View>;
+      })}
+      </>}
+    </PatternLine>)}
+    <Pressable accessibilityRole="button" accessibilityLabel="在日報文字末尾輸入" style={local.tail}
+      onPress={() => focusAt(text.length)} />
+  </View>;
+}
+
+const local = StyleSheet.create({
+  plain: { lineHeight: patternLineHeight, paddingBottom: plainBottomPadding },
+  hidden: { opacity: 0 },
+  transparentText: { color: 'transparent' },
+  plainDropLines: {
+    paddingHorizontal: c.spacing.sm + StyleSheet.hairlineWidth,
+    paddingTop: c.spacing.xs + StyleSheet.hairlineWidth,
+  },
+  document: {
+    padding: c.spacing.xs, backgroundColor: c.inset, borderColor: c.controlBorder,
+    borderWidth: StyleSheet.hairlineWidth, borderRadius: c.radius.sm,
+  },
+  caretActions: { flexDirection: 'row', alignItems: 'center', paddingLeft: c.spacing.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.borderMuted, marginBottom: c.spacing.xxs },
+  line: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', rowGap: 3, minHeight: patternLineHeight },
+  emptyLine: { justifyContent: 'center' },
+  blankCaret: { width: 2, height: 18, borderRadius: 1, backgroundColor: c.accent },
+  text: { ...c.typography.body, color: c.text, lineHeight: patternLineHeight },
+  glyph: { ...c.typography.body, color: c.text, lineHeight: patternLineHeight, flexShrink: 0 },
+  inlineSlot: { maxWidth: '100%', flexGrow: 1, flexShrink: 1 },
+  inlineInput: { padding: 0, paddingTop: 0, margin: 0, borderWidth: 0,
+    textAlignVertical: 'top', backgroundColor: 'transparent' },
+  card: {
+    minHeight: 34, maxWidth: '100%', flexShrink: 0, flexDirection: 'row', alignItems: 'center', marginVertical: 2,
+    borderRadius: c.radius.sm, borderWidth: 1,
+  },
+  cardBody: { minHeight: 34, paddingHorizontal: 7, flexDirection: 'row', gap: 3, alignItems: 'center' },
+  previewLine: { columnGap: 3 },
+  previewCard: { minHeight: 28, paddingHorizontal: 6, gap: 4 },
+  previewText: { flexShrink: 1, maxWidth: '100%' },
+  movingCard: { opacity: 0.48 },
+  cardNumber: { ...c.typography.caption, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  remove: { width: 22, minHeight: 34, alignItems: 'center', justifyContent: 'center' },
+  caret: { position: 'absolute', top: 4, bottom: 4, width: 2, borderRadius: 1 },
+  leadingCaret: { left: -4 },
+  trailingCaret: { right: -4 },
+  tail: { minHeight: 34, flexGrow: 1 },
+});

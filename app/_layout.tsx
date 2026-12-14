@@ -1,41 +1,99 @@
 import { GlobalProvider } from '@/app/context/GlobalContext';
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';
 import { Stack } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Button, Text, View } from 'react-native';
+import { preserveOriginalRecords } from '@/lib/originalDataSnapshot';
+import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
 
+import { AppUpdateNotice } from '@/components/app-update-notice';
 import { AppTheme } from '@/constants/app-theme';
+import { initializeSystemReminder } from '@/lib/social-break-notifications';
 
 export const unstable_settings = {
   anchor: '(tabs)',
 };
 
-/** 全站強制深色咖啡主題（不跟隨系統 light 變成白底） */
-const CoffeeNavigationTheme = {
-  ...DarkTheme,
-  dark: true,
-  colors: {
-    ...DarkTheme.colors,
-    primary: AppTheme.accent,
-    background: AppTheme.bg,
-    card: AppTheme.surface,
-    text: AppTheme.text,
-    border: AppTheme.border,
-    notification: AppTheme.danger,
-  },
-};
-
 export default function RootLayout() {
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(initializeSystemReminder, []);
+  useEffect(() => {
+    let active = true;
+    setFailed(false);
+    preserveOriginalRecords().then(() => {
+      if (active) setReady(true);
+    }).catch(() => {
+      if (active) setFailed(true);
+    });
+    return () => { active = false; };
+  }, [attempt]);
+  if (!ready) {
+    return <View style={{ flex: 1, backgroundColor: AppTheme.bg, justifyContent: 'center', alignItems: 'center', gap: 12 }}>
+      {failed ? <>
+        <Text style={{ color: AppTheme.text }}>無法保存原有資料，請確認手機儲存空間後重試。</Text>
+        <Button title="重試" color={AppTheme.accent} onPress={() => setAttempt(value => value + 1)} />
+      </> : <ActivityIndicator color={AppTheme.accent} accessibilityLabel="正在保留原有資料" />}
+    </View>;
+  }
+  const navigationTheme = {
+    ...DarkTheme,
+    dark: true,
+    colors: {
+      ...DarkTheme.colors,
+      primary: AppTheme.accent,
+      background: AppTheme.bg,
+      card: AppTheme.surface,
+      text: AppTheme.text,
+      border: AppTheme.border,
+      notification: AppTheme.danger,
+    },
+  };
+
   return (
-    <ThemeProvider value={CoffeeNavigationTheme}>
-      <GlobalProvider>
-        <Stack>
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="modal" options={{ presentation: 'modal', title: '設定' }} />
-          <Stack.Screen name="guide" options={{ presentation: 'modal', title: 'APP 導覽說明' }} />
-        </Stack>
-        <StatusBar style="light" />
-      </GlobalProvider>
-    </ThemeProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <KeyboardProvider>
+        <BottomSheetModalProvider>
+          <ThemeProvider value={navigationTheme}>
+            <GlobalProvider>
+              <Stack
+                screenOptions={{
+                  contentStyle: { backgroundColor: AppTheme.bg },
+                  headerStyle: { backgroundColor: AppTheme.surface },
+                  headerTintColor: AppTheme.accent,
+                  headerTitleStyle: { color: AppTheme.text, fontWeight: '600' },
+                  headerShadowVisible: false,
+                  headerBackButtonDisplayMode: 'minimal',
+                }}
+              >
+                <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+                <Stack.Screen
+                  name="modal"
+                  options={{
+                    presentation: 'fullScreenModal',
+                    title: '設定',
+                  }}
+                />
+                <Stack.Screen
+                  name="guide"
+                  options={{
+                    presentation: 'fullScreenModal',
+                    headerShown: false,
+                    title: 'App 使用導覽',
+                  }}
+                />
+              </Stack>
+              <StatusBar style="light" />
+              <AppUpdateNotice />
+            </GlobalProvider>
+          </ThemeProvider>
+        </BottomSheetModalProvider>
+      </KeyboardProvider>
+    </GestureHandlerRootView>
   );
 }

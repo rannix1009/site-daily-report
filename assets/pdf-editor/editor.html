@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; worker-src blob:; font-src data: blob:; connect-src blob:;">
+<style>
+:root{color-scheme:dark;/* APP_THEME */--paper-accent:#365775;--paper-tint:#36577526;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font-size:14px} [hidden]{display:none!important}
+button,input,select,textarea{font:inherit;color:inherit}
+button,.action,input,select,textarea{border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+button,.action{color:inherit;padding:8px 12px;min-height:42px;font-weight:650;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:5px}
+input:not([type=checkbox]),select,textarea{width:100%;padding:8px;min-height:42px;font-size:16px}
+input[type=checkbox]{accent-color:var(--primary);width:20px;height:20px}
+button:disabled{opacity:.45;cursor:default} button:focus-visible,.action:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-ink)}.active{color:var(--accent);border-color:var(--accent);background:var(--selected)}
+.danger{color:var(--danger)}.muted{color:var(--muted)} h1,h2,h3,p{margin:0} h1{font-size:21px} h2{font-size:17px}
+main{max-width:1180px;margin:0 auto;padding:12px 12px max(15px,env(safe-area-inset-bottom))}
+.row{display:flex;align-items:center;flex-wrap:wrap;gap:7px}.spread{justify-content:space-between}.card{padding:12px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.stack{display:grid;gap:10px}.library{max-width:670px}
+#status{color:var(--text);margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}#status:empty{display:none}
+.controls{position:sticky;top:0;z-index:4;background:var(--bg);padding:5px 0 8px;display:grid;gap:7px}
+.name-row{display:grid;grid-template-columns:1fr auto;gap:7px}
+.form-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px}
+.form-heading h1{align-self:center;overflow-wrap:anywhere}.form-edit{color:var(--accent);white-space:nowrap}
+.workspace{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.viewer{overflow:auto;touch-action:pan-x pan-y;padding:8px;background:var(--inset);border:1px solid var(--line);border-radius:10px}
+.document-focused{overflow:hidden}
+#editor.focused{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;gap:0;background:var(--bg)}
+#editor.focused .controls{position:static;flex-shrink:0;padding:8px 10px}
+#editor.focused :is(.name-row,#editor-heading,#editor-hint,#recognition-controls,#editor-sidebar){display:none}
+#editor.focused .workspace{min-height:0;flex:1}
+#editor.focused .viewer{height:100%;border-radius:0;overscroll-behavior:contain;touch-action:none}
+#editor .page{cursor:zoom-in}
+#editor:not(.focused) .page{max-width:860px}
+#editor.focused .page{cursor:default}
+#editor.focused .overlay,#editor.focused .field-box{touch-action:none}
+.zoom-label{font-variant-numeric:tabular-nums;min-width:4ch;text-align:center}
+.page{position:relative;background:#fff;margin:0 auto;box-shadow:0 2px 8px #0008}
+.page canvas{display:block;width:100%;height:100%;pointer-events:none}.overlay{position:absolute;inset:0}
+.overlay.marking{touch-action:none;cursor:crosshair}
+.field-box,.region{position:absolute;border:1.5px dashed var(--field-ink,var(--paper-accent));background:var(--field-fill,var(--paper-tint));color:var(--field-ink,var(--paper-accent));box-sizing:border-box;display:grid;place-items:center}
+[data-field-type=text]{--field-ink:var(--paper-accent);--field-fill:var(--paper-tint);--field-dot:var(--text-dot)}
+[data-field-type=number]{--field-ink:#31593F;--field-fill:#31593F26;--field-dot:var(--number-dot)}
+[data-field-type=date]{--field-ink:#574368;--field-fill:#57436826;--field-dot:var(--date-dot)}
+[data-field-type=check]{--field-ink:#2F5B59;--field-fill:#2F5B5926;--field-dot:var(--check-dot)}
+[data-field-type=signature]{--field-ink:#75495E;--field-fill:#75495E26;--field-dot:var(--signature-dot)}
+[data-field-type=image]{--field-ink:#80503A;--field-fill:#80503A26;--field-dot:var(--image-dot)}
+.field-box{font-size:clamp(8px,2vw,12px);font-weight:700;min-height:0;padding:0;border-radius:3px;line-height:1.05;white-space:nowrap;touch-action:manipulation}
+.field-box .box-label{overflow:hidden;text-overflow:ellipsis;width:100%;pointer-events:none}.field-box.selected{border:2px solid var(--field-ink,var(--paper-accent));touch-action:none;z-index:2}
+.field-box.cover-original{background-image:linear-gradient(var(--field-fill),var(--field-fill));background-color:white}
+.region.copy-region{pointer-events:none;z-index:3}
+.field-box.suggestion{border-color:#775A31;background:#B8975C43;color:#563D23}
+.field-box.suggestion[aria-pressed=false]{opacity:.52}
+.resize{position:absolute;width:16px;height:16px;border-radius:50%;background:var(--field-ink,var(--paper-accent));border:2px solid white;right:-6px;bottom:-6px;touch-action:none}
+.overlay.preview{pointer-events:none}.overlay.preview .field-box{border:none;background:none}
+.overlay.preview img{width:100%;height:100%;object-fit:fill;display:block}
+.tools{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}.tools button{padding:4px 1px;min-width:0;gap:3px;font-size:13px}
+.tools button::before{content:"";width:6px;height:6px;flex-shrink:0;border-radius:50%;background:var(--field-dot)}
+.meta{display:grid;gap:4px;font-weight:650}.fixed{display:flex;gap:7px;align-items:center}.field-item{padding:8px;border-bottom:1px solid var(--line);display:grid;gap:7px}
+#field-list{display:grid;gap:7px}
+.editor-field{min-width:0;border:1px solid var(--field-dot);border-radius:10px;background:var(--surface)}
+.editor-field[data-expanded=true]{background:var(--inset)}
+.field-summary{width:100%;border:0;background:transparent;justify-content:flex-start;text-align:left}
+.field-summary::before{content:"";width:8px;height:8px;flex-shrink:0;border-radius:50%;background:var(--field-dot)}
+.field-summary-label{flex:1;min-width:0;overflow-wrap:anywhere}
+.field-summary small{font-weight:400;white-space:nowrap}
+.field-details{padding:8px 12px 12px;border-top:1px solid var(--line)}
+.field-actions button{min-height:38px}
+.fill-content{display:grid;grid-template-columns:1fr;gap:10px;align-items:start}@media(min-width:790px){.fill-content{grid-template-columns:320px minmax(0,1fr)}}
+.signature-area,.signature-area canvas{touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;overscroll-behavior:contain}
+.signature-area canvas{display:block;max-width:100%;width:100%;height:140px;background:#fff;border-radius:6px}
+.mark-picker{display:grid;gap:7px}.mark-picker canvas{margin-top:4px}.media-preview{height:72px;max-width:100%;object-fit:contain;background:white;border-radius:4px}
+.field-done{color:var(--success);border-color:var(--success)}.field-item[data-complete=true]{background:var(--success-bg);border-radius:8px}
+.fill-meta{display:flex;min-width:0;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.quick-values button{min-height:35px;padding:5px 9px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.quick-command{min-height:38px;color:var(--accent)}
+dialog{width:min(420px,calc(100% - 24px));color:var(--text);margin:auto}dialog::backdrop{background:var(--overlay)}
+#ai-fields{max-height:235px;overflow:auto}.ai-choice{display:flex;align-items:center;gap:8px;min-height:42px;padding:3px 2px;border-bottom:1px solid var(--line)}
+.ai-choice input{flex-shrink:0}.ai-choice span{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<div id="status" role="status" aria-live="polite"></div>
+<section class="stack library" id="library">
+  <div class="row spread"><h1>建立表單範本</h1><button type="button" class="primary" id="import">匯入文件</button></div>
+  <p class="muted">支援 PDF、Word（.docx）和 Excel（.xlsx、.xls）。</p>
+  <div id="photo-imports" class="row"><button type="button" id="take-form-photo">拍攝紙本</button><button type="button" id="pick-form-photo">選擇表單照片</button></div>
+  <input type="file" accept=".pdf,.docx,.xlsx,.xls,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" id="document-file" hidden>
+  <input type="file" accept="image/*" capture="environment" id="camera-file" hidden>
+  <input type="file" accept="image/*" id="form-photo-file" hidden>
+  <p class="muted">開啟後可手動框選，或用 AI 辨識欄位。儲存後就能重複填寫。</p>
+</section>
+<section class="stack" id="editor" hidden>
+  <div class="controls">
+    <div class="row spread" id="editor-heading"><button type="button" id="editor-back">返回表單列表</button><h1>表單範本編輯器</h1></div>
+    <div class="row spread" id="document-controls" hidden>
+      <button type="button" id="close-document">返回範本</button>
+      <div class="row">
+        <button type="button" id="zoom-out" aria-label="縮小表單">−</button>
+        <span class="zoom-label" id="document-zoom">100%</span>
+        <button type="button" id="zoom-in" aria-label="放大表單">＋</button>
+        <button type="button" id="zoom-fit">符合寬度</button>
+      </div>
+    </div>
+    <div class="name-row"><input id="template-name" aria-label="範本名稱" maxlength="80"><button type="button" id="save" class="primary">儲存範本</button></div>
+    <div class="tools" id="field-tools"></div>
+    <div class="row spread"><div class="row" id="editor-pages"></div>
+      <div class="row"><button type="button" id="undo" disabled>上一步</button><button type="button" id="cancel-draw" hidden>取消框選</button><button type="button" id="browse">瀏覽頁面</button></div>
+    </div>
+    <div class="row field-actions" id="selected-actions" hidden>
+      <button type="button" id="field-settings">設定欄位</button>
+      <button type="button" id="copy-field">複製欄位</button>
+      <button type="button" id="delete-field" class="danger">刪除欄位</button>
+    </div>
+    <div class="row" id="recognition-controls"><button type="button" id="recognize-fields">AI 辨識這一頁</button><button type="button" id="review-fields" hidden>查看建議欄位</button><small class="muted" id="ai-feedback" role="status"></small></div>
+    <small class="muted" id="placement-hint" role="status" hidden>點選表單上的位置以放置副本。</small>
+  </div>
+  <div id="editor-hint" class="muted">點一下表單，進入放大編輯。</div>
+  <div class="workspace">
+    <div class="viewer" id="editor-viewer"></div>
+    <div class="stack" id="editor-sidebar">
+      <aside class="card stack" id="ai-review" hidden>
+        <h2 id="ai-review-title">AI 建議欄位</h2>
+        <p class="muted">核對琥珀色框，勾選要加入範本的欄位。</p>
+        <div id="ai-fields"></div>
+        <div class="row"><button type="button" class="primary" id="accept-fields">加入已勾選欄位</button><button type="button" id="discard-fields">清除此頁建議</button></div>
+      </aside>
+      <aside class="card stack" id="field-panel"><h2>已加入的欄位</h2><div id="field-list"></div></aside>
+    </div>
+  </div>
+</section>
+<section class="stack" id="filler" hidden>
+  <div class="controls"><div class="form-heading"><h1 id="fill-title"></h1><button type="button" class="form-edit" id="edit-template">編輯範本</button></div>
+    <div class="row spread"><div id="fill-pages" class="row"></div><button type="button" class="primary" id="generate">產生 PDF</button></div>
+    <small class="muted" id="fill-progress" aria-live="polite"></small>
+    <div class="row" id="output-actions" hidden></div>
+  </div>
+  <div class="fill-content">
+    <div id="fill-fields" class="card stack"></div>
+    <div class="viewer" id="fill-viewer"></div>
+  </div>
+</section>
+<input type="file" accept="image/png,image/jpeg" id="image-file" hidden>
+</main>
+<dialog id="ai-consent" class="card" aria-labelledby="ai-consent-title">
+  <div class="stack">
+    <h2 id="ai-consent-title">將這一頁交給 AI 辨識？</h2>
+    <p>系統會將目前頁面的圖片傳給 OpenAI 辨識。請先確認頁面沒有敏感或機密資料。</p>
+    <div class="row"><button type="button" id="cancel-recognition">取消</button><button type="button" class="primary" id="confirm-recognition">同意並辨識</button></div>
+  </div>
+</dialog>
+<!--EDITOR_SCRIPTS-->
+</body>
+</html>

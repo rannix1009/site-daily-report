@@ -1,69 +1,111 @@
-﻿import React from 'react';
-import { TextInput, TextInputProps, TouchableOpacity, View, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import React from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  TextInput,
+  type TextInputProps,
+  View,
+} from 'react-native';
 
 import { AppTheme } from '@/constants/app-theme';
+
 export function ClearableTextInput(props: TextInputProps & { onClear?: () => void }) {
   const { onClear, style, ...rest } = props;
-  
   const flatStyle = StyleSheet.flatten(style || {}) || {};
-  const { 
-    flex, marginLeft, marginRight, marginTop, marginBottom, 
-    marginHorizontal, marginVertical, margin, width, alignSelf, flexBasis, flexGrow, flexShrink
+  const {
+    flex,
+    marginLeft,
+    marginRight,
+    marginTop,
+    marginBottom,
+    marginHorizontal,
+    marginVertical,
+    margin,
+    width,
+    alignSelf,
+    flexBasis,
+    flexGrow,
+    flexShrink,
   } = flatStyle as any;
 
   const wrapperStyle = {
-    flex, marginLeft, marginRight, marginTop, marginBottom,
-    marginHorizontal, marginVertical, margin, width, alignSelf, flexBasis, flexGrow, flexShrink,
+    flex,
+    marginLeft,
+    marginRight,
+    marginTop,
+    marginBottom,
+    marginHorizontal,
+    marginVertical,
+    margin,
+    width,
+    alignSelf,
+    flexBasis,
+    flexGrow,
+    flexShrink,
     position: 'relative' as const,
     justifyContent: 'center' as const,
   };
 
-  const innerStyle = { ...flatStyle };
-  delete innerStyle.flex;
-  delete innerStyle.marginLeft;
-  delete innerStyle.marginRight;
-  delete innerStyle.marginTop;
-  delete innerStyle.marginBottom;
-  delete innerStyle.marginHorizontal;
-  delete innerStyle.marginVertical;
-  delete innerStyle.margin;
-  delete innerStyle.alignSelf;
-  delete innerStyle.flexBasis;
-  delete innerStyle.flexGrow;
-  delete innerStyle.flexShrink;
-  
-
-
-  const multiline = props.multiline;
+  const innerStyle: Record<string, any> = { ...flatStyle };
+  [
+    'flex',
+    'marginLeft',
+    'marginRight',
+    'marginTop',
+    'marginBottom',
+    'marginHorizontal',
+    'marginVertical',
+    'margin',
+    'alignSelf',
+    'flexBasis',
+    'flexGrow',
+    'flexShrink',
+  ].forEach((key) => delete innerStyle[key]);
 
   return (
     <View style={wrapperStyle}>
-      <TextInput 
+      <TextInput
         {...rest}
-        style={[innerStyle, { paddingRight: 32 }]}
-        multiline={multiline}
+        clearButtonMode="never"
+        multiline={props.multiline}
+        style={[innerStyle, styles.inputClearance]}
       />
       {!!props.value && (
-        <TouchableOpacity
-          style={{
-            position: 'absolute',
-            right: 8,
-            top: multiline ? (innerStyle.paddingTop || innerStyle.padding || 12) : 0,
-            bottom: multiline ? undefined : 0,
-            justifyContent: 'center',
-            zIndex: 10,
-            elevation: 10,
-          }}
+        <Pressable
+          accessibilityLabel="清除輸入內容"
+          accessibilityRole="button"
+          hitSlop={6}
           onPress={() => {
-            if (props.onChangeText) props.onChangeText('');
-            if (onClear) onClear();
+            props.onChangeText?.('');
+            onClear?.();
           }}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          style={({ pressed }) => [
+            styles.clearButton,
+            props.multiline
+              ? { top: Number(innerStyle.paddingTop || innerStyle.padding || 8) }
+              : styles.clearButtonCentered,
+            pressed && styles.pressed,
+          ]}
         >
           <Ionicons name="close-circle" size={18} color={AppTheme.textDim} />
-        </TouchableOpacity>
+        </Pressable>
       )}
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  inputClearance: { paddingRight: AppTheme.control.minimumHitSize },
+  clearButton: {
+    position: 'absolute',
+    right: 0,
+    width: AppTheme.control.minimumHitSize,
+    height: AppTheme.control.minimumHitSize,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+  },
+  clearButtonCentered: { top: 0, bottom: 0, height: undefined },
+  pressed: { opacity: 0.45 },
+});

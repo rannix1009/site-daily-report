@@ -1,17 +1,180 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { PhotoEditorStateMap } from './photoEditorTypes';
 
 export const VOICE_LOGS_STORAGE_KEY = '@voice_logs_history';
+export const VOICE_LOG_TAGS_STORAGE_KEY = '@voice_log_tags';
 
 export interface VoiceLogRecord {
   id: string;
   timestamp: number;
   originalText: string;
   polishedText: string;
+  /** AI 產生的一行首頁摘要；完整內容仍保留於 originalText／polishedText。 */
+  summaryText?: string;
+  note?: string;
+  floor?: string;
   tags?: string[];
   priority?: '高' | '中' | '低';
   dueDate?: number;
-  source?: 'voice' | 'manual' | 'camera_report';
+  source?: 'voice' | 'manual' | 'camera_report' | 'material_issue';
   photoUris?: string[];
+  photoEditorStates?: PhotoEditorStateMap;
+  materialIssueRef?: {
+    categoryId: string;
+    categoryLabel: string;
+    floorKey: string;
+    itemId: string;
+  };
+}
+
+export interface MaterialIssueForVoiceMemo {
+  itemId: string;
+  materialCode: string;
+  note?: string;
+  photoUris?: string[];
+  photoDescriptions?: Record<string, string>;
+}
+
+let voiceLogWriteQueue: Promise<void> = Promise.resolve();
+
+const runVoiceLogWrite = <T>(operation: () => Promise<T>): Promise<T> => {
+  const task = voiceLogWriteQueue.then(operation, operation);
+  voiceLogWriteQueue = task.then(() => undefined, () => undefined);
+  return task;
+};
+
+const parseVoiceLogs = (stored: string | null): VoiceLogRecord[] => {
+  if (!stored) return [];
+  const parsed = JSON.parse(stored);
+  if (!Array.isArray(parsed)) throw new Error('無法讀取原有語音備忘錄');
+  return parsed;
+};
+
+export async function findVoiceMemo(id: string): Promise<VoiceLogRecord | undefined> {
+  await voiceLogWriteQueue;
+  const logs = parseVoiceLogs(await AsyncStorage.getItem(VOICE_LOGS_STORAGE_KEY));
+  return logs.find((log) => log.id === id);
+}
+
+export function editVoiceMemo(id: string, update: (current: VoiceLogRecord) => VoiceLogRecord) {
+  return runVoiceLogWrite(async () => {
+    const logs = parseVoiceLogs(await AsyncStorage.getItem(VOICE_LOGS_STORAGE_KEY));
+    const index = logs.findIndex((log) => log.id === id);
+    if (index < 0) throw new Error('找不到備忘錄');
+    const previous = logs[index];
+    const updated = update(previous);
+    logs[index] = updated;
+    await AsyncStorage.setItem(VOICE_LOGS_STORAGE_KEY, JSON.stringify(logs));
+    return { logs, previous, updated };
+  });
+}
+
+const ensureMissingTagOption = async () => {
+  const stored = await AsyncStorage.getItem(VOICE_LOG_TAGS_STORAGE_KEY);
+  // 尚未自訂標籤時，畫面會使用包含「缺失」的 DEFAULT_TAGS；不要建立只有一個標籤的設定覆蓋預設值。
+  if (!stored) return;
+  let tags: string[] = [];
+  try {
+    const parsed = JSON.parse(stored);
+    if (Array.isArray(parsed)) {
+      tags = parsed.filter((tag): tag is string => typeof tag === 'string' && tag.trim().length > 0);
+    }
+  } catch {
+    return;
+  }
+  if (!tags.includes('缺失')) {
+    await AsyncStorage.setItem(VOICE_LOG_TAGS_STORAGE_KEY, JSON.stringify(['缺失', ...tags]));
+  }
+};
+
+const buildMaterialIssueText = (
+  categoryLabel: string,
+  floorKey: string,
+  issue: MaterialIssueForVoiceMemo
+) => {
+  const lines = [
+    `缺失材料：${categoryLabel} · 樓層：${floorKey} · 材料編號：${issue.materialCode}`,
+  ];
+  if (issue.note?.trim()) lines.push(`備註：${issue.note.trim()}`);
+  (issue.photoUris ?? []).forEach((uri, index) => {
+    const description = issue.photoDescriptions?.[uri]?.trim();
+    if (description) lines.push(`照片${index + 1}說明：${description}`);
+  });
+  return lines.join('\n');
+};
+
+/** 將舊版三行材料缺失標頭轉為一行；其他完整內容保持不變。 */
+export const compactMaterialIssueText = (value: string) => {
+  const lines = String(value || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const material = lines.find((line) => /^缺失材料[：:]/.test(line));
+  const floor = lines.find((line) => /^樓層[：:]/.test(line));
+  const code = lines.find((line) => /^材料編號[：:]/.test(line));
+  if (!material || !floor || !code) return lines.join('\n');
+  const remaining = lines.filter((line) => line !== material && line !== floor && line !== code);
+  return [`${material} · ${floor} · ${code}`, ...remaining].join('\n');
+};
+
+/**
+ * 將某材料／樓層的缺失完整同步到 AI 語音備忘錄。
+ * 使用固定關聯欄位更新既有紀錄，避免每次編輯都重複新增。
+ */
+export function syncMaterialFloorIssuesToVoiceLogs(input: {
+  categoryId: string;
+  categoryLabel: string;
+  floorKey: string;
+  issues: MaterialIssueForVoiceMemo[];
+}) {
+  return runVoiceLogWrite(async () => {
+    const logs = parseVoiceLogs(await AsyncStorage.getItem(VOICE_LOGS_STORAGE_KEY));
+    const sameFloorLogs = new Map(
+      logs
+        .filter(
+          (log) =>
+            log.source === 'material_issue' &&
+            log.materialIssueRef?.categoryId === input.categoryId &&
+            log.materialIssueRef?.floorKey === input.floorKey
+        )
+        .map((log) => [log.materialIssueRef!.itemId, log])
+    );
+    const otherLogs = logs.filter(
+      (log) =>
+        !(
+          log.source === 'material_issue' &&
+          log.materialIssueRef?.categoryId === input.categoryId &&
+          log.materialIssueRef?.floorKey === input.floorKey
+        )
+    );
+    const now = Date.now();
+    const issueLogs = input.issues.map((issue, index): VoiceLogRecord => {
+      const existing = sameFloorLogs.get(issue.itemId);
+      const text = buildMaterialIssueText(input.categoryLabel, input.floorKey, issue);
+      const contentChanged = existing?.polishedText !== text;
+      return {
+        ...existing,
+        id: existing?.id || `material_issue_${now}_${index}_${Math.floor(Math.random() * 100000)}`,
+        timestamp: existing?.timestamp || now + index,
+        originalText: text,
+        polishedText: text,
+        summaryText: contentChanged ? undefined : existing?.summaryText,
+        tags: Array.from(new Set([...(existing?.tags ?? []), '缺失'])),
+        priority: existing?.priority,
+        dueDate: existing?.dueDate,
+        source: 'material_issue',
+        photoUris: [...(issue.photoUris ?? [])],
+        materialIssueRef: {
+          categoryId: input.categoryId,
+          categoryLabel: input.categoryLabel,
+          floorKey: input.floorKey,
+          itemId: issue.itemId,
+        },
+      };
+    });
+    await Promise.all([
+      AsyncStorage.setItem(VOICE_LOGS_STORAGE_KEY, JSON.stringify([...issueLogs, ...otherLogs])),
+      ensureMissingTagOption(),
+    ]);
+    return issueLogs;
+  });
 }
 
 export interface CameraReportForVoiceMemo {
@@ -19,7 +182,7 @@ export interface CameraReportForVoiceMemo {
   projectName?: string;
   floorWorkItem?: string;
   floorNumber?: string;
-  photoItems?: Array<{ uri: string; text?: string }>;
+  photoItems?: { uri: string; text?: string }[];
 }
 
 const parseReportTimestamp = (reportDate: string) => {
@@ -43,21 +206,21 @@ const buildCameraReportText = (report: CameraReportForVoiceMemo) => {
 };
 
 export async function addCameraReportToVoiceLogs(report: CameraReportForVoiceMemo) {
-  const stored = await AsyncStorage.getItem(VOICE_LOGS_STORAGE_KEY);
-  const current = stored ? JSON.parse(stored) : [];
-  const logs: VoiceLogRecord[] = Array.isArray(current) ? current : [];
-  const text = buildCameraReportText(report);
+  return runVoiceLogWrite(async () => {
+    const logs = parseVoiceLogs(await AsyncStorage.getItem(VOICE_LOGS_STORAGE_KEY));
+    const text = buildCameraReportText(report);
 
-  const newLog: VoiceLogRecord = {
-    id: `camera_${Date.now()}_${Math.floor(Math.random() * 100000)}`,
-    timestamp: parseReportTimestamp(report.reportDate),
-    originalText: text,
-    polishedText: text,
-    tags: ['紀錄'],
-    source: 'camera_report',
-    photoUris: (report.photoItems ?? []).map((photo) => photo.uri).filter(Boolean),
-  };
+    const newLog: VoiceLogRecord = {
+      id: `camera_${Date.now()}_${Math.floor(Math.random() * 100000)}`,
+      timestamp: parseReportTimestamp(report.reportDate),
+      originalText: text,
+      polishedText: text,
+      tags: ['紀錄'],
+      source: 'camera_report',
+      photoUris: (report.photoItems ?? []).map((photo) => photo.uri).filter(Boolean),
+    };
 
-  await AsyncStorage.setItem(VOICE_LOGS_STORAGE_KEY, JSON.stringify([newLog, ...logs]));
-  return newLog;
+    await AsyncStorage.setItem(VOICE_LOGS_STORAGE_KEY, JSON.stringify([newLog, ...logs]));
+    return newLog;
+  });
 }

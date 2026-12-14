@@ -1,0 +1,107 @@
+import { useKeyboardState } from 'react-native-keyboard-controller';
+import { Ionicons } from '@expo/vector-icons';
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { AppTheme, contrastingTextOn } from '@/constants/app-theme';
+import { AppButton } from './app-button';
+import { TAG_COLOR_OPTIONS } from '@/constants/tag-colors';
+
+type Props = {
+  visible: boolean; subtitle: string; tags: string[];
+  priorities: { key: string; label: string; color: string }[];
+  newTagName: string; newTagColor: string; getTagColor(tag: string): string;
+  onClose(): void; onNewTagNameChange(name: string): void; onNewTagColorChange(color: string): void;
+  onAddTag(): void; onDeleteTag(tag: string): void; onColorChange(key: string, color: string): void;
+};
+
+function Palette({ value, change }: { value: string; change(color: string): void }) {
+  return <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+    {TAG_COLOR_OPTIONS.map(({ color }, index) => <Pressable key={color} accessibilityRole="button"
+      accessibilityLabel={`色票 ${index + 1}`} accessibilityState={{ selected: value === color }}
+      onPress={() => change(color)} style={{ padding: 5 }}>
+      <View style={{ backgroundColor: color, width: 24, height: 24, borderRadius: 12,
+        alignItems: 'center', justifyContent: 'center' }}>
+        {value === color && <Ionicons name="checkmark" color={contrastingTextOn(color)} size={16} />}
+      </View>
+    </Pressable>)}
+  </View>;
+}
+
+export function TagManagerModal(p: Props) {
+  const keyboardVisible = useKeyboardState(state => state.isVisible);
+  function close() {
+    Keyboard.dismiss();
+    p.onClose();
+  }
+  return <Modal visible={p.visible} onRequestClose={close} presentationStyle="fullScreen" animationType="slide">
+    <SafeAreaProvider style={styles.screen}>
+    <SafeAreaView edges={keyboardVisible ? ['top', 'left', 'right'] : undefined} style={styles.screen} onAccessibilityEscape={close}>
+      <View style={styles.header}>
+        <Text accessibilityRole="header" style={styles.title}>標籤管理</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="關閉標籤管理" onPress={close} style={styles.close}>
+          <Ionicons name="close" size={24} color={AppTheme.text} />
+        </Pressable>
+      </View>
+      <KeyboardAvoidingView style={styles.body} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView style={styles.body} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.list}>
+        <Text style={{ color: AppTheme.textSecondary }}>{p.subtitle}</Text>
+        <View style={styles.entry}>
+          <TextInput accessibilityLabel="新標籤名稱" placeholder="新標籤名稱" placeholderTextColor={AppTheme.textMuted}
+            style={styles.input} value={p.newTagName} onChangeText={p.onNewTagNameChange} />
+          <Palette value={p.newTagColor} change={p.onNewTagColorChange} />
+          <AppButton title="新增標籤" size="compact" disabled={!p.newTagName.trim()} onPress={p.onAddTag} />
+        </View>
+        {p.tags.map(tag => {
+          const color = p.getTagColor(tag);
+          return (
+            <View key={tag} style={styles.entry}>
+              <View style={styles.entryHeading}>
+                <View style={styles.entryName}>
+                  <View style={[styles.entryDot, { backgroundColor: color }]} />
+                  <Text style={styles.entryLabel}>{tag}</Text>
+                </View>
+                <AppButton title="刪除" accessibilityLabel={`刪除標籤 ${tag}`} variant="destructive" size="compact" onPress={() => p.onDeleteTag(tag)} />
+              </View>
+              <Palette value={color} change={nextColor => p.onColorChange(tag, nextColor)} />
+            </View>
+          );
+        })}
+        {p.priorities.map(item => <View key={item.key} style={styles.entry}>
+          <View style={styles.entryName}>
+            <View style={[styles.entryDot, { backgroundColor: item.color }]} />
+            <Text style={styles.entryLabel}>{item.label}</Text>
+          </View>
+          <Palette value={item.color} change={color => p.onColorChange(item.key, color)} />
+        </View>)}
+      </ScrollView>
+      <View style={styles.footer}>
+        <Pressable accessibilityRole="button" onPress={close}
+          style={({ pressed }) => [styles.done, pressed && styles.pressed]}>
+          <Text style={styles.doneLabel}>完成</Text>
+        </Pressable>
+      </View>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+    </SafeAreaProvider>
+  </Modal>;
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: AppTheme.bg },
+  body: { flex: 1 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 18, minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: AppTheme.border },
+  title: { color: AppTheme.text, fontSize: 20, fontWeight: '700' },
+  close: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  list: { padding: 18, gap: 12 },
+  entry: { borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.card, borderRadius: 11, padding: 10, gap: 6 },
+  entryHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  entryName: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 8 },
+  entryDot: { width: 13, height: 13, borderRadius: 7 },
+  entryLabel: { color: AppTheme.text, fontSize: 15, fontWeight: '700', flexShrink: 1 },
+  input: { padding: 10, minHeight: 44, color: AppTheme.text, backgroundColor: AppTheme.inset, borderRadius: 8, fontSize: 16 },
+  footer: { paddingHorizontal: 18, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderColor: AppTheme.border },
+  done: { minHeight: 48, justifyContent: 'center', alignItems: 'center', borderRadius: 12, backgroundColor: AppTheme.primaryFill },
+  pressed: { opacity: 0.72 },
+  doneLabel: { color: AppTheme.textOnPrimary, fontSize: 17, fontWeight: '700' },
+});

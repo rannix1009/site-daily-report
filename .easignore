@@ -1,0 +1,27 @@
+# This recovered checkout contains unrelated scratch files at the project root.
+/*
+!/app
+!/app/**
+!/assets
+!/assets/**
+!/components
+!/components/**
+!/constants
+!/constants/**
+!/hooks
+!/hooks/**
+!/lib
+!/lib/**
+!/modules
+!/modules/**
+!/server
+!/server/**
+!/app.json
+!/eas.json
+!/package.json
+!/package-lock.json
+!/tsconfig.json
+!/metro.config.js
+**/.env*
+**/*.bak
+**/desktop.ini

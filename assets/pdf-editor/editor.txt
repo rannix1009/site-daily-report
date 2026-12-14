@@ -1,0 +1,1339 @@
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const native = Boolean(window.ReactNativeWebView);
+  const initialSelection = window.pdfEditorSelection;
+  const chunkSize = 192 * 1024;
+  const requests = new Map();
+  const labels = { text: '文字', number: '數字', date: '日期', check: '勾選', signature: '簽名', image: '圖片' };
+  const defaults = { text: '', number: '', date: '', check: false, signature: '', image: '' };
+  const assets = window.pdfEditorAssets;
+  const office = window.siteOfficeImport;
+  delete window.pdfEditorAssets;
+  let renderer, writer, libraryLoading;
+  let source = '', loadingTask, pdf, template, persisted, dirty, mode = 'library';
+  let pageIndex = 0, zoom = 1, selected = '', tool = '', values = {}, output, outputUrl, rendering = 0, previewVersion = 0;
+  let pageRoot, fieldLayer, previewTimer, busy = false;
+  let activeGesture, fillDraft;
+  let focused = false, copySource;
+  const editorViewer = $('editor-viewer');
+  const touches = new Map();
+  let viewGesture, suppressViewerClick = false, tapToFocus = false;
+  const undoStack = [];
+  const completed = new Set();
+  const completions = new Map();
+  const fieldRefresh = new Map();
+  const dateOverrides = new Map();
+  const suggestions = new Map();
+  const uuid = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+  const status = text => { $('status').textContent = text || ''; };
+  const describe = error => error?.name === 'PasswordException'
+    ? '這份 PDF 有密碼保護，請先在原本的 PDF 工具中解除保護。'
+    : /Invalid PDF|InvalidPDF|PDF header/i.test(String(error?.message)) ? '這個檔案不是可讀取的 PDF。' : error?.message || '操作失敗，請重試。';
+
+  function element(tag, props, children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props || {})) {
+      if (key === 'text') node.textContent = value;
+      else if (key === 'class') node.className = value;
+      else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else if (typeof value === 'boolean' && !key.startsWith('aria-')) node[key] = value;
+      else node.setAttribute(key, value);
+    }
+    if (children) node.append(...children);
+    return node;
+  }
+  const button = (text, onClick, cls = '', props = {}) =>
+    element('button', { type: 'button', text, class: cls, onclick: onClick, ...props });
+  const meta = (label, input) => {
+    const isControl = input.matches('input, textarea, select');
+    if (isControl) input.setAttribute('aria-label', label);
+    return element(isControl ? 'label' : 'div', { class: 'meta' }, [element('span', { text: label }), input]);
+  };
+  const option = (value, text) => element('option', { value, text });
+
+  function ask(action, data = {}) {
+    const id = uuid();
+    const json = JSON.stringify(data);
+    const total = Math.max(1, Math.ceil(json.length / chunkSize));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        requests.delete(id);
+        reject(new Error('操作逾時，請重試。'));
+      }, action === 'pick' || action === 'pickFormPhoto' || action === 'pickFieldPhoto' || action === 'print' || action === 'share' ? 900000 :
+        action === 'recognize' ? 75000 : 60000);
+      requests.set(id, { resolve, reject, timer, parts: [], count: 0 });
+      for (let index = 0; index < total; index++) {
+        const envelope = JSON.stringify({ id, action, index, total, body: json.slice(index * chunkSize, (index + 1) * chunkSize) });
+        if (native) window.ReactNativeWebView.postMessage(envelope);
+        else parent.postMessage({ sitePdf: envelope }, '*');
+      }
+    });
+  }
+
+  window.sitePdfReply = part => {
+    const request = requests.get(part?.id);
+    if (!request || request.parts[part.index] !== undefined) return;
+    request.parts[part.index] = part.body;
+    request.count++;
+    if (request.count !== part.total) return;
+    clearTimeout(request.timer);
+    requests.delete(part.id);
+    try {
+      const { value, error } = JSON.parse(request.parts.join(''));
+      if (error) request.reject(new Error(error));
+      else request.resolve(value);
+    } catch (error) { request.reject(error); }
+  };
+  window.addEventListener('message', event => {
+    if (event.source === parent && event.data?.sitePdfReply) window.sitePdfReply(event.data.sitePdfReply);
+  });
+
+  function bytes(base64) {
+    if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(base64);
+    const binary = atob(base64);
+    const buffer = new Uint8Array(binary.length);
+    for (let i = 0; i < buffer.length; i++) buffer[i] = binary.charCodeAt(i);
+    return buffer;
+  }
+  async function initializeLibraries() {
+    if (renderer && writer) return;
+    if (!libraryLoading) libraryLoading = (async () => {
+      const moduleUrl = URL.createObjectURL(new Blob([assets.renderer], { type: 'text/javascript' }));
+      const writerUrl = URL.createObjectURL(new Blob([assets.writer], { type: 'text/javascript' }));
+      try {
+        [renderer] = await Promise.all([
+          import(moduleUrl),
+          new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = writerUrl;
+            script.onload = resolve;
+            script.onerror = () => reject(new Error('無法載入 PDF 輸出工具'));
+            document.head.append(script);
+          }),
+        ]);
+        writer = window.PDFLib;
+        renderer.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([assets.rendererWorker], { type: 'text/javascript' }));
+        if (!writer) throw new Error('無法載入 PDF 輸出工具');
+      } finally {
+        URL.revokeObjectURL(moduleUrl);
+        URL.revokeObjectURL(writerUrl);
+      }
+    })().catch(error => { libraryLoading = null; throw error; });
+    await libraryLoading;
+  }
+
+  let resources;
+  function binaryResource(group, file) {
+    resources ||= JSON.parse(assets.binaryResources);
+    if (!Object.hasOwn(resources[group], file)) throw new Error('缺少 PDF 顯示資源');
+    return bytes(resources[group][file]);
+  }
+  async function useSource(base64) {
+    await initializeLibraries();
+    const previous = loadingTask;
+    if (previous) await previous.destroy().catch(() => {});
+    pdf = null;
+    loadingTask = renderer.getDocument({
+      data: bytes(base64),
+      isEvalSupported: false,
+      useWorkerFetch: false,
+      useSystemFonts: true,
+      CMapReaderFactory: class {
+        async fetch({ name }) { return { cMapData: binaryResource('cmaps', name + '.bcmap'), isCompressed: true }; }
+      },
+      StandardFontDataFactory: class {
+        async fetch({ filename }) { return binaryResource('standard_fonts', filename); }
+      },
+      WasmFactory: class {
+        async fetch({ filename }) { return binaryResource('wasm', filename); }
+      },
+    });
+    pdf = await loadingTask.promise;
+    source = base64;
+  }
+
+  function show(next) {
+    setDocumentFocus(false);
+    mode = next; status('');
+    for (const id of ['library', 'editor', 'filler']) $(id).hidden = id !== mode;
+    window.scrollTo(0, 0);
+  }
+  async function work(action, waiting) {
+    if (busy) return;
+    busy = true;
+    status(waiting);
+    try { await action(); } catch (error) { status(describe(error)); }
+    finally { busy = false; }
+  }
+  function switchDocument(next, fresh, draft) {
+    persisted = !fresh; pageIndex = draft?.pageIndex ?? 0; zoom = 1; selected = ''; tool = ''; copySource = undefined; dirty = fresh;
+    values = {};
+    undoStack.length = 0;
+    completed.clear();
+    completions.clear();
+    fieldRefresh.clear();
+    dateOverrides.clear();
+    suggestions.clear();
+    $('ai-feedback').textContent = '';
+    const previousFields = new Map(draft?.template.fields.map(field => [field.key, field.type]));
+    for (const f of template.fields) {
+      const reuse = draft && !f.fixed && previousFields.get(f.key) === f.type;
+      values[f.key] ??= reuse ? draft.values[f.key] ?? f.default : f.default;
+      if (reuse && draft.completed.has(f.key)) completed.add(f.key);
+      if (reuse && draft.dateOverrides.has(f.key)) dateOverrides.set(f.key, draft.dateOverrides.get(f.key));
+    }
+    clearOutput();
+    show(next);
+    if (next === 'editor') {
+      $('template-name').value = template.name;
+      syncTools();
+      renderFieldPanel();
+      renderReview();
+    } else {
+      $('fill-title').textContent = template.name;
+      renderInputs();
+    }
+    return renderPage();
+  }
+  function open(id, next) {
+    void work(async () => {
+      const saved = await ask('load', { id });
+      await useSource(saved.source);
+      template = saved.template;
+      await switchDocument(next, false);
+    }, '正在載入 PDF…');
+  }
+
+  function readBrowserFile(file, max) {
+    if (file.size > max * 1024 * 1024) return Promise.reject(new Error('檔案大小超過 ' + max + ' MB'));
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve({ name: file.name, mime: file.type, source: String(reader.result).split(',')[1] });
+      reader.onerror = () => reject(new Error('無法讀取檔案'));
+      reader.readAsDataURL(file);
+    });
+  }
+  async function importPdf(data) {
+    if (!data) { status(''); return; }
+    await useSource(data.source);
+    template = { id: uuid(), name: data.name.replace(/\.pdf$/i, '').trim() || '我的表單', pages: pdf.numPages, fields: [] };
+    await switchDocument('editor', true);
+  }
+  async function importDocument(data) {
+    if (!data) { status(''); return; }
+    const kind = office.documentKind(data.name, data.mime);
+    if (!kind) throw new Error('請選擇 PDF、Word（.docx）或 Excel（.xlsx、.xls）。舊版 .doc 請先在 Word 另存為 .docx。');
+    if (kind === 'pdf') { await importPdf(data); return; }
+    status('正在轉換 ' + (kind === 'docx' ? 'Word' : 'Excel') + ' 版面…');
+    await initializeLibraries();
+    const converted = await office.createPdf(bytes(data.source), kind, assets, writer, page => {
+      status('正在轉換第 ' + page + ' 頁…');
+    });
+    await importPdf({ name: data.name.replace(/\.[^.]+$/, '') + '.pdf', source: converted });
+  }
+  $('import').onclick = () => {
+    if (busy) return;
+    if (!native) $('document-file').click();
+    else void work(async () => importDocument(await ask('pick')), '');
+  };
+  $('document-file').onchange = e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) void work(async () => importDocument(await readBrowserFile(file, 20)), '正在開啟文件…');
+  };
+  async function importFormPhoto(data) {
+    if (!data) { status(''); return; }
+    await initializeLibraries();
+    const image = new Image();
+    image.src = 'data:' + (data.mime || 'image/jpeg') + ';base64,' + data.source;
+    try { await image.decode(); }
+    catch { throw new Error('無法開啟照片，請重新拍攝或選擇 JPEG、PNG。'); }
+    const scale = Math.min(1, 2480 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = element('canvas', { width: Math.round(image.naturalWidth * scale), height: Math.round(image.naturalHeight * scale) });
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const form = await writer.PDFDocument.create();
+    const page = form.addPage(canvas.width > canvas.height ? [841.89, 595.28] : [595.28, 841.89]);
+    const photo = await form.embedJpg(canvas.toDataURL('image/jpeg', .9));
+    const { width, height } = photo.scaleToFit(page.getWidth(), page.getHeight());
+    page.drawImage(photo, { x: (page.getWidth() - width) / 2, y: (page.getHeight() - height) / 2, width, height });
+    await importPdf({ name: data.name.replace(/\.[^.]+$/, '') + '.pdf', source: await form.saveAsBase64() });
+  }
+  for (const [id, kind, inputId] of [
+    ['take-form-photo', 'camera', 'camera-file'], ['pick-form-photo', 'library', 'form-photo-file'],
+  ]) {
+    $(id).onclick = () => {
+      if (busy) return;
+      if (!native) $(inputId).click();
+      else void work(async () => importFormPhoto(await ask('pickFormPhoto', { kind })), '');
+    };
+    $(inputId).onchange = e => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (file) void work(async () => importFormPhoto(await readBrowserFile(file, 10)), '正在開啟表單照片…');
+    };
+  }
+  $('template-name').oninput = () => { dirty = true; };
+  $('edit-template').onclick = () => {
+    if (mode !== 'filler' || busy) return;
+    fillDraft = {
+      template: JSON.parse(JSON.stringify(template)),
+      pageIndex,
+      values,
+      completed: new Set(completed),
+      dateOverrides: new Map(dateOverrides),
+    };
+    void work(() => switchDocument('editor', false, fillDraft));
+    $('editor-back').textContent = '返回填寫';
+  };
+  function returnToFill(restoreTemplate) {
+    const draft = fillDraft;
+    fillDraft = undefined;
+    if (restoreTemplate) template = draft.template;
+    return switchDocument('filler', false, draft);
+  }
+  $('editor-back').onclick = () => {
+    activeGesture?.();
+    if (!dirty || window.confirm('返回將捨棄這次未儲存的欄位修改。')) {
+      void work(() => fillDraft ? returnToFill(true) : ask('exit'));
+    }
+  };
+  $('save').onclick = () => void work(async () => {
+    const name = $('template-name').value.trim();
+    if (!name) { $('template-name').focus(); throw new Error('請輸入範本名稱。'); }
+    if (!template.fields.length) throw new Error('請先框選至少一個欄位。');
+    template.name = name;
+    await ask('save', { template: { ...template, fieldCount: template.fields.length }, source: persisted ? undefined : source });
+    persisted = true; dirty = false;
+    if (fillDraft) await returnToFill(false);
+    else await ask('exit');
+  }, '正在儲存範本…');
+
+  function zoomControls() {
+    $('document-zoom').textContent = Math.round(zoom * 100) + '%';
+    $('zoom-out').disabled = zoom <= 1;
+    $('zoom-in').disabled = zoom >= 3;
+    $('zoom-fit').disabled = zoom <= 1;
+  }
+
+  function setDocumentFocus(next, anchor) {
+    if (next === focused) return;
+    activeGesture?.();
+    for (const id of touches.keys()) if (editorViewer.hasPointerCapture(id)) editorViewer.releasePointerCapture(id);
+    touches.clear();
+    viewGesture = undefined;
+    suppressViewerClick = false;
+    focused = next;
+    zoom = 1;
+    $('editor').classList.toggle('focused', focused);
+    document.documentElement.classList.toggle('document-focused', focused);
+    $('document-controls').hidden = !focused;
+    if (pageRoot) pageRoot.style.width = '100%';
+    editorViewer.scrollTo(0, 0);
+    if (focused && anchor && pageRoot) {
+      editorViewer.scrollTop = pageRoot.offsetHeight * anchor.y - editorViewer.clientHeight / 2;
+    }
+    zoomControls();
+  }
+
+  function zoomPage(next, focal, anchor) {
+    if (!focused || !pageRoot) return;
+    zoom = clamp(next, 1, 3);
+    if (!focal) {
+      const frame = editorViewer.getBoundingClientRect();
+      focal = { x: frame.left + frame.width / 2, y: frame.top + frame.height / 2 };
+    }
+    anchor ||= pointer({ clientX: focal.x, clientY: focal.y });
+    pageRoot.style.width = zoom * 100 + '%';
+    const page = pageRoot.getBoundingClientRect();
+    editorViewer.scrollLeft += page.left + anchor.x * page.width - focal.x;
+    editorViewer.scrollTop += page.top + anchor.y * page.height - focal.y;
+    zoomControls();
+  }
+
+  $('close-document').onclick = () => setDocumentFocus(false);
+  $('zoom-out').onclick = () => zoomPage(zoom - .25);
+  $('zoom-in').onclick = () => zoomPage(zoom + .25);
+  $('zoom-fit').onclick = () => zoomPage(1);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && focused) setDocumentFocus(false);
+  });
+
+  function touchPair() {
+    const [a, b] = touches.values();
+    if (!b) return null;
+    return {
+      center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+      distance: Math.hypot(a.x - b.x, a.y - b.y),
+    };
+  }
+  editorViewer.addEventListener('pointerdown', event => {
+    tapToFocus = !tool && !focused;
+    if (!touches.size) suppressViewerClick = false;
+    if (!focused || event.pointerType !== 'touch') return;
+    const point = { x: event.clientX, y: event.clientY };
+    if (!touches.size) {
+      viewGesture = !tool && !event.target.closest('.field-box.selected') ? {
+        kind: 'pan', point, x: editorViewer.scrollLeft, y: editorViewer.scrollTop,
+      } : undefined;
+    }
+    touches.set(event.pointerId, point);
+    if (touches.size !== 2) return;
+    activeGesture?.();
+    const { center, distance } = touchPair();
+    const anchor = pointer({ clientX: center.x, clientY: center.y });
+    viewGesture = { kind: 'pinch', zoom, distance: Math.max(distance, 1), anchor };
+    suppressViewerClick = true;
+    for (const id of touches.keys()) editorViewer.setPointerCapture(id);
+    event.stopPropagation();
+  }, true);
+  editorViewer.addEventListener('pointermove', event => {
+    if (!touches.has(event.pointerId)) return;
+    const point = { x: event.clientX, y: event.clientY };
+    touches.set(event.pointerId, point);
+    if (viewGesture?.kind === 'pinch') {
+      const pair = touchPair();
+      if (pair) zoomPage(viewGesture.zoom * pair.distance / viewGesture.distance, pair.center, viewGesture.anchor);
+    } else if (viewGesture?.kind === 'pan') {
+      const dx = point.x - viewGesture.point.x, dy = point.y - viewGesture.point.y;
+      if (!suppressViewerClick && Math.hypot(dx, dy) < 5) return;
+      if (!suppressViewerClick) editorViewer.setPointerCapture(event.pointerId);
+      suppressViewerClick = true;
+      editorViewer.scrollTo(viewGesture.x - dx, viewGesture.y - dy);
+    }
+  }, true);
+  function releaseTouch(event) {
+    if (!touches.delete(event.pointerId)) return;
+    if (touches.size < 2) viewGesture = undefined;
+  }
+  editorViewer.addEventListener('pointerup', releaseTouch, true);
+  editorViewer.addEventListener('pointercancel', releaseTouch, true);
+  editorViewer.addEventListener('click', event => {
+    if (suppressViewerClick && event.detail) {
+      suppressViewerClick = false;
+      event.stopPropagation();
+      event.preventDefault();
+    }
+  }, true);
+  editorViewer.addEventListener('wheel', event => {
+    if (!focused || (!event.ctrlKey && !event.metaKey)) return;
+    event.preventDefault();
+    zoomPage(zoom * Math.exp(-event.deltaY * .008), { x: event.clientX, y: event.clientY });
+  }, { passive: false });
+
+  function pageControls() {
+    const editing = mode === 'editor';
+    const host = $(editing ? 'editor-pages' : 'fill-pages');
+    const go = (index, nextZoom = zoom) => void work(async () => {
+      activeGesture?.();
+      if (index !== pageIndex) $('ai-feedback').textContent = '';
+      pageIndex = index; zoom = nextZoom; selected = '';
+      if (mode === 'editor') { syncTools(); renderFieldPanel(); renderReview(); }
+      await renderPage();
+    });
+    host.replaceChildren(
+      button('‹', () => go(pageIndex - 1), '', { 'aria-label': '上一頁', disabled: pageIndex === 0 }),
+      element('span', { text: (pageIndex + 1) + ' / ' + pdf.numPages + ' 頁' }),
+      button('›', () => go(pageIndex + 1), '', { 'aria-label': '下一頁', disabled: pageIndex + 1 >= pdf.numPages }),
+    );
+    if (!editing) host.append(
+      button('−', () => go(pageIndex, zoom - .5), '', { 'aria-label': '縮小 PDF', disabled: zoom <= 1 }),
+      button('＋', () => go(pageIndex, zoom + .5), '', { 'aria-label': '放大 PDF', disabled: zoom >= 2.5 }),
+    );
+  }
+
+  async function renderPage() {
+    pageControls();
+    const current = ++rendering;
+    const p = await pdf.getPage(pageIndex + 1);
+    if (current !== rendering) return;
+    const viewport = p.getViewport({ scale: 1 });
+    const pixels = p.getViewport({ scale: Math.min(3, 2200 / Math.max(viewport.width, viewport.height)) });
+    const viewer = $(mode === 'editor' ? 'editor-viewer' : 'fill-viewer');
+    const canvas = element('canvas');
+    canvas.width = Math.ceil(pixels.width); canvas.height = Math.ceil(pixels.height);
+    pageRoot = element('div', { class: 'page', 'aria-label': 'PDF 頁面 ' + (pageIndex + 1) });
+    pageRoot.style.aspectRatio = viewport.width + ' / ' + viewport.height;
+    pageRoot.style.width = zoom * 100 + '%';
+    fieldLayer = element('div', { class: 'overlay', 'aria-label': 'PDF 欄位圖層' });
+    pageRoot.append(canvas, fieldLayer);
+    viewer.replaceChildren(pageRoot);
+    if (mode === 'editor') {
+      viewer.scrollTo(0, 0);
+      pageRoot.tabIndex = 0;
+      pageRoot.onclick = event => {
+        if (tapToFocus && !tool && !focused && !busy && !event.target.closest('button')) {
+          setDocumentFocus(true, pointer(event));
+        }
+      };
+      pageRoot.onkeydown = event => {
+        if (event.target === pageRoot && !tool && !focused && !busy && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          setDocumentFocus(true);
+        }
+      };
+    }
+    await p.render({ canvas, viewport: pixels }).promise;
+    if (current === rendering) renderOverlay();
+  }
+
+  function overlaps(box, other) {
+    const w = Math.min(box.x + box.w, other.x + other.w) - Math.max(box.x, other.x);
+    const h = Math.min(box.y + box.h, other.y + other.h) - Math.max(box.y, other.y);
+    return w > 0 && h > 0 && w * h >= .8 * Math.min(box.w * box.h, other.w * other.h);
+  }
+
+  function findFormCells(canvas) {
+    const scale = Math.min(1, 1150 / Math.max(canvas.width, canvas.height));
+    const w = Math.round(canvas.width * scale);
+    const h = Math.round(canvas.height * scale);
+    const sample = element('canvas', { width: w, height: h });
+    const context = sample.getContext('2d', { willReadFrequently: true });
+    context.drawImage(canvas, 0, 0, w, h);
+    const pixels = context.getImageData(0, 0, w, h).data;
+    const available = new Uint8Array(w * h);
+    for (let i = 0; i < available.length; i++) {
+      const j = i * 4;
+      available[i] = pixels[j] * .21 + pixels[j + 1] * .72 + pixels[j + 2] * .07 >= 209 ? 1 : 0;
+    }
+    const queue = new Int32Array(available.length);
+    const boxes = [];
+    let end;
+    const visit = i => { if (available[i]) { available[i] = 0; queue[end++] = i; } };
+    for (let start = 0; start < available.length; start++) {
+      if (!available[start]) continue;
+      let left = w, top = h, right = 0, bottom = 0;
+      end = 0;
+      visit(start);
+      for (let head = 0; head < end; head++) {
+        const cell = queue[head];
+        const x = cell % w, y = Math.floor(cell / w);
+        left = Math.min(left, x); top = Math.min(top, y);
+        right = Math.max(right, x); bottom = Math.max(bottom, y);
+        if (x > 0) visit(cell - 1);
+        if (x < w - 1) visit(cell + 1);
+        if (y > 0) visit(cell - w);
+        if (y < h - 1) visit(cell + w);
+      }
+      const width = right + 1 - left, height = bottom + 1 - top;
+      if (left === 0 || top === 0 || right === w - 1 || bottom === h - 1 ||
+          width / w < .01 || height / h < .008 || height / h > .65 ||
+          end / (w * h) < .00017 || end / (width * height) < .86) continue;
+      boxes.push({ x: left / w, y: top / h, w: width / w, h: height / h });
+    }
+    return boxes.sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 80)
+      .sort((a, b) => a.y - b.y || a.x - b.x);
+  }
+
+  function markFormCells(canvas) {
+    const context = canvas.getContext('2d');
+    const fontSize = Math.max(15, Math.round(Math.max(canvas.width, canvas.height) / 94));
+    context.font = 'bold ' + fontSize + 'px sans-serif';
+    context.textBaseline = 'top';
+    return new Map(findFormCells(canvas).map((box, index) => {
+      const id = 'B' + String(index + 1).padStart(2, '0');
+      const x = box.x * canvas.width, y = box.y * canvas.height;
+      const width = context.measureText(id).width + 6;
+      const left = Math.min(x, canvas.width - width);
+      const top = Math.min(y, canvas.height - fontSize - 4);
+      context.strokeStyle = '#185bd4';
+      context.lineWidth = 2;
+      context.strokeRect(x, y, box.w * canvas.width, box.h * canvas.height);
+      context.fillStyle = '#185bd4';
+      context.fillRect(left, top, width, fontSize + 4);
+      context.fillStyle = '#fff';
+      context.fillText(id, left + 3, top + 2);
+      return [id, box];
+    }));
+  }
+
+  const aiFeedback = message => { $('ai-feedback').textContent = message; };
+  const currentSuggestions = () => suggestions.get(pageIndex) ?? [];
+
+  function renderReview() {
+    const fields = currentSuggestions();
+    $('ai-review').hidden = !fields.length;
+    $('review-fields').hidden = !fields.length;
+    $('review-fields').textContent = '查看 ' + fields.length + ' 個建議';
+    $('ai-review-title').textContent = '第 ' + (pageIndex + 1) + ' 頁的 AI 建議';
+    $('ai-fields').replaceChildren(...fields.map(field => {
+      const check = element('input', { type: 'checkbox', id: 'suggestion-' + field.id, checked: field.checked });
+      check.addEventListener('change', () => chooseSuggestion(field, check.checked));
+      return element('label', { class: 'ai-choice' }, [check, element('span', { text: field.label + ' · ' + labels[field.type] })]);
+    }));
+    $('accept-fields').disabled = !fields.some(field => field.checked);
+  }
+
+  function chooseSuggestion(field, checked) {
+    field.checked = checked;
+    $('suggestion-' + field.id).checked = checked;
+    $('accept-fields').disabled = !currentSuggestions().some(item => item.checked);
+    renderOverlay();
+  }
+
+  $('review-fields').onclick = () => $('ai-review').scrollIntoView({ block: 'center', behavior: 'smooth' });
+  $('discard-fields').onclick = () => {
+    suggestions.delete(pageIndex);
+    aiFeedback('');
+    syncTools(); renderReview(); renderOverlay();
+  };
+  $('accept-fields').onclick = () => {
+    if (busy) return;
+    const added = [];
+    const before = snapshotFields();
+    for (const field of currentSuggestions()) {
+      if (!field.checked || template.fields.some(item => item.page === pageIndex && overlaps(field.box, item.box))) continue;
+      const { id, label, type, box } = field;
+      template.fields.push({ id, key: id, label, type, box, page: pageIndex, default: defaults[type], fixed: false });
+      added.push(id);
+    }
+    suggestions.delete(pageIndex);
+    if (added.length) {
+      rememberFields(before);
+      dirty = true; selected = added[0]; tool = ''; copySource = undefined;
+      syncTools(); renderFieldPanel();
+    }
+    renderReview(); renderOverlay();
+    aiFeedback(added.length ? '已加入 ' + added.length + ' 個欄位。可拖曳框線微調。' : '沒有可加入的新欄位。');
+  };
+
+  async function recognizePage() {
+    const control = $('recognize-fields');
+    control.disabled = true;
+    control.textContent = 'AI 辨識中…';
+    aiFeedback('');
+    try {
+      const index = pageIndex;
+      const p = await pdf.getPage(index + 1);
+      const original = p.getViewport({ scale: 1 });
+      const viewport = p.getViewport({ scale: Math.min(3, 1920 / Math.max(original.width, original.height)) });
+      const canvas = element('canvas', { width: Math.ceil(viewport.width), height: Math.ceil(viewport.height) });
+      await p.render({ canvas, viewport }).promise;
+      const cells = markFormCells(canvas);
+      const result = await ask('recognize', { source: canvas.toDataURL('image/jpeg', .87).split(',')[1] });
+      const existing = template.fields.filter(field => field.page === index);
+      const fields = [];
+      for (const field of result) {
+        const box = field.boxId ? cells.get(field.boxId) : field.box;
+        if (!box || [...existing, ...fields].some(item => overlaps(box, item.box))) continue;
+        fields.push({ label: field.label, type: field.type, box, id: uuid(), checked: true });
+      }
+      fields.sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+      suggestions.set(index, fields);
+      aiFeedback(fields.length ? '' : '這一頁沒有新的建議欄位，可以手動框選。');
+      tool = ''; selected = '';
+      syncTools(); renderFieldPanel(); renderReview(); renderOverlay();
+    } catch (error) {
+      aiFeedback(describe(error));
+    } finally {
+      control.disabled = false;
+      control.textContent = 'AI 辨識這一頁';
+    }
+  }
+  const aiConsent = $('ai-consent');
+  $('cancel-recognition').onclick = () => aiConsent.close();
+  $('confirm-recognition').onclick = () => aiConsent.close('recognize');
+  $('recognize-fields').onclick = () => {
+    if (busy || !pdf) return;
+    if (typeof aiConsent.showModal === 'function') {
+      aiConsent.returnValue = '';
+      aiConsent.showModal();
+    } else if (window.confirm('系統會將目前頁面的圖片傳給 OpenAI。確認這頁適合上傳並開始辨識？')) {
+      void work(recognizePage);
+    }
+  };
+  aiConsent.addEventListener('close', () => {
+    if (aiConsent.returnValue === 'recognize') void work(recognizePage);
+  });
+
+  function syncTools() {
+    for (const b of $('field-tools').children) {
+      const active = !copySource && b.dataset.type === tool;
+      b.setAttribute('aria-pressed', active);
+      b.classList.toggle('active', active);
+    }
+    $('browse').classList.toggle('active', !tool);
+    $('cancel-draw').hidden = !tool;
+    $('cancel-draw').textContent = copySource ? '取消放置' : '取消框選';
+    $('placement-hint').hidden = !copySource;
+    $('selected-actions').hidden = !selected || !!tool;
+    $('undo').disabled = !undoStack.length;
+    $('editor-hint').textContent = copySource ? '' : tool ? '在表單上拖曳，框選「' + labels[tool] + '」要填寫的範圍。'
+      : '點一下表單空白處可進入放大編輯，或先選欄位類型框選位置。';
+  }
+  for (const [type, name] of Object.entries(labels)) {
+    const b = button(name, () => {
+      activeGesture?.();
+      tool = type; selected = ''; copySource = undefined;
+      syncTools(); renderOverlay(); renderFieldPanel();
+    });
+    b.dataset.type = type;
+    b.dataset.fieldType = type;
+    $('field-tools').append(b);
+  }
+  function cancelDraw() {
+    activeGesture?.();
+    if (!copySource) selected = '';
+    tool = ''; copySource = undefined; syncTools(); renderOverlay(); renderFieldPanel();
+  }
+  $('browse').onclick = cancelDraw;
+  $('cancel-draw').onclick = cancelDraw;
+
+  function snapshotFields() {
+    return { fields: JSON.stringify(template.fields), selected, pageIndex };
+  }
+  function rememberFields(snapshot = snapshotFields()) {
+    undoStack.push(snapshot);
+    if (undoStack.length > 35) undoStack.shift();
+    $('undo').disabled = false;
+  }
+  $('undo').onclick = () => void work(async () => {
+    activeGesture?.();
+    const previous = undoStack.pop();
+    if (!previous) return;
+    const changedPage = pageIndex !== previous.pageIndex;
+    template.fields = JSON.parse(previous.fields);
+    pageIndex = previous.pageIndex;
+    tool = ''; copySource = undefined; selected = previous.selected; dirty = true;
+    status('已回到上一步。');
+    syncTools(); renderFieldPanel(); renderReview();
+    if (changedPage) await renderPage();
+    else renderOverlay();
+  });
+
+  const clamp = (n, min = 0, max = 1) => Math.min(max, Math.max(min, n));
+  function pointer(e) {
+    const rect = pageRoot.getBoundingClientRect();
+    return { x: clamp((e.clientX - rect.left) / rect.width), y: clamp((e.clientY - rect.top) / rect.height) };
+  }
+  const rectFrom = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+  function place(node, box) {
+    Object.assign(node.style, { left: box.x * 100 + '%', top: box.y * 100 + '%', width: box.w * 100 + '%', height: box.h * 100 + '%' });
+  }
+
+  function copiedBox(field, point) {
+    const { w, h } = field.box;
+    return { x: clamp(point.x - w / 2, 0, 1 - w), y: clamp(point.y - h / 2, 0, 1 - h), w, h };
+  }
+
+  function addEditorField(box, type, original) {
+    const id = uuid();
+    rememberFields();
+    template.fields.push(original ? {
+      ...original, id, key: id, label: original.label.slice(0, 56) + '（副本）',
+      page: pageIndex, box, quickValues: original.quickValues ? [...original.quickValues] : undefined,
+    } : { id, key: id, type, label: labels[type] + ' ' + (template.fields.length + 1),
+      page: pageIndex, box, default: defaults[type], fixed: false });
+    dirty = true; selected = id; tool = ''; copySource = undefined;
+    syncTools(); renderOverlay(); renderFieldPanel();
+  }
+
+  function gesture(target, event, move, end) {
+    const { pointerId } = event;
+    event.preventDefault();
+    target.setPointerCapture(pointerId);
+    const onMove = e => { if (e.pointerId === pointerId) move(e); };
+    function clean() {
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', finish);
+      target.removeEventListener('pointercancel', finish);
+      target.removeEventListener('lostpointercapture', finish);
+      activeGesture = undefined;
+      if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+    }
+    function finish(e) {
+      if (e.pointerId !== pointerId) return;
+      clean();
+      end(e, e.type !== 'pointerup');
+    }
+    activeGesture = () => { clean(); end(event, true); };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', finish);
+    target.addEventListener('pointercancel', finish);
+    target.addEventListener('lostpointercapture', finish);
+  }
+  function draw(event) {
+    if (!tool || !event.isPrimary || activeGesture || event.button !== 0) return;
+    const start = pointer(event);
+    const type = tool;
+    const original = copySource;
+    const region = element('div', { class: original ? 'region copy-region' : 'region', 'data-field-type': type });
+    const boxAt = point => original ? copiedBox(original, point) : rectFrom(start, point);
+    if (original) place(region, boxAt(start));
+    fieldLayer.append(region);
+    gesture(fieldLayer, event, e => place(region, boxAt(pointer(e))), (e, cancel) => {
+      region.remove();
+      if (cancel) return;
+      const box = boxAt(pointer(e));
+      if (box.w < .008 || box.h < .005) return;
+      addEditorField(box, type, original);
+    });
+  }
+
+  function moveBox(event, field, node, resize) {
+    event.stopPropagation();
+    if (tool || selected !== field.id || !event.isPrimary || activeGesture || event.button !== 0) return;
+    const first = pointer(event);
+    const original = { ...field.box };
+    const at = e => {
+      const now = pointer(e); const dx = now.x - first.x; const dy = now.y - first.y;
+      return resize
+        ? { ...original, w: clamp(original.w + dx, .008, 1 - original.x), h: clamp(original.h + dy, .005, 1 - original.y) }
+        : { ...original, x: clamp(original.x + dx, 0, 1 - original.w), y: clamp(original.y + dy, 0, 1 - original.h) };
+    };
+    gesture(node, event, e => place(node, at(e)), (e, cancel) => {
+      if (!cancel) {
+        const box = at(e);
+        if (Object.keys(box).some(key => Math.abs(box[key] - original[key]) > .0001)) {
+          rememberFields();
+          field.box = box; dirty = true;
+        }
+      }
+      place(node, field.box);
+    });
+  }
+
+  function renderOverlay() {
+    if (!fieldLayer || !template) return;
+    const stage = fieldLayer;
+    stage.replaceChildren();
+    stage.classList.toggle('marking', mode === 'editor' && !!tool);
+    stage.classList.toggle('preview', mode === 'filler' || !!output);
+    stage.onpointerdown = mode === 'editor' && tool ? draw : null;
+    if (mode === 'filler') {
+      void drawPreview(stage).catch(error => status(describe(error)));
+      return;
+    }
+    for (const field of template.fields.filter(f => f.page === pageIndex)) {
+      const active = !tool && selected === field.id;
+      const node = button('', () => {
+        if (tool) return;
+        selected = field.id; syncTools(); renderOverlay(); renderFieldPanel();
+      }, 'field-box' + (active ? ' selected' : '') + (field.coverOriginal ? ' cover-original' : ''),
+      { 'aria-label': '欄位 ' + field.label + '，' + labels[field.type],
+        'aria-pressed': active, 'data-field-type': field.type });
+      const text = field.coverOriginal && field.default && ['text', 'number', 'date'].includes(field.type)
+        ? field.type === 'date' ? formatDateText(field.default, field.dateFormat) : field.default : field.label;
+      node.append(element('span', { class: 'box-label', text }));
+      if (tool) node.style.pointerEvents = 'none';
+      if (active) {
+        node.onpointerdown = e => moveBox(e, field, node, false);
+        const handle = element('span', { class: 'resize' });
+        handle.style.pointerEvents = 'auto';
+        handle.onpointerdown = e => moveBox(e, field, node, true);
+        node.append(handle);
+      }
+      place(node, field.box);
+      stage.append(node);
+    }
+    for (const field of currentSuggestions()) {
+      const node = button('', () => chooseSuggestion(field, !field.checked), 'field-box suggestion', {
+        'aria-label': 'AI 建議 ' + field.label, 'aria-pressed': field.checked,
+      });
+      node.append(element('span', { class: 'box-label', text: field.label }));
+      if (tool) node.style.pointerEvents = 'none';
+      place(node, field.box);
+      stage.append(node);
+    }
+  }
+
+  function inputFor(type, value, onChange, disabled = false) {
+    const input = type === 'text' ? element('textarea', { rows: '2', disabled }) :
+      element('input', { type: type === 'check' ? 'checkbox' : type, disabled });
+    if (type === 'number') input.step = 'any';
+    if (type === 'date') input.lang = 'zh-Hant-TW';
+    if (type === 'check') input.checked = Boolean(value);
+    else input.value = value || '';
+    input.oninput = () => onChange(type === 'check' ? input.checked : input.value);
+    return input;
+  }
+  function formatDateText(value, era) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+    if (!match) return String(value || '');
+    const [, year, month, day] = match.map(Number);
+    const prefix = era === 'roc'
+      ? year >= 1912 ? '民國' + (year - 1911) : '民國前' + (1912 - year)
+      : String(year);
+    return prefix + '年' + month + '月' + day + '日';
+  }
+  function eraPicker(era, change) {
+    const picker = element('select', { 'aria-label': '日期顯示格式' }, [option('gregorian', '西元'), option('roc', '民國')]);
+    picker.value = era === 'roc' ? 'roc' : 'gregorian';
+    picker.onchange = () => change(picker.value);
+    return picker;
+  }
+  function dateInput(value, era, onChangeDate, label, disabled = false) {
+    const display = element('small', { class: 'muted', text: value ? formatDateText(value, era()) : '尚未選擇日期' });
+    const input = inputFor('date', value, next => {
+      onChangeDate(next);
+      display.textContent = next ? formatDateText(next, era()) : '尚未選擇日期';
+    }, disabled);
+    input.setAttribute('aria-label', label);
+    return { node: element('div', { class: 'stack' }, [input, display]), input, display };
+  }
+  function supportsDefault(type) { return type !== 'signature' && type !== 'image'; }
+  const selectedField = () => template?.fields.find(field => field.id === selected);
+
+  function toggleField(field) {
+    void work(async () => {
+      activeGesture?.();
+      const changePage = pageIndex !== field.page;
+      pageIndex = field.page;
+      selected = selected === field.id ? '' : field.id;
+      tool = ''; copySource = undefined;
+      syncTools(); renderFieldPanel(); renderReview();
+      if (changePage) await renderPage();
+      else renderOverlay();
+    });
+  }
+
+  function renderFieldPanel() {
+    const host = $('field-list');
+    const fields = [...template.fields].sort((a, b) => a.page - b.page);
+    host.replaceChildren(...fields.map(field => {
+      const expanded = field.id === selected && !tool;
+      const title = element('span', { class: 'field-summary-label', text: field.label });
+      const summary = button('', () => toggleField(field), 'field-summary', {
+        'aria-expanded': expanded, 'aria-controls': 'settings-' + field.id, id: 'field-row-' + field.id,
+      });
+      summary.append(title, element('small', { class: 'muted', text: labels[field.type] + ' · 第 ' + (field.page + 1) + ' 頁' }),
+        element('span', { text: expanded ? '⌃' : '⌄', 'aria-hidden': 'true' }));
+      const details = element('div', { class: 'field-details stack', id: 'settings-' + field.id, hidden: !expanded },
+        expanded ? fieldSettings(field, title) : []);
+      return element('div', { class: 'editor-field', 'data-field-type': field.type, 'data-expanded': String(expanded) },
+        [summary, details]);
+    }));
+    if (!fields.length) host.append(element('p', { class: 'muted', text: '框選後，欄位會出現在這裡。' }));
+  }
+
+  function fieldSettings(field, title) {
+    const name = element('input', { maxlength: 60 });
+    name.value = field.label;
+    let nameSnapshot = null;
+    name.onfocus = () => { nameSnapshot = snapshotFields(); };
+    name.oninput = () => {
+      const next = name.value.trim() || labels[field.type];
+      if (next === field.label) return;
+      if (nameSnapshot) { rememberFields(nameSnapshot); nameSnapshot = null; }
+      field.label = next;
+      title.textContent = next;
+      dirty = true;
+      renderOverlay();
+    };
+    const synced = element('select', null, [
+      option(field.id, '獨立填寫'),
+      ...template.fields.filter(f => f.id !== field.id && f.type === field.type && f.key !== field.id).map(f =>
+        option(f.id, f.label + '（第 ' + (f.page + 1) + ' 頁）')),
+    ]);
+    const peer = template.fields.find(f => f.id !== field.id && f.key === field.key);
+    if (field.key !== field.id && peer) synced.value = peer.id;
+    synced.onchange = () => {
+      rememberFields();
+      const target = template.fields.find(f => f.id === synced.value);
+      if (target && target.id !== field.id) {
+        field.key = target.key; field.default = target.default; field.fixed = target.fixed;
+        field.quickValues = target.quickValues ? [...target.quickValues] : undefined;
+      } else field.key = field.id;
+      dirty = true; renderFieldPanel();
+    };
+    const synchronize = (change, remember = true) => {
+      if (remember) rememberFields();
+      for (const matching of template.fields.filter(f => f.key === field.key)) Object.assign(matching, change);
+      dirty = true;
+    };
+    const type = element('select', null, Object.entries(labels).map(([value, title]) => option(value, title)));
+    type.value = field.type;
+    type.onchange = () => {
+      synchronize({ type: type.value, default: defaults[type.value], fixed: false, dateFormat: undefined, quickValues: undefined });
+      renderFieldPanel();
+      renderOverlay();
+    };
+    const cover = inputFor('check', field.coverOriginal, value => {
+      rememberFields();
+      field.coverOriginal = value;
+      dirty = true;
+      renderOverlay();
+    });
+    const contents = [meta('欄位名稱', name), meta('欄位類型', type),
+      element('label', { class: 'fixed' }, [cover, element('span', { text: '遮住原有內容（白底覆蓋）' })])];
+    if (peer) contents.push(element('small', { class: 'muted', text: '變更類型會一併更新同步欄位，並清除原來的預設值。' }));
+    if (supportsDefault(field.type)) {
+      let defaultEdited = false;
+      const changeDefault = value => {
+        synchronize({ default: value }, !defaultEdited);
+        defaultEdited = true;
+        if (field.coverOriginal) renderOverlay();
+      };
+      if (field.type === 'check') {
+        const check = inputFor('check', field.default, value => synchronize({ default: value }));
+        contents.push(element('label', { class: 'fixed' }, [check, element('span', { text: '預設勾選（開啟後會先打勾）' })]));
+      } else if (field.type === 'date') {
+        const date = dateInput(field.default, () => field.dateFormat, changeDefault, '預設日期');
+        date.input.onfocus = () => { defaultEdited = false; };
+        contents.push(meta('日期格式', eraPicker(field.dateFormat, value => {
+          rememberFields();
+          field.dateFormat = value;
+          dirty = true;
+          renderFieldPanel();
+          renderOverlay();
+        })), meta('預設日期', date.node));
+      } else {
+        const input = inputFor(field.type, field.default, changeDefault);
+        input.onfocus = () => { defaultEdited = false; };
+        contents.push(meta('預設值', input));
+      }
+      const fixed = element('input', { type: 'checkbox' });
+      fixed.checked = field.fixed;
+      fixed.oninput = () => synchronize({ fixed: fixed.checked });
+      contents.push(element('label', { class: 'fixed' }, [fixed, element('span', { text: '固定使用預設值' })]));
+    }
+    if (synced.options.length > 1) contents.push(meta('同步填寫', synced));
+    contents.push(element('div', { class: 'row field-actions' }, [
+      button('複製欄位並放置', () => beginCopy(field)),
+      button('刪除此欄位', () => deleteField(field), 'danger'),
+    ]));
+    return contents;
+  }
+
+  function beginCopy(field) {
+    if (!field || busy) return;
+    activeGesture?.();
+    selected = field.id;
+    copySource = field;
+    tool = field.type;
+    syncTools(); renderOverlay(); renderFieldPanel();
+    if (!focused) editorViewer.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+
+  function deleteField(field) {
+    if (!field || busy) return;
+    activeGesture?.();
+    rememberFields();
+    template.fields = template.fields.filter(candidate => candidate.id !== field.id);
+    selected = ''; dirty = true;
+    syncTools(); renderOverlay(); renderFieldPanel();
+  }
+
+  $('copy-field').onclick = () => beginCopy(selectedField());
+  $('delete-field').onclick = () => deleteField(selectedField());
+  $('field-settings').onclick = () => {
+    setDocumentFocus(false);
+    $('field-row-' + selected)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  };
+
+  function setValue(key, value) {
+    if (values[key] !== value) completed.delete(key);
+    values[key] = value;
+    completions.get(key)?.refresh();
+    fieldRefresh.get(key)?.();
+    updateFillProgress();
+    clearOutput();
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => { if (mode === 'filler') renderOverlay(); }, 90);
+  }
+  function updateFillProgress() {
+    const total = completions.size;
+    $('fill-progress').textContent = total > 0 ? '已完成 ' + completed.size + ' / ' + total + ' 個可填寫欄位' : '';
+  }
+
+  function savedValues(field) {
+    return Array.isArray(field.quickValues)
+      ? field.quickValues.filter(value => typeof value === 'string' && value.length > 0 && value.length <= 120).slice(0, 12) : [];
+  }
+  async function saveQuickValues(field, items) {
+    const fields = template.fields.map(candidate => candidate.key === field.key ? { ...candidate, quickValues: items } : candidate);
+    await ask('save', { template: { ...template, fields, fieldCount: fields.length } });
+    for (const entry of template.fields) if (entry.key === field.key) entry.quickValues = items;
+  }
+
+  function quickValuePanel(field, input) {
+    const chips = element('div', { class: 'row quick-values' });
+    const command = button('儲存為常用值', () => void work(async () => {
+      const current = String(values[field.key] ?? '').trim();
+      if (!current) { input.focus(); return; }
+      if (current.length > 120) throw new Error('常用值最多可儲存 120 個字。');
+      if (field.type === 'number' && !Number.isFinite(Number(current))) throw new Error('請輸入有效數字。');
+      const before = savedValues(field);
+      const exists = before.includes(current);
+      const after = exists ? before.filter(value => value !== current) : [current, ...before];
+      if (after.length > 12) throw new Error('每個欄位最多 12 組常用值，請先移除一組。');
+      await saveQuickValues(field, after);
+      redraw();
+      status(exists ? '已移除此常用值。' : '已儲存，下次填寫時也能使用。');
+    }), 'quick-command');
+    function redrawCommand() {
+      const current = String(values[field.key] ?? '').trim();
+      command.disabled = !current;
+      command.textContent = savedValues(field).includes(current) ? '移除這個常用值' : '儲存為常用值';
+    }
+    function redraw() {
+      chips.replaceChildren(...savedValues(field).map(value => button(value, () => {
+        input.value = value;
+        setValue(field.key, input.value);
+      }, '', { 'aria-label': '填入常用值 ' + value })));
+      chips.hidden = !chips.childElementCount;
+      redrawCommand();
+    }
+    fieldRefresh.set(field.key, redrawCommand);
+    redraw();
+    return element('div', { class: 'stack' }, [chips, element('div', { class: 'row' }, [command])]);
+  }
+  function renderInputs() {
+    const host = $('fill-fields');
+    const groups = new Map();
+    for (const field of template.fields) {
+      if (!groups.has(field.key)) groups.set(field.key, field);
+    }
+    completions.clear();
+    fieldRefresh.clear();
+    host.replaceChildren(element('h2', { text: '填寫欄位' }), ...[...groups.values()].map(field => {
+      let input;
+      if (field.type === 'signature' || field.type === 'image') {
+        const wrapper = element('div', { class: 'mark-picker' });
+        function refresh() {
+          wrapper.replaceChildren();
+          if (values[field.key]) wrapper.append(element('img', { src: values[field.key], class: 'media-preview', alt: field.label }));
+          wrapper.append(button(field.type === 'signature' ? '手寫簽名' : '選擇圖片', () => {
+            if (field.type === 'signature') openSignature(wrapper, field.key, refresh);
+            else pickImage(field.key, refresh);
+          }, '', { 'aria-label': (field.type === 'signature' ? '簽名 ' : '選擇圖片 ') + field.label }));
+          if (values[field.key]) wrapper.append(button('清除', () => { setValue(field.key, ''); refresh(); }));
+        }
+        refresh(); input = wrapper;
+      } else if (field.type === 'date') {
+        const era = () => dateOverrides.get(field.key) || field.dateFormat;
+        const date = dateInput(values[field.key], era, value => setValue(field.key, value), field.label, field.fixed);
+        input = date.node;
+        date.node.append(eraPicker(era(), next => {
+          dateOverrides.set(field.key, next);
+          if (date.input.value) date.display.textContent = formatDateText(date.input.value, next);
+          completed.delete(field.key);
+          setValue(field.key, values[field.key]);
+        }));
+      } else if (field.type === 'check') {
+        input = element('label', { class: 'fixed' }, [
+          inputFor('check', values[field.key], value => setValue(field.key, value), field.fixed),
+          element('span', { text: '勾選此項' }),
+        ]);
+      } else input = inputFor(field.type, values[field.key], value => setValue(field.key, value), field.fixed);
+      const item = element('div', { class: 'field-item', 'data-field-type': field.type }, [meta(field.label, input)]);
+      if (!field.fixed && (field.type === 'text' || field.type === 'number')) item.append(quickValuePanel(field, input));
+      const footer = element('div', { class: 'fill-meta' }, [
+        element('small', { class: 'muted', text: (field.fixed ? '固定值 · ' : '') + '第 ' + (field.page + 1) + ' 頁' }),
+      ]);
+      if (!field.fixed) {
+        const done = button('完成此欄', () => {
+          if (completed.has(field.key)) completed.delete(field.key);
+          else {
+            if (input.validity && !input.validity.valid) { input.reportValidity(); return; }
+            completed.add(field.key);
+          }
+          refresh();
+          updateFillProgress();
+        });
+        function refresh() {
+          const checked = completed.has(field.key);
+          item.dataset.complete = String(checked);
+          done.textContent = checked ? '✓ 已完成' : '完成此欄';
+          done.setAttribute('aria-label', (checked ? '重新編輯 ' : '完成填寫 ') + field.label);
+          done.setAttribute('aria-pressed', String(checked));
+          done.classList.toggle('field-done', checked);
+        }
+        refresh();
+        completions.set(field.key, { refresh });
+        footer.append(done);
+      }
+      item.append(footer);
+      return item;
+    }));
+    updateFillProgress();
+  }
+
+  function pickImage(key, refresh) {
+    const accept = async data => {
+      if (!data) return;
+      const mime = data.mime === 'image/png' || (!data.mime && /\.png$/i.test(data.name)) ? 'image/png' : 'image/jpeg';
+      const value = 'data:' + mime + ';base64,' + data.source;
+      const image = new Image();
+      image.src = value;
+      try { await image.decode(); }
+      catch { throw new Error('無法開啟這張圖片，請選擇有效的 PNG 或 JPEG。'); }
+      setValue(key, value);
+      refresh(); status('');
+    };
+    if (native) void work(async () => accept(await ask('pickFieldPhoto')));
+    else {
+      $('image-file').onchange = e => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (file) void work(async () => accept(await readBrowserFile(file, 10)));
+      };
+      $('image-file').click();
+    }
+  }
+
+  function openSignature(wrapper, key, refresh) {
+    const canvas = element('canvas', { width: 640, height: 240, 'aria-label': '手寫簽名區' });
+    const surface = element('div', { class: 'signature-area' }, [canvas]);
+    for (const action of ['contextmenu', 'selectstart', 'dblclick', 'gesturestart', 'gesturechange', 'gestureend']) {
+      surface.addEventListener(action, event => event.preventDefault(), { passive: false });
+    }
+    surface.addEventListener('touchstart', event => { if (event.touches.length > 1) event.preventDefault(); }, { passive: false });
+    const context = canvas.getContext('2d');
+    let marked = false;
+    context.strokeStyle = '#17233a'; context.fillStyle = '#17233a'; context.lineWidth = 4; context.lineCap = 'round'; context.lineJoin = 'round';
+    function point(e) {
+      const r = canvas.getBoundingClientRect();
+      return [(e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height];
+    }
+    canvas.addEventListener('pointerdown', e => {
+      if (!e.isPrimary || activeGesture || e.button !== 0) return;
+      let prev = point(e);
+      acceptSignature.disabled = false;
+      marked = true; context.beginPath(); context.arc(...prev, 2, 0, Math.PI * 2); context.fill();
+      gesture(canvas, e, move => {
+        const p = point(move);
+        context.beginPath(); context.moveTo(...prev); context.lineTo(...p); context.stroke(); prev = p;
+      }, () => {});
+    });
+    const acceptSignature = button('確定簽名', () => {
+      if (marked) { setValue(key, canvas.toDataURL('image/png')); refresh(); }
+    }, 'primary', { disabled: true });
+    const bar = element('div', { class: 'row' }, [
+      button('清除重寫', () => { context.clearRect(0, 0, canvas.width, canvas.height); marked = false; acceptSignature.disabled = true; }),
+      acceptSignature,
+      button('取消', refresh),
+    ]);
+    wrapper.replaceChildren(surface, bar);
+    requestAnimationFrame(() => canvas.scrollIntoView({ block: 'center' }));
+  }
+
+  function linesFor(context, value, maxWidth) {
+    return value.split('\n').flatMap(line => {
+      const result = [];
+      let row = '';
+      for (const char of line) {
+        if (row && context.measureText(row + char).width > maxWidth) { result.push(row); row = char; }
+        else row += char;
+      }
+      result.push(row);
+      return result;
+    });
+  }
+  const hasFieldValue = value => value != null && value !== '' && value !== false;
+
+  async function paintValue(field, value, width, height) {
+    const canvas = document.createElement('canvas');
+    const resolution = Math.min(3, 1900 / Math.max(width, height));
+    canvas.width = Math.max(2, Math.round(width * resolution));
+    canvas.height = Math.max(2, Math.round(height * resolution));
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+    if (field.coverOriginal) {
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, w, h);
+    }
+    if (!hasFieldValue(value)) return canvas;
+    if (field.type === 'image' || field.type === 'signature') {
+      const image = new Image();
+      image.src = value;
+      await image.decode();
+      const scale = Math.min(w / image.naturalWidth, h / image.naturalHeight);
+      const dw = image.naturalWidth * scale, dh = image.naturalHeight * scale;
+      ctx.drawImage(image, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    } else if (field.type === 'check') {
+      const size = Math.min(w, h) * .76;
+      ctx.strokeStyle = '#17233a'; ctx.lineWidth = Math.max(1, size * .1); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(w / 2 - size * .38, h / 2);
+      ctx.lineTo(w / 2 - size * .11, h / 2 + size * .26);
+      ctx.lineTo(w / 2 + size * .42, h / 2 - size * .33);
+      ctx.stroke();
+    } else {
+      const text = field.type === 'date' ? formatDateText(value, dateOverrides.get(field.key) || field.dateFormat) : String(value);
+      const padding = Math.min(w * .055, h * .12, resolution * 3);
+      let size = Math.min(resolution * 12, h * .75);
+      let lines;
+      do {
+        ctx.font = size + 'px "PingFang TC", "Microsoft JhengHei", sans-serif';
+        lines = linesFor(ctx, text, w - 2 * padding);
+        if (lines.length * size * 1.18 <= h - 2 * padding) break;
+        size *= .88;
+      } while (size >= 2);
+      ctx.textBaseline = 'top'; ctx.fillStyle = '#17233a';
+      const y = Math.max(0, (h - lines.length * size * 1.18) / 2);
+      lines.forEach((line, index) => ctx.fillText(line, padding, y + index * size * 1.18, w - 2 * padding));
+    }
+    return canvas;
+  }
+
+  async function drawPreview(stage) {
+    const version = ++previewVersion;
+    const page = await pdf.getPage(pageIndex + 1);
+    const viewport = page.getViewport({ scale: 1 });
+    for (const field of template.fields.filter(f => f.page === pageIndex)) {
+      const value = values[field.key];
+      if (!hasFieldValue(value) && !field.coverOriginal) continue;
+      const view = element('div', { class: 'field-box' });
+      place(view, field.box);
+      const image = await paintValue(field, value, field.box.w * viewport.width, field.box.h * viewport.height);
+      if (version !== previewVersion || stage !== fieldLayer) return;
+      view.append(element('img', { src: image.toDataURL(), alt: field.label }));
+      stage.append(view);
+    }
+  }
+  function clearOutput() {
+    output = null;
+    if (outputUrl) URL.revokeObjectURL(outputUrl);
+    outputUrl = undefined;
+    $('output-actions').hidden = true;
+    $('output-actions').replaceChildren();
+  }
+  $('generate').onclick = () => void work(async () => {
+    clearOutput();
+    const original = await writer.PDFDocument.load(bytes(source), { updateMetadata: false });
+    const pages = original.getPages();
+    const viewports = new Map();
+    for (const field of template.fields) {
+      const value = values[field.key];
+      if (!hasFieldValue(value) && !field.coverOriginal) continue;
+      if (!viewports.has(field.page)) viewports.set(field.page, (await pdf.getPage(field.page + 1)).getViewport({ scale: 1 }));
+      const viewport = viewports.get(field.page);
+      const box = field.box;
+      const left = viewport.width * box.x, bottom = viewport.height * (box.y + box.h);
+      const w = viewport.width * box.w, h = viewport.height * box.h;
+      const [x, y] = viewport.convertToPdfPoint(left, bottom);
+      const [rightX, rightY] = viewport.convertToPdfPoint(left + w, bottom);
+      const [topX, topY] = viewport.convertToPdfPoint(left, bottom - h);
+      const canvas = await paintValue(field, value, w, h);
+      const image = await original.embedPng(canvas.toDataURL('image/png'));
+      pages[field.page].drawImage(image, {
+        x, y, width: Math.hypot(rightX - x, rightY - y), height: Math.hypot(topX - x, topY - y),
+        rotate: writer.degrees(Math.atan2(rightY - y, rightX - x) * 180 / Math.PI),
+      });
+    }
+    const result = await original.save({ updateFieldAppearances: false });
+    const name = template.name.replace(/[\\/:*?"<>|\r\n]/g, '_');
+    const controls = $('output-actions');
+    if (native) {
+      output = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(new Blob([result], { type: 'application/pdf' }));
+      });
+      const send = action => void work(async () => { await ask(action, { name, source: output }); status(''); });
+      controls.append(button('分享／儲存 PDF', () => send('share'), 'primary'), button('列印 PDF', () => send('print')));
+    } else {
+      outputUrl = URL.createObjectURL(new Blob([result], { type: 'application/pdf' }));
+      controls.append(element('a', { class: 'action primary', text: '下載 PDF', href: outputUrl, download: name + '.pdf' }),
+        element('a', { class: 'action', text: '開啟 PDF 列印', href: outputUrl, target: '_blank', rel: 'noopener' }));
+    }
+    controls.hidden = false;
+    status('PDF 已產生。');
+  }, '正在產生 PDF…');
+
+  if (initialSelection) open(initialSelection.id, initialSelection.mode);
+})();

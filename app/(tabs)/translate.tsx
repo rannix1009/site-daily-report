@@ -1,26 +1,35 @@
+import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 import { IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { forceSpeakerOutputAsync } from '@/modules/site-daily-report-audio-route';
 import { AppTheme } from '@/constants/app-theme';
 import { Ionicons } from '@expo/vector-icons';
-import { Audio } from 'expo-av';
+import {
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from 'expo-audio';
+import * as Clipboard from 'expo-clipboard';
 import * as Speech from 'expo-speech';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { useState, useRef, useEffect } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useState, useRef, useEffect } from 'react';
 import { useGlobalContext } from '@/app/context/GlobalContext';
+import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
-import { fetchAiChat, fetchAiTranscription } from '@/lib/aiProxy';
+import { fetchAiChat } from '@/lib/aiProxy';
+import { transcribeAiAudioFile } from '@/lib/aiTranscription';
+import { loadSitePresets } from '@/lib/sitePresets';
 import {
     ActivityIndicator,
     Alert,
     Animated,
     Keyboard,
     KeyboardAvoidingView,
-    LogBox,
     Platform,
     ScrollView,
     StyleSheet,
     Text,
-    TextInput,
     TouchableOpacity,
     TouchableWithoutFeedback,
     View,
@@ -28,6 +37,76 @@ import {
 
 // 語言定義
 type TargetLang = 'thai' | 'vietnamese' | 'english';
+type SpeakerMode = 'engineer' | 'worker';
+type TranslateView = 'translator' | 'history';
+const TRANSLATION_DRAFT_KEY = 'translationDraft_v1';
+const TRANSLATION_HISTORY_KEY = 'translationHistory_v1';
+const MAX_TRANSLATION_HISTORY = 200;
+
+class VoiceTranscriptionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'VoiceTranscriptionError';
+  }
+}
+
+type TranslationDraft = {
+  targetLang?: TargetLang;
+  engineerInput?: string;
+  foreignResult?: string;
+  backTranslation?: string;
+  workerInput?: string;
+  chineseResult?: string;
+  activeSpeaker?: SpeakerMode;
+};
+
+type TranslationHistoryItem = {
+  id: string;
+  timestamp: number;
+  targetLang: TargetLang;
+  mode: SpeakerMode;
+  sourceText: string;
+  translatedText: string;
+  backTranslation?: string;
+};
+
+function isTargetLang(value: unknown): value is TargetLang {
+  return value === 'thai' || value === 'vietnamese' || value === 'english';
+}
+
+function parseTranslationHistory(raw: string | null): TranslationHistoryItem[] {
+  if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || !parsed.every((item): item is TranslationHistoryItem => (
+        item != null
+        && typeof item.id === 'string'
+        && typeof item.timestamp === 'number'
+        && isTargetLang(item.targetLang)
+        && (item.mode === 'engineer' || item.mode === 'worker')
+        && typeof item.sourceText === 'string'
+        && typeof item.translatedText === 'string'
+      ))) throw new Error('翻譯歷史格式無法辨識');
+    return parsed;
+}
+
+function isSuccessfulTranslation(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  return !value.includes('翻譯失敗')
+    && !value.includes('沒有聽清楚')
+    && !value.includes('請再說一次');
+}
+
+function formatHistoryTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleString('zh-TW', {
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
 const LANG_CONFIG: Record<TargetLang, { label: string; flag: string; nativeLabel: string; speechCode: string; placeholder: string; promptFromCn: string; promptToCn: string; jsonKeyFrom: string }> = {
   thai: {
     label: '泰文', flag: '🇹🇭', nativeLabel: 'คนงานไทย (พูดภาษาไทย)',
@@ -72,8 +151,12 @@ function explainOpenAiError(error: unknown): string {
   const msg = String((error as any)?.message || error || '');
   const lower = msg.toLowerCase();
   
-  if (lower.includes('proxy_not_configured') || lower.includes('openai_api_key')) {
-    return 'AI Proxy 尚未設定伺服器端金鑰，請完成後端環境設定。';
+  if (
+    lower.includes('proxy_not_configured')
+    || lower.includes('proxy_url_not_configured')
+    || lower.includes('openai_api_key')
+  ) {
+    return 'AI 服務尚未連線。Expo Go 請確認手機與電腦可連到目前的開發伺服器；正式版請設定 AI Proxy 網址。';
   }
   if (lower.includes('api key not valid') || lower.includes('invalid api key') || lower.includes('incorrect api key') || lower.includes('401')) {
     return 'AI Proxy 驗證失敗，請檢查後端金鑰與 Proxy 設定。';
@@ -88,8 +171,10 @@ function explainOpenAiError(error: unknown): string {
 }
 
 export default function TranslateScreen() {
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const { selectedModel, userVocabulary } = useGlobalContext();
   const bottomInset = useIosBottomInset(16);
+  const dockPadding = useInputBottomPadding(Math.max(bottomInset, 16));
 
   // --- 語言選擇 ---
   const [targetLang, setTargetLang] = useState<TargetLang>('thai');
@@ -105,14 +190,109 @@ export default function TranslateScreen() {
   const [chineseResult, setChineseResult] = useState('');
 
   // --- 系統共用狀態 ---
-  const [activeSpeaker, setActiveSpeaker] = useState<'engineer' | 'worker'>('engineer');
+  const [activeSpeaker, setActiveSpeaker] = useState<SpeakerMode>('engineer');
   const [isProcessing, setIsProcessing] = useState(false);
-  const [recordingMode, setRecordingMode] = useState<'none' | 'engineer' | 'worker'>('none');
-  const [recording, setRecording] = useState<Audio.Recording | null>(null);
+  const [recordingMode, setRecordingMode] = useState<'none' | SpeakerMode>('none');
+  const [recording, setRecording] = useState(false);
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  const [activeView, setActiveView] = useState<TranslateView>('translator');
+  const [translationHistory, setTranslationHistory] = useState<TranslationHistoryItem[]>([]);
+  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
+  const historyRef = useRef<TranslationHistoryItem[]>([]);
+  const historyHydratedRef = useRef(false);
+  const historyLoadPromiseRef = useRef<Promise<TranslationHistoryItem[]> | null>(null);
+
+  useFocusEffect(useCallback(() => () => {
+    setRecording(false);
+    setRecordingMode('none');
+    setIsProcessing(false);
+    void audioRecorder.stop().catch(() => {});
+    void Speech.stop().catch(() => {});
+    void setAudioModeAsync({
+      allowsRecording: false,
+      playsInSilentMode: true,
+      shouldRouteThroughEarpiece: false,
+    }).catch(() => {});
+  }, [audioRecorder]));
 
   // --- 動畫狀態 ---
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const isVoiceInputBusy = isProcessing || recordingMode !== 'none';
+
+  useEffect(() => {
+    let cancelled = false;
+    AsyncStorage.getItem(TRANSLATION_DRAFT_KEY)
+      .then((raw) => {
+        if (cancelled) return;
+        if (raw === null) { setDraftLoaded(true); return; }
+        const draft = JSON.parse(raw) as TranslationDraft;
+        if (!draft || typeof draft !== 'object' || Array.isArray(draft)) throw new Error('翻譯草稿格式無法辨識');
+        if (draft.targetLang === 'thai' || draft.targetLang === 'vietnamese' || draft.targetLang === 'english') {
+          setTargetLang(draft.targetLang);
+        }
+        if (typeof draft.engineerInput === 'string') setEngineerInput(draft.engineerInput);
+        if (typeof draft.foreignResult === 'string') setForeignResult(draft.foreignResult);
+        if (typeof draft.backTranslation === 'string') setBackTranslation(draft.backTranslation);
+        if (typeof draft.workerInput === 'string') setWorkerInput(draft.workerInput);
+        if (typeof draft.chineseResult === 'string') setChineseResult(draft.chineseResult);
+        if (draft.activeSpeaker === 'engineer' || draft.activeSpeaker === 'worker') {
+          setActiveSpeaker(draft.activeSpeaker);
+        }
+        setDraftLoaded(true);
+      })
+      .catch(() => {
+        if (!cancelled) Alert.alert('無法讀取翻譯草稿', '已暫停草稿自動儲存。請重新開啟頁面。');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadPromise = AsyncStorage.getItem(TRANSLATION_HISTORY_KEY)
+      .then(parseTranslationHistory);
+    historyLoadPromiseRef.current = loadPromise;
+    loadPromise
+      .then((items) => {
+        if (cancelled) return;
+        historyRef.current = items;
+        setTranslationHistory(items);
+        historyHydratedRef.current = true;
+      })
+      .catch(() => { if (!cancelled) Alert.alert('無法讀取歷史翻譯', '原有紀錄已保留。'); });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!draftLoaded) return;
+    const timer = setTimeout(() => {
+      const draft: TranslationDraft = {
+        targetLang,
+        engineerInput,
+        foreignResult,
+        backTranslation,
+        workerInput,
+        chineseResult,
+        activeSpeaker,
+      };
+      AsyncStorage.setItem(TRANSLATION_DRAFT_KEY, JSON.stringify(draft)).catch((error) => {
+        console.log('儲存翻譯草稿失敗', error);
+      });
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [
+    activeSpeaker,
+    backTranslation,
+    chineseResult,
+    draftLoaded,
+    engineerInput,
+    foreignResult,
+    targetLang,
+    workerInput,
+  ]);
 
   useEffect(() => {
     if (recordingMode !== 'none') {
@@ -134,7 +314,7 @@ export default function TranslateScreen() {
       pulseAnim.stopAnimation();
       pulseAnim.setValue(1);
     }
-  }, [recordingMode]);
+  }, [pulseAnim, recordingMode]);
 
   // 切換語言時清除結果
   const switchLang = (lang: TargetLang) => {
@@ -147,13 +327,94 @@ export default function TranslateScreen() {
     setWorkerInput('');
   };
 
+  const saveHistoryItems = async (items: TranslationHistoryItem[]) => {
+    await AsyncStorage.setItem(TRANSLATION_HISTORY_KEY, JSON.stringify(items));
+    historyRef.current = items;
+    setTranslationHistory(items);
+  };
+
+  const addTranslationHistory = async (
+    item: Omit<TranslationHistoryItem, 'id' | 'timestamp'>
+  ) => {
+    if (!historyHydratedRef.current) {
+      try { await historyLoadPromiseRef.current; } catch { return; }
+      if (!historyHydratedRef.current) return;
+    }
+    const historyItem: TranslationHistoryItem = {
+      ...item,
+      id: `translation_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      timestamp: Date.now(),
+    };
+    const next = [historyItem, ...historyRef.current].slice(0, MAX_TRANSLATION_HISTORY);
+    try {
+      await saveHistoryItems(next);
+    } catch (error) {
+      console.log('儲存歷史翻譯失敗', error);
+      Alert.alert('歷史紀錄未儲存', '翻譯已完成，但這次的歷史紀錄無法保存，請稍後再試。');
+    }
+  };
+
+  const deleteHistoryItem = (id: string) => {
+    Alert.alert('刪除翻譯紀錄？', '刪除後無法復原。', [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '刪除',
+        style: 'destructive',
+        onPress: () => {
+          const next = historyRef.current.filter((item) => item.id !== id);
+          setExpandedHistoryId((current) => current === id ? null : current);
+          saveHistoryItems(next).catch((error) => {
+            console.log('刪除歷史翻譯失敗', error);
+            Alert.alert('刪除失敗', '暫時無法刪除這筆紀錄，請稍後再試。');
+          });
+        },
+      },
+    ]);
+  };
+
+  const clearTranslationHistory = () => {
+    if (translationHistory.length === 0) return;
+    Alert.alert('清除全部翻譯紀錄？', '全部歷史翻譯將永久刪除。', [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '全部清除',
+        style: 'destructive',
+        onPress: () => {
+          setExpandedHistoryId(null);
+          saveHistoryItems([]).catch((error) => {
+            console.log('清除歷史翻譯失敗', error);
+            Alert.alert('清除失敗', '暫時無法清除歷史紀錄，請稍後再試。');
+          });
+        },
+      },
+    ]);
+  };
+
+  const copyHistoryItem = async (item: TranslationHistoryItem) => {
+    const cfg = LANG_CONFIG[item.targetLang];
+    const sourceLabel = item.mode === 'engineer' ? '中文原文' : `${cfg.label}原文`;
+    const resultLabel = item.mode === 'engineer' ? `${cfg.label}翻譯` : '中文翻譯';
+    const content = [
+      `${sourceLabel}：${item.sourceText}`,
+      `${resultLabel}：${item.translatedText}`,
+      item.backTranslation ? `回翻確認：${item.backTranslation}` : '',
+    ].filter(Boolean).join('\n');
+    try {
+      await Clipboard.setStringAsync(content);
+      Alert.alert('已複製', '翻譯內容已複製到剪貼簿。');
+    } catch (error) {
+      console.log('複製歷史翻譯失敗', error);
+      Alert.alert('複製失敗', '暫時無法複製內容，請稍後再試。');
+    }
+  };
+
   const resetAudioModeForPlayback = async () => {
     try {
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: false,
-        playsInSilentModeIOS: true,
-        staysActiveInBackground: false,
-        playThroughEarpieceAndroid: false,
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+        shouldPlayInBackground: false,
+        shouldRouteThroughEarpiece: false,
       });
       await forceSpeakerOutputAsync();
     } catch (e) {
@@ -175,18 +436,17 @@ export default function TranslateScreen() {
   const startRecording = async (mode: 'engineer' | 'worker') => {
     if (isVoiceInputBusy) return;
     try {
-      const permission = await Audio.requestPermissionsAsync();
-      if (permission.status !== 'granted') {
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
+      if (!permission.granted) {
         Alert.alert('需要權限', '請允許麥克風權限以使用語音紀錄。');
         return;
       }
-      setRecordingMode(mode);
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       
-      const { recording } = await Audio.Recording.createAsync(
-        Audio.RecordingOptionsPresets.HIGH_QUALITY
-      );
-      setRecording(recording);
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+      setRecording(true);
+      setRecordingMode(mode);
       
       // 即時給予錄音回饋
       if (mode === 'engineer') setEngineerInput('🎙️ [聆聽中...]');
@@ -194,7 +454,9 @@ export default function TranslateScreen() {
     } catch (err) {
       console.error('Failed to start recording', err);
       Alert.alert('錄音失敗', '無法啟動麥克風');
+      setRecording(false);
       setRecordingMode('none');
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
     }
   };
 
@@ -208,19 +470,23 @@ export default function TranslateScreen() {
     else setWorkerInput('⏳ [正在解析語音...]');
 
     try {
-      await recording.stopAndUnloadAsync();
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: false, playsInSilentModeIOS: true });
-      const uri = recording.getURI();
-      setRecording(null);
+      await audioRecorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      const uri = audioRecorder.uri;
+      setRecording(false);
       if (!uri) throw new Error('沒有產生錄音檔');
 
       await processTranslation(currentMode as 'engineer' | 'worker', '', uri);
     } catch (err) {
       console.error('Translation error', err);
-      Alert.alert('翻譯失敗', explainOpenAiError(err));
+      Alert.alert(
+        err instanceof VoiceTranscriptionError ? '語音辨識失敗' : '翻譯失敗',
+        explainOpenAiError(err),
+      );
     } finally {
       setIsProcessing(false);
-      setRecording(null);
+      setRecording(false);
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
     }
   };
 
@@ -243,14 +509,16 @@ export default function TranslateScreen() {
     // 0. 讀取 App 內儲存的動態資料作為語音與翻譯的輔助字典
     let dynamicContext = "";
     try {
-      const [presets, forms, materials] = await Promise.all([
-        AsyncStorage.getItem('sitePresets'),
-        AsyncStorage.getItem('elevatorFormDefaults'),
+      const [presetCategories, materials] = await Promise.all([
+        loadSitePresets(),
         AsyncStorage.getItem('curtainWallMaterials')
       ]);
       const contextParts = [];
-      if (presets) contextParts.push(`專案設定詞庫: ${presets.slice(0, 500)}`); 
-      if (forms) contextParts.push(`表單常用詞: ${forms.slice(0, 500)}`);
+      const presetText = presetCategories
+        .map((category) => `${category.title}：${category.items.join('、')}`)
+        .join('；')
+        .slice(0, 500);
+      if (presetText) contextParts.push(`專案設定詞庫: ${presetText}`);
       if (materials) contextParts.push(`現有材料單元: ${materials.slice(0, 500)}`);
       if (contextParts.length > 0) {
         dynamicContext = contextParts.join('；');
@@ -263,23 +531,24 @@ export default function TranslateScreen() {
 
     // 1. 如果有語音檔，先透過 Whisper API 進行語音轉文字
     if (audioUri) {
-      const formData = new FormData();
-      formData.append('file', {
-        uri: audioUri,
-        name: 'audio.m4a',
-        type: 'audio/m4a'
-      } as any);
-      formData.append('model', 'whisper-1');
-      const whisperPrompt = `${userVocabulary} ${WHISPER_PROMPT_VOCABULARY} ${dynamicContext}`.slice(0, 350);
-      formData.append('prompt', whisperPrompt);
-      
-      const whisperRes = await fetchAiTranscription(formData);
-
-      const whisperData = await whisperRes.json();
-      if (!whisperRes.ok) {
-        throw new Error(whisperData.error?.message || `Whisper Error: ${whisperRes.status}`);
+      try {
+        const whisperPrompt = `${userVocabulary} ${WHISPER_PROMPT_VOCABULARY} ${dynamicContext}`.slice(0, 350);
+        inputText = await transcribeAiAudioFile({
+          uri: audioUri,
+          uploadName: 'site-translation.m4a',
+          language: mode === 'engineer'
+            ? 'zh'
+            : targetLang === 'thai'
+              ? 'th'
+              : targetLang === 'vietnamese'
+                ? 'vi'
+                : 'en',
+          prompt: whisperPrompt,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new VoiceTranscriptionError(message);
       }
-      inputText = whisperData.text || '';
       
       // 即時顯示語音辨識結果，減少使用者的等待焦慮
       if (mode === 'engineer') {
@@ -344,19 +613,55 @@ ${vocabPrompt}
     const responseData = extractJsonObject(jsonText);
 
     if (mode === 'engineer') {
-      setForeignResult(responseData.translated || '翻譯失敗');
-      setBackTranslation(responseData.back_translation || '');
+      const translatedText = typeof responseData.translated === 'string'
+        ? responseData.translated.trim()
+        : '';
+      const finalSourceText = typeof responseData.corrected_input === 'string' && responseData.corrected_input.trim()
+        ? responseData.corrected_input.trim()
+        : inputText.trim();
+      const finalBackTranslation = typeof responseData.back_translation === 'string'
+        ? responseData.back_translation.trim()
+        : '';
+
+      setForeignResult(translatedText || '翻譯失敗');
+      setBackTranslation(finalBackTranslation);
       if (audioUri) {
-        setEngineerInput(responseData.corrected_input || inputText || '（聽不清楚語音）');
-      } else if (responseData.corrected_input) {
-        setEngineerInput(responseData.corrected_input);
+        setEngineerInput(finalSourceText || '（聽不清楚語音）');
+      } else if (finalSourceText) {
+        setEngineerInput(finalSourceText);
+      }
+
+      if (finalSourceText && isSuccessfulTranslation(translatedText)) {
+        await addTranslationHistory({
+          targetLang,
+          mode,
+          sourceText: finalSourceText,
+          translatedText,
+          backTranslation: finalBackTranslation || undefined,
+        });
       }
     } else {
-      setChineseResult(responseData.chinese || '翻譯失敗');
+      const translatedText = typeof responseData.chinese === 'string'
+        ? responseData.chinese.trim()
+        : '';
+      const finalSourceText = typeof responseData.corrected_input === 'string' && responseData.corrected_input.trim()
+        ? responseData.corrected_input.trim()
+        : inputText.trim();
+
+      setChineseResult(translatedText || '翻譯失敗');
       if (audioUri) {
-        setWorkerInput(responseData.corrected_input || inputText || '（聽不清楚語音）');
-      } else if (responseData.corrected_input) {
-        setWorkerInput(responseData.corrected_input);
+        setWorkerInput(finalSourceText || '（聽不清楚語音）');
+      } else if (finalSourceText) {
+        setWorkerInput(finalSourceText);
+      }
+
+      if (finalSourceText && isSuccessfulTranslation(translatedText)) {
+        await addTranslationHistory({
+          targetLang,
+          mode,
+          sourceText: finalSourceText,
+          translatedText,
+        });
       }
     }
   };
@@ -376,6 +681,53 @@ ${vocabPrompt}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
           <View style={styles.container}>
+
+            <View style={styles.viewSwitcherWrap}>
+              <View style={styles.viewSwitcher} accessibilityRole="tablist">
+                <TouchableOpacity
+                  style={[styles.viewTab, activeView === 'translator' && styles.viewTabActive]}
+                  onPress={() => setActiveView('translator')}
+                  disabled={isVoiceInputBusy}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: activeView === 'translator', disabled: isVoiceInputBusy }}
+                >
+                  <Ionicons
+                    name="language-outline"
+                    size={17}
+                    color={activeView === 'translator' ? AppTheme.textOnAccent : AppTheme.textMuted}
+                  />
+                  <Text style={[styles.viewTabText, activeView === 'translator' && styles.viewTabTextActive]}>
+                    現場翻譯
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.viewTab, activeView === 'history' && styles.viewTabActive]}
+                  onPress={() => setActiveView('history')}
+                  disabled={isVoiceInputBusy}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: activeView === 'history', disabled: isVoiceInputBusy }}
+                >
+                  <Ionicons
+                    name="time-outline"
+                    size={17}
+                    color={activeView === 'history' ? AppTheme.textOnAccent : AppTheme.textMuted}
+                  />
+                  <Text style={[styles.viewTabText, activeView === 'history' && styles.viewTabTextActive]}>
+                    歷史翻譯
+                  </Text>
+                  {translationHistory.length > 0 && (
+                    <View style={[styles.historyCount, activeView === 'history' && styles.historyCountActive]}>
+                      <Text style={[styles.historyCountText, activeView === 'history' && styles.historyCountTextActive]}>
+                        {translationHistory.length > 99 ? '99+' : translationHistory.length}
+                      </Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {activeView === 'translator' ? (
+              <>
 
             {/* ===== 語言切換列 ===== */}
             <View style={styles.langSwitcher}>
@@ -448,7 +800,7 @@ ${vocabPrompt}
             </View>
 
             {/* ================= 底部發話切換與輸入控制 ================= */}
-            <View style={[styles.bottomControlArea, { paddingBottom: Math.max(bottomInset, 16) }]}>
+            <View style={[styles.bottomControlArea, { paddingBottom: dockPadding }]}>
               {/* 發話者切換 */}
               <View style={styles.speakerSwitcher}>
                 <TouchableOpacity 
@@ -470,14 +822,21 @@ ${vocabPrompt}
               {/* 單一輸入列 */}
               <View style={styles.inputRow}>
                 <Text style={styles.flagLabel}>{activeSpeaker === 'engineer' ? '🇹🇼' : langConfig.flag}</Text>
-                <TextInput
+                <ClearableTextInput
                   style={[styles.textInputFull, { maxHeight: 120 }]}
                   multiline={true}
                   placeholder={activeSpeaker === 'engineer' ? "輸入中文指令..." : langConfig.placeholder}
-                  placeholderTextColor="#6b5744"
+                  placeholderTextColor={AppTheme.textDim}
                   value={activeSpeaker === 'engineer' ? engineerInput : workerInput}
                   onChangeText={activeSpeaker === 'engineer' ? setEngineerInput : setWorkerInput}
                   editable={!isVoiceInputBusy}
+                  onClear={() => {
+                    if (activeSpeaker === 'engineer') {
+                      setEngineerInput('');
+                    } else {
+                      setWorkerInput('');
+                    }
+                  }}
                 />
                 {recordingMode === activeSpeaker ? (
                   <TouchableOpacity onPress={stopRecording} accessibilityLabel="結束語音輸入">
@@ -504,6 +863,136 @@ ${vocabPrompt}
               </View>
             </View>
 
+              </>
+            ) : (
+              <ScrollView
+                style={styles.historyScroll}
+                contentContainerStyle={[
+                  styles.historyContent,
+                  { paddingBottom: Math.max(bottomInset, AppTheme.spacing.md) + AppTheme.spacing.xl },
+                ]}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
+                <View style={styles.historyHeader}>
+                  <View style={styles.historyHeaderTextWrap}>
+                    <Text style={styles.historyTitle}>歷史翻譯紀錄</Text>
+                    <Text style={styles.historySubtitle}>翻譯成功後會自動保存在這裡</Text>
+                  </View>
+                  {translationHistory.length > 0 && (
+                    <TouchableOpacity
+                      style={styles.clearHistoryButton}
+                      onPress={clearTranslationHistory}
+                      accessibilityRole="button"
+                      accessibilityLabel="清除全部歷史翻譯"
+                    >
+                      <Ionicons name="trash-outline" size={16} color={AppTheme.dangerBright} />
+                      <Text style={styles.clearHistoryText}>清除全部</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                {translationHistory.length === 0 ? (
+                  <View style={styles.historyEmptyCard}>
+                    <View style={styles.historyEmptyIcon}>
+                      <Ionicons name="language-outline" size={28} color={AppTheme.accentSoft} />
+                    </View>
+                    <Text style={styles.historyEmptyTitle}>尚無翻譯紀錄</Text>
+                    <Text style={styles.historyEmptyText}>
+                      回到「現場翻譯」完成第一次翻譯後，原文與翻譯內容會自動保留。
+                    </Text>
+                    <TouchableOpacity style={styles.emptyAction} onPress={() => setActiveView('translator')}>
+                      <Text style={styles.emptyActionText}>開始翻譯</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  translationHistory.map((item) => {
+                    const cfg = LANG_CONFIG[item.targetLang];
+                    const expanded = expandedHistoryId === item.id;
+                    const direction = item.mode === 'engineer'
+                      ? `🇹🇼 中文 → ${cfg.flag} ${cfg.label}`
+                      : `${cfg.flag} ${cfg.label} → 🇹🇼 中文`;
+                    const sourceLabel = item.mode === 'engineer' ? '中文原文' : `${cfg.label}原文`;
+                    const resultLabel = item.mode === 'engineer' ? `${cfg.label}翻譯` : '中文翻譯';
+                    const speechCode = item.mode === 'engineer' ? cfg.speechCode : 'zh-TW';
+
+                    return (
+                      <View key={item.id} style={styles.historyCard}>
+                        <TouchableOpacity
+                          style={styles.historyCardSummary}
+                          onPress={() => setExpandedHistoryId(expanded ? null : item.id)}
+                          accessibilityRole="button"
+                          accessibilityState={{ expanded }}
+                        >
+                          <View style={styles.historyMetaRow}>
+                            <View style={styles.directionPill}>
+                              <Text style={styles.directionText}>{direction}</Text>
+                            </View>
+                            <Text style={styles.historyTime}>{formatHistoryTime(item.timestamp)}</Text>
+                          </View>
+                          <Text style={styles.historySourcePreview} numberOfLines={1}>
+                            {item.sourceText}
+                          </Text>
+                          <View style={styles.historyResultRow}>
+                            <Text style={styles.historyResultPreview} numberOfLines={expanded ? undefined : 2}>
+                              {item.translatedText}
+                            </Text>
+                            <Ionicons
+                              name={expanded ? 'chevron-up' : 'chevron-down'}
+                              size={18}
+                              color={AppTheme.textMuted}
+                            />
+                          </View>
+                        </TouchableOpacity>
+
+                        {expanded && (
+                          <View style={styles.historyDetails}>
+                            <View style={styles.historyTextBlock}>
+                              <Text style={styles.historyFieldLabel}>{sourceLabel}</Text>
+                              <Text style={styles.historyFieldText} selectable>{item.sourceText}</Text>
+                            </View>
+                            <View style={styles.historyTextBlock}>
+                              <Text style={styles.historyFieldLabel}>{resultLabel}</Text>
+                              <Text style={styles.historyFieldText} selectable>{item.translatedText}</Text>
+                            </View>
+                            {!!item.backTranslation && (
+                              <View style={styles.historyTextBlock}>
+                                <Text style={styles.historyFieldLabel}>回翻確認</Text>
+                                <Text style={styles.historyFieldText} selectable>{item.backTranslation}</Text>
+                              </View>
+                            )}
+                            <View style={styles.historyActions}>
+                              <TouchableOpacity
+                                style={styles.historyActionButton}
+                                onPress={() => playAudio(item.translatedText, speechCode)}
+                              >
+                                <Ionicons name="volume-medium-outline" size={18} color={AppTheme.accentSoft} />
+                                <Text style={styles.historyActionText}>播放</Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                style={styles.historyActionButton}
+                                onPress={() => copyHistoryItem(item)}
+                              >
+                                <Ionicons name="copy-outline" size={18} color={AppTheme.accentSoft} />
+                                <Text style={styles.historyActionText}>複製</Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                style={[styles.historyActionButton, styles.historyDeleteButton]}
+                                onPress={() => deleteHistoryItem(item.id)}
+                              >
+                                <Ionicons name="trash-outline" size={18} color={AppTheme.dangerBright} />
+                                <Text style={styles.historyDeleteText}>刪除</Text>
+                              </TouchableOpacity>
+                            </View>
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })
+                )}
+              </ScrollView>
+            )}
+
           </View>
         </TouchableWithoutFeedback>
       </KeyboardAvoidingView>
@@ -515,6 +1004,241 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: AppTheme.bg,
+  },
+  viewSwitcherWrap: {
+    backgroundColor: AppTheme.surface,
+    paddingHorizontal: AppTheme.spacing.md,
+    paddingTop: AppTheme.spacing.xs,
+    paddingBottom: AppTheme.spacing.sm,
+  },
+  viewSwitcher: {
+    flexDirection: 'row',
+    padding: AppTheme.spacing.xxs,
+    borderRadius: AppTheme.radius.lg,
+    backgroundColor: AppTheme.inset,
+    borderWidth: 1,
+    borderColor: AppTheme.borderSoft,
+    gap: AppTheme.spacing.xxs,
+  },
+  viewTab: {
+    flex: 1,
+    minHeight: AppTheme.control.minimumHitSize,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: AppTheme.radius.md,
+    gap: 6,
+  },
+  viewTabActive: {
+    backgroundColor: AppTheme.accentStrong,
+  },
+  viewTabText: {
+    ...AppTheme.typography.subheadline,
+    color: AppTheme.textMuted,
+    fontWeight: '600',
+  },
+  viewTabTextActive: {
+    color: AppTheme.textOnAccent,
+  },
+  historyCount: {
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 5,
+    borderRadius: AppTheme.radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: AppTheme.elevated,
+  },
+  historyCountActive: {
+    backgroundColor: AppTheme.textOnAccent,
+  },
+  historyCountText: {
+    ...AppTheme.typography.caption,
+    color: AppTheme.textSecondary,
+    fontWeight: '700',
+  },
+  historyCountTextActive: {
+    color: AppTheme.accentStrong,
+  },
+  historyScroll: {
+    flex: 1,
+  },
+  historyContent: {
+    padding: AppTheme.spacing.md,
+    paddingBottom: AppTheme.spacing.xxl,
+    gap: AppTheme.spacing.sm,
+  },
+  historyHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: AppTheme.spacing.sm,
+    marginBottom: AppTheme.spacing.xxs,
+  },
+  historyHeaderTextWrap: {
+    flex: 1,
+  },
+  historyTitle: {
+    ...AppTheme.typography.title3,
+    color: AppTheme.text,
+  },
+  historySubtitle: {
+    ...AppTheme.typography.footnote,
+    color: AppTheme.textMuted,
+    marginTop: 2,
+  },
+  clearHistoryButton: {
+    minHeight: AppTheme.control.minimumHitSize,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: AppTheme.spacing.sm,
+    borderRadius: AppTheme.radius.md,
+    backgroundColor: AppTheme.dangerSoft,
+    gap: 5,
+  },
+  clearHistoryText: {
+    ...AppTheme.typography.footnote,
+    color: AppTheme.dangerBright,
+    fontWeight: '600',
+  },
+  historyEmptyCard: {
+    minHeight: 300,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: AppTheme.spacing.xl,
+    borderRadius: AppTheme.radius.xl,
+    backgroundColor: AppTheme.card,
+    borderWidth: 1,
+    borderColor: AppTheme.borderSoft,
+  },
+  historyEmptyIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: AppTheme.accentMuted,
+    marginBottom: AppTheme.spacing.md,
+  },
+  historyEmptyTitle: {
+    ...AppTheme.typography.headline,
+    color: AppTheme.text,
+  },
+  historyEmptyText: {
+    ...AppTheme.typography.subheadline,
+    color: AppTheme.textMuted,
+    textAlign: 'center',
+    marginTop: AppTheme.spacing.xs,
+    maxWidth: 280,
+  },
+  emptyAction: {
+    minHeight: AppTheme.control.minimumHitSize,
+    justifyContent: 'center',
+    paddingHorizontal: AppTheme.spacing.lg,
+    borderRadius: AppTheme.radius.pill,
+    backgroundColor: AppTheme.accentStrong,
+    marginTop: AppTheme.spacing.lg,
+  },
+  emptyActionText: {
+    ...AppTheme.typography.subheadline,
+    color: AppTheme.textOnAccent,
+    fontWeight: '700',
+  },
+  historyCard: {
+    borderRadius: AppTheme.radius.xl,
+    backgroundColor: AppTheme.card,
+    borderWidth: 1,
+    borderColor: AppTheme.borderSoft,
+    overflow: 'hidden',
+  },
+  historyCardSummary: {
+    padding: AppTheme.spacing.md,
+  },
+  historyMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: AppTheme.spacing.xs,
+    marginBottom: AppTheme.spacing.sm,
+  },
+  directionPill: {
+    flexShrink: 1,
+    paddingHorizontal: AppTheme.spacing.sm,
+    paddingVertical: AppTheme.spacing.xxs,
+    borderRadius: AppTheme.radius.pill,
+    backgroundColor: AppTheme.accentMuted,
+  },
+  directionText: {
+    ...AppTheme.typography.caption,
+    color: AppTheme.accentSoft,
+    fontWeight: '700',
+  },
+  historyTime: {
+    ...AppTheme.typography.caption,
+    color: AppTheme.textMuted,
+  },
+  historySourcePreview: {
+    ...AppTheme.typography.footnote,
+    color: AppTheme.textSecondary,
+    marginBottom: AppTheme.spacing.xs,
+  },
+  historyResultRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppTheme.spacing.xs,
+  },
+  historyResultPreview: {
+    ...AppTheme.typography.headline,
+    color: AppTheme.text,
+    flex: 1,
+  },
+  historyDetails: {
+    paddingHorizontal: AppTheme.spacing.md,
+    paddingBottom: AppTheme.spacing.md,
+    paddingTop: AppTheme.spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: AppTheme.hairline,
+    gap: AppTheme.spacing.sm,
+  },
+  historyTextBlock: {
+    gap: AppTheme.spacing.xxs,
+  },
+  historyFieldLabel: {
+    ...AppTheme.typography.caption,
+    color: AppTheme.accentSoft,
+    fontWeight: '700',
+  },
+  historyFieldText: {
+    ...AppTheme.typography.subheadline,
+    color: AppTheme.text,
+  },
+  historyActions: {
+    flexDirection: 'row',
+    gap: AppTheme.spacing.xs,
+    marginTop: AppTheme.spacing.xxs,
+  },
+  historyActionButton: {
+    flex: 1,
+    minHeight: AppTheme.control.minimumHitSize,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: AppTheme.radius.md,
+    backgroundColor: AppTheme.accentMuted,
+    gap: 6,
+  },
+  historyActionText: {
+    ...AppTheme.typography.footnote,
+    color: AppTheme.accentSoft,
+    fontWeight: '700',
+  },
+  historyDeleteButton: {
+    backgroundColor: AppTheme.dangerSoft,
+  },
+  historyDeleteText: {
+    ...AppTheme.typography.footnote,
+    color: AppTheme.dangerBright,
+    fontWeight: '700',
   },
 
   // --- 語言切換列 ---
@@ -539,7 +1263,7 @@ const styles = StyleSheet.create({
   },
   langTabActive: {
     borderColor: AppTheme.accentSoft,
-    backgroundColor: 'rgba(224, 178, 122, 0.12)',
+    backgroundColor: AppTheme.accentMuted,
   },
   langTabFlag: {
     fontSize: 18,
@@ -557,12 +1281,12 @@ const styles = StyleSheet.create({
   // --- 發話切換器 ---
   speakerSwitcher: {
     flexDirection: 'row',
-    backgroundColor: '#1E1E1E', // 更深的背景凸顯按鈕
+    backgroundColor: AppTheme.inset, // 更深的背景凸顯按鈕
     borderRadius: 30, // 膠囊形狀
     padding: 5,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#333333',
+    borderColor: AppTheme.border,
   },
   speakerTab: {
     flex: 1,
@@ -572,7 +1296,7 @@ const styles = StyleSheet.create({
     borderRadius: 26,
   },
   speakerTabEngActive: {
-    backgroundColor: AppTheme.danger,
+    backgroundColor: AppTheme.dangerStrong,
     shadowColor: AppTheme.danger,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.4,
@@ -580,8 +1304,8 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   speakerTabWorkerActive: {
-    backgroundColor: '#4a7fb5',
-    shadowColor: '#4a7fb5',
+    backgroundColor: AppTheme.accentStrong,
+    shadowColor: AppTheme.accentStrong,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.4,
     shadowRadius: 8,
@@ -590,7 +1314,7 @@ const styles = StyleSheet.create({
   speakerTabText: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#888888',
+    color: AppTheme.textMuted,
   },
 
   // --- 共用區塊樣式 ---
@@ -624,7 +1348,7 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.borderSoft,
   },
   micButtonEng: {
-    backgroundColor: AppTheme.danger,
+    backgroundColor: AppTheme.dangerStrong,
     width: 46,
     height: 46,
     borderRadius: 23,
@@ -637,20 +1361,20 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
   },
   micButtonWorker: {
-    backgroundColor: '#4a7fb5',
+    backgroundColor: AppTheme.accentStrong,
     width: 46,
     height: 46,
     borderRadius: 23,
     justifyContent: 'center',
     alignItems: 'center',
     elevation: 4,
-    shadowColor: '#4a7fb5',
+    shadowColor: AppTheme.accentStrong,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.4,
     shadowRadius: 4,
   },
   micButtonActive: {
-    backgroundColor: '#FF3B30',
+    backgroundColor: AppTheme.dangerStrong,
     width: 46,
     height: 46,
     borderRadius: 23,
@@ -684,12 +1408,12 @@ const styles = StyleSheet.create({
     elevation: 5,
   },
   resultBadge: {
-    backgroundColor: 'rgba(224, 178, 122, 0.1)',
+    backgroundColor: AppTheme.accentMuted,
     paddingHorizontal: 16,
     paddingVertical: 6,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(224, 178, 122, 0.2)',
+    borderColor: AppTheme.accentPressed,
   },
   resultBadgeText: {
     color: AppTheme.accentSoft,
@@ -712,7 +1436,7 @@ const styles = StyleSheet.create({
   pronunciationBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(224, 178, 122, 0.15)',
+    backgroundColor: AppTheme.accentMuted,
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 20,

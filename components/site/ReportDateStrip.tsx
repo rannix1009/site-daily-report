@@ -1,20 +1,15 @@
-/**
- * 輕量週日期條（無 FlatList，減少橫滑造成的發熱）
- * 相機回報／快速輸入共用
- */
+import { DatePager, type DatePagerHandle } from './DatePager';
 import { Ionicons } from '@expo/vector-icons';
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { AppTheme } from '@/constants/app-theme';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppTheme, contrastingTextOn } from '@/constants/app-theme';
 import {
   Modal,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
-  PanResponder,
 } from 'react-native';
 import {
-  addDays,
   formatSelectedDateFull,
   formatWeekRange,
   getDayOfWeekStr,
@@ -25,7 +20,7 @@ import {
 } from '@/lib/dateUtils';
 
 export type ReportDateStripProps = {
-  selectedDate: string; // YYYY-MM-DD
+  selectedDate: string | null; // YYYY-MM-DD
   onSelectDate: (dateStr: string) => void;
   accentColor?: string;
   /**
@@ -42,6 +37,7 @@ export type ReportDateStripProps = {
   collapsible?: boolean;
   /** collapsible 時的預設是否收起 */
   defaultCollapsed?: boolean;
+  collapsedCaption?: string;
 };
 
 function parseDateStr(dateStr: string): Date {
@@ -50,7 +46,7 @@ function parseDateStr(dateStr: string): Date {
 }
 
 /** 內嵌月曆：選日後關閉並回傳 */
-const DateStripCalendarModal = memo(function DateStripCalendarModal({
+export const DateStripCalendarModal = memo(function DateStripCalendarModal({
   visible,
   selectedDate,
   accentColor,
@@ -58,41 +54,20 @@ const DateStripCalendarModal = memo(function DateStripCalendarModal({
   onClose,
 }: {
   visible: boolean;
-  selectedDate: string;
+  selectedDate: string | null;
   accentColor: string;
   onSelect: (dateStr: string) => void;
   onClose: () => void;
 }) {
-  const selected = parseDateStr(selectedDate);
-  const [year, setYear] = useState(selected.getFullYear());
-  const [month, setMonth] = useState(selected.getMonth());
-
+  const anchor = selectedDate || getLocalDateString(new Date());
+  const pager = useRef<DatePagerHandle>(null);
+  const [month, setMonth] = useState(() => parseDateStr(anchor));
   useEffect(() => {
-    if (!visible) return;
-    const d = parseDateStr(selectedDate);
-    setYear(d.getFullYear());
-    setMonth(d.getMonth());
-  }, [visible, selectedDate]);
-
-  const changeMonth = useCallback((delta: number) => {
-    setMonth((prev) => {
-      let next = prev + delta;
-      let y = year;
-      if (next < 0) {
-        next = 11;
-        y -= 1;
-      } else if (next > 11) {
-        next = 0;
-        y += 1;
-      }
-      setYear(y);
-      return next;
-    });
-  }, [year]);
+    if (visible) setMonth(parseDateStr(anchor));
+  }, [visible, anchor]);
 
   const todayStr = getLocalDateString(new Date());
   const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
-  const grid = useMemo(() => getMonthGrid(year, month), [year, month]);
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -100,13 +75,13 @@ const DateStripCalendarModal = memo(function DateStripCalendarModal({
         <View style={styles.modalContent}>
           <Text style={styles.modalTitle}>選擇日期（可連點）</Text>
           <View style={styles.monthNavRow}>
-            <TouchableOpacity onPress={() => changeMonth(-1)} accessibilityLabel="上個月">
+            <TouchableOpacity onPress={() => pager.current?.move(-1)} accessibilityLabel="上個月">
               <Text style={[styles.monthNavButton, { color: accentColor }]}>‹</Text>
             </TouchableOpacity>
             <Text style={styles.monthTitle}>
-              {year} 年 {month + 1} 月
+              {month.getFullYear()} 年 {month.getMonth() + 1} 月
             </Text>
-            <TouchableOpacity onPress={() => changeMonth(1)} accessibilityLabel="下個月">
+            <TouchableOpacity onPress={() => pager.current?.move(1)} accessibilityLabel="下個月">
               <Text style={[styles.monthNavButton, { color: accentColor }]}>›</Text>
             </TouchableOpacity>
           </View>
@@ -117,33 +92,40 @@ const DateStripCalendarModal = memo(function DateStripCalendarModal({
               </Text>
             ))}
           </View>
-          <View style={styles.calendarGrid}>
-            {grid.map((d, i) => {
-              const dateStr = getLocalDateString(d);
-              const isCurrentMonth = d.getMonth() === month;
-              const isSelected = dateStr === selectedDate;
-              const isToday = dateStr === todayStr;
-              return (
-                <TouchableOpacity
-                  key={`${dateStr}_${i}`}
-                  style={[styles.calendarDay, isSelected && { backgroundColor: accentColor }]}
-                  onPress={() => onSelect(dateStr)}
-                  accessibilityLabel={dateStr}
-                >
-                  <Text
-                    style={[
-                      styles.calendarDayText,
-                      !isCurrentMonth && { color: AppTheme.textDim },
-                      isToday && !isSelected && { color: accentColor, fontWeight: '700' },
-                      isSelected && { color: AppTheme.white, fontWeight: '700' },
-                    ]}
-                  >
-                    {d.getDate()}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+          <DatePager ref={pager} page={month} unit="month" onPageChange={setMonth} renderPage={page => {
+            const days = getMonthGrid(page.getFullYear(), page.getMonth());
+            return Array.from({ length: 6 }, (_, week) => (
+              <View style={styles.calendarRow} key={week}>
+                {days.slice(week * 7, week * 7 + 7).map(d => {
+                  const dateStr = getLocalDateString(d);
+                  const isCurrentMonth = d.getMonth() === page.getMonth();
+                  const isSelected = dateStr === selectedDate;
+                  const isToday = dateStr === todayStr;
+                  return (
+                    <TouchableOpacity
+                      key={dateStr}
+                      style={[styles.calendarDay, isSelected && { backgroundColor: accentColor }]}
+                      onPress={() => onSelect(dateStr)}
+                      accessibilityLabel={dateStr}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isSelected }}
+                    >
+                      <Text
+                        style={[
+                          styles.calendarDayText,
+                          !isCurrentMonth && { color: AppTheme.textDim },
+                          isToday && !isSelected && { color: accentColor, fontWeight: '700' },
+                          isSelected && { color: contrastingTextOn(accentColor, AppTheme.textOnPrimary), fontWeight: '700' },
+                        ]}
+                      >
+                        {d.getDate()}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ));
+          }} />
           <TouchableOpacity style={styles.modalCancelBtn} onPress={onClose}>
             <Text style={styles.modalCancelBtnText}>完成</Text>
           </TouchableOpacity>
@@ -161,50 +143,31 @@ function ReportDateStripInner({
   footerText,
   collapsible = false,
   defaultCollapsed = false,
+  collapsedCaption = '回報日期',
 }: ReportDateStripProps) {
+  const anchor = selectedDate || getLocalDateString(new Date());
+  const pager = useRef<DatePagerHandle>(null);
   const [currentMonday, setCurrentMonday] = useState(() =>
-    getMondayOfWeek(parseDateStr(selectedDate))
+    getMondayOfWeek(parseDateStr(anchor))
   );
   const [showCalendar, setShowCalendar] = useState(false);
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
 
   // 外部選日變更時，對齊到該週週一
   useEffect(() => {
-    setCurrentMonday(getMondayOfWeek(parseDateStr(selectedDate)));
-  }, [selectedDate]);
+    setCurrentMonday(getMondayOfWeek(parseDateStr(anchor)));
+  }, [anchor]);
 
-  const weekDays = useMemo(() => getWeekDays(currentMonday), [currentMonday]);
-  const todayStr = useMemo(() => getLocalDateString(new Date()), []);
+  const todayStr = getLocalDateString(new Date());
   const selectedFull = useMemo(
-    () => formatSelectedDateFull(selectedDate),
+    () => selectedDate ? formatSelectedDateFull(selectedDate) : '尚未選擇日期',
     [selectedDate]
   );
   const isTodaySelected = selectedDate === todayStr;
 
-  const shiftWeek = useCallback((dir: -1 | 1) => {
-    setCurrentMonday((prev) => addDays(prev, dir * 7));
-  }, []);
-
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: (evt, gestureState) => {
-          return Math.abs(gestureState.dx) > 20;
-        },
-        onPanResponderRelease: (evt, gestureState) => {
-          if (gestureState.dx > 50) {
-            shiftWeek(-1);
-          } else if (gestureState.dx < -50) {
-            shiftWeek(1);
-          }
-        },
-      }),
-    [shiftWeek]
-  );
-
   const handleCalendarSelect = useCallback(
     (dateStr: string) => {
+      setCurrentMonday(getMondayOfWeek(parseDateStr(dateStr)));
       onSelectDate(dateStr);
       if (closeCalendarOnSelect) setShowCalendar(false);
     },
@@ -230,7 +193,7 @@ function ReportDateStripInner({
               <Ionicons name="calendar" size={16} color={accentColor} />
             </View>
             <View style={styles.collapsedTextCol}>
-              <Text style={styles.collapsedCaption}>回報日期</Text>
+              <Text style={styles.collapsedCaption}>{collapsedCaption}</Text>
               <Text style={[styles.collapsedDateText, { color: AppTheme.text }]} numberOfLines={1}>
                 {selectedFull}
                 {isTodaySelected ? ' · 今天' : ''}
@@ -275,7 +238,7 @@ function ReportDateStripInner({
     <View style={styles.container}>
       <View style={styles.headerRow}>
         <TouchableOpacity
-          onPress={() => shiftWeek(-1)}
+          onPress={() => pager.current?.move(-1)}
           style={styles.weekNavBtn}
           accessibilityLabel="上一週"
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -286,7 +249,7 @@ function ReportDateStripInner({
         <Text style={styles.rangeLabel}>{formatWeekRange(currentMonday)}</Text>
 
         <TouchableOpacity
-          onPress={() => shiftWeek(1)}
+          onPress={() => pager.current?.move(1)}
           style={styles.weekNavBtn}
           accessibilityLabel="下一週"
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -317,8 +280,8 @@ function ReportDateStripInner({
         ) : null}
       </View>
 
-      <View style={styles.weekRow} {...panResponder.panHandlers}>
-        {weekDays.map((d) => {
+      <DatePager ref={pager} page={currentMonday} unit="week" onPageChange={setCurrentMonday} renderPage={page => <View style={styles.weekRow}>
+        {getWeekDays(page).map((d) => {
           const dateStr = getLocalDateString(d);
           const isSelected = dateStr === selectedDate;
           const isToday = dateStr === todayStr;
@@ -340,7 +303,7 @@ function ReportDateStripInner({
                 <Text
                   style={[
                     styles.dayNumberText,
-                    isSelected && styles.dayNumberTextSelected,
+                    isSelected && { color: contrastingTextOn(accentColor, AppTheme.textOnPrimary) },
                     !isSelected && isToday && { color: accentColor },
                   ]}
                 >
@@ -350,7 +313,7 @@ function ReportDateStripInner({
             </TouchableOpacity>
           );
         })}
-      </View>
+      </View>} />
 
       {/* footerText 傳空字串可隱藏說明；undefined 則顯示完整日期 */}
       {footerText !== '' && (
@@ -413,7 +376,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
     backgroundColor: AppTheme.card,
-    minHeight: 32,
+    minHeight: 44,
   },
   collapseToggleText: {
     fontSize: 12,
@@ -469,7 +432,8 @@ const styles = StyleSheet.create({
   },
   dateItem: {
     alignItems: 'center',
-    width: 50,
+    flex: 1,
+    minHeight: 44,
   },
   dayOfWeekText: {
     fontSize: 12,
@@ -478,8 +442,9 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   dayCircle: {
-    width: 36,
-    height: 36,
+    width: '90%',
+    maxWidth: 36,
+    aspectRatio: 1,
     borderRadius: 18,
     justifyContent: 'center',
     alignItems: 'center',
@@ -488,9 +453,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     color: AppTheme.textSecondary,
-  },
-  dayNumberTextSelected: {
-    color: AppTheme.white,
   },
   fullDateDisplay: {
     fontSize: 15,
@@ -502,7 +464,7 @@ const styles = StyleSheet.create({
 
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(12, 8, 5, 0.78)',
+    backgroundColor: AppTheme.overlay,
     justifyContent: 'flex-end',
     alignItems: 'center',
     paddingHorizontal: 12,
@@ -550,12 +512,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
-  calendarGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-  },
+  calendarRow: { flexDirection: 'row' },
   calendarDay: {
-    width: '14.28%',
+    flex: 1,
+    minWidth: 0,
     aspectRatio: 1,
     justifyContent: 'center',
     alignItems: 'center',

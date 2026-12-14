@@ -1,10 +1,12 @@
+import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import React, { useState } from 'react';
-import { AppTheme } from '@/constants/app-theme';
+import { formatRocDate } from '@/lib/dateUtils';
+import { AppTheme, colorWithAlpha } from '@/constants/app-theme';
 import {
   ActivityIndicator,
   Alert,
@@ -225,8 +227,9 @@ const buildInspectionHtml = (params: {
 
 export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) {
   const bottomInset = useIosBottomInset(24);
+  const formPadding = useInputBottomPadding(bottomInset);
   const [location, setLocation] = useState('');
-  const [date, setDate] = useState('');
+  const [date, setDate] = useState(() => formatRocDate(new Date()));
   const [pointPrefix, setPointPrefix] = useState('M');
   const [pointStart, setPointStart] = useState('081');
   const [photos, setPhotos] = useState<PhotoAsset[]>([]);
@@ -330,7 +333,7 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
         }
       />
 
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: bottomInset }} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: formPadding }} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
         <Text style={styles.label}>施工位置</Text>
         <TextInput
           style={styles.input}
@@ -403,7 +406,13 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
                   <Text style={styles.photoBadgeText}>{index % 2 === 0 ? 'N座標照片' : 'E座標照片'}</Text>
                 </View>
                 <Image source={{ uri: photo.uri }} style={styles.photoThumbnail} />
-                <TouchableOpacity style={styles.photoDeleteButton} onPress={() => removePhoto(index)}>
+                <TouchableOpacity
+                  style={styles.photoDeleteButton}
+                  onPress={() => removePhoto(index)}
+                  accessibilityLabel={`刪除第 ${index + 1} 張照片`}
+                  accessibilityRole="button"
+                  hitSlop={10}
+                >
                   <Ionicons name="close" size={14} color={AppTheme.white} />
                 </TouchableOpacity>
               </View>
@@ -454,7 +463,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 6,
     left: 6,
-    backgroundColor: 'rgba(15,23,42,0.85)',
+    backgroundColor: colorWithAlpha(AppTheme.panelDeep, 0.85),
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 8,
@@ -465,7 +474,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 6,
     right: 6,
-    backgroundColor: 'rgba(239,68,68,0.9)',
+    backgroundColor: colorWithAlpha(AppTheme.dangerStrong, 0.9),
     width: 22,
     height: 22,
     borderRadius: 11,

@@ -1,10 +1,15 @@
+import { siteOptionControl } from '@/components/site/siteOptionBorders';
+import { PresetItemKindPicker, SitePresetItemFields } from '@/components/site/SitePresetItemFields';
+import { AppSwitch } from '@/components/ui/app-switch';
+import { createPresetItemSystem, presetItemKindLabels, type PresetItemSystem } from '@/lib/sitePresetItem';
+import { findPresetDropPosition, type DragRowPosition, type DropPosition } from '@/lib/sitePresetOrder';
 /**
  * 預設值設定 Modal（相機回報／快速輸入共用）
  * A 常用偏好｜B 詞庫（改名／排序／隱藏／自訂分類）
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Keyboard,
@@ -22,6 +27,7 @@ import {
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
+  Easing,
   LinearTransition,
   measure,
   runOnJS,
@@ -31,7 +37,7 @@ import Animated, {
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
-  withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import type { SiteInputPrefs } from '@/lib/siteInputPrefs';
 import { AppTheme } from '@/constants/app-theme';
@@ -40,14 +46,18 @@ import {
   getBuildingItems,
   normalizeEmbedTypeCode,
   sortCategories,
+  supportsPresetItemSystems,
   type SitePresetCategory,
 } from '@/lib/sitePresets';
 
-type DragRowPosition = { y: number; height: number };
 type SettingsScrollRef = ReturnType<typeof useAnimatedRef<Animated.ScrollView>>;
+type EditableCategory = SitePresetCategory & { itemKeys: string[] };
+type DropIndicator = { index: number; after: boolean } | null;
 
 const CATEGORY_ROW_ESTIMATED_HEIGHT = 72;
 const PRESET_ITEM_ROW_HEIGHT = 56;
+const rowTransition = LinearTransition.duration(155).easing(Easing.out(Easing.cubic));
+const rowSettle = { duration: 120, easing: Easing.out(Easing.cubic) };
 
 function moveArrayItem<T>(items: T[], from: number, to: number): T[] {
   if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) {
@@ -60,21 +70,30 @@ function moveArrayItem<T>(items: T[], from: number, to: number): T[] {
 }
 
 function moveCategoryTo(
-  categories: SitePresetCategory[],
+  categories: EditableCategory[],
   from: number,
   to: number
-): SitePresetCategory[] {
+): EditableCategory[] {
   return moveArrayItem(sortCategories(categories), from, to).map((category, index) => ({
     ...category,
     order: index,
   }));
 }
 
+function removeEditableItem(category: EditableCategory, index: number): EditableCategory {
+  return {
+    ...category,
+    items: category.items.filter((_, slot) => slot !== index),
+    itemKeys: category.itemKeys.filter((_, slot) => slot !== index),
+    itemSystems: category.itemSystems?.filter((_, slot) => slot !== index),
+  };
+}
+
 /**
  * 長按把手才啟動，拖曳座標與邊緣自動捲動皆留在 UI thread。
  * React 只在開始／結束各更新一次，放手時才真正交換陣列位置。
  */
-function DraggableSettingsRow({
+export function DraggableSettingsRow({
   index,
   count,
   estimatedRowHeight,
@@ -84,10 +103,14 @@ function DraggableSettingsRow({
   scrollContentHeight,
   onMove,
   onDragActiveChange,
-  accessibilityLabel,
+  moveLabel,
   containerStyle,
   rowStyle,
   handleStyle,
+  dropIndicator,
+  disabled = false,
+  accessibleMove = false,
+  pressDelay = 180,
   children,
   below,
 }: {
@@ -100,27 +123,40 @@ function DraggableSettingsRow({
   scrollContentHeight: SharedValue<number>;
   onMove: (from: number, to: number) => void;
   onDragActiveChange: (active: boolean) => void;
-  accessibilityLabel: string;
+  moveLabel: string;
   containerStyle?: StyleProp<ViewStyle>;
   rowStyle?: StyleProp<ViewStyle>;
   handleStyle?: StyleProp<ViewStyle>;
+  dropIndicator?: SharedValue<DropIndicator>;
+  disabled?: boolean;
+  accessibleMove?: boolean;
+  pressDelay?: number;
   children: React.ReactNode;
   below?: React.ReactNode;
 }) {
   const translateY = useSharedValue(0);
-  const scale = useSharedValue(1);
-  const zIndex = useSharedValue(0);
   const dragging = useSharedValue(false);
+  const dropPosition = useSharedValue<DropPosition>({ index, shift: 0 });
+  const startFingerY = useSharedValue(0);
+  const rowPositions = useSharedValue<DragRowPosition[]>([]);
+  const [suspendLayout, setSuspendLayout] = useState(false);
   const dragStartScrollOffset = useSharedValue(0);
   const viewportTop = useSharedValue(0);
   const viewportHeight = useSharedValue(0);
 
+  useLayoutEffect(() => {
+    translateY.value = 0;
+    dragging.value = false;
+    setSuspendLayout(false);
+  }, [dragging, index, translateY]);
+
   const notifyDrag = useCallback(
     (active: boolean) => {
+      setSuspendLayout(active);
       onDragActiveChange(active);
       if (active) {
         Keyboard.dismiss();
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+        Haptics.selectionAsync().catch(() => {});
       }
     },
     [onDragActiveChange]
@@ -134,23 +170,29 @@ function DraggableSettingsRow({
     },
     [onMove]
   );
+  const commitDrop = useCallback((from: number, to: number) => {
+    commitMove(from, to);
+    onDragActiveChange(false);
+  }, [commitMove, onDragActiveChange]);
+  const nativeMeasure = Platform.OS !== 'web';
 
   const gesture = useMemo(
     () =>
       Gesture.Pan()
-        .enabled(count > 1)
+        .enabled(count > 1 && !disabled)
         .maxPointers(1)
-        .activateAfterLongPress(180)
+        .activateAfterLongPress(pressDelay)
+        .onBegin((event) => { startFingerY.value = event.absoluteY; })
         .onStart(() => {
-          const viewport = measure(scrollRef);
+          const viewport = nativeMeasure ? measure(scrollRef) : null;
           if (viewport) {
             viewportTop.value = viewport.pageY;
             viewportHeight.value = viewport.height;
           }
           dragStartScrollOffset.value = scrollOffset.value;
+          rowPositions.value = positions?.value.slice(0, count) ?? [];
+          dropPosition.value = { index, shift: 0 };
           dragging.value = true;
-          zIndex.value = 50;
-          scale.value = withSpring(1.025, { damping: 22, stiffness: 260 });
           runOnJS(notifyDrag)(true);
         })
         .onUpdate((event) => {
@@ -176,9 +218,9 @@ function DraggableSettingsRow({
             scrollTo(scrollRef, 0, nextScrollOffset, false);
           }
 
-          let nextTranslation =
-            event.translationY + (nextScrollOffset - dragStartScrollOffset.value);
-          const measuredPositions = positions?.value;
+          const fingerDelta = event.absoluteY - startFingerY.value + (nextScrollOffset - dragStartScrollOffset.value);
+          let nextTranslation = fingerDelta;
+          const measuredPositions = rowPositions.value;
           const start = measuredPositions?.[index];
           const first = measuredPositions?.[0];
           const last = measuredPositions?.[count - 1];
@@ -193,71 +235,58 @@ function DraggableSettingsRow({
             nextTranslation = Math.max(minimum, Math.min(maximum, nextTranslation));
           }
           translateY.value = nextTranslation;
+          dropPosition.value = findPresetDropPosition(index, count, fingerDelta, estimatedRowHeight, measuredPositions);
+          const target = dropPosition.value.index;
+          if (dropIndicator) dropIndicator.value = target === index ? null : { index: target, after: target > index };
         })
-        .onEnd(() => {
-          let targetIndex = index;
-          const measuredPositions = positions?.value;
-          const start = measuredPositions?.[index];
-
-          if (start && measuredPositions && measuredPositions.length === count) {
-            targetIndex = 0;
-            const draggedCenter = start.y + start.height / 2 + translateY.value;
-            for (let positionIndex = 0; positionIndex < measuredPositions.length; positionIndex += 1) {
-              const position = measuredPositions[positionIndex];
-              if (!position) continue;
-              if (draggedCenter >= position.y + position.height / 2) {
-                targetIndex = positionIndex;
-              } else {
-                break;
-              }
+        .onFinalize((event, success) => {
+          if (!dragging.value) return;
+          if (dropIndicator) dropIndicator.value = null;
+          const target = success ? findPresetDropPosition(index, count,
+            event.absoluteY - startFingerY.value + scrollOffset.value - dragStartScrollOffset.value,
+            estimatedRowHeight, rowPositions.value) : dropPosition.value;
+          const moved = success && target.index !== index;
+          translateY.value = withTiming(moved ? target.shift : 0, rowSettle, (finished) => {
+            if (!finished) return;
+            if (moved) runOnJS(commitDrop)(index, target.index);
+            else {
+              dragging.value = false;
+              runOnJS(notifyDrag)(false);
             }
-          } else {
-            targetIndex = Math.max(
-              0,
-              Math.min(count - 1, index + Math.round(translateY.value / estimatedRowHeight))
-            );
-          }
-
-          translateY.value = withSpring(0, { damping: 22, stiffness: 260 });
-          scale.value = withSpring(1, { damping: 22, stiffness: 260 });
-          zIndex.value = 0;
-          dragging.value = false;
-          runOnJS(notifyDrag)(false);
-          runOnJS(commitMove)(index, targetIndex);
-        })
-        .onFinalize(() => {
-          translateY.value = withSpring(0, { damping: 22, stiffness: 260 });
-          scale.value = withSpring(1, { damping: 22, stiffness: 260 });
-          zIndex.value = 0;
-          if (dragging.value) {
-            dragging.value = false;
-            runOnJS(notifyDrag)(false);
-          }
+          });
         }),
     [
-      commitMove,
+      commitDrop,
       count,
+      disabled,
       dragStartScrollOffset,
       dragging,
+      dropIndicator,
+      dropPosition,
       estimatedRowHeight,
       index,
+      nativeMeasure,
       notifyDrag,
       positions,
-      scale,
+      pressDelay,
+      rowPositions,
       scrollContentHeight,
       scrollOffset,
       scrollRef,
+      startFingerY,
       translateY,
       viewportHeight,
       viewportTop,
-      zIndex,
     ]
   );
 
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: dragging.value ? 0.96 : 1,
-    transform: [{ translateY: translateY.value }, { scale: scale.value }],
-    zIndex: zIndex.value,
+  const layerStyle = useAnimatedStyle(() => ({ zIndex: dragging.value ? 5 : 0 }));
+  const animatedStyle = useAnimatedStyle(() => ({ transform: [{ translateY: translateY.value }] }));
+  const beforeMarker = useAnimatedStyle(() => ({
+    opacity: dropIndicator?.value?.index === index && !dropIndicator.value.after ? 1 : 0,
+  }));
+  const afterMarker = useAnimatedStyle(() => ({
+    opacity: dropIndicator?.value?.index === index && dropIndicator.value.after ? 1 : 0,
   }));
 
   const handleLayout = useCallback(
@@ -274,16 +303,31 @@ function DraggableSettingsRow({
   return (
     <Animated.View
       onLayout={handleLayout}
-      layout={LinearTransition.duration(170)}
-      style={[containerStyle, animatedStyle]}
+      layout={suspendLayout ? undefined : rowTransition}
+      style={layerStyle}
     >
+      {dropIndicator && <>
+        <Animated.View pointerEvents="none" style={[styles.dropMarker, styles.dropMarkerBefore, beforeMarker]} />
+        <Animated.View pointerEvents="none" style={[styles.dropMarker, styles.dropMarkerAfter, afterMarker]} />
+      </>}
+      <Animated.View style={[containerStyle, animatedStyle]}>
       <View style={rowStyle}>
         <GestureDetector gesture={gesture}>
           <Animated.View
             accessible
             accessibilityRole="button"
-            accessibilityLabel={accessibilityLabel}
-            accessibilityHint="長按後上下拖曳以調整順序"
+            accessibilityLabel={(pressDelay > 0 ? '長按拖曳' : '拖曳') + moveLabel}
+            accessibilityHint={pressDelay > 0 ? '長按後上下拖曳以調整順序' : '上下拖曳以調整順序'}
+            accessibilityState={accessibleMove ? { disabled: disabled || count < 2 } : undefined}
+            accessibilityActions={accessibleMove && !disabled ? [
+              ...(index > 0 ? [{ name: 'decrement', label: '上移' }] : []),
+              ...(index + 1 < count ? [{ name: 'increment', label: '下移' }] : []),
+            ] : undefined}
+            onAccessibilityAction={accessibleMove ? ({ nativeEvent }) => {
+              if (disabled) return;
+              if (nativeEvent.actionName === 'decrement' && index > 0) commitMove(index, index - 1);
+              if (nativeEvent.actionName === 'increment' && index + 1 < count) commitMove(index, index + 1);
+            } : undefined}
             style={[styles.settingsDragHandle, handleStyle]}
           >
             <Ionicons
@@ -295,7 +339,8 @@ function DraggableSettingsRow({
         </GestureDetector>
         {children}
       </View>
-      {below}
+        {below}
+      </Animated.View>
     </Animated.View>
   );
 }
@@ -315,11 +360,14 @@ export type SitePresetsSettingsModalProps = {
   visible: boolean;
   onClose: () => void;
   onSave: (payload: {
+    autoSaveCompositedPhotos?: boolean;
     categories: SitePresetCategory[];
     prefs: SiteInputPrefs;
   }) => void | Promise<void>;
   initialCategories: SitePresetCategory[];
   initialPrefs: SiteInputPrefs;
+  initialAutoSaveCompositedPhotos?: boolean;
+  extraSettings?: (onDragActiveChange: (active: boolean) => void) => React.ReactNode;
 };
 
 export function SitePresetsSettingsModal({
@@ -328,18 +376,26 @@ export function SitePresetsSettingsModal({
   onSave,
   initialCategories,
   initialPrefs,
+  initialAutoSaveCompositedPhotos,
+  extraSettings,
 }: SitePresetsSettingsModalProps) {
-  const [localCats, setLocalCats] = useState<SitePresetCategory[]>([]);
+  const [localCats, setLocalCats] = useState<EditableCategory[]>([]);
+  const nextItemKey = useRef(0);
   const [prefs, setPrefs] = useState<SiteInputPrefs>(initialPrefs);
+  const [savePhotos, setSavePhotos] = useState(initialAutoSaveCompositedPhotos);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [newItems, setNewItems] = useState<Record<string, string>>({});
+  const [newItemSystems, setNewItemSystems] = useState<Record<string, PresetItemSystem | null>>({});
+  const [editingItemKey, setEditingItemKey] = useState<string | null>(null);
   const [newCatTitle, setNewCatTitle] = useState('');
-  const [keyboardPad, setKeyboardPad] = useState(0);
   const [listDragging, setListDragging] = useState(false);
   const settingsScrollRef = useAnimatedRef<Animated.ScrollView>();
   const settingsScrollOffset = useSharedValue(0);
   const settingsContentHeight = useSharedValue(0);
+  const itemPositions = useSharedValue<DragRowPosition[]>([]);
   const categoryPositions = useSharedValue<DragRowPosition[]>([]);
+  const categoryDropIndicator = useSharedValue<DropIndicator>(null);
+  const itemDropIndicator = useSharedValue<DropIndicator>(null);
 
   const settingsScrollHandler = useAnimatedScrollHandler({
     onScroll: (event) => {
@@ -352,54 +408,44 @@ export function SitePresetsSettingsModal({
   }, []);
 
   /** 聚焦輸入框時把內容捲到鍵盤上方，避免看不到自己打的字 */
-  const scrollInputIntoView = useCallback((opts?: { y?: number; toEnd?: boolean }) => {
-    const delay = Platform.OS === 'ios' ? 280 : 180;
-    setTimeout(() => {
+  const scrollInputIntoView = useCallback(() => {
+    if (Platform.OS === 'web') return;
+    requestAnimationFrame(() => {
       const scroll = settingsScrollRef.current;
-      if (!scroll) return;
-      if (opts?.toEnd) {
-        scroll.scrollToEnd({ animated: true });
-        return;
-      }
-      if (typeof opts?.y === 'number') {
-        scroll.scrollTo({ y: Math.max(0, opts.y), animated: true });
-        return;
-      }
-      scroll.scrollToEnd({ animated: true });
-    }, delay);
-  }, [settingsScrollRef]);
+      const field = TextInput.State.currentlyFocusedInput();
+      if (!scroll || !field) return;
+      scroll.getNativeScrollRef()?.measureInWindow((_x, top, _w, height) => {
+        field.measureInWindow((_fx, y, _fw, fieldHeight) => {
+          if (!fieldHeight || !height || field !== TextInput.State.currentlyFocusedInput()) return;
+          const overflow = y + fieldHeight - (top + height - 6);
+          const delta = y < top ? y - top - 6 : Math.max(0, overflow);
+          if (delta) scroll.scrollTo({ y: Math.max(0, settingsScrollOffset.value + delta), animated: false });
+        });
+      });
+    });
+  }, [settingsScrollRef, settingsScrollOffset]);
 
   useEffect(() => {
     if (!visible) return;
-    setLocalCats(sortCategories(initialCategories).map((c) => ({ ...c, items: [...c.items] })));
+    nextItemKey.current = 0;
+    setLocalCats(sortCategories(initialCategories).map((c) => ({
+      ...c, items: [...c.items], itemKeys: c.items.map(() => String(nextItemKey.current++)),
+    })));
     setPrefs({ ...initialPrefs });
+    setSavePhotos(initialAutoSaveCompositedPhotos);
     setExpandedId(null);
     setNewItems({});
+    setNewItemSystems({});
+    setEditingItemKey(null);
     setNewCatTitle('');
-    setKeyboardPad(0);
     setListDragging(false);
     settingsScrollOffset.value = 0;
     settingsContentHeight.value = 0;
+    itemPositions.value = [];
     categoryPositions.value = [];
+    categoryDropIndicator.value = null;
+    itemDropIndicator.value = null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
-
-  // 鍵盤高度 → ScrollView 底部留白，讓最下方輸入框也能捲上來
-  useEffect(() => {
-    if (!visible) return;
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const onShow = (e: { endCoordinates?: { height?: number } }) => {
-      const h = e?.endCoordinates?.height ?? 0;
-      setKeyboardPad(Math.max(0, Math.round(h * 0.35)));
-    };
-    const onHide = () => setKeyboardPad(0);
-    const subShow = Keyboard.addListener(showEvent, onShow);
-    const subHide = Keyboard.addListener(hideEvent, onHide);
-    return () => {
-      subShow.remove();
-      subHide.remove();
-    };
   }, [visible]);
 
   const buildingItems = getBuildingItems(localCats);
@@ -411,16 +457,33 @@ export function SitePresetsSettingsModal({
   const addItem = (id: string) => {
     const raw = (newItems[id] || '').trim();
     if (!raw) return;
+    const category = localCats.find((entry) => entry.id === id);
+    if (!category) return;
+    const text = isEmbedTypeCat(category) ? normalizeEmbedTypeCode(raw) : raw;
+    if (!text) return;
+    if (category.items.includes(text)) {
+      Alert.alert('已經有同名項目', '請改用其他名稱。');
+      return;
+    }
+    const system = supportsPresetItemSystems(category) ? newItemSystems[id] ?? null : null;
+    const key = String(nextItemKey.current++);
     setLocalCats((prev) =>
       prev.map((c) => {
         if (c.id !== id) return c;
-        // MJ / PMJ 各自獨立：只寫入代碼本體，不帶前綴
-        const text = isEmbedTypeCat(c) ? normalizeEmbedTypeCode(raw) : raw;
-        if (!text || c.items.includes(text)) return c;
-        return { ...c, items: [...c.items, text] };
+        if (c.items.includes(text)) return c;
+        return { ...c, items: [...c.items, text], itemKeys: [...c.itemKeys, key],
+          itemSystems: system || c.itemSystems ? [...c.items.map((_, i) => c.itemSystems?.[i] ?? null), system] : undefined };
       })
     );
     setNewItems((prev) => ({ ...prev, [id]: '' }));
+    setNewItemSystems((prev) => ({ ...prev, [id]: null }));
+  };
+
+  const updateItemSystem = (id: string, key: string, system: PresetItemSystem | null) => {
+    setLocalCats((previous) => previous.map((category) => category.id === id ? {
+      ...category,
+      itemSystems: category.itemKeys.map((itemKey, index) => itemKey === key ? system : category.itemSystems?.[index] ?? null),
+    } : category));
   };
 
   const removeItem = (id: string, idx: number) => {
@@ -431,7 +494,7 @@ export function SitePresetsSettingsModal({
         if (c.role === 'building' && removed) {
           setPrefs((p) => (p.preferredBuilding === removed ? { ...p, preferredBuilding: '' } : p));
         }
-        return { ...c, items: c.items.filter((_, i) => i !== idx) };
+        return removeEditableItem(c, idx);
       })
     );
   };
@@ -475,7 +538,7 @@ export function SitePresetsSettingsModal({
         setPrefs((p) => ({ ...p, preferredBuilding: '' }));
       }
       setLocalCats((prev) =>
-        prev.map((c) => (c.id === catId ? { ...c, items: c.items.filter((_, i) => i !== idx) } : c))
+        prev.map((c) => (c.id === catId ? removeEditableItem(c, idx) : c))
       );
       return;
     }
@@ -486,7 +549,7 @@ export function SitePresetsSettingsModal({
         setPrefs((p) => ({ ...p, preferredBuilding: raw }));
       }
       setLocalCats((prev) =>
-        prev.map((c) => (c.id === catId ? { ...c, items: c.items.filter((_, i) => i !== idx) } : c))
+        prev.map((c) => (c.id === catId ? removeEditableItem(c, idx) : c))
       );
       return;
     }
@@ -511,7 +574,10 @@ export function SitePresetsSettingsModal({
     setLocalCats((prev) =>
       prev.map((c) => {
         if (c.id !== catId) return c;
-        return { ...c, items: moveArrayItem(c.items, from, to) };
+        return {
+          ...c, items: moveArrayItem(c.items, from, to), itemKeys: moveArrayItem(c.itemKeys, from, to),
+          itemSystems: c.itemSystems ? moveArrayItem(c.itemSystems, from, to) : undefined,
+        };
       })
     );
   }, []);
@@ -537,10 +603,17 @@ export function SitePresetsSettingsModal({
       Alert.alert('請輸入分類名稱', '例如：施工方法、方位');
       return;
     }
-    const cat = createCustomCategory(title);
+    const cat = { ...createCustomCategory(title), itemKeys: [] };
     setLocalCats((prev) => sortCategories([...prev, cat]));
     setNewCatTitle('');
-    setExpandedId(cat.id);
+    expandCategory(cat.id);
+  };
+
+  const expandCategory = (id: string | null) => {
+    if (id === expandedId) return;
+    itemPositions.value = [];
+    setEditingItemKey(null);
+    setExpandedId(id);
   };
 
   const handleSave = async () => {
@@ -556,14 +629,15 @@ export function SitePresetsSettingsModal({
       defaultFloor = String(Math.min(50, Math.max(1, parseInt(defaultFloor, 10))));
     }
     // 深拷貝並正規化 visible，確保隱藏狀態一定寫入
-    const categoriesToSave = sortCategories(localCats).map((c) => ({
-      ...c,
-      items: [...c.items],
-      visible: c.visible === false ? false : true,
+    const categoriesToSave = sortCategories(localCats).map(({ itemKeys: _itemKeys, ...category }) => ({
+      ...category,
+      items: [...category.items],
+      visible: category.visible !== false,
     }));
     try {
       await Promise.resolve(
         onSave({
+          autoSaveCompositedPhotos: savePhotos,
           categories: categoriesToSave,
           prefs: {
             projectName,
@@ -594,10 +668,10 @@ export function SitePresetsSettingsModal({
         <KeyboardAvoidingView
           style={styles.settingsKeyboardRoot}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
         >
           <View style={styles.modalOverlay}>
             <View style={styles.settingsModalCard}>
+            <View style={styles.sheetGrabber} />
             <View style={styles.settingsModalHeader}>
               <Text style={styles.modalTitle}>預設值設定</Text>
               <TouchableOpacity onPress={onClose} style={{ padding: 4 }} accessibilityLabel="關閉">
@@ -614,101 +688,111 @@ export function SitePresetsSettingsModal({
               keyboardDismissMode="interactive"
               nestedScrollEnabled
               scrollEnabled={!listDragging}
+              onLayout={scrollInputIntoView}
               onScroll={settingsScrollHandler}
               scrollEventThrottle={16}
               onContentSizeChange={(_, height) => {
                 settingsContentHeight.value = height;
               }}
             >
+              {extraSettings?.(handleDragActiveChange)}
               <Text style={styles.settingsSectionLabel}>常用偏好</Text>
               <Text style={styles.settingsSectionHint}>開頁時帶入（有未完成草稿時仍以草稿為準）</Text>
 
-              <Text style={styles.settingsFieldLabel}>預設專案名稱</Text>
-              <TextInput
-                style={styles.settingsInput}
-                value={prefs.projectName}
-                onChangeText={(v) => setPrefs((p) => ({ ...p, projectName: v }))}
-                placeholder="例如：雙星"
-                placeholderTextColor={AppTheme.textMuted}
-                returnKeyType="done"
-                onFocus={() => scrollInputIntoView({ y: 0 })}
-              />
-
-              <Text style={styles.settingsFieldLabel}>預設棟別</Text>
-              <View style={styles.settingsChipRow}>
-                <TouchableOpacity
-                  style={[styles.settingsChip, !prefs.preferredBuilding && styles.settingsChipActive]}
-                  onPress={() => setPrefs((p) => ({ ...p, preferredBuilding: '' }))}
-                >
-                  <Text
-                    style={[
-                      styles.settingsChipText,
-                      !prefs.preferredBuilding && styles.settingsChipTextActive,
-                    ]}
-                  >
-                    不指定
-                  </Text>
-                </TouchableOpacity>
-                {buildingItems.map((b) => {
-                  const active = prefs.preferredBuilding === b;
-                  return (
-                    <TouchableOpacity
-                      key={b}
-                      style={[styles.settingsChip, active && styles.settingsChipActive]}
-                      onPress={() => setPrefs((p) => ({ ...p, preferredBuilding: b }))}
-                    >
-                      <Text style={[styles.settingsChipText, active && styles.settingsChipTextActive]}>
-                        {b}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+              <View style={styles.settingsGroupBlock}>
+                <Text style={styles.settingsFieldLabel}>預設專案名稱</Text>
+                <TextInput
+                  style={styles.settingsInput}
+                  value={prefs.projectName}
+                  onChangeText={(v) => setPrefs((p) => ({ ...p, projectName: v }))}
+                  placeholder="例如：雙星"
+                  placeholderTextColor={AppTheme.textMuted}
+                  returnKeyType="done"
+                  onFocus={scrollInputIntoView}
+                />
               </View>
-              {buildingItems.length === 0 && (
-                <Text style={styles.settingsEmptyHint}>請先在下方「棟別」詞庫新增選項</Text>
-              )}
 
-              <Text style={styles.settingsFieldLabel}>樓層偏好</Text>
-              <TouchableOpacity
-                style={styles.settingsToggleRow}
-                onPress={() => setPrefs((p) => ({ ...p, rememberLastFloor: !p.rememberLastFloor }))}
-                activeOpacity={0.75}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.settingsToggleTitle}>記住上次樓層</Text>
-                  <Text style={styles.settingsToggleSub}>關閉後改用下方固定預設樓層</Text>
+              <View style={styles.settingsGroupBlock}>
+                <Text style={styles.settingsFieldLabel}>預設棟別</Text>
+                <View style={styles.settingsChipRow}>
+                  <TouchableOpacity
+                    style={[styles.settingsChip, !prefs.preferredBuilding && styles.settingsChipActive]}
+                    onPress={() => setPrefs((p) => ({ ...p, preferredBuilding: '' }))}
+                  >
+                    <Text
+                      style={[
+                        styles.settingsChipText,
+                        !prefs.preferredBuilding && styles.settingsChipTextActive,
+                      ]}
+                    >
+                      不指定
+                    </Text>
+                  </TouchableOpacity>
+                  {buildingItems.map((b) => {
+                    const active = prefs.preferredBuilding === b;
+                    return (
+                      <TouchableOpacity
+                        key={b}
+                        style={[styles.settingsChip, active && styles.settingsChipActive]}
+                        onPress={() => setPrefs((p) => ({ ...p, preferredBuilding: b }))}
+                      >
+                        <Text style={[styles.settingsChipText, active && styles.settingsChipTextActive]}>
+                          {b}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
-                <View style={[styles.settingsSwitch, prefs.rememberLastFloor && styles.settingsSwitchOn]}>
-                  <View
-                    style={[
-                      styles.settingsSwitchKnob,
-                      prefs.rememberLastFloor && styles.settingsSwitchKnobOn,
-                    ]}
-                  />
-                </View>
-              </TouchableOpacity>
+                {buildingItems.length === 0 && (
+                  <Text style={styles.settingsEmptyHint}>請先在下方「棟別」詞庫新增選項</Text>
+                )}
+              </View>
 
-              {!prefs.rememberLastFloor && (
-                <>
-                  <Text style={styles.settingsFieldLabel}>固定預設樓層（1–50）</Text>
-                  <TextInput
-                    style={styles.settingsInput}
-                    value={prefs.defaultFloor}
-                    onChangeText={(v) =>
-                      setPrefs((p) => ({ ...p, defaultFloor: v.replace(/\D/g, '') }))
+              <View style={styles.settingsGroupBlock}>
+                <Text style={styles.settingsFieldLabel}>樓層偏好</Text>
+                <View style={styles.settingsToggleRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.settingsToggleTitle}>記住上次樓層</Text>
+                    <Text style={styles.settingsToggleSub}>關閉後改用下方固定預設樓層</Text>
+                  </View>
+                  <AppSwitch
+                    accessibilityLabel="記住上次樓層"
+                    value={prefs.rememberLastFloor}
+                    onValueChange={(value) =>
+                      setPrefs((current) => ({ ...current, rememberLastFloor: value }))
                     }
-                    placeholder="例如：12"
-                    placeholderTextColor={AppTheme.textMuted}
-                    keyboardType="number-pad"
-                    returnKeyType="done"
-                    onFocus={() => scrollInputIntoView({ y: 180 })}
                   />
-                </>
+                </View>
+
+                {!prefs.rememberLastFloor && (
+                  <>
+                    <Text style={styles.settingsFieldLabel}>固定預設樓層（1–50）</Text>
+                    <TextInput
+                      style={styles.settingsInput}
+                      value={prefs.defaultFloor}
+                      onChangeText={(v) =>
+                        setPrefs((p) => ({ ...p, defaultFloor: v.replace(/\D/g, '') }))
+                      }
+                      placeholder="例如：12"
+                      placeholderTextColor={AppTheme.textMuted}
+                      keyboardType="number-pad"
+                      returnKeyType="done"
+                      onFocus={scrollInputIntoView}
+                    />
+                  </>
+                )}
+              </View>
+
+              {savePhotos !== undefined && (
+                <View style={styles.settingsToggleRow}>
+                  <Text style={[styles.settingsToggleTitle, { flex: 1 }]}>自動將合成照片存入相簿</Text>
+                  <AppSwitch accessibilityLabel="自動將合成照片存入相簿" value={savePhotos} onValueChange={setSavePhotos} />
+                </View>
               )}
 
               <Text style={[styles.settingsSectionLabel, { marginTop: 22 }]}>工地詞庫（全站共用）</Text>
               <Text style={styles.settingsSectionHint}>
-                長按左側拖曳把手可調整分類順序；展開分類後，也能拖曳其中的選項。顯示／收合請在「快速輸入」或「相機回報」標題列操作。系統分類不可刪。
+                長按左側把手，再上下拖曳。展開分類後，也能排列其中的選項。
               </Text>
 
               {sorted.map((cat, index) => {
@@ -720,12 +804,13 @@ export function SitePresetsSettingsModal({
                       count={sorted.length}
                       estimatedRowHeight={CATEGORY_ROW_ESTIMATED_HEIGHT}
                       positions={categoryPositions}
+                      dropIndicator={categoryDropIndicator}
                       scrollRef={settingsScrollRef}
                       scrollOffset={settingsScrollOffset}
                       scrollContentHeight={settingsContentHeight}
                       onMove={handleMove}
                       onDragActiveChange={handleDragActiveChange}
-                      accessibilityLabel={`長按拖曳分類 ${cat.title}`}
+                      moveLabel={`分類 ${cat.title}`}
                       containerStyle={styles.settingsGroupBlock}
                       rowStyle={styles.settingsGroupRow}
                     >
@@ -736,7 +821,7 @@ export function SitePresetsSettingsModal({
                           onChangeText={(t) => updateCat(cat.id, { title: t })}
                           placeholder="分類名稱"
                           placeholderTextColor={AppTheme.textMuted}
-                          onFocus={() => scrollInputIntoView()}
+                          onFocus={scrollInputIntoView}
                         />
                         <Text style={styles.settingsGroupCount}>
                           {cat.kind === 'floor' ? '樓層控件' : '材料編號控件'} · 系統 · 顯示／隱藏請在標題列操作
@@ -747,6 +832,7 @@ export function SitePresetsSettingsModal({
                 }
 
                 const isExpanded = expandedId === cat.id;
+                const newSystem = newItemSystems[cat.id];
                 return (
                   <DraggableSettingsRow
                     key={cat.id}
@@ -754,32 +840,45 @@ export function SitePresetsSettingsModal({
                     count={sorted.length}
                     estimatedRowHeight={CATEGORY_ROW_ESTIMATED_HEIGHT}
                     positions={categoryPositions}
+                    dropIndicator={categoryDropIndicator}
                     scrollRef={settingsScrollRef}
                     scrollOffset={settingsScrollOffset}
                     scrollContentHeight={settingsContentHeight}
                     onMove={handleMove}
                     onDragActiveChange={handleDragActiveChange}
-                    accessibilityLabel={`長按拖曳分類 ${cat.title}`}
+                    moveLabel={`分類 ${cat.title}`}
                     containerStyle={styles.settingsGroupBlock}
                     rowStyle={styles.settingsGroupRow}
                     below={
                       isExpanded ? (
                         <View style={styles.settingsGroupBody}>
-                          <Text style={styles.settingsDragHint}>長按左側把手後上下拖曳</Text>
-                          {cat.items.map((item, idx) => (
+                          <Text style={styles.settingsDragHint}>長按把手可調整選項順序</Text>
+                          {cat.items.map((item, idx) => {
+                            const itemKey = cat.itemKeys[idx];
+                            const system = cat.itemSystems?.[idx] ?? null;
+                            const editSystem = (next: PresetItemSystem | null) => updateItemSystem(cat.id, itemKey, next);
+                            return (
                             <DraggableSettingsRow
-                              key={`${cat.id}_item_${item}_${idx}`}
+                              key={cat.itemKeys[idx]}
                               index={idx}
                               count={cat.items.length}
                               estimatedRowHeight={PRESET_ITEM_ROW_HEIGHT}
+                              positions={itemPositions}
+                              dropIndicator={itemDropIndicator}
                               scrollRef={settingsScrollRef}
                               scrollOffset={settingsScrollOffset}
                               scrollContentHeight={settingsContentHeight}
                               onMove={(from, to) => handleMoveItem(cat.id, from, to)}
                               onDragActiveChange={handleDragActiveChange}
-                              accessibilityLabel={`長按拖曳選項 ${item || idx + 1}`}
+                              moveLabel={`選項 ${item || idx + 1}`}
                               rowStyle={styles.settingsItemRow}
                               handleStyle={styles.settingsItemDragHandle}
+                              below={editingItemKey === itemKey ? <View style={styles.itemSystemFields}>
+                                <PresetItemKindPicker value={system?.kind ?? 'text'} onChange={(kind) => {
+                                  if (kind !== (system?.kind ?? 'text')) editSystem(createPresetItemSystem(kind));
+                                }} />
+                                {system && <SitePresetItemFields value={system} onChange={editSystem} onFocus={scrollInputIntoView} />}
+                              </View> : undefined}
                             >
                               <TextInput
                                 style={styles.settingsItemInput}
@@ -793,10 +892,17 @@ export function SitePresetsSettingsModal({
                                 placeholder={itemPlaceholderFor(cat)}
                                 placeholderTextColor={AppTheme.textMuted}
                                 returnKeyType="done"
-                                onFocus={() => scrollInputIntoView()}
+                                onFocus={scrollInputIntoView}
                                 accessibilityLabel={`編輯選項 ${item || ''}`}
                                 autoCapitalize={isEmbedTypeCat(cat) ? 'characters' : 'sentences'}
                               />
+                              {supportsPresetItemSystems(cat) && <TouchableOpacity
+                                accessibilityRole="button" accessibilityLabel={`設定 ${item} 的類型`}
+                                accessibilityState={{ expanded: editingItemKey === itemKey }}
+                                onPress={() => setEditingItemKey(editingItemKey === itemKey ? null : itemKey)}
+                                style={styles.settingsIconBtn}>
+                                <Text style={styles.itemKindLabel}>{presetItemKindLabels[system?.kind ?? 'text']}</Text>
+                              </TouchableOpacity>}
                               <TouchableOpacity
                                 onPress={() => removeItem(cat.id, idx)}
                                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -806,10 +912,24 @@ export function SitePresetsSettingsModal({
                                 <Ionicons name="close-circle" size={20} color={AppTheme.danger} />
                               </TouchableOpacity>
                             </DraggableSettingsRow>
-                          ))}
+                            );
+                          })}
                           {cat.items.length === 0 && (
                             <Text style={styles.settingsEmptyHint}>還沒有選項，新增一個吧</Text>
                           )}
+                          {supportsPresetItemSystems(cat) && <View style={styles.itemSystemFields}>
+                            <Text style={styles.settingsFieldLabel}>新增項目的類型</Text>
+                            <PresetItemKindPicker value={newSystem?.kind ?? 'text'} onChange={(kind) => {
+                              if (kind !== (newSystem?.kind ?? 'text')) {
+                                setNewItemSystems((previous) => ({ ...previous, [cat.id]: createPresetItemSystem(kind) }));
+                              }
+                            }} />
+                            {newSystem && <>
+                              <Text style={styles.settingsDragHint}>預設值可留空，使用時再填。</Text>
+                              <SitePresetItemFields value={newSystem} onFocus={scrollInputIntoView}
+                                onChange={(value) => setNewItemSystems((previous) => ({ ...previous, [cat.id]: value }))} />
+                            </>}
+                          </View>}
                           <View style={styles.settingsAddRow}>
                             <TextInput
                               style={[styles.settingsInput, { flex: 1, marginBottom: 0 }]}
@@ -825,11 +945,12 @@ export function SitePresetsSettingsModal({
                               placeholderTextColor={AppTheme.textMuted}
                               onSubmitEditing={() => addItem(cat.id)}
                               returnKeyType="done"
-                              onFocus={() => scrollInputIntoView({ toEnd: true })}
+                              onFocus={scrollInputIntoView}
                               autoCapitalize={isEmbedTypeCat(cat) ? 'characters' : 'sentences'}
                             />
                             <TouchableOpacity
                               style={styles.settingsAddBtn}
+                              accessibilityRole="button" accessibilityLabel={`新增${cat.title}項目`}
                               onPress={() => addItem(cat.id)}
                             >
                               <Ionicons name="add" size={22} color={AppTheme.white} />
@@ -847,7 +968,7 @@ export function SitePresetsSettingsModal({
                           placeholder="分類名稱"
                           placeholderTextColor={AppTheme.textMuted}
                           onFocus={() => {
-                            setExpandedId(cat.id);
+                            expandCategory(cat.id);
                             scrollInputIntoView();
                           }}
                         />
@@ -866,7 +987,9 @@ export function SitePresetsSettingsModal({
                         </TouchableOpacity>
                       )}
                       <TouchableOpacity
-                        onPress={() => setExpandedId(isExpanded ? null : cat.id)}
+                        accessibilityRole="button"
+                        accessibilityLabel={(isExpanded ? '收合' : '展開') + cat.title + '選項'}
+                        onPress={() => expandCategory(isExpanded ? null : cat.id)}
                         style={styles.settingsIconBtn}
                       >
                         <Ionicons
@@ -890,22 +1013,20 @@ export function SitePresetsSettingsModal({
                     placeholderTextColor={AppTheme.textMuted}
                     returnKeyType="done"
                     onSubmitEditing={handleAddCustom}
-                    onFocus={() => scrollInputIntoView({ toEnd: true })}
+                    onFocus={scrollInputIntoView}
                   />
                   <TouchableOpacity style={styles.settingsAddBtn} onPress={handleAddCustom}>
                     <Ionicons name="add" size={22} color={AppTheme.white} />
                   </TouchableOpacity>
                 </View>
               </View>
-              {/* 鍵盤彈出時保留可捲動空間，讓底部輸入框能捲到可見區 */}
-              <View style={{ height: 120 + keyboardPad }} />
             </Animated.ScrollView>
 
             <View style={styles.settingsModalFooter}>
               <TouchableOpacity style={styles.modalCancelBtn} onPress={onClose}>
                 <Text style={styles.modalCancelBtnText}>取消</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.modalSaveBtn} onPress={handleSave}>
+              <TouchableOpacity style={styles.modalSaveBtn} disabled={listDragging} onPress={handleSave}>
                 <Text style={styles.modalSaveBtnText}>完成</Text>
               </TouchableOpacity>
             </View>
@@ -918,12 +1039,18 @@ export function SitePresetsSettingsModal({
 }
 
 const styles = StyleSheet.create({
+  dropMarker: {
+    position: 'absolute', left: 6, right: 6, height: 2,
+    borderRadius: 1, backgroundColor: AppTheme.accentSoft, zIndex: 2,
+  },
+  dropMarkerBefore: { top: 0 },
+  dropMarkerAfter: { bottom: 1 },
   settingsKeyboardRoot: {
     flex: 1,
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(12, 8, 5, 0.78)',
+    backgroundColor: AppTheme.overlay,
     justifyContent: 'flex-end',
     alignItems: 'center',
     paddingHorizontal: 12,
@@ -934,14 +1061,23 @@ const styles = StyleSheet.create({
 
   settingsModalCard: {
     backgroundColor: AppTheme.surface,
-    borderRadius: 16,
+    borderRadius: 24,
     width: '100%',
     maxWidth: 420,
     maxHeight: '92%',
     flexShrink: 1,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(196, 152, 104, 0.28)',
+    borderColor: AppTheme.borderSoft,
     overflow: 'hidden',
+    boxShadow: AppTheme.shadow.floating,
+  },
+  sheetGrabber: {
+    width: 36,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: AppTheme.borderMuted,
+    alignSelf: 'center',
+    marginTop: 8,
   },
   settingsModalHeader: {
     flexDirection: 'row',
@@ -989,18 +1125,16 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: AppTheme.textSecondary,
-    marginTop: 12,
-    marginBottom: 8,
+    marginTop: 2,
+    marginBottom: 6,
   },
   settingsInput: {
-    backgroundColor: AppTheme.bg,
+    backgroundColor: AppTheme.card,
     color: AppTheme.text,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 15,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
     marginBottom: 4,
   },
   settingsChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -1009,12 +1143,9 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 999,
     backgroundColor: AppTheme.bg,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
   },
   settingsChipActive: {
     backgroundColor: AppTheme.accentStrong,
-    borderColor: AppTheme.accentStrong,
   },
   settingsChipText: { color: AppTheme.textSecondary, fontSize: 14, fontWeight: '600' },
   settingsChipTextActive: { color: AppTheme.white },
@@ -1022,38 +1153,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: AppTheme.bg,
+    backgroundColor: AppTheme.card,
     borderRadius: 12,
     padding: 12,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
+    marginBottom: 5,
   },
   settingsToggleTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '600' },
   settingsToggleSub: { color: AppTheme.textMuted, fontSize: 12, marginTop: 3 },
-  settingsSwitch: {
-    width: 48,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: AppTheme.border,
-    padding: 2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-  },
-  settingsSwitchOn: { backgroundColor: AppTheme.accentStrong, justifyContent: 'flex-end' },
-  settingsSwitchKnob: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: AppTheme.textSecondary,
-  },
-  settingsSwitchKnobOn: {
-    backgroundColor: AppTheme.white,
-  },
-  settingsGroupBlock: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: AppTheme.border,
-  },
+  settingsGroupBlock: { backgroundColor: AppTheme.card, padding: 8, borderRadius: 12, marginBottom: 8 },
   settingsGroupRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1066,26 +1173,22 @@ const styles = StyleSheet.create({
     marginRight: 6,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(224, 178, 122, 0.12)',
+    backgroundColor: AppTheme.accentMuted,
     borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(224, 178, 122, 0.3)',
   },
   settingsTitleInput: {
+    borderRadius: 6,
     color: AppTheme.text,
     fontSize: 15,
     fontWeight: '700',
     paddingVertical: 2,
-    paddingHorizontal: 0,
+    paddingHorizontal: 6,
   },
-  settingsIconBtn: { padding: 6 },
+  settingsIconBtn: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 5 },
   settingsAddCatBox: {
     marginTop: 16,
     padding: 12,
     borderRadius: 12,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-    borderStyle: 'dashed',
     backgroundColor: AppTheme.bg,
   },
   settingsGroupBody: { paddingBottom: 14, paddingLeft: 2 },
@@ -1097,19 +1200,17 @@ const styles = StyleSheet.create({
     paddingLeft: 4,
   },
   settingsItemRow: {
+    ...siteOptionControl,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 8,
-    paddingLeft: 2,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(74, 56, 44, 0.7)',
     gap: 4,
+    marginBottom: 5,
   },
   settingsItemDragHandle: {
     width: 32,
     minHeight: 38,
     marginRight: 2,
-    backgroundColor: 'rgba(224, 178, 122, 0.08)',
+    backgroundColor: AppTheme.accentMuted,
   },
   settingsItemInput: {
     flex: 1,
@@ -1120,11 +1221,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     marginRight: 4,
     borderRadius: 8,
-    backgroundColor: AppTheme.bg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: AppTheme.border,
   },
   settingsEmptyHint: { color: AppTheme.textMuted, fontSize: 13, paddingVertical: 8 },
+  itemSystemFields: { gap: 6, paddingHorizontal: 5, paddingVertical: 6 },
+  itemKindLabel: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
   settingsAddRow: { flexDirection: 'row', alignItems: 'center', marginTop: 12, gap: 8 },
   settingsAddBtn: {
     backgroundColor: AppTheme.accentStrong,

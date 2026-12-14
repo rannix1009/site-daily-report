@@ -1,25 +1,26 @@
+import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import {
   Alert,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  TouchableWithoutFeedback,
   View,
 } from 'react-native';
 
 import { useGlobalContext } from '@/app/context/GlobalContext';
 import { useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppTheme } from '@/constants/app-theme';
-
-const AI_MODELS = ['gpt-5.6-luna', 'gpt-4o', 'gpt-4o-mini'];
+import { AppButton } from '@/components/ui/app-button';
+import { AI_CHAT_MODEL_LABEL } from '@/constants/ai-model';
 
 type VocabularyItem = {
   id: string;
@@ -39,10 +40,20 @@ const splitVocabulary = (value: string): VocabularyItem[] => {
 };
 
 export default function SettingsModal() {
+  const { settingsStatus } = useGlobalContext();
+  if (settingsStatus === 'ready') return <SettingsForm />;
+  return <View style={styles.container}>
+    <Text style={styles.description}>
+      {settingsStatus === 'loading' ? '正在讀取設定…' : '讀取設定失敗，請重新開啟 App 再試一次。'}
+    </Text>
+  </View>;
+}
+
+function SettingsForm() {
   const router = useRouter();
-  const { selectedModel, setSelectedModel, userVocabulary, setUserVocabulary } = useGlobalContext();
+  const { userVocabulary, setUserVocabulary } = useGlobalContext();
   const bottomInset = useIosBottomInset(16);
-  const [localModel, setLocalModel] = useState(selectedModel);
+  const formPadding = useInputBottomPadding(bottomInset);
   const [vocabularyItems, setVocabularyItems] = useState<VocabularyItem[]>(() =>
     splitVocabulary(userVocabulary),
   );
@@ -90,7 +101,6 @@ export default function SettingsModal() {
     const uniqueTerms = Array.from(new Set(allTerms));
 
     setUserVocabulary(uniqueTerms.join('\n'));
-    setSelectedModel(localModel);
     Keyboard.dismiss();
     router.back();
   };
@@ -100,26 +110,28 @@ export default function SettingsModal() {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-        <View style={styles.inner}>
-          <View style={styles.header}>
-            <Text style={styles.title}>設定</Text>
-            <TouchableOpacity
-              onPress={() => router.back()}
-              style={styles.closeBtn}
+      <Stack.Screen
+        options={{
+          title: '設定',
+          headerLeft: () => (
+            <Pressable
               accessibilityLabel="關閉設定"
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => router.back()}
             >
-              <Ionicons name="close" size={24} color={AppTheme.textSecondary} />
-            </TouchableOpacity>
-          </View>
-
+              <Text style={styles.headerAction}>取消</Text>
+            </Pressable>
+          ),
+        }}
+      />
           <ScrollView
             style={styles.content}
-            contentContainerStyle={[styles.contentContainer, { paddingBottom: bottomInset }]}
+            contentContainerStyle={[styles.contentContainer, { paddingBottom: formPadding }]}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
             contentInsetAdjustmentBehavior="automatic"
-            showsVerticalScrollIndicator={false}
+            showsVerticalScrollIndicator
           >
             <TouchableOpacity
               style={styles.sectionToggle}
@@ -191,14 +203,10 @@ export default function SettingsModal() {
                   <View style={styles.vocabularyList}>
                     {vocabularyItems.map((item, index) => (
                       <View key={item.id} style={styles.vocabularyCard}>
-                        <View style={styles.vocabularyIndexBadge}>
-                          <Text style={styles.vocabularyIndexText}>{index + 1}</Text>
-                        </View>
                         <TextInput
                           style={styles.vocabularyCardInput}
                           value={item.text}
                           onChangeText={(text) => updateVocabulary(item.id, text)}
-                          multiline
                           maxLength={120}
                           accessibilityLabel={`第 ${index + 1} 組提示詞`}
                         />
@@ -222,38 +230,17 @@ export default function SettingsModal() {
 
             <View style={styles.divider} />
 
-            <Text style={styles.sectionTitle}>AI 模型</Text>
-            <Text style={styles.description}>選擇所有功能預設使用的 AI 模型。</Text>
-            <View style={styles.modelRow}>
-              {AI_MODELS.map((model) => {
-                const isSelected = localModel === model;
-                return (
-                  <TouchableOpacity
-                    key={model}
-                    onPress={() => setLocalModel(model)}
-                    style={[styles.modelChip, isSelected && styles.modelChipActive]}
-                    accessibilityState={{ selected: isSelected }}
-                  >
-                    <Ionicons
-                      name={isSelected ? 'radio-button-on' : 'radio-button-off'}
-                      size={19}
-                      color={isSelected ? AppTheme.accentSoft : AppTheme.textMuted}
-                    />
-                    <Text style={[styles.modelChipText, isSelected && styles.modelChipTextActive]}>
-                      {model}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+            <Text style={styles.description}>AI 模型　<Text style={styles.modelName}>{AI_CHAT_MODEL_LABEL}</Text></Text>
 
-            <TouchableOpacity style={styles.saveBtn} onPress={handleSave}>
-              <Ionicons name="checkmark" size={20} color={AppTheme.white} />
-              <Text style={styles.saveBtnText}>儲存設定</Text>
-            </TouchableOpacity>
+            <View style={styles.saveButtonWrap}>
+              <AppButton
+                title="儲存設定"
+                onPress={handleSave}
+                fullWidth
+                icon={<Ionicons name="checkmark" size={20} color={AppTheme.textOnPrimary} />}
+              />
+            </View>
           </ScrollView>
-        </View>
-      </TouchableWithoutFeedback>
     </KeyboardAvoidingView>
   );
 }
@@ -265,6 +252,10 @@ const styles = StyleSheet.create({
   },
   inner: {
     flex: 1,
+  },
+  headerAction: {
+    ...AppTheme.typography.body,
+    color: AppTheme.accent,
   },
   header: {
     flexDirection: 'row',
@@ -340,12 +331,6 @@ const styles = StyleSheet.create({
   vocabularyExpandedContent: {
     paddingTop: 12,
   },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: AppTheme.text,
-    marginBottom: 8,
-  },
   countBadge: {
     paddingHorizontal: 9,
     paddingVertical: 4,
@@ -392,7 +377,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    backgroundColor: AppTheme.accentSoft,
+    backgroundColor: AppTheme.accentStrong,
     borderCurve: 'continuous',
   },
   addVocabularyButtonDisabled: {
@@ -420,42 +405,30 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   vocabularyList: {
-    gap: 8,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
   },
   vocabularyCard: {
-    minHeight: 52,
+    width: '48.8%',
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
-    paddingLeft: 10,
-    paddingRight: 4,
-    paddingVertical: 4,
+    gap: 2,
+    paddingLeft: 8,
     borderRadius: 13,
     backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border,
     borderCurve: 'continuous',
   },
-  vocabularyIndexBadge: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(224, 178, 122, 0.14)',
-  },
-  vocabularyIndexText: {
-    color: AppTheme.accentSoft,
-    fontSize: 12,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
   vocabularyCardInput: {
     flex: 1,
     minHeight: 44,
-    paddingVertical: 10,
+    minWidth: 0,
+    paddingVertical: 4,
     color: AppTheme.text,
-    fontSize: 15,
+    fontSize: 14,
     lineHeight: 20,
   },
   deleteVocabularyButton: {
@@ -475,39 +448,11 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.border,
     marginVertical: 22,
   },
-  modelRow: {
-    gap: 8,
-    marginBottom: 8,
-  },
-  modelChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: AppTheme.card,
-    paddingHorizontal: 14,
-    minHeight: 50,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: AppTheme.borderSoft,
-    borderCurve: 'continuous',
-  },
-  modelChipActive: {
-    borderColor: AppTheme.accentSoft,
-    backgroundColor: 'rgba(224, 178, 122, 0.1)',
-  },
-  modelChipText: {
-    fontSize: 15,
-    fontWeight: '500',
-    color: AppTheme.textSecondary,
-  },
-  modelChipTextActive: {
-    color: AppTheme.accentSoft,
-    fontWeight: '700',
-  },
+  modelName: { color: AppTheme.text, fontWeight: '700' },
   saveBtn: {
     flexDirection: 'row',
     gap: 7,
-    backgroundColor: AppTheme.accentSoft,
+    backgroundColor: AppTheme.accentStrong,
     borderRadius: 12,
     minHeight: 50,
     alignItems: 'center',
@@ -520,4 +465,5 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
   },
+  saveButtonWrap: { marginTop: AppTheme.spacing.xl },
 });

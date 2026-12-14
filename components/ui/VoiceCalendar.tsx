@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View, Platform, GestureResponderEvent, Animated } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { DatePager, type DatePagerHandle } from '@/components/site/DatePager';
 import { Ionicons } from '@expo/vector-icons';
 import { AppTheme } from '@/constants/app-theme';
 
@@ -23,13 +24,13 @@ const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
 export function VoiceCalendar({ logs, selectedDate, onSelectDate, onClose, tagColors = {} }: VoiceCalendarProps) {
   const [currentMonth, setCurrentMonth] = useState(() => {
-    if (selectedDate) return new Date(selectedDate);
+    if (selectedDate) return new Date(selectedDate + 'T12:00:00');
     return new Date();
   });
 
-  const generateDays = () => {
-    const year = currentMonth.getFullYear();
-    const month = currentMonth.getMonth();
+  const generateDays = (page: Date) => {
+    const year = page.getFullYear();
+    const month = page.getMonth();
     
     const firstDay = new Date(year, month, 1);
     const lastDay = new Date(year, month + 1, 0);
@@ -62,7 +63,7 @@ export function VoiceCalendar({ logs, selectedDate, onSelectDate, onClose, tagCo
     return rows;
   };
 
-  const daysRows = useMemo(() => generateDays(), [currentMonth.getFullYear(), currentMonth.getMonth()]);
+  const pager = React.useRef<DatePagerHandle>(null);
 
   const logMarkers = useMemo(() => {
     const markers: Record<string, Set<string>> = {};
@@ -79,79 +80,12 @@ export function VoiceCalendar({ logs, selectedDate, onSelectDate, onClose, tagCo
     return markers;
   }, [logs]);
 
-  const slideAnim = React.useRef(new Animated.Value(0)).current;
-  const fadeAnim = React.useRef(new Animated.Value(1)).current;
-
-  const changeMonth = (offset: number) => {
-    Animated.parallel([
-      Animated.timing(slideAnim, {
-        toValue: offset > 0 ? -30 : 30,
-        duration: 150,
-        useNativeDriver: true,
-      }),
-      Animated.timing(fadeAnim, {
-        toValue: 0,
-        duration: 150,
-        useNativeDriver: true,
-      })
-    ]).start(() => {
-      setCurrentMonth(prev => {
-        const next = new Date(prev);
-        next.setMonth(prev.getMonth() + offset);
-        return next;
-      });
-      
-      slideAnim.setValue(offset > 0 ? 30 : -30);
-      Animated.parallel([
-        Animated.timing(slideAnim, {
-          toValue: 0,
-          duration: 200,
-          useNativeDriver: true,
-        }),
-        Animated.timing(fadeAnim, {
-          toValue: 1,
-          duration: 200,
-          useNativeDriver: true,
-        })
-      ]).start();
-    });
-  };
-
   const handleDayPress = (day: Date) => {
     const dateStr = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
     if (selectedDate === dateStr) {
       onSelectDate(null); // toggle off
     } else {
       onSelectDate(dateStr);
-    }
-  };
-
-  const [touchStartX, setTouchStartX] = useState(0);
-
-  const handleTouchStart = (e: GestureResponderEvent) => {
-    setTouchStartX(e.nativeEvent.pageX);
-  };
-
-  const handleTouchEnd = (e: GestureResponderEvent) => {
-    const endX = e.nativeEvent.pageX;
-    const diff = touchStartX - endX;
-    
-    // Swipe left (next month)
-    if (diff > 50) {
-      changeMonth(1);
-    } 
-    // Swipe right (prev month)
-    else if (diff < -50) {
-      changeMonth(-1);
-    }
-  };
-
-  const getPriorityColor = (p: '高' | '中' | '低') => {
-    switch (p) {
-      case '高': return AppTheme.error;
-      case '中': return AppTheme.warning;
-      case '低': return '#4a7fb5';
-      default: return AppTheme.textDim;
     }
   };
 
@@ -162,10 +96,10 @@ export function VoiceCalendar({ logs, selectedDate, onSelectDate, onClose, tagCo
           {currentMonth.getFullYear()} 年 {currentMonth.getMonth() + 1} 月
         </Text>
         <View style={styles.navRow}>
-          <TouchableOpacity onPress={() => changeMonth(-1)} style={styles.navBtn}>
+          <TouchableOpacity accessibilityLabel="上個月" onPress={() => pager.current?.move(-1)} style={styles.navBtn}>
             <Ionicons name="chevron-back" size={20} color={AppTheme.text} />
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => changeMonth(1)} style={styles.navBtn}>
+          <TouchableOpacity accessibilityLabel="下個月" onPress={() => pager.current?.move(1)} style={styles.navBtn}>
             <Ionicons name="chevron-forward" size={20} color={AppTheme.text} />
           </TouchableOpacity>
           <TouchableOpacity onPress={onClose} style={[styles.navBtn, { marginLeft: 16 }]}>
@@ -182,28 +116,23 @@ export function VoiceCalendar({ logs, selectedDate, onSelectDate, onClose, tagCo
         ))}
       </View>
 
-      <View 
-        style={styles.swipeContainer}
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-      >
-        <Animated.View style={{ transform: [{ translateX: slideAnim }], opacity: fadeAnim }}>
-          {daysRows.map((row, rowIdx) => (
+      <DatePager ref={pager} page={currentMonth} unit="month" onPageChange={setCurrentMonth} renderPage={page => <View>
+          {generateDays(page).map((row, rowIdx) => (
           <View key={`row-${rowIdx}`} style={styles.daysRow}>
             {row.map((day, dayIdx) => {
               if (!day) return <View key={`empty-${rowIdx}-${dayIdx}`} style={styles.dayCell} />;
               
               const dateStr = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
-              const isSelected = selectedDate === dateStr;
               
               const today = new Date();
               const isToday = day.getFullYear() === today.getFullYear() && day.getMonth() === today.getMonth() && day.getDate() === today.getDate();
+              const isSelected = selectedDate ? selectedDate === dateStr : isToday;
               
               const dots = logMarkers[dateStr] ? Array.from(logMarkers[dateStr]).sort() : []; // sort to have stable colors
 
               return (
                 <TouchableOpacity 
-                  key={dateStr} 
+                  key={dateStr} accessibilityLabel={dateStr} accessibilityState={{ selected: isSelected }}
                   style={[
                     styles.dayCell, 
                     isSelected && styles.dayCellSelected,
@@ -221,7 +150,7 @@ export function VoiceCalendar({ logs, selectedDate, onSelectDate, onClose, tagCo
                   
                   {/* Dots */}
                   <View style={styles.dotsRow}>
-                    {dots.map(t => (
+                    {dots.slice(0, 4).map(t => (
                       <View key={t} style={[styles.dot, { backgroundColor: tagColors[t] || AppTheme.accentSoft }]} />
                     ))}
                   </View>
@@ -230,8 +159,7 @@ export function VoiceCalendar({ logs, selectedDate, onSelectDate, onClose, tagCo
             })}
           </View>
         ))}
-        </Animated.View>
-      </View>
+      </View>} />
       
       {selectedDate && (
         <View style={styles.footer}>
@@ -290,9 +218,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: AppTheme.textDim,
   },
-  swipeContainer: {
-    width: '100%',
-  },
   daysRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -300,14 +225,14 @@ const styles = StyleSheet.create({
   },
   dayCell: {
     flex: 1,
-    maxWidth: '14.28%',
+    minWidth: 0,
     aspectRatio: 1,
     justifyContent: 'center',
     alignItems: 'center',
     borderRadius: 8,
   },
   dayCellSelected: {
-    backgroundColor: AppTheme.accentSoft,
+    backgroundColor: AppTheme.accentStrong,
   },
   dayCellToday: {
     backgroundColor: AppTheme.bg,
@@ -332,6 +257,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 2,
     height: 4, // Reserve space so text doesn't jump
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   dot: {
     width: 4,

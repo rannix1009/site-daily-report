@@ -1,48 +1,67 @@
-import { useIosBottomInset } from '@/components/ios/IosNavBar';
+import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
+import { useAppWindowDimensions } from '@/hooks/use-app-window-dimensions';
+import { HomeCompassButton } from '@/components/home/home-compass-button';
+import { useLocalToday } from '@/hooks/use-local-today';
+import { HomeWeatherCard } from '@/components/home/home-weather-card';
+import { HomeCalendarCard } from '@/components/home/home-calendar-card';
+import { IosNavBar, IosNavIconButton, useIosBottomInset } from '@/components/ios/IosNavBar';
+import { AppFeatureCard } from '@/components/ui/app-feature-card';
 import { AppTheme } from '@/constants/app-theme';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Audio } from 'expo-av';
+import {
+  AudioModule,
+  AudioQuality,
+  IOSOutputFormat,
+  setAudioModeAsync,
+  useAudioRecorder,
+  type RecordingOptions,
+} from 'expo-audio';
 import { useGlobalContext } from '@/app/context/GlobalContext';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
-import { fetchAiChat, fetchAiTranscription } from '@/lib/aiProxy';
+import { fetchAiChat } from '@/lib/aiProxy';
+import { transcribeAiAudioFile } from '@/lib/aiTranscription';
+import { persistMediaFile } from '@/lib/persistentFiles';
+import { loadSitePresets } from '@/lib/sitePresets';
 import { useRouter } from 'expo-router';
-import React, { useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Animated,
-  Dimensions,
   KeyboardAvoidingView,
+  Keyboard,
+  Text,
   Platform,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // 專為 OpenAI Whisper 客製化的錄音設定，強制 iOS 產出真實的 .m4a (AAC) 格式
 // ⚠️ 這裡的 ios 設定絕對不能加入任何 linearPCM 開頭的屬性，否則麥克風會當機
-const WHISPER_RECORDING_OPTIONS: Audio.RecordingOptions = {
+const WHISPER_RECORDING_OPTIONS: RecordingOptions = {
   isMeteringEnabled: true,
+  extension: '.m4a',
+  sampleRate: 44100,
+  numberOfChannels: 1,
+  bitRate: 128000,
   android: {
     extension: '.m4a',
-    outputFormat: Audio.AndroidOutputFormat.MPEG_4,
-    audioEncoder: Audio.AndroidAudioEncoder.AAC,
+    outputFormat: 'mpeg4',
+    audioEncoder: 'aac',
     sampleRate: 44100,
-    numberOfChannels: 1,
-    bitRate: 128000,
   },
   ios: {
     extension: '.m4a',
-    outputFormat: Audio.IOSOutputFormat.MPEG4AAC,
-    audioQuality: Audio.IOSAudioQuality.MAX,
+    outputFormat: IOSOutputFormat.MPEG4AAC,
+    audioQuality: AudioQuality.MAX,
     sampleRate: 44100,
-    numberOfChannels: 1,
-    bitRate: 128000,
   },
   web: {
     mimeType: 'audio/webm',
@@ -50,22 +69,31 @@ const WHISPER_RECORDING_OPTIONS: Audio.RecordingOptions = {
   },
 };
 
-const { width: SCREEN_W } = Dimensions.get('window');
+const HOME_AI_DRAFT_KEY = 'homeAiDraft_v1';
+const LAST_RESULT_KEY = 'homeAiLastResult_v1';
+type LastResult = { route: string; question: string; answer: string };
+
+function knownRoute(route: unknown) {
+  return route === 'guide' || MENU_ITEMS.some(item => item.route === '/' + route);
+}
 
 // 首頁選單
 const MENU_ITEMS = [
-  { id: 'progress', title: '進度管理', subtitle: '帷幕工程進度追蹤', icon: 'stats-chart', route: '/progress', color: AppTheme.modules.progress },
-  { id: 'explore', title: '相機回報', subtitle: '現場拍照與浮水印', icon: 'camera', route: '/explore', color: AppTheme.modules.explore },
-  { id: 'fast_input', title: '快速輸入', subtitle: '一鍵產生 LINE 報表', icon: 'flash', route: '/fast_input', color: AppTheme.modules.fast_input },
-  { id: 'material', title: '材料管控', subtitle: '單元進場與安裝', icon: 'cube', route: '/material', color: AppTheme.modules.material },
-  { id: 'todo', title: 'AI 待辦事項', subtitle: '語音建立、照片與回報整理', icon: 'checkbox', route: '/todo', color: AppTheme.modules.todo },
-  { id: 'forms', title: '各項表單', subtitle: '進出場與電梯申請', icon: 'file-tray-full', route: '/forms', color: AppTheme.modules.forms },
-  { id: 'translate', title: '現場翻譯', subtitle: '中泰語音雙向對講機', icon: 'language', route: '/translate', color: AppTheme.accentStrong },
-  { id: 'voice_log', title: 'AI 語音備忘錄', subtitle: '語音備忘與相機回報紀錄', icon: 'mic', route: '/voice_log', color: AppTheme.accentDeep },
+  { id: 'daily_report', title: '施工日報', subtitle: '自訂模板、每日填報與 LINE 文字輸出', icon: 'document-text', route: '/daily_report' },
+  { id: 'explore', title: '相機回報', subtitle: '現場拍照與浮水印', icon: 'camera', route: '/explore' },
+  { id: 'fast_input', title: '快速輸入', subtitle: '一鍵產生 LINE 報表', icon: 'flash', route: '/fast_input' },
+  { id: 'material', title: '材料管控', subtitle: '預埋件進度與圖面打點', icon: 'cube', route: '/material' },
+  { id: 'todo', title: 'AI 待辦事項', subtitle: '語音建立、照片與回報整理', icon: 'checkbox', route: '/todo' },
+  { id: 'forms', title: '自訂表單', subtitle: '自訂固定常用表單，輸出PDF或印出', icon: 'file-tray-full', route: '/forms' },
+  { id: 'translate', title: '現場翻譯', subtitle: '中泰語音雙向對講機', icon: 'language', route: '/translate' },
+  { id: 'voice_log', title: 'AI 語音備忘錄', subtitle: '語音備忘與相機回報紀錄', icon: 'mic', route: '/voice_log' },
+  { id: 'image_library', title: '工地影像資料庫', subtitle: '整理相簿、以圖搜圖', icon: 'images', route: '/image_library' },
+  { id: 'capture', title: '高畫質圖片擷取', subtitle: '框選圖面、標註與分享', icon: 'scan-outline', route: '/capture' },
+  { id: 'social_break', title: '社交逃離器', subtitle: '一鍵設定回電提醒', icon: 'timer-outline', route: '/social_break' },
 ];
 
-const getFormattedToday = () => {
-  const date = new Date();
+const getFormattedToday = (isoDate: string) => {
+  const date = new Date(isoDate + 'T12:00:00');
   const y = date.getFullYear();
   const m = date.getMonth() + 1;
   const d = date.getDate();
@@ -135,44 +163,89 @@ async function generateWithFallback(prompt: string, model: string, signal?: Abor
 
 // 處理語音辨識轉文字（加入動態字典）
 async function transcribeAudio(uri: string, dynamicContext: string, userVocabulary: string, signal?: AbortSignal): Promise<string> {
-  const formData = new FormData();
-  formData.append('file', {
-    uri: uri,
-    name: 'audio.m4a',
-    type: 'audio/m4a'
-  } as any);
-  formData.append('model', 'whisper-1');
-  
-  formData.append('prompt', `${WHISPER_PROMPT_VOCABULARY} ${userVocabulary} ${dynamicContext}`);
-
-  const response = await fetchAiTranscription(formData, { signal });
-
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error?.message || `API Error: ${response.status}`);
-  }
-
-  return data.text || '';
+  return transcribeAiAudioFile({
+    uri,
+    uploadName: 'home-ai-input.m4a',
+    language: 'zh',
+    prompt: `${WHISPER_PROMPT_VOCABULARY} ${userVocabulary} ${dynamicContext}`,
+    signal,
+  });
 }
 
 export default function HomeScreen() {
+  const [lastResult, setLastResult] = useState<LastResult | null>(null);
+  const resultChanged = useRef(false);
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(LAST_RESULT_KEY).then(raw => {
+      const saved = raw && JSON.parse(raw);
+      if (active && !resultChanged.current && saved && knownRoute(saved.route) &&
+          typeof saved.question === 'string' && typeof saved.answer === 'string') setLastResult(saved);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  function openLastResult(result: LastResult) {
+    Keyboard.dismiss();
+    if (result.route === 'guide') router.push({ pathname: '/guide', params: { content: result.answer, question: result.question } });
+    else router.push(('/' + result.route) as Parameters<typeof router.push>[0]);
+  }
   const router = useRouter();
-  const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useAppWindowDimensions();
   const bottomInset = useIosBottomInset(16);
-  const [todayStr] = useState(() => getFormattedToday());
+  const dockPadding = useInputBottomPadding(bottomInset);
+  const todayStr = getFormattedToday(useLocalToday());
+  const menuCardBasis = windowWidth >= 700 ? '31.5%' : '48%';
 
   // AI 總機的狀態
   const [aiInput, setAiInput] = useState('');
+  const [aiDraftLoaded, setAiDraftLoaded] = useState(false);
   const [isAiProcessing, setIsAiProcessing] = useState(false);
+  const [isOpeningCameraReport, setIsOpeningCameraReport] = useState(false);
   const { selectedModel, userVocabulary } = useGlobalContext();
 
   // 錄音相關狀態
-  const [recording, setRecording] = useState<Audio.Recording | null>(null);
+  const audioRecorder = useAudioRecorder(WHISPER_RECORDING_OPTIONS);
+  const [recording, setRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    AsyncStorage.getItem(HOME_AI_DRAFT_KEY)
+      .then((value) => {
+        if (!cancelled && typeof value === 'string') setAiInput(value);
+        if (!cancelled) setAiDraftLoaded(true);
+      })
+      .catch(() => { if (!cancelled) Alert.alert('首頁草稿讀取失敗', '已暫停自動儲存，請重新開啟頁面。'); });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!aiDraftLoaded) return;
+    const timer = setTimeout(() => {
+      AsyncStorage.setItem(HOME_AI_DRAFT_KEY, aiInput).catch((error) => {
+        console.log('儲存首頁 AI 草稿失敗', error);
+      });
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [aiDraftLoaded, aiInput]);
 
   // 中斷控制器
   const aiAbortControllerRef = useRef<AbortController | null>(null);
   const audioAbortControllerRef = useRef<AbortController | null>(null);
+
+  useFocusEffect(useCallback(() => () => {
+    aiAbortControllerRef.current?.abort();
+    audioAbortControllerRef.current?.abort();
+    aiAbortControllerRef.current = null;
+    audioAbortControllerRef.current = null;
+    setRecording(false);
+    setIsTranscribing(false);
+    void audioRecorder.stop().catch(() => {});
+    void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+  }, [audioRecorder]));
 
   // 動態錄音動畫
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -214,16 +287,17 @@ export default function HomeScreen() {
       pulseAnim.setValue(1);
       opacityAnim.setValue(1);
     }
-  }, [recording]);
+  }, [opacityAnim, pulseAnim, recording]);
 
   const cancelRecording = async () => {
     if (recording) {
-      setRecording(null);
+      setRecording(false);
       try {
-        await recording.stopAndUnloadAsync();
-      } catch (e) {
+        await audioRecorder.stop();
+      } catch {
         // ignore
       }
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
     }
     if (audioAbortControllerRef.current) {
       audioAbortControllerRef.current.abort();
@@ -243,50 +317,54 @@ export default function HomeScreen() {
   const startRecording = async () => {
     try {
       // 請求麥克風權限
-      const permission = await Audio.requestPermissionsAsync();
-      if (permission.status !== 'granted') {
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
+      if (!permission.granted) {
         Alert.alert('需要權限', '請允許麥克風權限以使用語音輸入。');
         return;
       }
       
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
       });
 
       // 建立並啟動錄音
-      const { recording } = await Audio.Recording.createAsync(
-        WHISPER_RECORDING_OPTIONS
-      );
-      setRecording(recording);
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+      setRecording(true);
     } catch (err) {
       console.error('Failed to start recording', err);
       Alert.alert('錄音失敗', '無法啟動麥克風，請再試一次。');
+      setRecording(false);
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
     }
   };
 
   const stopRecording = async () => {
     if (!recording) return;
     setIsTranscribing(true);
-    setRecording(null);
+    setRecording(false);
 
     try {
-      await recording.stopAndUnloadAsync();
-      const uri = recording.getURI();
+      await audioRecorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      const uri = audioRecorder.uri;
       if (!uri) throw new Error('沒有產生錄音檔');
 
       // 讀取 App 內儲存的動態資料作為語音辨識的輔助字典
       let dynamicContext = "";
       try {
-        const [presets, forms, materials] = await Promise.all([
-          AsyncStorage.getItem('sitePresets'),
-          AsyncStorage.getItem('elevatorFormDefaults'),
+        const [presetCategories, materials] = await Promise.all([
+          loadSitePresets(),
           AsyncStorage.getItem('curtainWallMaterials')
         ]);
 
         const contextParts = [];
-        if (presets) contextParts.push(`專案設定詞庫: ${presets.slice(0, 500)}`); 
-        if (forms) contextParts.push(`表單常用詞: ${forms.slice(0, 500)}`);
+        const presetText = presetCategories
+          .map((category) => `${category.title}：${category.items.join('、')}`)
+          .join('；')
+          .slice(0, 500);
+        if (presetText) contextParts.push(`專案設定詞庫: ${presetText}`);
         if (materials) contextParts.push(`現有材料單元: ${materials.slice(0, 500)}`);
 
         if (contextParts.length > 0) {
@@ -313,6 +391,7 @@ export default function HomeScreen() {
       console.error('Transcription failed', err);
       Alert.alert('辨識失敗', explainOpenAiError(err));
     } finally {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       setIsTranscribing(false);
       audioAbortControllerRef.current = null;
     }
@@ -329,8 +408,8 @@ export default function HomeScreen() {
       const prompt = `
 你是一個工地管理系統的智慧助理總機。請根據使用者的描述，決定要前往哪個分頁，並萃取相關數據。
 
-1. progress（進度管理）：出工人數、天氣、工項、安裝、施作、進度
-   - params: managerCount(number), workItemName(string)
+1. daily_report（施工日報）：填寫施工日報、每日工項、出工人數、回報施工進度、管理日報模板
+   - params: {}
 2. explore（相機回報）：拍照、回報、浮水印
 3. fast_input（快速輸入）：LINE 報表、快速文字
 4. todo（待辦）：待辦、任務、記得去、提醒、明天要、下午要
@@ -338,18 +417,19 @@ export default function HomeScreen() {
 5. material（材料）：材料、單元、進場
 6. forms（表單）：表單、電梯、進出場
 7. voice_log（AI 語音備忘錄）：語音備忘、相機回報紀錄、歷史回報、工地巡視紀錄
-8. flashcards（閃卡）：考試、閃卡
+8. translate（現場翻譯）：翻譯、工地外語對話
 9. guide（導覽）：使用說明、怎麼用、功能介紹、導覽
    - 若判定為 guide，請根據以下資訊，自動生成一篇豐富、排版舒適的新手導覽說明（可分段），並將生成的文字放進參數中：
-   - 包含的資訊：AI 語音備忘錄(工地巡視與紀錄)、現場翻譯(中泰語音互譯)、材料管控(AI解析施工圖與修改單元)、專有名詞設定(自訂字庫)。
+   - 包含的資訊：AI 語音備忘錄(工地巡視與紀錄)、現場翻譯(中泰語音互譯)、材料管控(預埋件進度、缺失與圖面打點)、專有名詞設定(自訂字庫)。
    - params: guideContent(string, 完整的導覽說明文字)
+10. capture（高畫質圖片擷取）：從 PDF 或照片框選局部圖面、標註與輸出
 
 【使用者輸入】
 ${JSON.stringify(inputToUse)}
 
 【輸出格式】
 只回傳 JSON 物件，不要 markdown。例如：
-{"targetRoute":"progress","params":{"managerCount":3,"workItemName":"C1-18F預埋件安裝20顆"}}
+{"targetRoute":"daily_report","params":{}}
 若無法判斷，回傳：{"targetRoute":"","params":{}}
 `;
 
@@ -358,12 +438,25 @@ ${JSON.stringify(inputToUse)}
       const actionData = extractJsonObject(responseText);
 
       const route = String(actionData?.targetRoute || '').replace(/^\//, '');
+      if (!knownRoute(route)) {
+        Alert.alert('無法辨識', '請說明要使用的功能或想問的問題。');
+        return;
+      }
+      const result = { route, question: inputToUse,
+        answer: typeof actionData.params?.guideContent === 'string' ? actionData.params.guideContent : '' };
+      if (route === 'guide' && !result.answer.trim()) {
+        Alert.alert('沒有收到回覆', '請再送出一次問題。'); return;
+      }
+      resultChanged.current = true;
+      setLastResult(result);
+      void AsyncStorage.setItem(LAST_RESULT_KEY, JSON.stringify(result)).catch(() => {});
+      Keyboard.dismiss();
       if (route === 'guide') {
         setAiInput('');
-        router.push({
-          pathname: '/guide',
-          params: { content: actionData.params?.guideContent || '歡迎使用工地管理系統！' },
-        });
+        openLastResult(result);
+      } else if (route === 'daily_report') {
+        setAiInput('');
+        router.push('/daily_report');
       } else if (route) {
         setAiInput('');
         router.push({
@@ -372,7 +465,8 @@ ${JSON.stringify(inputToUse)}
         });
       } else {
         Alert.alert('無法辨識', '總機聽不太懂，可以更具體一點嗎？\n例如：今日出工 3 人，C1-18F 預埋件安裝');
-      }
+  }
+
     } catch (error: any) {
       if (error.name === 'AbortError') {
         console.log('AI Command aborted');
@@ -386,26 +480,65 @@ ${JSON.stringify(inputToUse)}
     }
   };
 
+  const openCameraReportWithPhoto = async () => {
+    if (isOpeningCameraReport || isAiProcessing || isTranscribing || recording) return;
+    setIsOpeningCameraReport(true);
+    try {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('需要相機權限', '請到 iPhone「設定」中允許此 App 使用相機。');
+        return;
+      }
+
+      await Haptics.selectionAsync();
+      const result = await ImagePicker.launchCameraAsync({
+        allowsEditing: false,
+        quality: 0.7,
+      });
+      const photo = result.canceled ? undefined : result.assets?.[0];
+      if (!photo?.uri) return;
+
+      const persistedUri = await persistMediaFile(photo.uri, 'reportPhotos', 'home-camera');
+      router.push({
+        pathname: '/explore',
+        params: {
+          incomingPhotoId: `home_${Date.now()}`,
+          incomingPhotoUri: persistedUri,
+          incomingPhotoWidth: String(photo.width || ''),
+          incomingPhotoHeight: String(photo.height || ''),
+        },
+      });
+    } catch (error) {
+      console.log('首頁開啟相機回報失敗', error);
+      Alert.alert('無法開啟相機', '照片未能加入相機回報，請稍後再試一次。');
+    } finally {
+      setIsOpeningCameraReport(false);
+    }
+  };
+
   return (
     <KeyboardAvoidingView
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={0}
     >
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerSubtitle}>{todayStr}</Text>
-          <Text style={styles.headerTitle}>工地管理系統</Text>
-        </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <TouchableOpacity onPress={() => router.push('/modal')} style={styles.headerAvatar}>
-            <Ionicons name="settings-outline" size={20} color={AppTheme.textSecondary} />
-          </TouchableOpacity>
-          <View style={styles.headerAvatar}>
-            <Ionicons name="person" size={22} color={AppTheme.accentSoft} />
+      <IosNavBar
+        title="工地管理系統"
+        subtitle={todayStr}
+        mode="standard"
+        showHome={false}
+        right={
+          <View style={styles.homeNavActions}>
+            <HomeCompassButton />
+            <IosNavIconButton
+              accessibilityLabel="開啟設定"
+              onPress={() => router.push('/modal')}
+            >
+              <Ionicons name="settings-outline" size={22} color={AppTheme.accent} />
+            </IosNavIconButton>
           </View>
-        </View>
-      </View>
+        }
+      />
 
       <ScrollView
         style={styles.menuScroll}
@@ -414,30 +547,36 @@ ${JSON.stringify(inputToUse)}
         keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="automatic"
       >
+        <HomeWeatherCard />
+        <HomeCalendarCard />
         <View style={styles.gridContainer}>
           {MENU_ITEMS.map((item) => (
-            <TouchableOpacity
+            <AppFeatureCard
               key={item.id}
-              style={styles.card}
-              activeOpacity={0.65}
-              onPress={() => router.push(item.route as any)}
-            >
-              <View style={[styles.iconContainer, { backgroundColor: AppTheme.accentMuted }]}>
-                <Ionicons name={item.icon as any} size={22} color={item.color} />
-              </View>
-              <Text style={styles.cardTitle}>{item.title}</Text>
-              <Text style={styles.cardSubtitle} numberOfLines={2}>
-                {item.subtitle}
-              </Text>
-            </TouchableOpacity>
+              title={item.title}
+              subtitle={item.subtitle}
+              icon={item.icon as any}
+              tint={AppTheme.primaryFill}
+              onPress={() => {
+                if (item.id === 'todo') router.push({ pathname: '/todo', params: { todoId: '' } });
+                else if (item.id === 'voice_log') router.push({ pathname: '/voice_log', params: { memoId: '' } });
+                else router.push(item.route as any);
+              }}
+              style={{ flexBasis: menuCardBasis, maxWidth: menuCardBasis }}
+            />
           ))}
         </View>
       </ScrollView>
 
       {/* AI 總機：固定螢幕底部，鍵盤彈出時隨 KeyboardAvoidingView 上移 */}
-      <View style={[styles.aiInputContainer, { paddingBottom: Math.max(bottomInset, 8) }]}>
+      <View style={[styles.aiInputContainer, { paddingBottom: dockPadding }]}>
+        {lastResult && <TouchableOpacity accessibilityRole="button" onPress={() => openLastResult(lastResult)}
+          style={{alignSelf:'flex-start', flexDirection:'row', alignItems:'center', gap:5, paddingVertical:7, paddingHorizontal:8}}>
+          <Ionicons name="time-outline" size={16} color={AppTheme.accentSoft}/>
+          <Text style={{color:AppTheme.accentSoft,fontWeight:'600'}}>{lastResult.route === 'guide' ? '查看上次回覆' : '返回上次功能'}</Text>
+        </TouchableOpacity>}
         <View style={styles.aiInputWrapper}>
-          <Ionicons name="sparkles" size={20} color={AppTheme.accentStrong} style={{ marginRight: 8 }} />
+          <Ionicons name="sparkles" size={20} color={AppTheme.accent} style={{ marginRight: 8 }} />
           <TextInput
             style={styles.aiInput}
             placeholder="告訴 AI 或按麥克風錄音..."
@@ -461,6 +600,20 @@ ${JSON.stringify(inputToUse)}
               {recording && (
                 <TouchableOpacity onPress={cancelRecording} style={{ padding: 4, marginRight: 4 }} accessibilityLabel="取消錄音">
                   <Ionicons name="trash-outline" size={22} color={AppTheme.textMuted} />
+                </TouchableOpacity>
+              )}
+              {!recording && (
+                <TouchableOpacity
+                  onPress={() => { void openCameraReportWithPhoto(); }}
+                  style={styles.aiInputIconButton}
+                  disabled={isOpeningCameraReport}
+                  accessibilityLabel="拍照並前往相機回報"
+                >
+                  {isOpeningCameraReport ? (
+                    <ActivityIndicator size="small" color={AppTheme.accentSoft} />
+                  ) : (
+                    <Ionicons name="camera-outline" size={24} color={AppTheme.accentSoft} />
+                  )}
                 </TouchableOpacity>
               )}
               <Animated.View style={{ transform: [{ scale: pulseAnim }], opacity: opacityAnim }}>
@@ -490,66 +643,30 @@ ${JSON.stringify(inputToUse)}
 }
 
 const styles = StyleSheet.create({
+  homeNavActions: { flexDirection: 'row', alignItems: 'center' },
   container: {
     flex: 1,
     backgroundColor: AppTheme.bg,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-end',
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    backgroundColor: AppTheme.bg,
-  },
-  headerSubtitle: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: AppTheme.textMuted,
-    marginBottom: 4,
-    letterSpacing: -0.08,
-  },
-  headerTitle: {
-    fontSize: 34,
-    fontWeight: '700',
-    color: AppTheme.text,
-    letterSpacing: 0.37,
-    lineHeight: 41,
-  },
-  headerAvatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: AppTheme.card,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: AppTheme.borderSoft,
-    marginBottom: 4,
   },
   menuScroll: {
     flex: 1,
   },
   aiInputContainer: {
     paddingHorizontal: 16,
-    paddingTop: 10,
-    backgroundColor: AppTheme.bg,
+    paddingTop: 8,
+    backgroundColor: AppTheme.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: AppTheme.hairline,
   },
   aiInputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: AppTheme.card,
-    borderRadius: 12,
+    backgroundColor: AppTheme.bg,
+    borderRadius: 24,
     paddingHorizontal: 12,
-    borderWidth: 1,
-    borderColor: AppTheme.accentSoft,
-    shadowColor: AppTheme.accentSoft,
-    shadowOffset: { width: 0, height: -2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 4,
-    elevation: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.border,
+    borderCurve: 'continuous',
   },
   aiInput: {
     flex: 1,
@@ -557,51 +674,26 @@ const styles = StyleSheet.create({
     color: AppTheme.text,
     fontSize: 15,
   },
+  aiInputIconButton: {
+    width: AppTheme.control.minimumHitSize,
+    height: AppTheme.control.minimumHitSize,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: AppTheme.radius.pill,
+  },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 16,
+    paddingTop: 12,
+    paddingBottom: 24,
+    maxWidth: 760,
+    width: '100%',
+    alignSelf: 'center',
+    gap: 12,
   },
 
   gridContainer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  card: {
-    width: (SCREEN_W - 32 - 8) / 2,
-    backgroundColor: AppTheme.card,
-    borderRadius: AppTheme.radius.lg,
-    padding: 12,
-    minHeight: 100,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: AppTheme.borderSoft,
-    shadowColor: AppTheme.black,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.22,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  iconContainer: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  cardTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: AppTheme.text,
-    marginBottom: 2,
-    letterSpacing: -0.41,
-  },
-  cardSubtitle: {
-    fontSize: 12,
-    color: AppTheme.textMuted,
-    fontWeight: '400',
-    lineHeight: 16,
+    gap: 12,
   },
 });

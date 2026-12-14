@@ -29,7 +29,7 @@ import * as MediaLibrary from 'expo-media-library';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot, { captureRef } from 'react-native-view-shot';
 
-import { AppTheme } from '@/constants/app-theme';
+import { AppTheme, AppThemeHex, colorWithAlpha } from '@/constants/app-theme';
 const { width: SW, height: SH } = Dimensions.get('window');
 
 export type StudioUnit = {
@@ -71,9 +71,9 @@ function isVerticalDir(direction: string) {
 }
 
 const STATUS_COLOR: Record<string, { bg: string; fg: string }> = {
-  pending: { bg: '#3d3229', fg: AppTheme.textSecondary },
-  delivered: { bg: '#5a9e6f', fg: AppTheme.white }, // 已到料 · 綠
-  on_floor: { bg: '#8b6bb8', fg: AppTheme.white }, // 已上樓 · 紫
+  pending: { bg: AppTheme.status.pending, fg: AppThemeHex.textSecondary },
+  delivered: { bg: AppTheme.status.delivered, fg: AppTheme.white },
+  on_floor: { bg: AppTheme.status.on_floor, fg: AppTheme.white },
   installed: { bg: AppTheme.status.installed, fg: AppTheme.white }, // 已安裝 · 藍
 };
 
@@ -123,6 +123,9 @@ export function DraggablePin({
   baseW,
   baseH,
   scale,
+  label,
+  color,
+  textColor,
   onMove,
   onPress,
   onDragActiveChange,
@@ -132,11 +135,16 @@ export function DraggablePin({
   baseW: number;
   baseH: number;
   scale: SharedValue<number>;
+  label?: string;
+  color?: string;
+  textColor?: string;
   onMove: (unitId: string, xPct: number, yPct: number) => void;
   onPress: (unitId: string) => void;
   onDragActiveChange: (active: boolean) => void;
 }) {
-  const sc = STATUS_COLOR[unit.status] || STATUS_COLOR.pending;
+  const sc = color
+    ? { bg: color, fg: textColor || AppTheme.white }
+    : STATUS_COLOR[unit.status] || STATUS_COLOR.pending;
   const vertical = isVerticalDir(unit.direction);
   const w = pin.long;
   const h = pin.thickness;
@@ -244,7 +252,7 @@ export function DraggablePin({
           minimumFontScale={0.25}
           allowFontScaling={false}
         >
-          {unit.id}
+          {label || unit.id}
         </Text>
       </Animated.View>
     </GestureDetector>
@@ -461,12 +469,12 @@ export function MapMarkingStudio({
           <View style={{ flex: 1 }} />
           {/* 輸出按鈕 */}
           <TouchableOpacity
-            style={[styles.toolBtn, { borderColor: '#6fa3d0' }]}
+            style={[styles.toolBtn, { borderColor: AppTheme.accent }]}
             onPress={handleStudioExport}
             disabled={isExporting}
           >
-            <Ionicons name="share-outline" size={16} color="#6fa3d0" />
-            <Text style={[styles.toolBtnText, { color: '#6fa3d0' }]}>
+            <Ionicons name="share-outline" size={16} color={AppTheme.accent} />
+            <Text style={[styles.toolBtnText, { color: AppTheme.accent }]}>
               {isExporting ? '處理中…' : '輸出'}
             </Text>
           </TouchableOpacity>
@@ -484,7 +492,7 @@ export function MapMarkingStudio({
             value={pinSize}
             onValueChange={(v) => onPinSizeChange(Math.round(v))}
             minimumTrackTintColor={AppTheme.accentSoft}
-            maximumTrackTintColor={AppTheme.border}
+            maximumTrackTintColor={AppThemeHex.border}
             thumbTintColor={AppTheme.accentSoft}
           />
           <View
@@ -655,7 +663,7 @@ export function MapMarkingStudio({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#0c0a08' },
+  root: { flex: 1, backgroundColor: AppTheme.panelDeep },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -691,7 +699,7 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.border,
   },
   toolBtnDisabled: { opacity: 0.5 },
-  toolBtnDanger: { borderColor: 'rgba(196,107,90,0.45)' },
+  toolBtnDanger: { borderColor: colorWithAlpha(AppTheme.danger, 0.45) },
   toolBtnText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
   sizeSliderRow: {
     flexDirection: 'row',
@@ -730,7 +738,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    backgroundColor: '#0c0a08',
+    backgroundColor: AppTheme.panelDeep,
   },
   mapBoard: {
     backgroundColor: AppTheme.white,
@@ -757,7 +765,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 8,
     alignSelf: 'center',
-    color: 'rgba(196,176,160,0.75)',
+    color: colorWithAlpha(AppTheme.textSecondary, 0.75),
     fontSize: 11,
     fontWeight: '600',
   },
@@ -779,8 +787,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
-  chipActive: { backgroundColor: AppTheme.accent, borderColor: AppTheme.accent },
+  chipActive: { backgroundColor: AppTheme.accentStrong, borderColor: AppTheme.accent },
   chipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
   chipTextActive: { color: AppTheme.white },
-  doneText: { color: '#6f9b5c', fontSize: 13, fontWeight: '700', paddingVertical: 8 },
+  doneText: { color: AppTheme.success, fontSize: 13, fontWeight: '700', paddingVertical: 8 },
 });

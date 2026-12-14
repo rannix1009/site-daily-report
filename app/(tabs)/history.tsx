@@ -1,8 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
-import { File } from 'expo-file-system';
-import * as MediaLibrary from 'expo-media-library';
+import {
+  requestPhotoLibraryWritePermissionAsync,
+  savePhotoToLibraryAsync,
+} from '@/lib/photoLibrary';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -29,8 +31,10 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastInputPanel } from '@/components/FastInputPanel';
 import { IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
-import { AppTheme } from '@/constants/app-theme';
+import { AppEmptyState } from '@/components/ui/app-empty-state';
+import { AppTheme, AppThemeHex, colorWithAlpha } from '@/constants/app-theme';
 import { getLocalDateString } from '@/lib/dateUtils';
+import { cleanupUnreferencedManagedMediaFiles, currentMediaUri } from '@/lib/persistentFiles';
 import { loadSitePresets, type SitePresetCategory } from '@/lib/sitePresets';
 
 const REPORTS_STORAGE_KEY = 'dailyReports';
@@ -59,13 +63,13 @@ type Report = {
 const CATEGORIES = ['未分類', '缺失', '現場狀況', '材料到料', '其他'];
 
 const CATEGORY_COLORS: Record<string, { bg: string, text: string, border: string }> = {
-  '未分類': { bg: AppTheme.inset, text: AppTheme.success, border: AppTheme.successStrong },
-  '安全': { bg: AppTheme.inset, text: AppTheme.success, border: AppTheme.successStrong },
-  '缺失': { bg: '#3d2626', text: '#e67373', border: '#5c3838' },
-  '現場狀況': { bg: AppTheme.border, text: AppTheme.accentSoft, border: AppTheme.accentStrong },
-  '材料到料': { bg: '#26333d', text: '#73a7e6', border: '#384d5c' },
-  '其他': { bg: '#302d2b', text: '#a39991', border: '#474340' },
-  '全部': { bg: AppTheme.accentStrong, text: AppTheme.white, border: AppTheme.accentStrong }
+  '未分類': { bg: AppThemeHex.inset, text: AppThemeHex.textSecondary, border: AppThemeHex.borderMuted },
+  '安全': { bg: AppTheme.successSoft, text: AppTheme.success, border: AppTheme.success },
+  '缺失': { bg: AppTheme.dangerSoft, text: AppTheme.danger, border: AppTheme.danger },
+  '現場狀況': { bg: AppTheme.accentMuted, text: AppTheme.accent, border: AppTheme.accent },
+  '材料到料': { bg: colorWithAlpha(AppTheme.tagPalette[1], 0.14), text: AppTheme.tagPalette[1], border: AppTheme.tagPalette[1] },
+  '其他': { bg: AppThemeHex.inset, text: AppThemeHex.textMuted, border: AppThemeHex.borderMuted },
+  '全部': { bg: AppTheme.primaryFill, text: AppTheme.textOnPrimary, border: AppTheme.accent }
 };
 
 /** 組成可搜尋文字（日期、專案、描述、工項、樓層、分類、備註、照片說明等） */
@@ -121,7 +125,7 @@ function EditReportModal({
 
   useEffect(() => {
     if (!visible || !report) return;
-    setDate(report.date || '');
+    setDate(report.date || getLocalDateString(new Date()));
     setFloorNumber(report.floorNumber || '');
     setTitleText(report.floorWorkItem || report.workItem || '');
     setWorkers(report.workers || '');
@@ -315,7 +319,12 @@ export default function HistoryScreen() {
     try {
       const savedReports = await AsyncStorage.getItem(REPORTS_STORAGE_KEY);
       if (savedReports) {
-        setReports(JSON.parse(savedReports));
+        const stored: Report[] = JSON.parse(savedReports);
+        setReports(stored.map(report => ({
+          ...report,
+          photoUri: report.photoUri && currentMediaUri(report.photoUri),
+          photoItems: report.photoItems?.map(photo => ({ ...photo, uri: currentMediaUri(photo.uri) })),
+        })));
       } else {
         setReports([]);
       }
@@ -388,7 +397,7 @@ export default function HistoryScreen() {
     Alert.alert(
       '刪除確認',
       photoCount > 0
-        ? `確定要刪除這筆出工回報紀錄嗎？\n將同時刪除 ${photoCount} 張照片檔案，此動作無法復原。`
+        ? `確定刪除這筆回報及其中 ${photoCount} 張照片的連結嗎？其他紀錄共用的照片會保留。`
         : '確定要刪除這筆出工回報紀錄嗎？此動作無法復原。',
       [
         { text: '取消', style: 'cancel' },
@@ -397,20 +406,17 @@ export default function HistoryScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              for (const uri of urisToDelete) {
-                try {
-                  const f = new File(uri);
-                  if (f.exists) {
-                    f.delete();
-                  }
-                } catch (fileErr) {
-                  console.log(`刪除照片檔案失敗: ${uri}`, fileErr);
-                }
-              }
-
               const updatedReports = reports.filter((report) => report.id !== id);
-              setReports(updatedReports);
               await AsyncStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(updatedReports));
+              setReports(updatedReports);
+
+              // A report may share photos with a voice memo. Only reclaim files
+              // that are no longer referenced anywhere in persisted app data.
+              try {
+                await cleanupUnreferencedManagedMediaFiles(urisToDelete);
+              } catch (fileErr) {
+                console.log('清理未使用回報照片失敗', fileErr);
+              }
             } catch (error) {
               console.log('刪除紀錄失敗', error);
               Alert.alert('錯誤', '無法刪除紀錄');
@@ -454,14 +460,14 @@ export default function HistoryScreen() {
     }
 
     try {
-      const { status } = await MediaLibrary.requestPermissionsAsync();
-      if (status !== 'granted') {
+      const writePermissionGranted = await requestPhotoLibraryWritePermissionAsync();
+      if (!writePermissionGranted) {
         Alert.alert('需要權限', '請允許存取相簿權限才能儲存照片');
         return;
       }
 
       for (const uri of urisToSave) {
-        await MediaLibrary.saveToLibraryAsync(uri);
+        await savePhotoToLibraryAsync(uri);
       }
       
       Alert.alert('儲存成功', `已成功將 ${urisToSave.length} 張照片儲存到相簿！`);
@@ -599,11 +605,12 @@ export default function HistoryScreen() {
 
 
         />
-        <View style={styles.emptyContainer}>
-          <Ionicons name="time-outline" size={48} color={AppTheme.textDim} style={{ marginBottom: 12 }} />
-          <Text style={styles.emptyText}>目前還沒有出工回報紀錄</Text>
-          <Text style={styles.emptySubText}>請到「相機回報」分頁送出第一筆紀錄</Text>
-        </View>
+        <AppEmptyState
+          icon="time-outline"
+          title="目前還沒有出工回報紀錄"
+          message="請到「相機回報」送出第一筆紀錄"
+          style={{ flex: 1 }}
+        />
       </IosScreen>
     );
   }
@@ -995,8 +1002,6 @@ export default function HistoryScreen() {
                 }}
                 onUpdateCategories={setSiteCategories}
                 currentText={searchQuery}
-                reportDate={getLocalDateString(new Date())}
-                onSelectDate={() => {}}
                 projectName=""
                 onSelectProject={() => {}}
                 defaultFloor="12"
@@ -1017,7 +1022,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     marginBottom: 8,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(84, 84, 88, 0.35)',
+    borderColor: colorWithAlpha(AppTheme.border, 0.35),
   },
   topInfo: {
     flexDirection: 'row',
@@ -1046,8 +1051,8 @@ const styles = StyleSheet.create({
     color: AppTheme.accentSoft,
   },
   editIconBtn: {
-    minWidth: 36,
-    minHeight: 36,
+    minWidth: 44,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 18,
@@ -1128,13 +1133,13 @@ const styles = StyleSheet.create({
   },
   editModalRoot: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: AppTheme.overlay,
     justifyContent: 'flex-end',
   },
   editModalSheet: {
     backgroundColor: AppTheme.card,
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     maxHeight: '92%',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderMuted,
@@ -1155,8 +1160,8 @@ const styles = StyleSheet.create({
     color: AppTheme.text,
   },
   editModalCloseBtn: {
-    minWidth: 36,
-    minHeight: 36,
+    minWidth: 44,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1194,7 +1199,7 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   editNoteArea: {
-    minHeight: 100,
+    minHeight: 72,
     textAlignVertical: 'top',
     paddingTop: 12,
     paddingBottom: 12,
@@ -1321,13 +1326,13 @@ const styles = StyleSheet.create({
   },
   fastModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    backgroundColor: AppTheme.overlay,
     justifyContent: 'flex-end',
   },
   fastModalContent: {
     backgroundColor: AppTheme.bg,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     height: '78%',
   },
   fastModalHeader: {
@@ -1458,8 +1463,8 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.borderMuted,
   },
   cardCatChipActive: {
-    backgroundColor: AppTheme.accentSoft,
-    borderColor: AppTheme.accentSoft,
+    backgroundColor: AppTheme.accentStrong,
+    borderColor: AppTheme.accentBorder,
   },
   cardCatChipText: {
     color: AppTheme.textMuted,
@@ -1467,7 +1472,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   cardCatChipTextActive: {
-    color: AppTheme.card,
+    color: AppTheme.textOnAccent,
   },
   actionRow: {
     flexDirection: 'row',
@@ -1525,7 +1530,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(15, 23, 42, 0.95)',
+    backgroundColor: colorWithAlpha(AppTheme.panelDeep, 0.95),
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 100,
@@ -1551,8 +1556,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 50,
     right: 20,
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: 20,
     backgroundColor: 'rgba(255, 255, 255, 0.2)',
     justifyContent: 'center',
@@ -1641,7 +1646,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   listCardDate: {
-    color: '#a39281',
+    color: AppTheme.textMuted,
     fontSize: 12,
   },
   listCardDesc: {

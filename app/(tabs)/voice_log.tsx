@@ -1,119 +1,197 @@
+import { EntryEditFields, EntryEditSheet, type EntryEditValues } from '@/components/site/EntryEditSheet';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Audio } from 'expo-av';
+import {
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from 'expo-audio';
 import * as Clipboard from 'expo-clipboard';
-import { Directory, File, Paths } from 'expo-file-system';
+import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { ENTRY_COMPOSER_DOCK_HEIGHT, EntryComposerSheet, type EntryComposerHandle, type EntryCreationMode } from '@/components/site/EntryComposerSheet';
+import { EntryCreateFields } from '@/components/site/EntryCreateFields';
+import { EntryFastInputModal } from '@/components/site/EntryFastInputModal';
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
-import { useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
-import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { FastInputPanel } from '@/components/FastInputPanel';
-import { getLocalDateString } from '@/lib/dateUtils';
-import { SitePresetCategory, loadSitePresets } from '@/lib/sitePresets';
+import { formatYearMonthDay, getLocalDateString, replaceTimestampDate } from '@/lib/dateUtils';
+import { type SitePresetCategory, loadSitePresets, saveSitePresets } from '@/lib/sitePresets';
 import { useGlobalContext } from '@/app/context/GlobalContext';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
-import { fetchAiChat, fetchAiTranscription } from '@/lib/aiProxy';
+import { fetchAiChat } from '@/lib/aiProxy';
+import { transcribeAiAudioFile } from '@/lib/aiTranscription';
 import {
-  ActivityIndicator,
   Alert,
-  Animated,
   FlatList,
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
-  Modal,
 } from 'react-native';
 
 import {
   IosNavBar,
   IosNavIconButton,
   IosScreen,
-  useIosBottomInset,
 } from '@/components/ios/IosNavBar';
-import { AppTheme } from '@/constants/app-theme';
+import { AppTheme, colorWithAlpha, contrastingTextOn } from '@/constants/app-theme';
 import { VoiceCalendar } from '@/components/ui/VoiceCalendar';
+import { AppEmptyState } from '@/components/ui/app-empty-state';
+import { ListBulkActions } from '@/components/ui/list-bulk-actions';
+import { TagBadge } from '@/components/ui/tag-badge';
+import PhotoEditorModal from '@/components/photo/PhotoEditorModal';
+import { EditablePhotoPreviewModal } from '@/components/photo/editable-photo-preview-modal';
+import { AlbumPhotoActions } from '@/components/photo/album-photo-actions';
+import {
+  getFallbackTagColor,
+  restoreTagColor,
+  TAG_COLOR_OPTIONS,
+} from '@/constants/tag-colors';
+import { TagManagerModal } from '@/components/ui/tag-manager-modal';
+import { cleanupUnreferencedManagedMediaFiles, persistMediaFile } from '@/lib/persistentFiles';
+import {
+  persistPhotoEditorResult,
+  repairStoredPhotoReferences,
+  replacePhotoEditorState,
+} from '@/lib/photoEditorStorage';
+import type { PhotoEditorResult } from '@/lib/photoEditorTypes';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   compactCameraReportText,
+  compactMaterialIssueText,
+  editVoiceMemo,
   VOICE_LOGS_STORAGE_KEY,
   type VoiceLogRecord,
 } from '@/lib/voiceLogStorage';
 
 const TAGS_STORAGE_KEY = '@voice_log_tags';
+const TAG_COLORS_STORAGE_KEY = '@voice_log_tag_colors';
 const MAX_LOG_PHOTOS = 10;
 
-const getVoiceLogPhotoDir = () => {
-  if (Platform.OS === 'web') return null;
-  return new Directory(Paths.document, 'voiceLogPhotos');
-};
-
 const persistVoiceLogPhoto = async (sourceUri: string) => {
-  if (Platform.OS === 'web') return sourceUri;
-  const directory = getVoiceLogPhotoDir();
-  if (!directory) return sourceUri;
-
-  directory.create({ intermediates: true, idempotent: true });
-  const extension = sourceUri.match(/\.(\w+)(?:\?|$)/)?.[1] || 'jpg';
-  const destination = new File(
-    directory,
-    `memo_${Date.now()}_${Math.floor(Math.random() * 100000)}.${extension}`,
-  );
-  await new File(sourceUri).copy(destination);
-  return destination.uri;
+  return persistMediaFile(sourceUri, 'voiceLogPhotos', 'memo');
 };
 
-type AiProcessingMode = 'initial' | 'append' | 'recalibrate';
+type AiProcessingMode = 'initial' | 'summary';
 
 type VoiceLog = VoiceLogRecord;
+type VoicePriority = NonNullable<VoiceLogRecord['priority']>;
+
+const VOICE_PRIORITY_COLOR_KEYS: Record<VoicePriority, string> = {
+  高: '__priority_high',
+  中: '__priority_medium',
+  低: '__priority_low',
+};
+
+const DEFAULT_VOICE_PRIORITY_COLORS: Record<VoicePriority, string> = {
+  高: AppTheme.tagPalette[0],
+  中: AppTheme.tagPalette[2],
+  低: AppTheme.tagPalette[6],
+};
+
+const getVoicePriorityColor = (priority: VoicePriority, colors: Record<string, string>) =>
+  colors[VOICE_PRIORITY_COLOR_KEYS[priority]] ?? DEFAULT_VOICE_PRIORITY_COLORS[priority];
 
 const TAG_COLORS: Record<string, string> = {
-  '缺失': '#ff5c5c',
-  '重要': AppTheme.accentDeep,
-  '紀錄': AppTheme.success,
-  '材料': '#4a7fb5',
-  '設計': '#8b6fb1',
-  '現場問題': '#d97706',
-  '犯錯': '#c2415d',
+  '缺失': AppTheme.tagPalette[0],
+  '重要': AppTheme.tagPalette[1],
+  '紀錄': AppTheme.tagPalette[6],
+  '材料': AppTheme.tagPalette[3],
+  '設計': AppTheme.tagPalette[8],
+  '現場問題': AppTheme.tagPalette[2],
+  '犯錯': AppTheme.tagPalette[9],
 };
 
 const DEFAULT_TAGS = ['缺失', '重要', '紀錄', '材料', '設計', '現場問題', '犯錯'];
 const REMOVED_TAGS = new Set(['備忘', '待辦']);
-const CUSTOM_TAG_COLORS = ['#477a91', '#7c6aa6', '#b06b3c', '#4f8b68', '#a85d7b', '#607d9a'];
+const DEFAULT_TAG_COLOR_MAP = {
+  ...Object.fromEntries(
+    DEFAULT_TAGS.map((tag) => [tag, TAG_COLORS[tag] ?? getFallbackTagColor(tag)])
+  ),
+  [VOICE_PRIORITY_COLOR_KEYS.高]: DEFAULT_VOICE_PRIORITY_COLORS.高,
+  [VOICE_PRIORITY_COLOR_KEYS.中]: DEFAULT_VOICE_PRIORITY_COLORS.中,
+  [VOICE_PRIORITY_COLOR_KEYS.低]: DEFAULT_VOICE_PRIORITY_COLORS.低,
+} as Record<string, string>;
 
-const getTagColor = (tag: string) => {
-  if (TAG_COLORS[tag]) return TAG_COLORS[tag];
-  const colorIndex = [...tag].reduce((total, char) => total + char.charCodeAt(0), 0) % CUSTOM_TAG_COLORS.length;
-  return CUSTOM_TAG_COLORS[colorIndex];
-};
+const getTagColor = (tag: string, colors: Record<string, string>) =>
+  colors[tag] ?? TAG_COLORS[tag] ?? getFallbackTagColor(tag);
 
-type FastInputTarget = 'search' | 'manual';
+const toOneLine = (value: string) =>
+  String(value || '')
+    .replace(/\s*\r?\n\s*/g, ' · ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const getCompactLogPreview = (log: VoiceLogRecord) =>
+  toOneLine(log.summaryText?.trim() || (
+    log.source === 'material_issue'
+      ? compactMaterialIssueText(log.polishedText)
+      : log.polishedText
+  ));
+
+type FastInputTarget = 'search' | 'manual' | 'note';
+type VoicePhotoTarget = { logId: string; uri: string };
+
+function VisiblePhotoStrip({children}: {children: React.ReactNode}) {
+  // Avoid starting image decodes for rows that are immediately collapsed or scrolled away.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(true), 120);
+    return () => clearTimeout(timer);
+  }, []);
+  return ready ? <>{children}</> : <View style={{height:78}} />;
+}
 
 export default function VoiceLogScreen() {
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const router = useRouter();
+  const { memoId, fromCalendar } = useLocalSearchParams<{ memoId?: string; fromCalendar?: string }>();
+  const focusedMemoId = typeof memoId === 'string' && memoId ? memoId : null;
+  const [hasCheckedLogs, setHasCheckedLogs] = useState(false);
   const { selectedModel, userVocabulary } = useGlobalContext();
-  const bottomInset = useIosBottomInset(8);
+  const { bottom: safeBottomInset } = useSafeAreaInsets();
+  const bottomInset = Math.max(safeBottomInset, AppTheme.spacing.sm) + AppTheme.spacing.xs;
   const [logs, setLogs] = useState<VoiceLog[]>([]);
+  const logsRef = useRef<VoiceLog[]>([]);
+  const logsLoadedRef = useRef(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showFastInputModal, setShowFastInputModal] = useState(false);
+  const createSheetRef = useRef<EntryComposerHandle>(null);
   const [fastInputTarget, setFastInputTarget] = useState<FastInputTarget>('search');
   const [fastInputHistory, setFastInputHistory] = useState<string[]>([]);
   const [siteCategories, setSiteCategories] = useState<SitePresetCategory[]>([]);
   const [processingMsg, setProcessingMsg] = useState<string | null>(null);
   const isProcessing = processingMsg !== null;
   
-  const [recording, setRecording] = useState<Audio.Recording | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [manualInput, setManualInput] = useState('');
+  const [creationMode, setCreationMode] = useState<EntryCreationMode>('ai');
+  const [aiDraftReady, setAiDraftReady] = useState(false);
+  const [draftOriginalText, setDraftOriginalText] = useState('');
+  const [draftSummaryText, setDraftSummaryText] = useState('');
+  const [inputResultMessage, setInputResultMessage] = useState('');
+  const [newPhotoUris, setNewPhotoUris] = useState<string[]>([]);
 
   // 狀態管理
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [visibleCardIds, setVisibleCardIds] = useState<Set<string>>(new Set());
+  const onVisibleCardsChange = useRef(({ viewableItems }: { viewableItems: { item: VoiceLog }[] }) => {
+    const ids = viewableItems.map(token => token.item.id);
+    setVisibleCardIds(previous => ids.length === previous.size && ids.every(id => previous.has(id)) ? previous : new Set(ids));
+  }).current;
+  const [editDraft, setEditDraft] = useState<(EntryEditValues & { id: string; date: string; tags: string[]; priority?: VoicePriority }) | null>(null);
+  const [editBusy, setEditBusy] = useState(false);
+  const editLock = useRef(false);
   const [filterTag, setFilterTag] = useState<string>('全部');
   const [showCalendar, setShowCalendar] = useState<boolean>(false);
   const [selectedFilterDate, setSelectedFilterDate] = useState<string | null>(null);
@@ -121,18 +199,34 @@ export default function VoiceLogScreen() {
   // 底部新增輸入列
   const [selectedInputTags, setSelectedInputTags] = useState<string[]>([]);
   const [selectedPriority, setSelectedPriority] = useState<'高' | '中' | '低' | null>(null);
-  const [isInputOptionsExpanded, setIsInputOptionsExpanded] = useState(false);
+  const [newDueDate, setNewDueDate] = useState<string | null>(null);
+  const [newNote, setNewNote] = useState('');
+  const [newFloor, setNewFloor] = useState('');
+  const [previewPhotoTarget, setPreviewPhotoTarget] = useState<VoicePhotoTarget | null>(null);
+  const [draftPreviewUri, setDraftPreviewUri] = useState<string>();
+  const [photoEditorTarget, setPhotoEditorTarget] = useState<VoicePhotoTarget | null>(null);
   const [availableTags, setAvailableTags] = useState<string[]>(DEFAULT_TAGS);
+  const [tagColorMap, setTagColorMap] = useState<Record<string, string>>(DEFAULT_TAG_COLOR_MAP);
   const [showTagManager, setShowTagManager] = useState(false);
   const [newTagName, setNewTagName] = useState('');
-  const [photoBusyLogId, setPhotoBusyLogId] = useState<string | null>(null);
+  const [newTagColor, setNewTagColor] = useState(TAG_COLOR_OPTIONS[0].color);
 
-  type CalendarTarget = { id: string, type: 'timestamp' | 'dueDate' } | null;
-  const [calendarTarget, setCalendarTarget] = useState<CalendarTarget>(null);
 
-  // 補充語音專用 (使用 useRef 避免閉包狀態過期)
-  const appendLogIdRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  useFocusEffect(useCallback(() => () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsRecording(false);
+    setProcessingMsg(null);
+    void audioRecorder.stop().catch(() => {});
+    void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+  }, [audioRecorder]));
+
+  useFocusEffect(useCallback(() => () => {
+    setExpandedIds(new Set());
+    setEditDraft(null);
+  }, []));
 
   const cancelProcessing = () => {
     if (abortControllerRef.current) {
@@ -140,64 +234,71 @@ export default function VoiceLogScreen() {
       abortControllerRef.current = null;
     }
     setProcessingMsg(null);
-    appendLogIdRef.current = null;
   };
-
-  // 動畫狀態
-  const pulseAnim = useRef(new Animated.Value(1)).current;
-  const opacityAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
     loadTagOptions();
   }, []);
 
-  useEffect(() => {
-    if (isRecording) {
-      Animated.loop(
-        Animated.parallel([
-          Animated.sequence([
-            Animated.timing(pulseAnim, { toValue: 1.25, duration: 500, useNativeDriver: true }),
-            Animated.timing(pulseAnim, { toValue: 1, duration: 500, useNativeDriver: true }),
-          ]),
-          Animated.sequence([
-            Animated.timing(opacityAnim, { toValue: 0.6, duration: 500, useNativeDriver: true }),
-            Animated.timing(opacityAnim, { toValue: 1, duration: 500, useNativeDriver: true }),
-          ])
-        ])
-      ).start();
-    } else {
-      pulseAnim.stopAnimation();
-      opacityAnim.stopAnimation();
-      pulseAnim.setValue(1);
-      opacityAnim.setValue(1);
-    }
-  }, [isRecording]);
-
   const loadLogs = useCallback(async () => {
+    logsLoadedRef.current = false;
     try {
       const data = await AsyncStorage.getItem(VOICE_LOGS_STORAGE_KEY);
       if (data) {
         const parsed = JSON.parse(data) as VoiceLog[];
-        const normalized = parsed.map((log) => {
+        let photosRepaired = false;
+        let missingPhotoCount = 0;
+        const normalized = await Promise.all(parsed.map(async (log) => {
           const tags = (log.tags ?? []).filter((tag) => !REMOVED_TAGS.has(tag));
           const compactText = log.source === 'camera_report'
             ? compactCameraReportText(log.originalText || log.polishedText)
             : null;
+          const compactMaterialOriginal = log.source === 'material_issue'
+            ? compactMaterialIssueText(log.originalText)
+            : null;
+          const compactMaterialPolished = log.source === 'material_issue'
+            ? compactMaterialIssueText(log.polishedText)
+            : null;
+          const repairedPhotos = await repairStoredPhotoReferences(
+            log.photoUris,
+            log.photoEditorStates,
+            'voiceLogPhotos',
+            'memo',
+          );
+          photosRepaired = photosRepaired || repairedPhotos.changed;
+          missingPhotoCount += repairedPhotos.missingUris.length;
           return {
             ...log,
-            ...(compactText ? { originalText: compactText, polishedText: compactText } : {}),
+            ...(compactText
+              ? { originalText: compactText, polishedText: compactText }
+              : compactMaterialOriginal && compactMaterialPolished
+                ? {
+                    originalText: compactMaterialOriginal,
+                    polishedText: compactMaterialPolished,
+                  }
+                : {}),
             tags: tags.length > 0 ? tags : ['紀錄'],
+            photoUris: repairedPhotos.photoUris,
+            photoEditorStates: repairedPhotos.photoEditorStates,
           };
-        });
+        }));
+        logsRef.current = normalized;
         setLogs(normalized);
-        if (JSON.stringify(normalized) !== JSON.stringify(parsed)) {
+        if (photosRepaired || JSON.stringify(normalized) !== JSON.stringify(parsed)) {
           await AsyncStorage.setItem(VOICE_LOGS_STORAGE_KEY, JSON.stringify(normalized));
         }
+        if (missingPhotoCount > 0) {
+          console.log('語音備忘錄有照片檔案無法復原', missingPhotoCount);
+        }
       } else {
+        logsRef.current = [];
         setLogs([]);
       }
-    } catch (e) {
-      console.log('Failed to load logs', e);
+      logsLoadedRef.current = true;
+    } catch {
+      Alert.alert('無法讀取備忘錄', '已暫停儲存，請重新開啟頁面。');
+    } finally {
+      setHasCheckedLogs(true);
     }
   }, []);
 
@@ -209,17 +310,28 @@ export default function VoiceLogScreen() {
 
   const loadTagOptions = async () => {
     try {
-      const data = await AsyncStorage.getItem(TAGS_STORAGE_KEY);
-      if (!data) return;
-      const parsed = JSON.parse(data);
-      if (!Array.isArray(parsed)) return;
-      const normalized = Array.from(new Set(
-        parsed
-          .filter((tag): tag is string => typeof tag === 'string')
-          .map((tag) => tag.trim())
-          .filter((tag) => tag.length > 0 && !REMOVED_TAGS.has(tag))
-      ));
-      if (normalized.length > 0) setAvailableTags(normalized);
+      const [tagData, colorData] = await Promise.all([
+        AsyncStorage.getItem(TAGS_STORAGE_KEY),
+        AsyncStorage.getItem(TAG_COLORS_STORAGE_KEY),
+      ]);
+      const parsedTags = tagData ? JSON.parse(tagData) : DEFAULT_TAGS;
+      const normalized = Array.isArray(parsedTags)
+        ? Array.from(new Set(
+            parsedTags
+              .filter((tag): tag is string => typeof tag === 'string')
+              .map((tag) => tag.trim())
+              .filter((tag) => tag.length > 0 && !REMOVED_TAGS.has(tag))
+          ))
+        : DEFAULT_TAGS;
+      const nextTags = normalized.length > 0 ? normalized : DEFAULT_TAGS;
+      const parsedColors = colorData ? JSON.parse(colorData) : {};
+      const normalizedColors = Object.fromEntries(
+        [...nextTags, ...Object.values(VOICE_PRIORITY_COLOR_KEYS)].map(key => [
+          key, restoreTagColor(parsedColors?.[key], DEFAULT_TAG_COLOR_MAP[key] ?? getFallbackTagColor(key)),
+        ]),
+      );
+      setAvailableTags(nextTags);
+      setTagColorMap(normalizedColors);
     } catch (e) {
       console.log('Failed to load tag options', e);
     }
@@ -234,7 +346,18 @@ export default function VoiceLogScreen() {
     }
   };
 
+  const saveTagColors = async (colors: Record<string, string>) => {
+    setTagColorMap(colors);
+    try {
+      await AsyncStorage.setItem(TAG_COLORS_STORAGE_KEY, JSON.stringify(colors));
+    } catch (e) {
+      console.log('Failed to save tag colors', e);
+    }
+  };
+
   const saveLogs = async (newLogs: VoiceLog[]) => {
+    if (!logsLoadedRef.current) throw new Error('備忘錄尚未載入');
+    logsRef.current = newLogs;
     setLogs(newLogs);
     try {
       await AsyncStorage.setItem(VOICE_LOGS_STORAGE_KEY, JSON.stringify(newLogs));
@@ -243,87 +366,91 @@ export default function VoiceLogScreen() {
     }
   };
 
-  const savePickedPhotos = async (logId: string, sourceUris: string[]) => {
-    if (sourceUris.length === 0) return;
-    setPhotoBusyLogId(logId);
+  /** saveLogs 的 functional-update 版本，取得最新 state 後再存檔 */
+  const saveLogsWithUpdater = async (updater: (prev: VoiceLog[]) => VoiceLog[]) => {
+    if (!logsLoadedRef.current) throw new Error('備忘錄尚未載入');
+    // React 19 的 state updater 不保證在下一個 timer 前執行。
+    // 以同步 ref 保存最新清單，避免新增照片時誤把尚未取得的空陣列寫回儲存空間。
+    const nextLogs = updater(logsRef.current);
+    logsRef.current = nextLogs;
+    setLogs(nextLogs);
     try {
-      const persistedUris: string[] = [];
-      for (const uri of sourceUris) {
-        persistedUris.push(await persistVoiceLogPhoto(uri));
-      }
-      const nextLogs = logs.map((log) => {
-        if (log.id !== logId) return log;
-        const currentUris = log.photoUris ?? [];
+      await AsyncStorage.setItem(VOICE_LOGS_STORAGE_KEY, JSON.stringify(nextLogs));
+    } catch (e) {
+      console.log('Failed to save logs', e);
+    }
+  };
+
+  const openEdit = (log: VoiceLog) => {
+    setEditDraft({
+      id: log.id, text: log.polishedText || log.originalText || '', note: log.note || '',
+      date: getLocalDateString(new Date(log.timestamp)),
+      tags: [...(log.tags ?? [])], priority: log.priority, floor: log.floor ?? log.materialIssueRef?.floorKey ?? '',
+    });
+  };
+
+  const closeEdit = () => setEditDraft(null);
+
+  const saveEdit = async () => {
+    if (!editDraft || editLock.current) return;
+    Keyboard.dismiss();
+    editLock.current = true;
+    setEditBusy(true);
+    try {
+      const text = editDraft.text.trim();
+      const { logs: nextLogs } = await editVoiceMemo(editDraft.id, log => {
+        if (!text && !log.photoUris?.length) throw new Error('請輸入備忘錄內容。');
+        const changedText = text !== (log.polishedText || log.originalText || '').trim();
+        return {
+          ...log, timestamp: replaceTimestampDate(log.timestamp, editDraft.date),
+          ...(changedText ? { polishedText: text, summaryText: undefined } : {}),
+          note: editDraft.note.trim(), floor: editDraft.floor.trim(), tags: editDraft.tags, priority: editDraft.priority,
+        };
+      });
+      logsRef.current = nextLogs;
+      setLogs(nextLogs);
+      closeEdit();
+    } catch (error) {
+      Alert.alert('無法儲存備忘錄', error instanceof Error ? error.message : '請再試一次。');
+    } finally {
+      editLock.current = false;
+      setEditBusy(false);
+    }
+  };
+
+  const openVoicePhotoEditor = () => {
+    if (!previewPhotoTarget) return;
+    setPhotoEditorTarget(previewPhotoTarget);
+    setPreviewPhotoTarget(null);
+  };
+
+  const handleVoicePhotoEditorSave = async (result: PhotoEditorResult) => {
+    const target = photoEditorTarget;
+    if (!target) return;
+    try {
+      const persisted = await persistPhotoEditorResult(result, 'voiceLogPhotos', 'memo');
+      const nextLogs = logsRef.current.map((log) => {
+        if (log.id !== target.logId) return log;
         return {
           ...log,
-          photoUris: [...currentUris, ...persistedUris].slice(0, MAX_LOG_PHOTOS),
+          photoUris: (log.photoUris ?? []).map((uri) => uri === target.uri ? persisted.uri : uri),
+          photoEditorStates: replacePhotoEditorState(
+            log.photoEditorStates,
+            target.uri,
+            persisted.uri,
+            persisted.editorState,
+          ),
         };
       });
       await saveLogs(nextLogs);
+      setPhotoEditorTarget(null);
+      await cleanupUnreferencedManagedMediaFiles([target.uri]).catch((error) => {
+        console.log('清理備忘錄舊照片失敗', error);
+      });
     } catch (error) {
-      console.log('新增備忘錄照片失敗', error);
-      Alert.alert('新增失敗', '無法加入照片，請稍後再試。');
-    } finally {
-      setPhotoBusyLogId(null);
+      console.log('儲存備忘錄照片編輯失敗', error);
+      throw error;
     }
-  };
-
-  const addPhotosToLog = (log: VoiceLog) => {
-    const remaining = MAX_LOG_PHOTOS - (log.photoUris?.length ?? 0);
-    if (remaining <= 0) {
-      Alert.alert('照片已達上限', `每筆備忘錄最多可加入 ${MAX_LOG_PHOTOS} 張照片。`);
-      return;
-    }
-
-    Keyboard.dismiss();
-    Alert.alert('新增照片', `還可以加入 ${remaining} 張照片`, [
-      {
-        text: '相機拍照',
-        onPress: async () => {
-          const permission = await ImagePicker.requestCameraPermissionsAsync();
-          if (!permission.granted) {
-            Alert.alert('需要相機權限', '請允許使用相機，才能拍攝備忘錄照片。');
-            return;
-          }
-          const result = await ImagePicker.launchCameraAsync({
-            mediaTypes: ImagePicker.MediaTypeOptions.Images,
-            allowsEditing: false,
-            quality: 0.8,
-          });
-          if (!result.canceled && result.assets?.[0]) {
-            await savePickedPhotos(log.id, [result.assets[0].uri]);
-          }
-        },
-      },
-      {
-        text: '從相簿選擇',
-        onPress: async () => {
-          const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-          if (!permission.granted) {
-            Alert.alert('需要相簿權限', '請允許讀取相簿，才能加入備忘錄照片。');
-            return;
-          }
-          const result = await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ImagePicker.MediaTypeOptions.Images,
-            allowsMultipleSelection: true,
-            selectionLimit: remaining,
-            quality: 0.8,
-          });
-          if (!result.canceled && result.assets?.length) {
-            await savePickedPhotos(log.id, result.assets.map((asset) => asset.uri));
-          }
-        },
-      },
-      { text: '取消', style: 'cancel' },
-    ]);
-  };
-
-  const removePhotoFromLog = async (logId: string, photoUri: string) => {
-    const nextLogs = logs.map((log) => log.id === logId
-      ? { ...log, photoUris: (log.photoUris ?? []).filter((uri) => uri !== photoUri) }
-      : log
-    );
-    await saveLogs(nextLogs);
   };
 
   const toggleExpand = (id: string) => {
@@ -335,41 +462,6 @@ export default function VoiceLogScreen() {
     });
   };
 
-  const saveEditedText = async (id: string) => {
-    Keyboard.dismiss();
-    const log = logs.find(l => l.id === id);
-    if (!log) return;
-
-    const originalText = log.originalText.trim();
-    if (!originalText) {
-      Alert.alert('無法重新校正', '請先輸入日誌內容。');
-      return;
-    }
-
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    setProcessingMsg('AI 重新校正中...');
-
-    try {
-      const resultText = await callOpenAI(originalText, 'recalibrate', controller.signal);
-      const updatedLogs = logs.map(l => {
-        if (l.id === id) {
-          return { ...l, originalText, polishedText: resultText };
-        }
-        return l;
-      });
-      await saveLogs(updatedLogs);
-      Alert.alert('校正完成', 'AI 已更新這筆日誌內容。');
-    } catch (err) {
-      if ((err as Error).name === 'AbortError') return;
-      Alert.alert('重新處理失敗', String((err as any)?.message || err));
-    } finally {
-      if (abortControllerRef.current === controller) {
-        abortControllerRef.current = null;
-        setProcessingMsg(null);
-      }
-    }
-  };
 
   const deleteLog = (id: string) => {
     Alert.alert('確認刪除', '確定要刪除這筆紀錄嗎？', [
@@ -377,40 +469,20 @@ export default function VoiceLogScreen() {
       {
         text: '刪除',
         style: 'destructive',
-        onPress: () => {
-          saveLogs(logs.filter(l => l.id !== id));
+        onPress: async () => {
+          const removed = logs.find((log) => log.id === id);
+          await saveLogs(logs.filter((log) => log.id !== id));
+          const removedEditorBaseUris = Object.values(removed?.photoEditorStates ?? {})
+            .map((state) => state.baseUri);
+          await cleanupUnreferencedManagedMediaFiles([
+            ...(removed?.photoUris ?? []),
+            ...removedEditorBaseUris,
+          ]).catch((error) => {
+            console.log('清理未使用備忘錄照片失敗', error);
+          });
         }
       }
     ]);
-  };
-
-  const getPriorityColor = (p?: string) => {
-    switch (p) {
-      case '高': return '#ff5c5c'; // Vibrant red
-      case '中': return AppTheme.warning;
-      case '低': return '#4a7fb5';
-      default: return AppTheme.textDim;
-    }
-  };
-
-  const getPriorityIcon = (p?: string) => {
-    switch (p) {
-      case '高': return 'alert-circle';
-      case '中': return 'alert';
-      case '低': return 'arrow-down-circle';
-      default: return 'ellipse';
-    }
-  };
-
-  const toggleLogTag = (id: string, tag: string) => {
-    saveLogs(logs.map((log) => {
-      if (log.id !== id) return log;
-      const currentTags = log.tags ?? [];
-      const tags = currentTags.includes(tag)
-        ? currentTags.filter((currentTag) => currentTag !== tag)
-        : [...currentTags, tag];
-      return { ...log, tags };
-    }));
   };
 
   const toggleInputTag = (tag: string) => {
@@ -439,8 +511,17 @@ export default function VoiceLogScreen() {
       Alert.alert('名稱過長', '標籤名稱請控制在 10 個字以內。');
       return;
     }
-    await saveTagOptions([...availableTags, tag]);
+    const nextTags = [...availableTags, tag];
+    await Promise.all([
+      saveTagOptions(nextTags),
+      saveTagColors({ ...tagColorMap, [tag]: newTagColor }),
+    ]);
     setNewTagName('');
+    const usedColors = new Set([...Object.values(tagColorMap), newTagColor]);
+    setNewTagColor(
+      TAG_COLOR_OPTIONS.find((option) => !usedColors.has(option.color))?.color
+        ?? TAG_COLOR_OPTIONS[nextTags.length % TAG_COLOR_OPTIONS.length].color
+    );
   };
 
   const confirmDeleteTag = (tag: string) => {
@@ -455,7 +536,9 @@ export default function VoiceLogScreen() {
         style: 'destructive',
         onPress: async () => {
           const nextTags = availableTags.filter((currentTag) => currentTag !== tag);
-          await saveTagOptions(nextTags);
+          const nextColors = { ...tagColorMap };
+          delete nextColors[tag];
+          await Promise.all([saveTagOptions(nextTags), saveTagColors(nextColors)]);
           setSelectedInputTags((currentTags) => currentTags.filter((currentTag) => currentTag !== tag));
           if (filterTag === tag) setFilterTag('全部');
           await saveLogs(logs.map((log) => ({
@@ -467,70 +550,120 @@ export default function VoiceLogScreen() {
     ]);
   };
 
-  const updateLogPriority = (id: string, p: "高" | "中" | "低") => {
-    saveLogs(logs.map(l => (l.id === id ? { ...l, priority: p } : l)));
-  };
-
-  const changeLogDate = (id: string, deltaDays: number) => {
-    saveLogs(logs.map(l => {
-      if (l.id === id) {
-        const d = new Date(l.timestamp);
-        d.setDate(d.getDate() + deltaDays);
-        return { ...l, timestamp: d.getTime() };
-      }
-      return l;
-    }));
-  };
-
-  const changeDueDate = (id: string, deltaDays: number | null) => {
-    saveLogs(logs.map(l => {
-      if (l.id === id) {
-        if (deltaDays === null) return { ...l, dueDate: undefined };
-        const d = l.dueDate ? new Date(l.dueDate) : new Date();
-        d.setDate(d.getDate() + deltaDays);
-        return { ...l, dueDate: d.getTime() };
-      }
-      return l;
-    }));
-  };
-
-  const startRecording = async (appendLogId?: string) => {
+  const saveDraftPhotos = async (sourceUris: string[]) => {
+    if (sourceUris.length === 0) return;
+    setProcessingMsg('正在加入照片...');
     try {
-      const permission = await Audio.requestPermissionsAsync();
-      if (permission.status !== "granted") {
+      const persistedUris: string[] = [];
+      for (const uri of sourceUris) {
+        persistedUris.push(await persistVoiceLogPhoto(uri));
+      }
+      setNewPhotoUris((current) => [...current, ...persistedUris].slice(0, MAX_LOG_PHOTOS));
+    } catch (error) {
+      console.log('加入新備忘錄照片失敗', error);
+      Alert.alert('加入失敗', '無法加入照片，請稍後再試。');
+    } finally {
+      setProcessingMsg(null);
+    }
+  };
+
+  const pickDraftPhotos = () => {
+    const remaining = MAX_LOG_PHOTOS - newPhotoUris.length;
+    if (remaining <= 0) {
+      Alert.alert('照片已達上限', `每筆備忘錄最多可加入 ${MAX_LOG_PHOTOS} 張照片。`);
+      return;
+    }
+    Keyboard.dismiss();
+    Alert.alert('新增照片', `還可以加入 ${remaining} 張照片`, [
+      {
+        text: '相機拍照',
+        onPress: async () => {
+          const permission = await ImagePicker.requestCameraPermissionsAsync();
+          if (!permission.granted) {
+            Alert.alert('需要相機權限', '請允許使用相機，才能拍攝備忘錄照片。');
+            return;
+          }
+          const result = await ImagePicker.launchCameraAsync({
+            mediaTypes: ['images'],
+            allowsEditing: false,
+            quality: 0.8,
+          });
+          if (!result.canceled && result.assets?.[0]) {
+            await saveDraftPhotos([result.assets[0].uri]);
+          }
+        },
+      },
+      {
+        text: '從相簿選擇',
+        onPress: async () => {
+          const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (!permission.granted) {
+            Alert.alert('需要相簿權限', '請允許讀取相簿，才能加入備忘錄照片。');
+            return;
+          }
+          const result = await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ['images'],
+            allowsMultipleSelection: true,
+            selectionLimit: remaining,
+            quality: 0.8,
+          });
+          if (!result.canceled && result.assets?.length) {
+            await saveDraftPhotos(result.assets.map((asset) => asset.uri));
+          }
+        },
+      },
+      { text: '取消', style: 'cancel' },
+    ]);
+  };
+
+  const removeDraftPhoto = async (uri: string) => {
+    setNewPhotoUris((current) => current.filter((item) => item !== uri));
+    await cleanupUnreferencedManagedMediaFiles([uri]).catch((error) => {
+      console.log('清理未使用的新備忘錄照片失敗', error);
+    });
+  };
+
+  const updateTagColor = (tag: string, color: string) => {
+    void saveTagColors({ ...tagColorMap, [tag]: color });
+  };
+
+
+  const startRecording = async () => {
+    try {
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
+      if (!permission.granted) {
         Alert.alert('需要權限', '請允許麥克風權限以使用語音紀錄。');
         return;
       }
-      appendLogIdRef.current = appendLogId || null;
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       
-      const { recording } = await Audio.Recording.createAsync(
-        Audio.RecordingOptionsPresets.HIGH_QUALITY
-      );
-      setRecording(recording);
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
       setIsRecording(true);
+      createSheetRef.current?.open();
     } catch (err) {
       console.log('啟動錄音失敗', err);
       Alert.alert('錄音失敗', String((err as any)?.message || err));
+      setIsRecording(false);
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
     }
   };
 
   const stopRecordingAndProcess = async () => {
-    if (!recording) return;
+    if (!isRecording) return;
     setProcessingMsg('語音檔案處理中...');
     setIsRecording(false);
-    setRecording(null);
 
     try {
-      await recording.stopAndUnloadAsync();
+      await audioRecorder.stop();
       try {
-        await Audio.setAudioModeAsync({
-          allowsRecordingIOS: false,
-          playsInSilentModeIOS: true,
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
         });
-      } catch (e) {}
+      } catch {}
 
-      const uri = recording.getURI();
+      const uri = audioRecorder.uri;
       if (!uri) throw new Error('沒有產生錄音檔');
 
       abortControllerRef.current = new AbortController();
@@ -540,41 +673,48 @@ export default function VoiceLogScreen() {
       if ((err as Error).name === 'AbortError') return;
       console.log('錄音處理失敗', err);
       Alert.alert('處理失敗', String((err as any)?.message || err));
-      appendLogIdRef.current = null;
     } finally {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       setProcessingMsg(null);
     }
   };
 
   const cancelRecording = async () => {
-    if (!recording) return;
+    if (!isRecording) return;
     setIsRecording(false);
-    setRecording(null);
-    appendLogIdRef.current = null;
 
     try {
-      await recording.stopAndUnloadAsync();
+      await audioRecorder.stop();
       try {
-        await Audio.setAudioModeAsync({
-          allowsRecordingIOS: false,
-          playsInSilentModeIOS: true,
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
         });
-      } catch (e) {}
+      } catch {}
     } catch (err) {
       console.log('取消錄音時發生錯誤', err);
+    } finally {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
     }
   };
 
-  const handleManualSubmit = async () => {
-    if (!manualInput.trim()) return;
+  const suggestTagFromText = (text: string) => {
+    if (text.includes('缺失')) return '缺失';
+    if (text.includes('材料')) return '材料';
+    if (text.includes('設計')) return '設計';
+    if (text.includes('現場問題')) return '現場問題';
+    return null;
+  };
+
+  const prepareAiDraft = async (sourceText = manualInput) => {
+    const trimmedText = sourceText.trim();
+    if (!trimmedText) return;
     Keyboard.dismiss();
     setProcessingMsg('AI 潤飾與分析中...');
-    appendLogIdRef.current = null;
     abortControllerRef.current = new AbortController();
 
     try {
-      await processText(manualInput, abortControllerRef.current.signal);
-      setManualInput('');
+      await processText(trimmedText, abortControllerRef.current.signal);
     } catch (err) {
       if ((err as Error).name === 'AbortError') return;
       Alert.alert('處理失敗', String((err as any)?.message || err));
@@ -584,69 +724,97 @@ export default function VoiceLogScreen() {
   };
 
   const processAudio = async (uri: string, signal?: AbortSignal) => {
-    const formData = new FormData();
-    formData.append('file', {
+    const transcript = await transcribeAiAudioFile({
       uri,
-      name: 'audio.m4a',
-      type: 'audio/m4a',
-    } as any);
-    formData.append('model', 'whisper-1');
-    formData.append('prompt', WHISPER_PROMPT_VOCABULARY + (userVocabulary || ''));
+      uploadName: 'voice-memo-input.m4a',
+      language: 'zh',
+      prompt: `${WHISPER_PROMPT_VOCABULARY} ${userVocabulary || ''}`,
+      signal,
+    });
 
-    const res = await fetchAiTranscription(formData, { signal });
-
-    if (!res.ok) {
-      const errorText = await res.text();
-      throw new Error('語音辨識失敗: ' + errorText);
+    if (creationMode === 'direct') {
+      setManualInput(transcript);
+      setAiDraftReady(false);
+      setDraftOriginalText('');
+      setDraftSummaryText('');
+      setInputResultMessage('語音已轉成文字，內容不會經過 AI 改寫。');
+      return;
     }
 
-    const data = await res.json();
-    if (!data.text) throw new Error('無法辨識語音內容');
-
     setProcessingMsg('AI 潤飾與分析中...');
-    await processText(data.text, signal);
+    await processText(transcript, signal);
   };
 
   const processText = async (originalText: string, signal?: AbortSignal) => {
-    const targetId = appendLogIdRef.current;
+    const resultText = await callOpenAI(originalText, 'initial', signal);
+    const summaryText = await createAiSummaryWithFallback(resultText, signal);
+    const suggestedTag = suggestTagFromText(resultText);
+    setManualInput(resultText);
+    setDraftOriginalText(originalText);
+    setDraftSummaryText(summaryText);
+    setAiDraftReady(true);
+    setInputResultMessage('AI 已整理完成，你可以先修改內容，再建立備忘錄。');
+    if (selectedInputTags.length === 0 && suggestedTag) setSelectedInputTags([suggestedTag]);
+  };
 
-    if (targetId) {
-      const existingLog = logs.find(l => l.id === targetId);
-      if (!existingLog) throw new Error('找不到要補充的紀錄');
+  const resetCreateDraft = () => {
+    setManualInput('');
+    setAiDraftReady(false);
+    setDraftOriginalText('');
+    setDraftSummaryText('');
+    setInputResultMessage('');
+    setNewPhotoUris([]);
+    setSelectedInputTags([]);
+    setSelectedPriority(null);
+    setNewDueDate(null);
+    setNewNote('');
+    setNewFloor('');
+  };
 
-      const newOriginalText = existingLog.originalText + "\n(補充): " + originalText;
-      const resultText = await callOpenAI(newOriginalText, 'append', signal);
+  const createMemoFromDraft = async () => {
+    const text = manualInput.trim();
+    if (!text || isProcessing || isRecording) return;
+    const suggestedTag = suggestTagFromText(text);
+    const now = Date.now();
+    const newLog: VoiceLog = {
+      id: now.toString(),
+      timestamp: now,
+      originalText: creationMode === 'ai' && aiDraftReady
+        ? draftOriginalText.trim() || text
+        : text,
+      polishedText: text,
+      summaryText: creationMode === 'ai' && aiDraftReady
+        ? draftSummaryText || toOneLine(text)
+        : toOneLine(text),
+      tags: selectedInputTags.length > 0
+        ? selectedInputTags
+        : suggestedTag ? [suggestedTag] : ['紀錄'],
+      priority: selectedPriority || undefined,
+      dueDate: newDueDate ? replaceTimestampDate(now, newDueDate) : undefined,
+      note: newNote.trim() || undefined,
+      floor: newFloor.trim() || undefined,
+      source: 'manual',
+      photoUris: newPhotoUris.length > 0 ? [...newPhotoUris] : undefined,
+    };
 
-      const updatedLogs = logs.map(l => {
-        if (l.id === targetId) {
-          return { ...l, originalText: newOriginalText, polishedText: resultText };
-        }
-        return l;
-      });
-      saveLogs(updatedLogs);
+    await saveLogsWithUpdater((current) => [newLog, ...current]);
+    setFilterTag('全部');
+    setSelectedFilterDate(null);
+    setSearchQuery('');
+    setExpandedIds((current) => new Set(current).add(newLog.id));
+    resetCreateDraft();
+    Keyboard.dismiss();
+    createSheetRef.current?.close();
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  };
 
-    } else {
-      const resultText = await callOpenAI(originalText, 'initial', signal);
-
-      let suggestedTag = null;
-      if (resultText.includes('缺失')) suggestedTag = '缺失';
-      else if (resultText.includes('材料')) suggestedTag = '材料';
-      else if (resultText.includes('設計')) suggestedTag = '設計';
-      else if (resultText.includes('現場問題')) suggestedTag = '現場問題';
-
-      const newLog: VoiceLog = {
-        id: Date.now().toString(),
-        timestamp: Date.now(),
-        originalText,
-        polishedText: resultText,
-        tags: selectedInputTags.length > 0 ? selectedInputTags : (suggestedTag ? [suggestedTag] : ['紀錄']),
-        priority: selectedPriority || undefined,
-      };
-
-      saveLogs([newLog, ...logs]);
+  const handleCreateSubmit = () => {
+    if (!manualInput.trim()) return;
+    if (creationMode === 'ai' && !aiDraftReady) {
+      void prepareAiDraft();
+      return;
     }
-
-    appendLogIdRef.current = null;
+    void createMemoFromDraft();
   };
 
   const callOpenAI = async (text: string, mode: AiProcessingMode, signal?: AbortSignal) => {
@@ -655,18 +823,23 @@ export default function VoiceLogScreen() {
 
     const prompts: Record<AiProcessingMode, string> = {
       initial: '請修飾以下這段營造工地的語音紀錄，使其語句通順、錯字修正，並保留原本的語意。只需輸出修正後的文字，不要加入任何額外的標題、標籤或格式。',
-      append: '這是一段原本的工地日誌紀錄，以及後續補充說明的語音。請將兩者融合成一段語句通順的內容，修正錯字並保留完整語意。只需輸出修正後的文字，不要出現「補充」等字眼，也不要加入任何額外的標題或格式。',
-      recalibrate: '請重新校正以下營造工地日誌。修正錯字、標點與不通順的句子，並準確保留人名、數字、日期、樓層、編號、數量及施工專有名詞，不可自行增加或刪除事實。只需輸出校正後的完整文字，不要加入標題、標籤、解說或其他格式。',
+      summary: '請把以下營造工地備忘錄縮減成一行摘要，建議 42 個中文字以內。必須保留關鍵工項、樓層、材料編號、數量與待處理事項；不可增加原文沒有的事實。只輸出一行摘要，不要標題、標籤、換行或解說。',
     };
 
-    const res = await fetchAiChat({
-        model: selectedModel === 'gpt-4o' ? 'gpt-4o' : 'gpt-4o-mini',
-        messages: [
-          { role: 'system', content: prompts[mode] },
-          { role: 'user', content: sourceText }
-        ],
-        temperature: 0.3,
-      }, { signal });
+    const requestBody: Record<string, unknown> = {
+      model: selectedModel,
+      messages: [
+        {
+          role: 'system',
+          content: `${prompts[mode]}\n\n請優先參照以下使用者專有名詞，避免改錯人名、工項、樓層與材料編號：\n${userVocabulary?.trim() || '（尚未設定專有名詞）'}`,
+        },
+        { role: 'user', content: sourceText },
+      ],
+    };
+    if (!selectedModel.includes('luna') && !selectedModel.includes('o1')) {
+      requestBody.temperature = 0.3;
+    }
+    const res = await fetchAiChat(requestBody, { signal });
 
     if (!res.ok) {
       const errorText = await res.text();
@@ -687,23 +860,42 @@ export default function VoiceLogScreen() {
     return resultText.trim();
   };
 
+  const createAiSummaryWithFallback = async (text: string, signal?: AbortSignal) => {
+    try {
+      const summary = await callOpenAI(text, 'summary', signal);
+      return toOneLine(summary);
+    } catch (error) {
+      if ((error as Error).name === 'AbortError') throw error;
+      // 摘要失敗不阻擋主要紀錄儲存，離線時首頁仍會以本機單行文字顯示。
+      return toOneLine(text);
+    }
+  };
+
+
   const copyToClipboard = async (text: string) => {
     await Clipboard.setStringAsync(text);
     Alert.alert('已複製', '內容已複製到剪貼簿');
   };
 
-  const updateOriginalText = (id: string, newText: string) => {
-    setLogs(prev => prev.map(l => l.id === id ? { ...l, originalText: newText } : l));
-  };
+  const handleRefresh = useCallback(async () => {
+    setIsRefreshing(true);
+    await loadLogs();
+    setIsRefreshing(false);
+  }, [loadLogs]);
 
-  useEffect(() => {
-    loadSitePresets().then(setSiteCategories).catch(e => console.log('load presets failed', e));
-  }, []);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    loadSitePresets().then((categories) => {
+      if (active) setSiteCategories(categories);
+    }).catch((error) => console.log('載入快速輸入詞庫失敗', error));
+    return () => { active = false; };
+  }, []));
 
-  const fastInputValue = fastInputTarget === 'search' ? searchQuery : manualInput;
+  const fastInputValue = fastInputTarget === 'search' ? searchQuery : fastInputTarget === 'note' ? newNote : manualInput;
 
   const setFastInputValue = (value: string) => {
     if (fastInputTarget === 'search') setSearchQuery(value);
+    else if (fastInputTarget === 'note') setNewNote(value.slice(0, 1000));
     else setManualInput(value);
   };
 
@@ -737,16 +929,19 @@ export default function VoiceLogScreen() {
     });
   };
 
-  const handleToggleCategory = useCallback(
-    (categoryId: string) => {
-      setSiteCategories((prev) =>
-        prev.map((cat) => cat.id === categoryId ? { ...cat, visible: !cat.visible } : cat)
-      );
-    },
-    []
-  );
+  const updateFastInputCategories = (next: SitePresetCategory[]) => {
+    setSiteCategories(next);
+    saveSitePresets(next).catch((error) => console.log('儲存快速輸入詞庫失敗', error));
+  };
+
+  const handleToggleCategory = (categoryId: string) => {
+    updateFastInputCategories(siteCategories.map((category) => category.id === categoryId
+      ? { ...category, visible: !category.visible }
+      : category));
+  };
 
   const filteredLogs = useMemo(() => {
+    if (focusedMemoId) return logs.filter((log) => log.id === focusedMemoId);
     return logs.filter(log => {
       let matchesTag = true;
       let matchesDate = true;
@@ -763,631 +958,551 @@ export default function VoiceLogScreen() {
         const q = searchQuery.toLowerCase();
         matchesSearch = Boolean(
           (log.originalText && log.originalText.toLowerCase().includes(q)) ||
-          (log.polishedText && log.polishedText.toLowerCase().includes(q))
+          (log.polishedText && log.polishedText.toLowerCase().includes(q)) ||
+          (log.summaryText && log.summaryText.toLowerCase().includes(q))
         );
       }
       return matchesTag && matchesDate && matchesSearch;
     });
-  }, [logs, filterTag, selectedFilterDate, searchQuery]);
+  }, [logs, focusedMemoId, filterTag, selectedFilterDate, searchQuery]);
+
+  useFocusEffect(useCallback(() => {
+    if (focusedMemoId) setExpandedIds((current) => new Set(current).add(focusedMemoId));
+  }, [focusedMemoId]));
+
+  const allVisibleLogsExpanded = filteredLogs.length > 0
+    && filteredLogs.every((log) => expandedIds.has(log.id));
+  const allVisibleLogsCollapsed = filteredLogs.every((log) => !expandedIds.has(log.id));
+
+  const expandAllVisibleLogs = () => {
+    setExpandedIds((current) => new Set([
+      ...current,
+      ...filteredLogs.map((log) => log.id),
+    ]));
+    void Haptics.selectionAsync();
+  };
+
+  const collapseAllVisibleLogs = () => {
+    setExpandedIds(new Set());
+    closeEdit();
+    void Haptics.selectionAsync();
+  };
+
+  const handleCopyAllVisibleLogs = async () => {
+    if (filteredLogs.length === 0) {
+      Alert.alert('沒有可複製的備忘錄', '請先新增備忘錄，或調整目前的篩選條件。');
+      return;
+    }
+
+    const content = [
+      `📝 AI 語音備忘錄（共 ${filteredLogs.length} 筆）`,
+      `複製時間：${new Date().toLocaleString('zh-TW')}`,
+      '',
+      ...filteredLogs.map((log, index) => {
+        const metadata = [
+          new Date(log.timestamp).toLocaleString('zh-TW'),
+          log.priority ? `優先度：${log.priority}` : '',
+          log.floor ? `樓層 ${log.floor}` : '',
+          log.dueDate ? `期限 ${formatYearMonthDay(log.dueDate)}` : '',
+          ...(log.tags ?? []).map((tag) => `#${tag}`),
+        ].filter(Boolean).join('｜');
+        const text = log.polishedText?.trim() || log.originalText?.trim() || '（無文字內容）';
+        return [`${index + 1}. ${metadata}`, text, log.note?.trim() ? '備註 ' + log.note.trim() : ''].filter(Boolean).join('\n');
+      }),
+    ].join('\n\n');
+
+    await Clipboard.setStringAsync(content);
+    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    Alert.alert('已複製全部備忘錄', '目前畫面顯示的備忘錄已轉成文字，可直接貼到 LINE 或其他 App。');
+  };
 
   const renderItem = ({ item }: { item: VoiceLog }) => {
     const isExpanded = expandedIds.has(item.id);
-    const dateObj = new Date(item.timestamp);
-    const dateStr = dateObj.toLocaleDateString('zh-TW', { month: '2-digit', day: '2-digit' });
-    const timeStr = dateObj.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
-    const displayTimeStr = `${dateStr} ${timeStr}`;
-    const itemTags = (item.tags && item.tags.length > 0) ? item.tags : [];
-    const isAppending = appendLogIdRef.current === item.id;
+    const createdDateLabel = formatYearMonthDay(item.timestamp);
+    const itemTags = item.tags ?? [];
+    const firstTag = itemTags[0];
+    const hiddenTagCount = itemTags.length - 1;
+    const floor = item.floor ?? item.materialIssueRef?.floorKey;
     const photoCount = item.photoUris?.length ?? 0;
-    const isPhotoLimitReached = photoCount >= MAX_LOG_PHOTOS;
+    const compactPreview = getCompactLogPreview(item) || (photoCount ? '照片備忘錄' : '無文字內容');
+    const canCreateTodo = [item.summaryText, item.polishedText, item.originalText].some((text) => Boolean(text?.trim()));
 
     return (
-      <View style={[styles.logCard, isAppending && styles.logCardAppending]}>
+      <View style={styles.logCard}>
         <TouchableOpacity
           style={styles.logHeader}
           onPress={() => toggleExpand(item.id)}
           activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: isExpanded }}
+          accessibilityLabel={`${itemTags.join('、') || '無標籤'}，${photoCount ? '有照片' : '無照片'}，建立日期 ${createdDateLabel}，${compactPreview}`}
         >
-          <View style={styles.logHeaderLeft}>
-            <Text style={styles.logTime}>{displayTimeStr}</Text>
-            <View style={styles.tagsContainer}>
-              {!!item.photoUris?.length && (
-                <View style={styles.photoCountPill}>
-                  <Ionicons name="images-outline" size={10} color={AppTheme.textSecondary} />
-                  <Text style={styles.photoCountText}>{item.photoUris.length} 張</Text>
-                </View>
-              )}
-              {item.dueDate && (
-                <View style={[styles.tagPill, { backgroundColor: AppTheme.danger + '15' }]}>
-                  <Ionicons name="calendar" size={10} color={AppTheme.danger} style={{ marginRight: 2 }} />
-                  <Text style={[styles.tagText, { color: AppTheme.danger, fontWeight: '700' }]}>
-                    {new Date(item.dueDate).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' })}前
-                  </Text>
-                </View>
-              )}
-              {item.priority && (
-                <View style={[styles.tagPill, { backgroundColor: getPriorityColor(item.priority) + '15' }]}>
-                  <Ionicons name={getPriorityIcon(item.priority)} size={10} color={getPriorityColor(item.priority)} style={{ marginRight: 2 }} />
-                  <Text style={[styles.tagText, { color: getPriorityColor(item.priority), fontWeight: '700' }]}>{item.priority}</Text>
-                </View>
-              )}
-              {itemTags.map((tag) => (
-                <View key={tag} style={[styles.tagPill, { backgroundColor: getTagColor(tag) }]}>
-                  <Text style={styles.tagText}>{tag}</Text>
-                </View>
-              ))}
-            </View>
+          <View style={styles.rowTags}>
+            {firstTag ? (
+              <TagBadge label={firstTag} color={getTagColor(firstTag, tagColorMap)} />
+            ) : <Text style={styles.logTime} numberOfLines={1}>無標籤</Text>}
+            {hiddenTagCount > 0 && <Text style={styles.moreTagsText}>+{hiddenTagCount}</Text>}
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            {isAppending && (
-              <Text style={{ fontSize: 12, color: AppTheme.error, marginRight: 8, fontWeight: 'bold' }}>
-                補充錄音中...
-              </Text>
-            )}
-            <Ionicons name={isExpanded ? "chevron-up" : "chevron-down"} size={20} color={AppTheme.textDim} />
+          <View accessible={false} style={styles.rowPhoto}>
+            <Ionicons name={photoCount ? 'image' : 'image-outline'} size={17}
+              color={photoCount ? AppTheme.accentSoft : AppTheme.textMuted} />
           </View>
+          <Text style={styles.logTime} numberOfLines={1} maxFontSizeMultiplier={1.4}>{createdDateLabel}</Text>
+          <Text style={styles.previewText} numberOfLines={1} ellipsizeMode="tail">{compactPreview}</Text>
+          <Ionicons name={isExpanded ? 'chevron-up' : 'chevron-down'} size={14} color={AppTheme.textMuted} />
         </TouchableOpacity>
-
-        {!isExpanded && (
-          <Text style={styles.previewText} numberOfLines={3}>
-            {item.polishedText}
-          </Text>
-        )}
 
         {isExpanded && (
           <View style={styles.expandedContent}>
 
-            <View style={[styles.originalSection, { marginBottom: 10 }]}>
-              <Text style={styles.originalLabel}>AI修正後之輸入：</Text>
-              <Text style={styles.previewTextExpanded}>
-                {item.polishedText}
-              </Text>
-            </View>
+            <Text style={styles.previewTextExpanded}>
+              {item.polishedText}
+            </Text>
+            {(itemTags.length > 0 || item.priority) && <View style={styles.detailTags}>
+              {itemTags.map((tag) => (
+                <TagBadge key={tag} label={tag} color={getTagColor(tag, tagColorMap)} />
+              ))}
+              {!!item.priority && (
+                <TagBadge label={`優先 ${item.priority}`} color={getVoicePriorityColor(item.priority, tagColorMap)} />
+              )}
+            </View>}
+            {(!!floor || !!item.dueDate) && <Text style={styles.memoDetail}>
+              {[floor && '樓層 ' + floor, item.dueDate && '期限 ' + formatYearMonthDay(item.dueDate)].filter(Boolean).join(' · ')}
+            </Text>}
+            {!!item.note?.trim() && <Text selectable style={styles.memoDetail}>備註　{item.note.trim()}</Text>}
 
-            <View style={styles.reportPhotosSection}>
+            {photoCount > 0 && (
+              <View style={styles.reportPhotosSection}>
               <View style={styles.reportPhotosHeader}>
                 <Ionicons name="images-outline" size={15} color={AppTheme.accentSoft} />
                 <Text style={styles.reportPhotosTitle}>照片</Text>
                 <Text style={styles.reportPhotosCount}>
                   {photoCount}/{MAX_LOG_PHOTOS}
                 </Text>
-                <TouchableOpacity
-                  style={[
-                    styles.addLogPhotoButton,
-                    isPhotoLimitReached && styles.addLogPhotoButtonDisabled,
-                  ]}
-                  onPress={() => addPhotosToLog(item)}
-                  disabled={photoBusyLogId === item.id || isPhotoLimitReached}
-                  accessibilityLabel="新增照片"
-                >
-                  {photoBusyLogId === item.id ? (
-                    <ActivityIndicator size="small" color={AppTheme.accentSoft} />
-                  ) : (
-                    <Ionicons name="add" size={15} color={AppTheme.accentSoft} />
-                  )}
-                  <Text style={styles.addLogPhotoButtonText}>
-                    {isPhotoLimitReached ? '已達上限' : '新增照片'}
-                  </Text>
-                </TouchableOpacity>
               </View>
 
+              <AlbumPhotoActions photos={item.photoUris} />
               {!!item.photoUris?.length ? (
-                <ScrollView
+                visibleCardIds.has(item.id) ? <VisiblePhotoStrip>
+                <FlatList
                   horizontal
+                  data={item.photoUris}
+                  keyExtractor={(uri, index) => item.id + '_' + index}
+                  initialNumToRender={3}
+                  maxToRenderPerBatch={3}
+                  windowSize={3}
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.reportPhotosRow}
-                >
-                  {item.photoUris.map((uri, index) => (
-                    <View key={`${item.id}_${index}`} style={styles.reportPhotoWrap}>
-                      <Image
-                        source={{ uri }}
-                        style={styles.reportPhoto}
-                        contentFit="cover"
-                        accessibilityLabel={`照片 ${index + 1}`}
-                      />
+                  renderItem={({item: uri, index}) => (
+                    <View style={styles.reportPhotoWrap}>
                       <TouchableOpacity
-                        style={styles.removeLogPhotoButton}
-                        onPress={() => void removePhotoFromLog(item.id, uri)}
-                        accessibilityLabel={`移除照片 ${index + 1}`}
+                        onPress={() => setPreviewPhotoTarget({ logId: item.id, uri })}
+                        activeOpacity={0.8}
+                        accessibilityLabel={`放大檢視照片 ${index + 1}`}
                       >
-                        <Ionicons name="close" size={14} color={AppTheme.white} />
+                        <Image
+                          source={{ uri }}
+                          style={styles.reportPhoto}
+                          contentFit="cover"
+                          enforceEarlyResizing
+                          cachePolicy="disk"
+                          recyclingKey={uri}
+                          accessibilityLabel={`照片 ${index + 1}`}
+                        />
                       </TouchableOpacity>
                     </View>
-                  ))}
-                </ScrollView>
-              ) : (
-                <Text style={styles.noLogPhotosText}>尚未加入照片</Text>
-              )}
-            </View>
-
-            {/* 編輯屬性區塊 (卡片樣式) */}
-            <View style={styles.editSectionContainer}>
-              <View style={styles.editTagSection}>
-                <Text style={styles.editTagLabel}>標籤：</Text>
-                <View style={styles.editTagRow}>
-                  {availableTags.map(t => {
-                    const isActive = itemTags.includes(t);
-                    return (
-                      <TouchableOpacity
-                        key={t}
-                        style={[styles.editTagChip, isActive && { backgroundColor: getTagColor(t), borderColor: getTagColor(t) }]}
-                        onPress={() => toggleLogTag(item.id, t)}
-                        accessibilityState={{ selected: isActive }}
-                      >
-                        <Text style={[styles.editTagText, isActive && { color: AppTheme.white }]}>{t}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
+                  )}
+                /></VisiblePhotoStrip> : <View style={{height:78}} />
+              ) : null}
               </View>
+            )}
 
-              <View style={styles.editTagSection}>
-                <Text style={styles.editTagLabel}>優先度：</Text>
-                <View style={styles.editTagRow}>
-                  {(['高', '中', '低'] as const).map(p => {
-                    const isActive = p === item.priority;
-                    return (
-                      <TouchableOpacity
-                        key={p}
-                        style={[styles.editTagChip, isActive && { backgroundColor: getPriorityColor(p), borderColor: getPriorityColor(p) }]}
-                        onPress={() => updateLogPriority(item.id, p)}
-                      >
-                        <Text style={[styles.editTagText, isActive && { color: AppTheme.white }]}>{p}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <View style={styles.editTagSection}>
-                <Text style={styles.editTagLabel}>日期：</Text>
-                <View style={styles.dateStepper}>
-                  <TouchableOpacity style={styles.dateStepperBtn} onPress={() => changeLogDate(item.id, -1)}>
-                    <Ionicons name="chevron-back" size={16} color={AppTheme.textDim} />
+            {(
+              <>
+                {canCreateTodo && (
+                  <TouchableOpacity style={styles.createLinkedTodo} accessibilityRole="button" accessibilityLabel="從備忘錄建立待辦"
+                    onPress={() => router.navigate({ pathname: '/todo', params: { fromMemoId: item.id } })}>
+                    <Ionicons name="checkbox-outline" size={17} color={AppTheme.accentSoft} />
+                    <Text style={styles.createLinkedTodoText}>建立待辦</Text>
+                    <Ionicons name="chevron-forward" size={14} color={AppTheme.accentSoft} />
                   </TouchableOpacity>
-
-                  <TouchableOpacity style={styles.dateStepperDisplay} onPress={() => setCalendarTarget({ id: item.id, type: 'timestamp' })}>
-                    <Ionicons name="calendar-outline" size={14} color={AppTheme.textDim} />
-                    <Text style={styles.dateStepperText}>
-                      {new Date(item.timestamp).toLocaleDateString('zh-TW')}
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity style={styles.dateStepperBtn} onPress={() => changeLogDate(item.id, 1)}>
-                    <Ionicons name="chevron-forward" size={16} color={AppTheme.textDim} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              <View style={[styles.editTagSection, { marginBottom: 0 }]}>
-                <Text style={styles.editTagLabel}>期限：</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <View style={[styles.dateStepper, { borderColor: item.dueDate ? AppTheme.danger + '80' : AppTheme.border }]}>
-                    <TouchableOpacity style={styles.dateStepperBtn} onPress={() => changeDueDate(item.id, -1)}>
-                      <Ionicons name="chevron-back" size={16} color={item.dueDate ? AppTheme.danger : AppTheme.textDim} />
-                    </TouchableOpacity>
-
+                )}
+                <View style={styles.memoExpandedFooter}>
+                  <View style={styles.memoExpandedActions}>
                     <TouchableOpacity
-                      style={[styles.dateStepperDisplay, { borderColor: item.dueDate ? AppTheme.danger + '80' : AppTheme.border }]}
-                      onPress={() => setCalendarTarget({ id: item.id, type: 'dueDate' })}
+                      style={styles.memoExpandedActionButton}
+                      onPress={() => openEdit(item)}
+                      accessibilityLabel="編輯備忘錄"
                     >
-                      <Ionicons name="calendar-outline" size={14} color={item.dueDate ? AppTheme.danger : AppTheme.textDim} />
-                      <Text style={[styles.dateStepperText, item.dueDate ? { color: AppTheme.danger } : undefined]}>
-                        {item.dueDate ? new Date(item.dueDate).toLocaleDateString('zh-TW') : '設定期限'}
-                      </Text>
+                      <Ionicons name="create-outline" size={17} color={AppTheme.accentSoft} />
+                      <Text style={styles.memoExpandedActionText}>編輯</Text>
                     </TouchableOpacity>
-
-                    <TouchableOpacity style={styles.dateStepperBtn} onPress={() => changeDueDate(item.id, 1)}>
-                      <Ionicons name="chevron-forward" size={16} color={item.dueDate ? AppTheme.danger : AppTheme.textDim} />
+                    <TouchableOpacity
+                      style={styles.memoExpandedActionButton}
+                      onPress={() => copyToClipboard(item.polishedText)}
+                      accessibilityLabel="複製備忘錄內容"
+                    >
+                      <Ionicons name="copy-outline" size={17} color={AppTheme.textSecondary} />
+                      <Text style={styles.memoExpandedActionText}>複製</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.memoExpandedActionButton}
+                      onPress={() => deleteLog(item.id)}
+                      accessibilityLabel="刪除備忘錄"
+                    >
+                      <Ionicons name="trash-outline" size={17} color={AppTheme.danger} />
+                      <Text style={[styles.memoExpandedActionText, { color: AppTheme.danger }]}>刪除</Text>
                     </TouchableOpacity>
                   </View>
-
-                  {item.dueDate && (
-                    <TouchableOpacity style={styles.clearDateBtn} onPress={() => changeDueDate(item.id, null)}>
-                      <Ionicons name="close-circle" size={20} color={AppTheme.textDim} />
-                    </TouchableOpacity>
-                  )}
                 </View>
-              </View>
-            </View>
-
-            <View style={styles.originalSection}>
-              <Text style={styles.originalLabel}>辨識原文：</Text>
-              <TextInput
-                style={styles.originalInput}
-                multiline
-                value={item.originalText}
-                onChangeText={(t) => updateOriginalText(item.id, t)}
-              />
-            </View>
-
-            <View style={styles.actionBtnsRow}>
-              <TouchableOpacity style={styles.actionBtn} onPress={() => copyToClipboard(item.polishedText)}>
-                <Ionicons name="copy-outline" size={16} color={AppTheme.textSecondary} style={{ marginRight: 4 }} />
-                <Text style={styles.actionBtnText}>複製</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.actionBtn, isProcessing && { opacity: 0.5 }]}
-                onPress={() => saveEditedText(item.id)}
-                disabled={isProcessing}
-              >
-                <Ionicons name="refresh-outline" size={16} color={AppTheme.textSecondary} style={{ marginRight: 4 }} />
-                <Text style={styles.actionBtnText}>重新 AI 校正</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={[styles.actionBtn, { borderColor: AppTheme.accentSoft }]} onPress={() => startRecording(item.id)}>
-                <Ionicons name="mic-outline" size={16} color={AppTheme.accentSoft} style={{ marginRight: 4 }} />
-                <Text style={[styles.actionBtnText, { color: AppTheme.accentSoft }]}>語音補充</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={[styles.actionBtn, { borderColor: 'transparent', backgroundColor: AppTheme.error }]} onPress={() => deleteLog(item.id)}>
-                <Ionicons name="trash" size={16} color={AppTheme.white} style={{ marginRight: 4 }} />
-                <Text style={[styles.actionBtnText, { color: AppTheme.white }]}>刪除</Text>
-              </TouchableOpacity>
-            </View>
+              </>
+            )}
           </View>
         )}
       </View>
     );
   };
 
+  const activeVoicePhotoEditorState = photoEditorTarget
+    ? logs.find((log) => log.id === photoEditorTarget.logId)
+      ?.photoEditorStates?.[photoEditorTarget.uri]
+    : undefined;
+  const selectCreationMode = (mode: EntryCreationMode) => {
+    if (mode === creationMode) return;
+    setCreationMode(mode);
+    setAiDraftReady(false);
+    setDraftOriginalText('');
+    setDraftSummaryText('');
+    setInputResultMessage('');
+    void Haptics.selectionAsync();
+  };
+
+
   return (
     <IosScreen>
-      <IosNavBar title="AI 語音備忘錄" showBorder={false} />
-
-      {/* 日曆區塊 */}
-      {showCalendar && (
-        <VoiceCalendar
-          logs={logs}
-          selectedDate={selectedFilterDate}
-          onSelectDate={setSelectedFilterDate}
-          onClose={() => {
-            setShowCalendar(false);
-            setSelectedFilterDate(null);
-          }}
-          tagColors={Object.fromEntries(availableTags.map((tag) => [tag, getTagColor(tag)]))}
+      <View style={styles.screenBody}>
+        <IosNavBar
+          title="AI 語音備忘錄"
+          showBorder={false}
+          right={(
+            <IosNavIconButton
+              onPress={() => setShowTagManager(true)}
+              accessibilityLabel="管理備忘錄標籤顏色"
+            >
+              <Ionicons name="color-palette-outline" size={22} color={AppTheme.accent} />
+            </IosNavIconButton>
+          )}
         />
-      )}
 
-      {logs.length === 0 ? (
-        <View style={styles.emptyContainer}>
-          <Ionicons name="mic-outline" size={64} color={AppTheme.border} />
-          <Text style={styles.emptyText}>
-            尚無紀錄。可在下方用語音或文字新增，也可在相機回報完成後加入。
-          </Text>
-        </View>
-      ) : (
-        <FlatList
-          data={filteredLogs}
-          keyExtractor={item => item.id}
-          renderItem={renderItem}
-          contentContainerStyle={styles.listContent}
-          keyboardShouldPersistTaps="handled"
-          automaticallyAdjustKeyboardInsets={true}
-        />
-      )}
-
-      {isRecording ? (
-        <View style={[styles.recordingOverlay, { paddingBottom: bottomInset + 16 }]}>
-          <Text style={styles.recordingText}>
-            {appendLogIdRef.current ? "請說出補充內容..." : "正在聆聽..."}
-          </Text>
-          <Animated.View style={[styles.pulseCircle, { transform: [{ scale: pulseAnim }], opacity: opacityAnim }]}>
-            <TouchableOpacity style={styles.stopBtn} onPress={stopRecordingAndProcess}>
-              <Ionicons name="square" size={24} color={AppTheme.white} />
+        {focusedMemoId && (
+          <View style={styles.sourceMemoBar}>
+            <Text style={styles.sourceMemoTitle}>{fromCalendar === '1' ? '日曆備忘錄' : '來源備忘錄'}</Text>
+            {fromCalendar !== '1' && <TouchableOpacity accessibilityRole="button" style={styles.sourceMemoButton}
+              onPress={() => router.navigate('/todo')}>
+              <Text style={styles.createLinkedTodoText}>返回待辦</Text>
+            </TouchableOpacity>}
+            <TouchableOpacity accessibilityRole="button" style={styles.sourceMemoButton}
+              onPress={() => router.setParams({ memoId: '', fromCalendar: '' })}>
+              <Text style={styles.createLinkedTodoText}>顯示全部</Text>
             </TouchableOpacity>
-          </Animated.View>
-          <TouchableOpacity style={styles.cancelRecordBtn} onPress={cancelRecording}>
-            <Text style={styles.cancelRecordText}>取消</Text>
-          </TouchableOpacity>
-        </View>
-      ) : (
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={[styles.bottomBar, { paddingBottom: bottomInset }]}
-        >
-            {/* 分類與日曆篩選列 (移到底部) */}
-            <View style={styles.filterBarContainer}>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterBar}>
-                <TouchableOpacity
-                  style={[styles.calendarToggleBtn, showCalendar && styles.calendarToggleBtnActive]}
-                  onPress={() => setShowCalendar(!showCalendar)}
-                >
-                  <Ionicons name="calendar" size={16} color={showCalendar ? AppTheme.white : AppTheme.textSecondary} />
-                </TouchableOpacity>
-
-                {['全部', ...availableTags].map(tag => {
-                  const isActive = filterTag === tag;
-                  const tagColor = tag === '全部' ? AppTheme.accentSoft : getTagColor(tag);
-                  return (
-                    <TouchableOpacity
-                      key={tag}
-                      style={[
-                        styles.filterChip,
-                        isActive && { backgroundColor: tagColor, borderColor: tagColor }
-                      ]}
-                      onPress={() => setFilterTag(tag)}
-                    >
-                      <Text style={[styles.filterChipText, isActive && { color: AppTheme.white }]}>
-                        {tag}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </View>
-
-            {/* 底部輸入選項：類別與優先度 */}
-            {!isProcessing && (
-              <>
-                <TouchableOpacity
-                  style={styles.expandOptionsBtn}
-                  onPress={() => setIsInputOptionsExpanded(!isInputOptionsExpanded)}
-                  activeOpacity={0.7}
-                  hitSlop={{ top: 5, bottom: 5, left: 5, right: 5 }}
-                >
-                  <Ionicons name="options" size={14} color={AppTheme.textDim} style={{ marginRight: 4 }} />
-                  <Text style={styles.expandOptionsText}>
-                    快速設定標籤與優先度 {isInputOptionsExpanded ? '▲' : '▼'}
-                  </Text>
-                  {(searchQuery.trim() || selectedInputTags.length > 0 || selectedPriority) && !isInputOptionsExpanded && (
-                    <View style={styles.expandOptionsBadge} />
-                  )}
-                </TouchableOpacity>
-
-                {isInputOptionsExpanded && (
-                  <View style={styles.inputOptionsContainer}>
-                    <View style={styles.compactSearchRow}>
-                      <View style={styles.searchInputWrapper}>
-                        <Ionicons name="search" size={15} color={AppTheme.textDim} />
-                        <TextInput
-                          style={styles.searchInput}
-                          placeholder="搜尋關鍵字..."
-                          placeholderTextColor={AppTheme.textMuted}
-                          value={searchQuery}
-                          onChangeText={setSearchQuery}
-                          clearButtonMode="while-editing"
-                        />
-                      </View>
-                      <TouchableOpacity
-                        style={styles.searchFastInputBtn}
-                        onPress={() => openFastInput('search')}
-                        accessibilityLabel="快速輸入搜尋關鍵字"
-                      >
-                        <Ionicons name="flash" size={16} color={AppTheme.accentSoft} />
-                      </TouchableOpacity>
-                    </View>
-                    <View style={styles.inputTagsContainer}>
-                      <View style={styles.inputTagsLabelRow}>
-                        <Text style={styles.inputTagsLabel}>標籤：</Text>
-                        <TouchableOpacity
-                          style={styles.manageTagsBtn}
-                          onPress={() => setShowTagManager(true)}
-                          accessibilityLabel="新增或刪除標籤"
-                        >
-                          <Ionicons name="settings-outline" size={15} color={AppTheme.accentSoft} />
-                          <Text style={styles.manageTagsText}>管理</Text>
-                        </TouchableOpacity>
-                      </View>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.inputTagsScroll}>
-                        {availableTags.map(tag => {
-                          const isSelected = selectedInputTags.includes(tag);
-                          const tagColor = getTagColor(tag);
-                          return (
-                            <TouchableOpacity
-                              key={tag}
-                              style={[styles.inputTagChip, isSelected && { backgroundColor: tagColor, borderColor: tagColor }]}
-                              onPress={() => toggleInputTag(tag)}
-                              accessibilityState={{ selected: isSelected }}
-                            >
-                              <Text style={[styles.inputTagChipText, isSelected && { color: AppTheme.white }]}>{tag}</Text>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </ScrollView>
-                    </View>
-                    <View style={styles.inputPriorityContainer}>
-                      <Text style={styles.inputTagsLabel}>優先度：</Text>
-                      <View style={styles.inputPriorityRow}>
-                        {(['高', '中', '低'] as const).map(p => {
-                          const isSelected = selectedPriority === p;
-                          const color = getPriorityColor(p);
-                          return (
-                            <TouchableOpacity
-                              key={p}
-                              style={[styles.inputTagChip, isSelected && { backgroundColor: color, borderColor: color }]}
-                              onPress={() => setSelectedPriority(isSelected ? null : p)}
-                            >
-                              <Text style={[styles.inputTagChipText, isSelected && { color: AppTheme.white }]}>{p}</Text>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </View>
-                    </View>
-                  </View>
-                )}
-              </>
-            )}
-
-            {isProcessing ? (
-              <View style={styles.processingBar}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <ActivityIndicator size="small" color={AppTheme.accentSoft} />
-                  <Text style={styles.processingText}>{processingMsg || 'AI 處理中...'}</Text>
-                </View>
-                <TouchableOpacity onPress={cancelProcessing} style={styles.cancelProcessingBtn}>
-                  <Text style={styles.cancelProcessingText}>取消</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View style={styles.inputRow}>
-                <View style={styles.inputWrapper}>
-                  <TextInput
-                    style={styles.input}
-                    placeholder="手動輸入日誌內容..."
-                    placeholderTextColor={AppTheme.textMuted}
-                    value={manualInput}
-                    onChangeText={setManualInput}
-                    multiline
-                  />
-                  {manualInput.trim().length > 0 && (
-                    <TouchableOpacity style={styles.submitBtn} onPress={handleManualSubmit}>
-                      <Ionicons name="arrow-up" size={20} color={AppTheme.white} />
-                    </TouchableOpacity>
-                  )}
-                </View>
-                <TouchableOpacity
-                  style={[styles.fastInputBtn, styles.manualFastInputBtn]}
-                  onPress={() => openFastInput('manual')}
-                  accessibilityLabel="快速輸入日誌內容"
-                >
-                  <Ionicons name="flash" size={17} color={AppTheme.accentSoft} />
-                </TouchableOpacity>
-                {manualInput.length === 0 && (
-                  <TouchableOpacity style={styles.micBtn} onPress={() => startRecording()}>
-                    <Ionicons name="mic" size={24} color={AppTheme.white} />
-                  </TouchableOpacity>
-                )}
-              </View>
-            )}
-        </KeyboardAvoidingView>
-      )}
-
-      <Modal visible={!!calendarTarget} animationType="fade" transparent={true} onRequestClose={() => setCalendarTarget(null)}>
-        <View style={styles.modalOverlay}>
-           <View style={styles.modalContent}>
-             <VoiceCalendar
-               logs={[]}
-               selectedDate={null}
-               onSelectDate={(dateStr) => {
-                 if (dateStr && calendarTarget) {
-                    const time = new Date(dateStr).getTime();
-                    if (calendarTarget.type === 'timestamp') {
-                       setLogs(prev => prev.map(l => l.id === calendarTarget.id ? { ...l, timestamp: time } : l));
-                    } else {
-                       setLogs(prev => prev.map(l => l.id === calendarTarget.id ? { ...l, dueDate: time } : l));
-                    }
-                    saveLogs(logs.map(l => l.id === calendarTarget.id ? { ...l, [calendarTarget.type]: time } : l));
-                 }
-                 setCalendarTarget(null);
-               }}
-               onClose={() => setCalendarTarget(null)}
-             />
-           </View>
-        </View>
-      </Modal>
-
-      {/* Fast Input Modal */}
-      <Modal visible={showFastInputModal} animationType="slide" transparent>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.fastInputModalOverlay}>
-          <View style={styles.fastInputModalContent}>
-            <View style={styles.modalHeader}>
-              <TouchableOpacity
-                onPress={undoFastInput}
-                style={{ position: 'absolute', right: 56, top: 14, padding: 4, opacity: fastInputHistory.length > 0 ? 1 : 0.4 }}
-                disabled={fastInputHistory.length === 0}
-                accessibilityLabel="上一動"
-              >
-                <Ionicons name="arrow-undo" size={24} color={AppTheme.accentSoft} />
-              </TouchableOpacity>
-              <Text style={styles.modalTitle} numberOfLines={1}>
-                {fastInputTarget === 'search' ? '⚡ 快速輸入搜尋' : '⚡ 快速輸入日誌'}
-              </Text>
-              <TouchableOpacity onPress={() => setShowFastInputModal(false)} style={styles.modalCloseBtn}>
-                <Ionicons name="close" size={24} color={AppTheme.text} />
-              </TouchableOpacity>
-            </View>
-            <View style={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: AppTheme.card }}>
-              <ClearableTextInput
-                style={{ minHeight: 80, textAlignVertical: 'top', backgroundColor: AppTheme.bg, color: AppTheme.text, borderColor: AppTheme.border, borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 16 }}
-                value={fastInputValue}
-                onChangeText={updateFastInputValue}
-                multiline
-                placeholder="點選下方標籤快速輸入..."
-                placeholderTextColor={AppTheme.textMuted}
-               />
-            </View>
-            <View style={{ flex: 1 }}>
-              <FastInputPanel
-                siteCategories={siteCategories}
-                onAppend={appendFastInputText}
-                onToggleCategory={handleToggleCategory}
-                onUpdateCategories={setSiteCategories}
-                currentText={fastInputValue}
-                reportDate={getLocalDateString(new Date())}
-                onSelectDate={() => {}}
-                projectName=""
-                onSelectProject={() => {}}
-                defaultFloor="12"
-                rememberLastFloor={true}
-              />
-            </View>
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        )}
 
-      <Modal visible={showTagManager} animationType="fade" transparent onRequestClose={() => setShowTagManager(false)}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.tagManagerOverlay}>
-          <View style={[styles.tagManagerCard, { paddingBottom: Math.max(bottomInset, 20) }]}>
-            <View style={styles.tagManagerHeader}>
-              <View>
-                <Text style={styles.tagManagerTitle}>管理標籤</Text>
-                <Text style={styles.tagManagerSubtitle}>可新增或刪除，日誌可同時選取多個標籤</Text>
+        {!focusedMemoId && logs.length > 0 && (
+          <View style={styles.filterArea}>
+            <View style={styles.compactSearchRow}>
+              <View style={styles.searchInputWrapper}>
+                <Ionicons name="search" size={15} color={AppTheme.textDim} />
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="搜尋備忘錄…"
+                  placeholderTextColor={AppTheme.textMuted}
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  clearButtonMode="while-editing"
+                />
               </View>
-              <TouchableOpacity style={styles.tagManagerCloseBtn} onPress={() => setShowTagManager(false)} accessibilityLabel="關閉標籤管理">
-                <Ionicons name="close" size={22} color={AppTheme.text} />
+              <TouchableOpacity
+                style={styles.searchFastInputBtn}
+                onPress={() => openFastInput('search')}
+                accessibilityLabel="快速輸入搜尋關鍵字"
+              >
+                <Ionicons name="flash" size={16} color={AppTheme.accentSoft} />
               </TouchableOpacity>
             </View>
-
-            <View style={styles.addTagRow}>
-              <TextInput
-                style={styles.addTagInput}
-                value={newTagName}
-                onChangeText={setNewTagName}
-                placeholder="輸入新標籤名稱"
-                placeholderTextColor={AppTheme.textMuted}
-                maxLength={10}
-                returnKeyType="done"
-                onSubmitEditing={addTag}
-              />
-              <TouchableOpacity style={styles.addTagBtn} onPress={addTag} accessibilityLabel="新增標籤">
-                <Ionicons name="add" size={20} color={AppTheme.white} />
-                <Text style={styles.addTagBtnText}>新增</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterBar}>
+              <TouchableOpacity
+                style={[styles.calendarToggleBtn, showCalendar && styles.calendarToggleBtnActive]}
+                onPress={() => setShowCalendar(!showCalendar)}
+                accessibilityLabel={showCalendar ? '收合日曆' : '顯示日曆'}
+              >
+                <Ionicons name="calendar" size={16} color={showCalendar ? AppTheme.white : AppTheme.textSecondary} />
               </TouchableOpacity>
-            </View>
-
-            <ScrollView style={styles.tagManagerList} contentContainerStyle={styles.tagManagerListContent} keyboardShouldPersistTaps="handled">
-              {availableTags.map((tag) => (
-                <View key={tag} style={styles.tagManagerItem}>
-                  <View style={[styles.tagColorDot, { backgroundColor: getTagColor(tag) }]} />
-                  <Text style={styles.tagManagerItemText}>{tag}</Text>
-                  <TouchableOpacity style={styles.deleteTagBtn} onPress={() => confirmDeleteTag(tag)} accessibilityLabel={`刪除${tag}標籤`}>
-                    <Ionicons name="trash-outline" size={19} color={AppTheme.error} />
+              {['全部', ...availableTags].map((tag) => {
+                const active = filterTag === tag;
+                const color = tag === '全部' ? AppTheme.primaryFill : getTagColor(tag, tagColorMap);
+                return (
+                  <TouchableOpacity
+                    key={tag}
+                    style={[styles.filterChip, active && { backgroundColor: color, borderColor: color }]}
+                    onPress={() => setFilterTag(tag)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                  >
+                    {!active && tag !== '全部' && <View style={[styles.filterChipDot, { backgroundColor: color }]} />}
+                    <Text style={[styles.filterChipText, active && { color: contrastingTextOn(color), fontWeight: '700' }]}>{tag}</Text>
                   </TouchableOpacity>
-                </View>
-              ))}
+                );
+              })}
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        )}
+
+        {!focusedMemoId && showCalendar && (
+          <VoiceCalendar
+            logs={logs}
+            selectedDate={selectedFilterDate}
+            onSelectDate={setSelectedFilterDate}
+            onClose={() => {
+              setShowCalendar(false);
+              setSelectedFilterDate(null);
+            }}
+            tagColors={Object.fromEntries(availableTags.map((tag) => [tag, getTagColor(tag, tagColorMap)]))}
+          />
+        )}
+
+        {!focusedMemoId && logs.length > 0 && (
+          <View style={styles.listHeaderRow}>
+            <Text style={styles.listHeaderTitle}>備忘錄（{filteredLogs.length}）</Text>
+            <ListBulkActions
+              itemCount={filteredLogs.length}
+              allExpanded={allVisibleLogsExpanded}
+              allCollapsed={allVisibleLogsCollapsed}
+              onExpandAll={expandAllVisibleLogs}
+              onCollapseAll={collapseAllVisibleLogs}
+              onCopyAll={handleCopyAllVisibleLogs}
+            />
+          </View>
+        )}
+
+        {focusedMemoId && filteredLogs.length === 0 ? (
+          <AppEmptyState
+            icon="document-outline"
+            title={hasCheckedLogs ? '找不到來源備忘錄' : '正在讀取來源備忘錄'}
+            message={hasCheckedLogs ? '可返回待辦繼續處理。' : '請稍候。'}
+            style={{ flex: 1, paddingBottom: ENTRY_COMPOSER_DOCK_HEIGHT + bottomInset }}
+          />
+        ) : logs.length === 0 ? (
+          <AppEmptyState
+            icon="mic-outline"
+            title="尚無備忘錄"
+            message="點下方「新增備忘錄」留存第一筆紀錄"
+            style={{ flex: 1, paddingBottom: ENTRY_COMPOSER_DOCK_HEIGHT + bottomInset }}
+          />
+        ) : filteredLogs.length === 0 ? (
+          <AppEmptyState
+            icon="search-outline"
+            title="找不到符合條件的備忘錄"
+            message="嘗試調整搜尋關鍵字或篩選條件"
+            style={{ flex: 1, paddingBottom: ENTRY_COMPOSER_DOCK_HEIGHT + bottomInset }}
+          />
+        ) : (
+          <FlatList
+            key={focusedMemoId ?? 'all'}
+            data={filteredLogs}
+            onViewableItemsChanged={onVisibleCardsChange}
+            initialNumToRender={5}
+            maxToRenderPerBatch={4}
+            windowSize={3}
+            removeClippedSubviews={false}
+            keyExtractor={(item) => item.id}
+            renderItem={renderItem}
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingBottom: ENTRY_COMPOSER_DOCK_HEIGHT + bottomInset + 20 },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+            refreshControl={
+              <RefreshControl
+                refreshing={isRefreshing}
+                onRefresh={handleRefresh}
+                tintColor={AppTheme.accentSoft}
+                colors={[AppTheme.accentSoft]}
+              />
+            }
+          />
+        )}
+
+        <EntryComposerSheet
+          ref={createSheetRef}
+          title="新增備忘錄"
+          inputLabel="備忘錄內容"
+          placeholder="輸入事件、觀察或現場紀錄…"
+          submitLabel="儲存備忘錄"
+          value={manualInput}
+          maxLength={2400}
+          bottomInset={bottomInset}
+          mode={creationMode}
+          aiReady={aiDraftReady}
+          aiHint="修正文字並產生一行摘要，確認後再儲存。"
+          recording={isRecording}
+          busyMessage={processingMsg}
+          resultMessage={inputResultMessage}
+          photos={newPhotoUris}
+          photoLimit={MAX_LOG_PHOTOS}
+          onChangeText={(text) => { setManualInput(text); if (inputResultMessage) setInputResultMessage(''); }}
+          onModeChange={selectCreationMode}
+          onFastInput={() => openFastInput('manual')}
+          onRecord={() => { if (isRecording) void stopRecordingAndProcess(); else void startRecording(); }}
+          onCancelRecording={() => void cancelRecording()}
+          onCancelProcessing={processingMsg && !processingMsg.includes('加入照片') ? cancelProcessing : undefined}
+          onAddPhoto={pickDraftPhotos}
+          onRemovePhoto={(uri) => void removeDraftPhoto(uri)}
+          onPreviewPhoto={(uri) => { Keyboard.dismiss(); setDraftPreviewUri(uri); }}
+          onSubmit={handleCreateSubmit}
+        >
+          <EntryCreateFields due={newDueDate} setDue={setNewDueDate}
+            note={newNote} setNote={setNewNote} quickNote={() => openFastInput('note')}
+            floor={newFloor} setFloor={setNewFloor} onManage={() => setShowTagManager(true)}
+            tags={availableTags.map(tag => ({
+              key: tag, label: tag, color: getTagColor(tag, tagColorMap),
+              selected: selectedInputTags.includes(tag), onPress: () => toggleInputTag(tag),
+            }))}
+            priorities={(['高', '中', '低'] as const).map(priority => ({
+              key: priority, label: priority + '優先', color: getVoicePriorityColor(priority, tagColorMap),
+              selected: selectedPriority === priority,
+              onPress: () => setSelectedPriority(previous => previous === priority ? null : priority),
+            }))} />
+        </EntryComposerSheet>
+      </View>
+
+      {editDraft && <EntryEditSheet visible title="編輯備忘錄" saving={editBusy}
+        blocked={!editDraft.text.trim() && !logs.find(log => log.id === editDraft.id)?.photoUris?.length}
+        onClose={closeEdit} onSave={() => void saveEdit()}>
+        <EntryEditFields values={editDraft}
+          calendar={{ title: '日期', value: editDraft.date,
+            onSelect: date => setEditDraft(current => current && { ...current, date }) }}
+          onChange={change => setEditDraft(current => current && { ...current, ...change })}
+          tags={availableTags.map(tag => ({
+            key: tag, label: tag, color: getTagColor(tag, tagColorMap), selected: editDraft.tags.includes(tag),
+            onPress: () => setEditDraft(current => current && { ...current, tags: current.tags.includes(tag)
+              ? current.tags.filter(value => value !== tag) : [...current.tags, tag] }),
+          }))}
+          priorities={(['高', '中', '低'] as const).map(priority => ({
+            key: priority, label: priority + '優先', color: getVoicePriorityColor(priority, tagColorMap),
+            selected: editDraft.priority === priority,
+            onPress: () => setEditDraft(current => current && { ...current,
+              priority: current.priority === priority ? undefined : priority }),
+          }))} />
+      </EntryEditSheet>}
+
+      <EntryFastInputModal
+        visible={showFastInputModal}
+        title={fastInputTarget === 'search' ? '快速輸入搜尋' : fastInputTarget === 'note' ? '快速輸入備註' : '快速輸入備忘錄內容'}
+        bottomInset={bottomInset}
+        value={fastInputValue}
+        canUndo={fastInputHistory.length > 0}
+        onChange={updateFastInputValue}
+        onUndo={undoFastInput}
+        onClose={() => setShowFastInputModal(false)}
+      >
+        <FastInputPanel
+          siteCategories={siteCategories}
+          onAppend={appendFastInputText}
+          onToggleCategory={handleToggleCategory}
+          onUpdateCategories={updateFastInputCategories}
+          currentText={fastInputValue}
+          projectName=""
+          onSelectProject={() => {}}
+          defaultFloor="12"
+          rememberLastFloor
+        />
+      </EntryFastInputModal>
+
+      <TagManagerModal
+        visible={showTagManager}
+        subtitle="新增、刪除或調整顏色，既有備忘錄會同步更新"
+        tags={availableTags}
+        priorities={(['高', '中', '低'] as const).map((priority) => ({
+          key: VOICE_PRIORITY_COLOR_KEYS[priority],
+          label: `${priority}優先度`,
+          color: getVoicePriorityColor(priority, tagColorMap),
+        }))}
+        newTagName={newTagName}
+        newTagColor={newTagColor}
+        getTagColor={(tag) => getTagColor(tag, tagColorMap)}
+        onClose={() => setShowTagManager(false)}
+        onNewTagNameChange={setNewTagName}
+        onNewTagColorChange={setNewTagColor}
+        onAddTag={addTag}
+        onDeleteTag={confirmDeleteTag}
+        onColorChange={updateTagColor}
+      />
+      <EditablePhotoPreviewModal
+        uri={previewPhotoTarget?.uri ?? draftPreviewUri}
+        photoUris={previewPhotoTarget
+          ? logs.find((log) => log.id === previewPhotoTarget.logId)?.photoUris
+          : newPhotoUris}
+        onClose={() => { setPreviewPhotoTarget(null); setDraftPreviewUri(undefined); }}
+        onEdit={previewPhotoTarget ? openVoicePhotoEditor : undefined}
+      />
+
+      <PhotoEditorModal
+        visible={!!photoEditorTarget}
+        uri={activeVoicePhotoEditorState?.baseUri || photoEditorTarget?.uri || ''}
+        width={activeVoicePhotoEditorState?.width || 1600}
+        height={activeVoicePhotoEditorState?.height || 1200}
+        initialAnnotations={activeVoicePhotoEditorState?.annotations}
+        onCancel={() => setPhotoEditorTarget(null)}
+        onSave={handleVoicePhotoEditorSave}
+      />
     </IosScreen>
   );
 }
 
 const styles = StyleSheet.create({
+  createLinkedTodo: {
+    alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingHorizontal: 9, minHeight: 42, borderRadius: 9, backgroundColor: AppTheme.accentMuted,
+  },
+  createLinkedTodoText: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '700' },
+  sourceMemoBar: {
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6,
+    marginHorizontal: 16, marginBottom: 9, paddingHorizontal: 8,
+    borderRadius: 10, backgroundColor: AppTheme.card,
+  },
+  sourceMemoTitle: { flex: 1, color: AppTheme.text, fontSize: 14, fontWeight: '700' },
+  sourceMemoButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 7 },
   container: {
     flex: 1,
     backgroundColor: AppTheme.bg,
   },
+  screenBody: {
+    flex: 1,
+  },
+  filterArea: {
+    paddingHorizontal: 12,
+    paddingTop: 6,
+    paddingBottom: 8,
+    gap: 8,
+    backgroundColor: AppTheme.bg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: AppTheme.borderMuted,
+  },
+  bottomSafeArea: {
+    backgroundColor: AppTheme.card,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: AppTheme.borderSoft,
+  },
   compactSearchRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingBottom: 7,
+    gap: 8,
+    paddingBottom: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: AppTheme.borderSoft,
-    marginBottom: 7,
+    marginBottom: 10,
   },
   searchInputWrapper: {
     flex: 1,
@@ -1395,84 +1510,71 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     backgroundColor: AppTheme.bg,
-    borderRadius: 10,
+    borderRadius: 12,
+    borderCurve: 'continuous',
     borderWidth: 1,
     borderColor: AppTheme.borderSoft,
     overflow: 'hidden',
-    minHeight: 38,
-    paddingLeft: 10,
+    minHeight: 44,
+    paddingLeft: 12,
   },
   searchInput: {
     flex: 1,
-    paddingVertical: 8,
-    paddingRight: 8,
+    paddingVertical: 10,
+    paddingRight: 10,
     color: AppTheme.text,
-    fontSize: 13,
+    fontSize: 15,
   },
   searchFastInputBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: AppTheme.card,
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
-  fastInputBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: AppTheme.card,
-    paddingHorizontal: 8,
-    paddingVertical: 8,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-    marginLeft: 0,
-  },
-
   filterBarContainer: {
     backgroundColor: AppTheme.card,
   },
   filterBar: {
-    paddingVertical: 5,
-    gap: 6,
+    alignItems: 'center',
+    paddingRight: 16,
+    gap: 8,
   },
   filterChip: {
+    minHeight: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 14,
+    borderRadius: 17,
     backgroundColor: AppTheme.bg,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderSoft,
   },
-  filterChipActive: {
-    backgroundColor: AppTheme.accentSoft,
-    borderColor: AppTheme.accentSoft,
-  },
+  filterChipDot: { width: 7, height: 7, borderRadius: 4 },
   filterChipText: {
-    fontSize: 12,
+    fontSize: 13,
     color: AppTheme.textSecondary,
     fontWeight: '500',
   },
-  filterChipTextActive: {
-    color: AppTheme.white,
-    fontWeight: '700',
-  },
   calendarToggleBtn: {
-    width: 30,
-    height: 30,
+    width: 34,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 2,
-    borderRadius: 8,
+    borderRadius: 17,
     backgroundColor: AppTheme.bg,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border,
   },
   calendarToggleBtnActive: {
-    backgroundColor: AppTheme.accentSoft,
-    borderColor: AppTheme.accentSoft,
+    backgroundColor: AppTheme.accentStrong,
+    borderColor: AppTheme.accent,
   },
   emptyContainer: {
     flex: 1,
@@ -1492,76 +1594,67 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
     gap: 8,
   },
+  listHeaderRow: {
+    minHeight: AppTheme.control.minimumHitSize,
+    paddingHorizontal: AppTheme.spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: AppTheme.bg,
+  },
+  listHeaderTitle: {
+    color: AppTheme.accentSoft,
+    fontSize: 15,
+    fontWeight: '700',
+  },
   logCard: {
     backgroundColor: AppTheme.card,
     borderRadius: 14,
-    padding: 10,
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
-  logCardAppending: {
-    borderColor: AppTheme.error,
-    borderWidth: 2,
-  },
   logHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  logHeaderLeft: {
+    minHeight: AppTheme.control.minimumHitSize,
     flexDirection: 'row',
     alignItems: 'center',
-    flex: 1,
-    flexWrap: 'wrap',
-    gap: 5,
-    paddingRight: 6,
+    gap: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
   },
-  logTime: {
-    fontSize: 12,
-    color: AppTheme.textMuted,
-    fontWeight: '600',
-  },
-  tagsContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 4,
-    flexShrink: 1,
-  },
-  tagPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  tagText: {
-    color: AppTheme.white,
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-  },
-  photoCountPill: {
+  rowTags: {
+    maxWidth: 72,
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 8,
-    backgroundColor: AppTheme.bg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: AppTheme.border,
   },
-  photoCountText: {
+  rowPhoto: { width: 19, alignItems: 'center', flexShrink: 0 },
+  logTime: {
+    fontSize: 11,
     color: AppTheme.textSecondary,
-    fontSize: 10,
-    fontWeight: '700',
+    fontWeight: '600',
+    flexShrink: 0,
+    fontVariant: ['tabular-nums'],
+  },
+  detailTags: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 6,
   },
   previewText: {
-    marginTop: 6,
+    flex: 1,
+    minWidth: 0,
     fontSize: 14,
-    color: AppTheme.textSecondary,
-    lineHeight: 20,
+    color: AppTheme.text,
+    lineHeight: 18,
+  },
+  moreTagsText: {
+    color: AppTheme.textMuted,
+    fontSize: 10,
+    fontWeight: '800',
+    flexShrink: 0,
   },
   previewTextExpanded: {
     marginTop: 4,
@@ -1570,10 +1663,11 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   expandedContent: {
-    marginTop: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: AppTheme.borderSoft,
     paddingTop: 8,
+    paddingHorizontal: 10,
+    paddingBottom: 10,
   },
   reportPhotosSection: {
     gap: 8,
@@ -1604,7 +1698,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   addLogPhotoButton: {
-    minHeight: 32,
+    minHeight: 44,
     paddingHorizontal: 9,
     borderRadius: 9,
     flexDirection: 'row',
@@ -1647,7 +1741,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(36, 25, 19, 0.82)',
+    backgroundColor: colorWithAlpha(AppTheme.surface, 0.82),
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(255, 255, 255, 0.45)',
   },
@@ -1732,44 +1826,13 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: AppTheme.overlay,
     justifyContent: 'center',
     alignItems: 'center',
   },
   modalContent: {
     width: '100%',
     maxWidth: 400,
-  },
-  fastInputModalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'flex-end',
-  },
-  fastInputModalContent: {
-    backgroundColor: AppTheme.surface,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    maxHeight: '90%',
-    minHeight: '60%',
-    paddingBottom: 20,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: AppTheme.card,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: AppTheme.text,
-  },
-  modalCloseBtn: {
-    position: 'absolute',
-    right: 16,
-    padding: 4,
   },
   originalSection: {
     marginBottom: 6,
@@ -1788,49 +1851,71 @@ const styles = StyleSheet.create({
     padding: 10,
     fontSize: 14,
     color: AppTheme.text,
-    minHeight: 60,
+    minHeight: 44,
+    maxHeight: 120,
   },
-  actionBtnsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 8,
+  memoDetail: { color: AppTheme.textSecondary, fontSize: 13, marginTop: 6, lineHeight: 19 },
+  finishEditingButton: {
+    backgroundColor: AppTheme.accentStrong,
+    borderColor: AppTheme.accentSoft,
   },
-  actionBtn: {
+  memoExpandedFooter: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: AppTheme.bg,
-    borderWidth: 1,
-    borderColor: AppTheme.borderSoft,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
+    justifyContent: 'flex-end',
+    gap: 6,
+    paddingTop: 8,
   },
-  actionBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
+  memoExpandedActions: {
+    flexDirection: 'row',
+    gap: 6,
+    flexShrink: 1,
+  },
+  memoExpandedActionButton: {
+    minHeight: 36,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    borderCurve: 'continuous',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: AppTheme.bg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.border,
+  },
+  memoExpandedActionText: {
     color: AppTheme.textSecondary,
+    fontSize: 12,
+    fontWeight: '700',
   },
   bottomBar: {
     backgroundColor: AppTheme.card,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: AppTheme.border,
-    paddingHorizontal: 12,
-    paddingTop: 4,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 10,
     flexDirection: 'column',
-    gap: 2,
+    gap: 8,
   },
   expandOptionsBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
-    minHeight: 32,
-    paddingHorizontal: 2,
-    paddingVertical: 2,
+    justifyContent: 'space-between',
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    backgroundColor: AppTheme.bg,
+  },
+  expandOptionsLead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
   },
   expandOptionsText: {
-    fontSize: 12,
-    color: AppTheme.textDim,
+    fontSize: 13,
+    color: AppTheme.textSecondary,
     fontWeight: '600',
   },
   expandOptionsBadge: {
@@ -1838,132 +1923,62 @@ const styles = StyleSheet.create({
     height: 6,
     borderRadius: 3,
     backgroundColor: AppTheme.accentSoft,
-    marginLeft: 6,
   },
   inputOptionsContainer: {
-    padding: 8,
+    padding: 12,
     backgroundColor: AppTheme.bg,
-    borderRadius: 13,
-    borderWidth: 1,
+    borderRadius: 16,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderSoft,
-    marginBottom: 4,
-  },
-  inputTagsContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  inputTagsLabelRow: {
-    width: 102,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  manageTagsBtn: {
-    minHeight: 28,
-    borderRadius: 14,
-    paddingHorizontal: 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-    backgroundColor: AppTheme.card,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-  },
-  manageTagsText: {
-    color: AppTheme.accentSoft,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  inputPriorityContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 1,
-  },
-  inputPriorityRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  inputTagsLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: AppTheme.textDim,
-    marginRight: 4,
-  },
-  inputTagsScroll: {
-    gap: 5,
-    paddingVertical: 1,
-  },
-  inputTagChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 11,
-    backgroundColor: AppTheme.bg,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-  },
-  inputTagChipText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: AppTheme.textSecondary,
   },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    gap: 7,
-    marginBottom: 2,
+    gap: 8,
   },
   inputWrapper: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
     backgroundColor: AppTheme.bg,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-    borderRadius: 22,
-    paddingHorizontal: 13,
-    minHeight: 44,
-    maxHeight: 120,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.borderSoft,
+    borderRadius: 24,
+    borderCurve: 'continuous',
+    paddingHorizontal: 15,
+    height: 48,
+    justifyContent: 'center',
   },
   input: {
-    flex: 1,
+    width: '100%',
+    height: 46,
     color: AppTheme.text,
-    fontSize: 15,
-    paddingVertical: 10,
-    paddingTop: Platform.OS === 'ios' ? 11 : 10,
-  },
-  submitBtn: {
-    backgroundColor: AppTheme.accentSoft,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginLeft: 8,
-  },
-  micBtn: {
-    backgroundColor: AppTheme.accent,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    justifyContent: 'center',
-    alignItems: 'center',
+    fontSize: 16,
+    lineHeight: 21,
+    paddingVertical: Platform.OS === 'ios' ? 12 : 10,
   },
   manualFastInputBtn: {
-    width: 44,
-    height: 44,
-    paddingHorizontal: 0,
-    paddingVertical: 0,
-    marginLeft: 0,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: AppTheme.accentMuted,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.accentPressed,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryInputAction: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: AppTheme.accentStrong,
+    alignItems: 'center',
     justifyContent: 'center',
   },
   recordingOverlay: {
     backgroundColor: AppTheme.card,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: AppTheme.border,
     alignItems: 'center',
-    paddingTop: 32,
+    paddingTop: 24,
+    paddingBottom: 12,
   },
   recordingText: {
     fontSize: 16,
@@ -1975,7 +1990,7 @@ const styles = StyleSheet.create({
     width: 80,
     height: 80,
     borderRadius: 40,
-    backgroundColor: AppTheme.accentSoft,
+    backgroundColor: AppTheme.accentStrong,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 32,
@@ -1984,7 +1999,7 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: AppTheme.error,
+    backgroundColor: AppTheme.dangerStrong,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -2000,8 +2015,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 16,
-    paddingHorizontal: 8,
+    minHeight: 48,
+    paddingHorizontal: 12,
+    backgroundColor: AppTheme.bg,
+    borderRadius: 14,
+    borderCurve: 'continuous',
   },
   processingText: {
     color: AppTheme.textSecondary,
@@ -2009,12 +2027,13 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   cancelProcessingBtn: {
+    minHeight: 36,
+    justifyContent: 'center',
     paddingHorizontal: 12,
-    paddingBottom: 20,
     backgroundColor: AppTheme.card,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.borderSoft,
   },
   cancelProcessingText: {
     fontSize: 12,
@@ -2024,13 +2043,13 @@ const styles = StyleSheet.create({
   tagManagerOverlay: {
     flex: 1,
     justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: AppTheme.overlay,
   },
   tagManagerCard: {
-    maxHeight: '75%',
+    maxHeight: '88%',
     backgroundColor: AppTheme.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     paddingHorizontal: 16,
     paddingTop: 14,
   },
@@ -2065,6 +2084,39 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 12,
   },
+  newTagColorPanel: {
+    padding: 12,
+    marginBottom: 12,
+    borderRadius: 14,
+    backgroundColor: AppTheme.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.borderSoft,
+    gap: 10,
+  },
+  newTagPreviewRow: {
+    minHeight: 28,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  newTagPreviewLabel: {
+    color: AppTheme.textSecondary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  tagPreviewPill: {
+    minHeight: 28,
+    maxWidth: '58%',
+    paddingHorizontal: 11,
+    borderRadius: AppTheme.radius.pill,
+    justifyContent: 'center',
+  },
+  tagPreviewText: {
+    color: AppTheme.white,
+    fontSize: 12,
+    fontWeight: '700',
+  },
   addTagInput: {
     flex: 1,
     minHeight: 44,
@@ -2084,7 +2136,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    backgroundColor: AppTheme.accentSoft,
+    backgroundColor: AppTheme.accentStrong,
   },
   addTagBtnText: {
     color: AppTheme.white,
@@ -2097,28 +2149,82 @@ const styles = StyleSheet.create({
   tagManagerListContent: {
     gap: 7,
   },
+  priorityColorSection: {
+    gap: 7,
+    paddingBottom: 10,
+    marginBottom: 3,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: AppTheme.border,
+  },
+  priorityColorSectionHeader: {
+    paddingHorizontal: 4,
+    paddingBottom: 2,
+  },
+  priorityColorSectionTitle: {
+    color: AppTheme.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  priorityColorSectionHint: {
+    color: AppTheme.textMuted,
+    fontSize: 12,
+    marginTop: 2,
+  },
   tagManagerItem: {
-    minHeight: 46,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingLeft: 12,
-    paddingRight: 4,
+    overflow: 'hidden',
     borderRadius: 12,
     borderWidth: 1,
     borderColor: AppTheme.borderSoft,
     backgroundColor: AppTheme.card,
   },
+  tagManagerItemEditing: {
+    borderColor: AppTheme.accentSoft,
+  },
+  tagManagerItemMain: {
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingRight: 4,
+  },
+  tagColorButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   tagColorDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    marginRight: 10,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.28)',
   },
   tagManagerItemText: {
     flex: 1,
     color: AppTheme.text,
     fontSize: 15,
     fontWeight: '600',
+  },
+  tagColorEditButton: {
+    minWidth: 58,
+    minHeight: 44,
+    paddingHorizontal: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+  },
+  tagColorEditText: {
+    color: AppTheme.accentSoft,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  existingTagColorPanel: {
+    paddingHorizontal: 12,
+    paddingTop: 4,
+    paddingBottom: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: AppTheme.borderSoft,
   },
   deleteTagBtn: {
     width: 44,

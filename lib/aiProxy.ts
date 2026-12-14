@@ -1,9 +1,17 @@
+import { Platform } from 'react-native';
+
 const configuredBaseUrl = process.env.EXPO_PUBLIC_AI_PROXY_URL?.trim().replace(/\/+$/, '');
 const configuredAccessToken = process.env.EXPO_PUBLIC_AI_PROXY_TOKEN?.trim();
 
 type ProxyFetchOptions = {
   signal?: AbortSignal;
 };
+
+export const isAiConfigured = Boolean(configuredBaseUrl) || Platform.OS === 'web';
+
+export function ensureAiConfigured() {
+  if (!isAiConfigured) throw new Error('請先設定工地管理的 AI 服務網址。');
+}
 
 function buildProxyUrl(path: string) {
   return configuredBaseUrl ? `${configuredBaseUrl}${path}` : path;

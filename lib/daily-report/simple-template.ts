@@ -1,0 +1,298 @@
+import {
+  createField, createSection, createTemplate, duplicateSection, newReportId, type InputField, type OutputSettings, type ReportField,
+  type ReportSection, type ReportTemplate, type SimplePeopleRange,
+} from './model';
+
+export const SIMPLE_FIELDS = {
+  project: { label: '工地專案名稱', kind: 'text' },
+  weather: { label: '天氣', kind: 'choice' },
+  people: { label: '人數', kind: 'number' },
+  text: { label: '文字', kind: 'text' },
+  number: { label: '數字', kind: 'number' },
+  work: { label: '施作工項', kind: 'text' },
+  workers: { label: '施工人員', kind: 'number' },
+  quantity: { label: '完成數量', kind: 'ratio' },
+} as const;
+export type SimpleFieldKind = keyof typeof SIMPLE_FIELDS;
+type SimpleField<K extends SimpleFieldKind> = InputField & { kind: (typeof SIMPLE_FIELDS)[K]['kind']; simpleToken: string };
+
+export const SIMPLE_LISTS = {
+  work: '工項清單', completed: '已完成工作', tasks: '待辦清單',
+} as const;
+export type SimpleListKind = keyof typeof SIMPLE_LISTS;
+
+const TOKENS = /〔([^〔〕\r\n]+)〕/g;
+export const SIMPLE_HEADER_TOKENS = ['日期', '星期', '標題'] as const;
+export const SIMPLE_ITEM_TOKENS = ['項次', '日期', '星期'] as const;
+export const simpleMarker = (token: string) => '〔' + token + '〕';
+export type SimpleSelection = { start: number; end: number };
+export type SimplePatternPart =
+  | (SimpleSelection & { kind: 'text'; text: string })
+  | (SimpleSelection & { kind: 'card'; token: string });
+
+const graphemeSegmenter = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : undefined;
+const fallbackGraphemes = /\p{Regional_Indicator}{1,2}|\P{M}[\p{M}\p{Emoji_Modifier}]*(?:\u200d\P{M}[\p{M}\p{Emoji_Modifier}]*)*|\p{M}+/gu;
+
+export function simpleTextCharacters(text: string, offset = 0) {
+  const characters = graphemeSegmenter
+    ? Array.from(graphemeSegmenter.segment(text), item => ({ text: item.segment, index: item.index }))
+    : Array.from(text.matchAll(fallbackGraphemes), item => ({ text: item[0], index: item.index }));
+  return characters.map(character => ({
+    text: character.text, start: offset + character.index, end: offset + character.index + character.text.length,
+  }));
+}
+
+export function simplePatternParts(text: string, offset = 0): SimplePatternPart[] {
+  const parts: SimplePatternPart[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(TOKENS)) {
+    const start = match.index;
+    if (start > cursor) parts.push({ kind: 'text', text: text.slice(cursor, start), start: cursor + offset, end: start + offset });
+    cursor = start + match[0].length;
+    parts.push({ kind: 'card', token: match[1], start: start + offset, end: cursor + offset });
+  }
+  if (cursor < text.length) parts.push({ kind: 'text', text: text.slice(cursor), start: cursor + offset, end: text.length + offset });
+  return parts;
+}
+
+export function simpleCardCaretStops(parts: SimplePatternPart[], caret: number, hasCard: (token: string) => boolean) {
+  let before: number | undefined;
+  for (const part of parts) {
+    if (part.kind !== 'card' || !hasCard(part.token)) continue;
+    if (part.end > caret) return { before, after: part.end };
+    before = part.start;
+  }
+  return { before, after: undefined };
+}
+
+export function simpleTextLines(text: string, offset = 0) {
+  let start = 0;
+  return [...text.matchAll(/\r\n|[\n\r]/g), { index: text.length, 0: '' }].map(breakpoint => {
+    const end = breakpoint.index;
+    const line = { text: text.slice(start, end), start: offset + start, end: offset + end };
+    start = end + breakpoint[0].length;
+    return line;
+  });
+}
+
+export function minimumSimpleTextHeight(text: string, lineHeight: number, verticalInsets = 0) {
+  return Math.ceil(simpleTextLines(text).length * lineHeight + verticalInsets);
+}
+
+export function simpleEditLine(before: string, after: string, offset: number, selection: SimpleSelection) {
+  const line = simpleTextLines(after, offset).at(-1)!;
+  const prefix = before.slice(0, selection.start);
+  const suffix = before.slice(selection.end);
+  let unchanged = 0;
+  if (line.text.endsWith(suffix) && after.startsWith(prefix)) {
+    unchanged = suffix.length;
+  } else {
+    while (unchanged < line.text.length && unchanged < before.length
+      && line.text.at(-unchanged - 1) === before.at(-unchanged - 1)) unchanged++;
+  }
+  return { start: line.start, end: line.end, caret: line.end - unchanged };
+}
+
+export function simpleTokens(text: string) {
+  return [...new Set(Array.from(text.matchAll(TOKENS), match => match[1]))];
+}
+
+export function fillSimpleText(text: string, value: (token: string) => string) {
+  return text.replace(TOKENS, (_, token: string) => value(token));
+}
+
+export function replaceSimpleSelection(text: string, insertion: string, selection?: SimpleSelection | null) {
+  const start = Math.max(0, Math.min(selection?.start ?? text.length, text.length));
+  const end = Math.max(start, Math.min(selection?.end ?? start, text.length));
+  const caret = start + insertion.length;
+  return { text: text.slice(0, start) + insertion + text.slice(end), selection: { start: caret, end: caret } };
+}
+
+export function insertSimpleCard(text: string, marker: string, selection?: SimpleSelection | null, ownLine = false) {
+  if (!ownLine || !selection) return replaceSimpleSelection(text, marker, selection);
+  const { start, end } = selection;
+  const before = start > 0 && !/[\r\n]/.test(text[start - 1]) ? '\n' : '';
+  const after = end < text.length && !/[\r\n]/.test(text[end]) ? '\n' : '';
+  const result = replaceSimpleSelection(text, before + marker + after, selection);
+  const caret = result.selection.start - after.length;
+  return { text: result.text, selection: { start: caret, end: caret } };
+}
+
+export function moveSimpleCard(text: string, card: SimpleSelection, offset: number, ownLine = false) {
+  const samePlace = offset >= card.start && offset <= card.end;
+  if (samePlace && !ownLine) return;
+  const marker = text.slice(card.start, card.end);
+  const remaining = replaceSimpleSelection(text, '', card).text;
+  const destination = samePlace ? card.start : offset > card.end ? offset - marker.length : offset;
+  return insertSimpleCard(remaining, marker, { start: destination, end: destination }, ownLine);
+}
+
+export const simpleTokenBase = (token: string) => token.replace(/ [1-9]\d*$/, '');
+
+export function simpleCardNumbers(text: string, groupFor = simpleTokenBase) {
+  const groups = new Map<string, number[]>();
+  for (const part of simplePatternParts(text)) {
+    if (part.kind !== 'card') continue;
+    const base = groupFor(part.token);
+    const group = groups.get(base) ?? [];
+    group.push(part.start);
+    groups.set(base, group);
+  }
+  return new Map([...groups.values()].flatMap(positions =>
+    positions.length < 2 ? [] : positions.map((start, index) => [start, index + 1] as const)));
+}
+
+const defaultPeopleRange: SimplePeopleRange = { min: 0, max: 100 };
+export const MAX_SIMPLE_PEOPLE_SLIDER = 1_000_000;
+
+export function isSimplePeopleRange(value: unknown): value is SimplePeopleRange {
+  if (!value || typeof value !== 'object') return false;
+  const { min, max } = value as Partial<SimplePeopleRange>;
+  return typeof min === 'number' && Number.isInteger(min) && min >= 0
+    && typeof max === 'number' && Number.isInteger(max) && max > min && max <= MAX_SIMPLE_PEOPLE_SLIDER;
+}
+
+export function simplePeopleRange(settings: OutputSettings): SimplePeopleRange {
+  return settings.simplePeopleRange ?? defaultPeopleRange;
+}
+
+export function isSimplePeopleField(field: ReportField) {
+  return field.kind === 'number' && !!field.simpleToken
+    && (field.unit === '人' || ['人數', '施工人員'].includes(simpleTokenBase(field.simpleToken)));
+}
+
+export function uniqueSimpleToken(label: string, existing: Iterable<string>) {
+  const occupied = new Set(existing);
+  let token = label;
+  for (let index = 2; occupied.has(token); index += 1) token = label + ' ' + index;
+  return token;
+}
+
+export function createSimpleField<K extends SimpleFieldKind>(kind: K, token: string = SIMPLE_FIELDS[kind].label): SimpleField<K> {
+  const preset = SIMPLE_FIELDS[kind];
+  const field = createField(preset.kind, preset.label) as InputField;
+  const base = { ...field, simpleToken: token };
+  const configured = kind === 'weather' && base.kind === 'choice'
+    ? { ...base, allowOther: true, options: ['晴', '多雲', '陰', '雨', '雷陣雨'].map(label => ({ id: newReportId(), label })) }
+    : kind === 'people' || kind === 'workers' ? { ...base, unit: '人' } : base;
+  return configured as SimpleField<K>;
+}
+
+export function createSimpleList(kind: SimpleListKind, token: string = SIMPLE_LISTS[kind]): ReportSection {
+  const item = { ...createSimpleField(kind === 'tasks' ? 'text' : 'work', kind === 'tasks' ? '待辦內容' : '施作工項'),
+    label: kind === 'tasks' ? '待辦內容' : '施作工項', required: true };
+  const fields: InputField[] = [item];
+  let pattern = '〔項次〕' + simpleMarker(item.simpleToken);
+  if (kind === 'work') {
+    fields.push(createSimpleField('workers'));
+    pattern += '\n    施工人員：〔施工人員〕';
+  }
+  if (kind === 'completed') {
+    fields.push(createSimpleField('quantity'));
+    pattern += '〔完成數量〕';
+  }
+  return {
+    ...createSection(SIMPLE_LISTS[kind]), mode: 'repeat', fields,
+    simpleList: { token, pattern },
+  };
+}
+
+export function createSimpleTemplate() {
+  return { ...createTemplate('新簡易模板'), simple: { text: '' }, sections: [createSection('基本資料')] };
+}
+
+export type SimpleCardModule = ReportTemplate & { simple: { text: string } };
+
+export function insertSimpleModule(template: ReportTemplate, module: SimpleCardModule, put: (text: string) => string) {
+  const [header, ...lists] = template.sections;
+  if (!header) return template;
+
+  const occupied = new Set(simpleTokens(template.simple?.text ?? ''));
+  for (const field of header.fields) if (field.simpleToken) occupied.add(field.simpleToken);
+  for (const list of lists) if (list.simpleList) occupied.add(list.simpleList.token);
+  const replacements = new Map<string, string>();
+  function copyToken(old: string) {
+    const token = uniqueSimpleToken(simpleTokenBase(old), occupied);
+    occupied.add(token);
+    replacements.set(old, token);
+    return token;
+  }
+
+  const [moduleHeader, ...moduleLists] = placedSimpleSections(module).map(duplicateSection);
+  const fields = (moduleHeader?.fields ?? []).map(field => field.simpleToken
+    ? { ...field, simpleToken: copyToken(field.simpleToken) } : field);
+  const copies = moduleLists.map(list => list.simpleList
+    ? { ...list, simpleList: { ...list.simpleList, token: copyToken(list.simpleList.token) } } : list);
+
+  const pattern = fillSimpleText(module.simple.text, token => simpleMarker(replacements.get(token) ?? token));
+  return { ...template, sections: [{ ...header, fields: [...header.fields, ...fields] }, ...lists, ...copies],
+    simple: { text: put(pattern) } };
+}
+
+export function createToolboxExample(template: ReportTemplate) {
+  const header = template.sections[0] ?? createSection('基本資料');
+  const project = createSimpleField('project');
+  const manager = createSimpleField('people', '管理人數');
+  const crew = createSimpleField('people', '出工人數');
+  return {
+    ...template,
+    name: template.name === '新簡易模板' ? '工具箱會議' : template.name,
+    simple: { text: [
+      '〔工地專案名稱〕_工具箱會議',
+      '日期：〔日期〕〔星期〕 天氣：〔天氣〕',
+      '', '〔標題〕出工人數', 'C棟管理人員：〔管理人數〕', 'C1棟帷幕實際出工數：〔出工人數〕',
+      '', '〔標題〕工項：', '〔工項清單〕',
+      '', '〔標題〕已完成工作：', '〔已完成工作〕',
+      '', '〔標題〕待辦事項：', '〔待辦清單〕',
+    ].join('\n') },
+    sections: [
+      { ...header, fields: [
+        { ...project, defaultValue: 'C1棟帷幕工程', required: true },
+        { ...createSimpleField('weather'), required: true },
+        { ...manager, label: 'C棟管理人員', required: true },
+        { ...crew, label: 'C1棟帷幕實際出工數', required: true },
+      ] },
+      createSimpleList('work'), createSimpleList('completed'), createSimpleList('tasks'),
+    ],
+  } satisfies ReportTemplate;
+}
+
+function placedFields(fields: ReportField[], tokens: string[]) {
+  return tokens.flatMap(token => {
+    const field = fields.find(candidate => candidate.simpleToken === token);
+    return field ? [field] : [];
+  });
+}
+
+export function placedSimpleSections(template: ReportTemplate): ReportSection[] {
+  if (!template.simple) return template.sections;
+  const [header, ...lists] = template.sections;
+  if (!header) return [];
+  const tokens = simpleTokens(template.simple.text);
+  const usedLists = tokens.flatMap(token => {
+    const list = lists.find(candidate => candidate.simpleList?.token === token);
+    return list?.simpleList ? [{ ...list, fields: placedFields(list.fields, simpleTokens(list.simpleList.pattern)) }] : [];
+  });
+  return [{ ...header, fields: placedFields(header.fields, tokens) }, ...usedLists];
+}
+
+export function simpleTemplateIssue(template: ReportTemplate) {
+  if (!template.simple) return null;
+  if (!template.simple.text.trim()) return '請輸入日報的固定文字，或加入可填寫欄位。';
+  const [header, ...lists] = placedSimpleSections(template);
+  if (!header) return '簡易模板缺少基本資料。';
+  const allowed = new Set<string>(SIMPLE_HEADER_TOKENS);
+  for (const field of header.fields) if (field.simpleToken) allowed.add(field.simpleToken);
+  for (const list of lists) if (list.simpleList) {
+    const { token, pattern } = list.simpleList;
+    allowed.add(token);
+    const listAllowed = new Set<string>(SIMPLE_ITEM_TOKENS);
+    for (const field of list.fields) if (field.simpleToken) listAllowed.add(field.simpleToken);
+    const unknown = simpleTokens(pattern).find(item => !listAllowed.has(item));
+    if (unknown) return '「' + list.title + '」找不到欄位 ' + simpleMarker(unknown) + '。';
+    if (!list.fields.length) return '請在「' + list.title + '」的單筆格式加入至少一個可填寫欄位。';
+  }
+  const unknown = simpleTokens(template.simple.text).find(token => !allowed.has(token));
+  return unknown ? '找不到欄位 ' + simpleMarker(unknown) + '，請從欄位列加入或修改文字。' : null;
+}

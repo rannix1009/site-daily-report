@@ -1,0 +1,151 @@
+const CaptureTiles = ((G, R) => {
+  'use strict';
+  const ascii = s => new TextEncoder().encode(s);
+  const u32 = n => new Uint8Array([n >>> 24, n >>> 16, n >>> 8, n]);
+  const crcTable = Uint32Array.from({length: 256}, (_, i) => {
+    for (let bit = 0; bit < 8; bit++) i = (i >>> 1) ^ ((i & 1) ? 0xedb88320 : 0);
+    return i;
+  });
+  function chunk(type, bytes = new Uint8Array()) {
+    const out = new Uint8Array(bytes.length + 12);
+    out.set(u32(bytes.length));
+    out.set(ascii(type), 4);
+    out.set(bytes, 8);
+    let crc = -1;
+    for (let i = 4; i < out.length - 4; i++) crc = (crc >>> 8) ^ crcTable[(crc ^ out[i]) & 255];
+    out.set(u32(~crc), out.length - 4);
+    return out;
+  }
+
+  function png({width, height, ppi}, put) {
+    const ppm = Math.round(ppi / .0254);
+    put(new Uint8Array([137,80,78,71,13,10,26,10]));
+    put(chunk('IHDR', new Uint8Array([...u32(width), ...u32(height), 8,2,0,0,0])));
+    put(chunk('pHYs', new Uint8Array([...u32(ppm), ...u32(ppm), 1])));
+    return { data: b => put(chunk('IDAT', b)), end: () => put(chunk('IEND')) };
+  }
+
+  // A single cropped image XObject. Use an indirect length so compressed
+  // rows can go straight to disk without seeking back or keeping a copy.
+  function pdf({width, height, paperWidth, paperHeight}, put) {
+    const w = paperWidth.toFixed(5), h = paperHeight.toFixed(5);
+    let offset = 0;
+    const offsets = [];
+    const emit = bytes => { put(bytes); offset += bytes.length; };
+    const line = s => emit(ascii(s + '\n'));
+    const obj = s => { offsets.push(offset); line(offsets.length + ' 0 obj\n' + s); };
+    line('%PDF-1.5');
+    obj('<< /Type /Catalog /Pages 2 0 R >>\nendobj');
+    obj('<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj');
+    obj('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + w + ' ' + h +
+      '] /Resources << /XObject << /Im 5 0 R >> >> /Contents 4 0 R >>\nendobj');
+    const content = 'q\n' + w + ' 0 0 ' + h + ' 0 0 cm\n/Im Do\nQ\n';
+    obj('<< /Length ' + content.length + ' >>\nstream\n' + content + 'endstream\nendobj');
+    obj('<< /Type /XObject /Subtype /Image /ColorSpace /DeviceRGB /BitsPerComponent 8 /Width ' + width +
+      ' /Height ' + height + ' /Filter /FlateDecode /Length 6 0 R >>\nstream');
+    const start = offset;
+    return { data: emit, end() {
+      const length = offset - start;
+      line('\nendstream\nendobj');
+      obj(length + '\nendobj');
+      const xref = offset;
+      line('xref\n0 7\n0000000000 65535 f ');
+      for (const pos of offsets) line(String(pos).padStart(10,'0') + ' 00000 n ');
+      line('trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF');
+    }};
+  }
+
+  function lossless(plan, format, put) {
+    const sink = format === 'pdf' ? pdf(plan, put) : png(plan, put);
+    const zlib = new fflate.Zlib({level: 4}, bytes => { if (bytes.length) sink.data(bytes); });
+    return (rgba, rows, final) => {
+      const rowBytes = plan.width * 3 + (format === 'png' ? 1 : 0);
+      const rgb = new Uint8Array(rowBytes * rows);
+      let i = 0, j = 0;
+      for (let y = 0; y < rows; y++) {
+        if (format === 'png') j++; // PNG filter None
+        for (let x = 0; x < plan.width; x++) {
+          rgb[j++] = rgba[i++]; rgb[j++] = rgba[i++]; rgb[j++] = rgba[i++]; i++;
+        }
+      }
+      zlib.push(rgb, final);
+      if (final) sink.end();
+    };
+  }
+
+  // jpeg-js uses fixed Huffman/quantization tables and 8x8 4:4:4 MCUs.
+  // Each aligned strip starts with fresh DC predictors. DRI + RST markers
+  // make them a single baseline JPEG with no second lossy conversion.
+  function jpeg({width, height, ppi}, strip, put) {
+    const encoder = new JPEGEncoder(96);
+    const interval = Math.ceil(width / 8) * strip / 8;
+    if (interval > 65535) throw new Error('JPG 區塊太寬。');
+    let restart = 0;
+    return (data, rows, final) => {
+      const b = encoder.encode({data, width, height: rows});
+      const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+      let at = 2, frame = false;
+      while (at < b.length - 4 && b[at] === 255 && b[at + 1] !== 218) {
+        if (b[at + 1] === 192) { view.setUint16(at + 5, height); frame = true; }
+        at += 2 + view.getUint16(at + 2);
+      }
+      if (!frame || b[at + 1] !== 218) throw new Error('JPG 編碼失敗。');
+      const scan = at + 2 + view.getUint16(at + 2);
+      if (restart === 0) {
+        b[13] = 1;
+        view.setUint16(14, ppi);
+        view.setUint16(16, ppi);
+        put(b.subarray(0, at));
+        put(new Uint8Array([255,221,0,4,interval >> 8,interval & 255]));
+        put(b.subarray(at, scan));
+      }
+      put(b.subarray(scan, b.length - 2));
+      put(new Uint8Array([255, final ? 217 : 208 + restart % 8]));
+      restart++;
+    };
+  }
+
+  // At most one RGBA band and one tile at a time. Copy only the interior
+  // pixels so antialiasing along tile edges cannot leave white lines.
+  async function stream(page, rect, marks, plan, format, write, progress, check) {
+    const {width, height} = plan;
+    if (plan.tooLarge) throw new Error('請縮小範圍或調整畫質。');
+    const sx = rect.w / width, sy = rect.h / height;
+    const strip = Math.min(768, 8 * Math.floor(262144 / (8 * width)));
+    const band = format === 'jpg' ? strip * Math.min(5, Math.floor(768 / strip))
+      : Math.min(768, 8 * Math.floor(1310720 / (8 * width)));
+    const queue = [];
+    const put = bytes => queue.push(bytes);
+    const push = format === 'jpg' ? jpeg(plan, strip, put) : lossless(plan, format, put);
+    const rgba = new Uint8Array(width * Math.min(height, band) * 4);
+    for (let top = 0; top < height; top += band) {
+      const rows = Math.min(band, height - top);
+      for (let left = 0; left < width; left += 3072) {
+        check();
+        const cols = Math.min(3072, width - left);
+        const x = Math.max(0, left - 4), y = Math.max(0, top - 4);
+        const w = Math.min(width, left + cols + 4) - x, h = Math.min(height, top + rows + 4) - y;
+        const area = {x: rect.x + x*sx, y: rect.y + y*sy, w: w*sx, h: h*sy};
+        const tile = await R.region(page, area, {width:w, height:h}, marks);
+        try {
+          const data = tile.getContext('2d').getImageData(left-x, top-y, cols, rows).data;
+          for (let r = 0; r < rows; r++)
+            rgba.set(data.subarray(r*cols*4, (r+1)*cols*4), (r*width+left)*4);
+        } finally { R.release(tile); }
+      }
+      // JPEG restart intervals must be constant even across band boundaries.
+      const stride = format === 'jpg' ? strip : rows;
+      for (let row = 0; row < rows; row += stride) {
+        check();
+        const n = Math.min(rows - row, stride);
+        push(rgba.subarray(row*width*4, (row+n)*width*4), n, top+row+n === height);
+        for (const bytes of queue) await write(bytes);
+        queue.length = 0;
+        progress((top + row + n) / height);
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    }
+    check();
+  }
+  return { stream };
+})(CaptureGeometry, CaptureRender);

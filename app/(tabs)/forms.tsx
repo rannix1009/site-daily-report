@@ -1,14 +1,23 @@
+import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Audio } from 'expo-av';
-import { File, Paths } from 'expo-file-system';
+import {
+  AudioModule,
+  AudioQuality,
+  IOSOutputFormat,
+  setAudioModeAsync,
+  useAudioRecorder,
+  type AudioRecorder,
+  type RecordingOptions,
+} from 'expo-audio';
+import { Directory, File, Paths } from 'expo-file-system';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Dimensions,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -33,24 +42,62 @@ import {
   useIosBottomInset,
 } from '@/components/ios/IosNavBar';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
+import { FormTemplateLibrary } from '@/components/FormTemplateLibrary';
+import PdfTemplateWorkspace, { type PdfTemplateSelection } from '@/components/PdfTemplateWorkspace';
+import { useLocalToday } from '@/hooks/use-local-today';
 import {
-  addDays,
-  formatWeekRange,
   getLocalDateString,
-  getMondayOfWeek,
-  getMonthGrid,
-  getWeekDays,
 } from '@/lib/dateUtils';
 import { loadSitePresets, type SitePresetCategory } from '@/lib/sitePresets';
-import InspectionPhotoForm from '../../components/InspectionPhotoForm';
-import HtmlWebViewForm from '../../components/HtmlWebViewForm';
-import { AppTheme } from '@/constants/app-theme';
+import { WEBVIEW_KEYBOARD_AWARE_JS } from '@/lib/webViewKeyboard';
+import { AppTheme, AppThemeHex, colorWithAlpha } from '@/constants/app-theme';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
 import { useGlobalContext } from '@/app/context/GlobalContext';
-import { fetchAiChat, fetchAiTranscription } from '@/lib/aiProxy';
+import { fetchAiChat } from '@/lib/aiProxy';
+import { transcribeAiAudioFile } from '@/lib/aiTranscription';
+import { persistGeneratedPdf } from '@/lib/generatedExports';
+import { currentMediaUri, isManagedMediaUri } from '@/lib/persistentFiles';
 
-const SCREEN_W = Dimensions.get('window').width;
 const FORM_DEFAULTS_KEY = 'elevatorFormDefaults';
+const FORM_SESSION_DRAFT_KEY = 'formSessionDraft_v1';
+const DAILY_REPORT_STORAGE_KEY = 'dailyReportWorkLogV1';
+
+/**
+ * OpenAI 語音辨識使用的跨平台錄音格式。
+ * SDK 57 的 HIGH_QUALITY 會附帶 iOS Linear PCM 參數；這裡明確產生單聲道 AAC/M4A，
+ * 避免壓縮格式與 PCM 設定混用，也能減少工地長語音的檔案大小。
+ */
+const DAILY_AI_RECORDING_OPTIONS: RecordingOptions = {
+  isMeteringEnabled: false,
+  extension: '.m4a',
+  sampleRate: 44_100,
+  numberOfChannels: 1,
+  bitRate: 128_000,
+  android: {
+    extension: '.m4a',
+    outputFormat: 'mpeg4',
+    audioEncoder: 'aac',
+    sampleRate: 44_100,
+  },
+  ios: {
+    extension: '.m4a',
+    outputFormat: IOSOutputFormat.MPEG4AAC,
+    audioQuality: AudioQuality.MAX,
+    sampleRate: 44_100,
+  },
+  web: {
+    mimeType: 'audio/webm',
+    bitsPerSecond: 128_000,
+  },
+};
+
+type FormSessionDraft = {
+  useDate?: string;
+  floor?: string;
+  startTime?: string;
+  endTime?: string;
+  items?: string;
+};
 
 type DailyAiInsertMode = 'replace' | 'append';
 
@@ -59,6 +106,51 @@ type DailyAiRow = {
   desc: string;
   isGreen?: boolean;
 };
+
+type DailyAiFormatRow = {
+  work: string;
+  desc: string;
+};
+
+type DailyReportSnapshot = {
+  reporter?: string;
+  date?: string;
+  fileName?: string;
+  defaultReporter?: string;
+  defaultFileName?: string;
+  rows?: unknown[];
+  nextId?: number;
+  draftWork?: string;
+  draftDesc?: string;
+  /** Native-persisted URIs. Base64 data URLs never enter AsyncStorage. */
+  remarkPhotos?: string[];
+};
+
+const DAILY_REPORT_IMAGE_DATA_URL = /^data:image\/([a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\r\n]+)$/;
+
+function getDailyReportPhotoDirectory() {
+  return new Directory(Paths.document, 'dailyReportPhotos');
+}
+
+function persistDailyReportDataUrl(dataUrl: string, index: number) {
+  const match = dataUrl.match(DAILY_REPORT_IMAGE_DATA_URL);
+  if (!match) throw new Error('工作日誌照片格式無效。');
+  const [, mimeSubtype, base64] = match;
+  const extension = mimeSubtype === 'jpeg' ? 'jpg' : mimeSubtype.replace(/[^a-zA-Z0-9]/g, '') || 'jpg';
+  const directory = getDailyReportPhotoDirectory();
+  directory.create({ intermediates: true, idempotent: true });
+  const destination = new File(
+    directory,
+    `daily_${Date.now()}_${index}_${Math.floor(Math.random() * 100000)}.${extension}`,
+  );
+  destination.create({ intermediates: true, overwrite: true });
+  destination.write(base64.replace(/\s/g, ''), { encoding: 'base64' });
+  if (!destination.exists || destination.size === 0) {
+    if (destination.exists) destination.delete();
+    throw new Error('工作日誌照片寫入失敗。');
+  }
+  return destination.uri;
+}
 
 const preparePdfFileName = (requestedName: unknown) => {
   const withoutExtension = String(requestedName || '')
@@ -72,16 +164,8 @@ const preparePdfFileName = (requestedName: unknown) => {
   return `${withoutExtension || '工作日誌'}.pdf`;
 };
 
-const createNamedPdfCopy = (sourceUri: string, requestedName: unknown) => {
-  const filename = preparePdfFileName(requestedName);
-  const sourceFile = new File(sourceUri);
-  const namedFile = new File(Paths.cache, filename);
-
-  if (namedFile.exists) namedFile.delete();
-  sourceFile.copy(namedFile);
-
-  return { filename, uri: namedFile.uri };
-};
+const createNamedPdfCopy = (sourceUri: string, requestedName: unknown) =>
+  persistGeneratedPdf(sourceUri, preparePdfFileName(requestedName));
 
 // ==========================================
 // 工作日誌 V15 HTML 樣板 (特別針對 React Native 改寫列印邏輯)
@@ -92,9 +176,9 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <style>
-        :root { --border-color: #000000; --bg-dark: #1e130c; --panel-bg: #2d1b11; --section-bg: #3d2618; --item-bg-alt: #362114; --primary-color: #8b5a2b; --primary-hover: #a06b35; --accent-color: #6b4423; --accent-hover: #80532d; --text-main: #e8dcc4; --text-muted: #bda892; --border-panel: #543621; --input-bg: #24150d; }
+        :root { --border-color: #000000; --bg-dark: ${AppTheme.bg}; --panel-bg: ${AppTheme.surface}; --section-bg: ${AppTheme.card}; --item-bg-alt: ${AppTheme.elevated}; --primary-color: ${AppTheme.accent}; --primary-action: ${AppTheme.primaryFill}; --primary-ink: ${AppTheme.textOnPrimary}; --accent-color: ${AppTheme.successStrong}; --accent-hover: ${AppTheme.status.delivered}; --text-main: ${AppTheme.text}; --text-muted: ${AppTheme.textMuted}; --border-panel: ${AppTheme.border}; --input-bg: ${AppTheme.inset}; }
         body { font-family: '標楷體', 'DFKai-SB', 'MingLiU', serif; margin: 0; padding: 0; background-color: var(--bg-dark); color: var(--text-main); }
-        .control-panel { background-color: var(--panel-bg); width: 100%; max-width: 1100px; margin: 20px auto; padding: 20px 25px; box-sizing: border-box; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.6); font-family: '微軟正黑體', sans-serif; color: var(--text-main); border: 1px solid var(--border-panel); }
+        .control-panel { background-color: var(--panel-bg); width: 100%; max-width: 1100px; margin: 20px auto; padding: 20px 25px; box-sizing: border-box; border-radius: 16px; box-shadow: 0 6px 22px rgba(0,0,0,0.36); font-family: -apple-system, BlinkMacSystemFont, '微軟正黑體', sans-serif; color: var(--text-main); border: 1px solid ${colorWithAlpha(AppTheme.textMuted, 0.18)}; }
         .panel-header { display: grid; grid-template-columns: minmax(190px, 1fr) minmax(420px, 1.8fr); gap: 18px; align-items: center; border-bottom: 2px solid var(--primary-color); padding-bottom: 16px; margin-bottom: 20px; }
         .panel-title { font-size: 20px; font-weight: bold; color: var(--primary-color); display: flex; align-items: center; gap: 8px; }
         .header-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; width: 100%; }
@@ -104,46 +188,54 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
         .header-action-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
         .header-action-copy strong { font-size: 14px; line-height: 1.15; white-space: nowrap; }
         .header-action-copy small { font-size: 10px; line-height: 1.15; color: rgba(255,255,255,0.76); white-space: nowrap; }
-        .header-action-clear { background: linear-gradient(145deg, #6f3630, #8f4438); border-color: rgba(255,132,112,0.3); }
-        .header-action-ai { background: linear-gradient(145deg, #3d4e88, #596bb0); border-color: rgba(159,177,255,0.36); }
-        .header-action-photos { background: linear-gradient(145deg, #8a4d1c, #b86823); border-color: rgba(255,181,91,0.34); }
-        .header-action-export { background: linear-gradient(145deg, #345f4b, #477d62); border-color: rgba(132,215,174,0.32); }
-        .header-action-export .header-action-icon { font-size: 10px; font-weight: 800; letter-spacing: 0.2px; }
-        .panel-section { background-color: var(--section-bg); border: 1px solid var(--border-panel); border-radius: 6px; padding: 15px; margin-bottom: 18px; }
+        .header-action-clear { background: ${AppTheme.dangerSoft}; color: ${AppTheme.danger}; }
+        .header-action-ai { background: var(--section-bg); border-color: var(--border-panel); }
+        .header-action-photos { background: var(--section-bg); border-color: var(--border-panel); }
+        .header-action-export { background: var(--primary-action); color: var(--primary-ink); }
+        .header-action-export .header-action-icon { font-size: 10px; font-weight: 800; letter-spacing: 0.2px; color: var(--primary-ink); }
+        .header-action-export .header-action-copy small { color: var(--primary-ink); }
+        .panel-section { background-color: var(--section-bg); border: 1px solid ${colorWithAlpha(AppTheme.textMuted, 0.18)}; border-radius: 12px; padding: 15px; margin-bottom: 18px; }
         .section-title { font-size: 15px; font-weight: bold; color: var(--text-main); margin-bottom: 12px; display: flex; align-items: center; gap: 6px; }
         .form-row { display: flex; flex-wrap: wrap; gap: 15px; align-items: flex-end; margin-bottom: 10px; }
         .form-group { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 150px; }
         .form-group.small { flex: 0 0 80px; min-width: 80px; }
         .form-group.large { flex: 2; min-width: 250px; }
         .form-group label { font-size: 13px; font-weight: 600; color: var(--text-muted); }
-        .textarea-wrapper { display: flex; align-items: center; min-height: 40px; background-color: var(--input-bg); border: 1px solid var(--border-panel); border-radius: 4px; padding: 6px 10px; box-sizing: border-box; transition: all 0.2s; }
+        .textarea-wrapper { display: flex; align-items: center; min-height: 44px; background-color: var(--input-bg); border: 1px solid var(--border-panel); border-radius: 10px; padding: 6px 10px; box-sizing: border-box; transition: all 0.2s; }
         .textarea-wrapper.small-wrapper { min-height: 38px; }
-        .textarea-wrapper:focus-within { border-color: var(--primary-color); box-shadow: 0 0 0 2px rgba(139, 90, 43, 0.3); }
+        .textarea-wrapper:focus-within { border-color: var(--primary-color); box-shadow: 0 0 0 2px ${colorWithAlpha(AppTheme.accent, 0.18)}; }
         .textarea-wrapper textarea { width: 100%; border: none; background: transparent; color: var(--text-main); font-family: inherit; font-size: 14px; resize: none; outline: none; padding: 0; margin: 0; line-height: 1.4; overflow: hidden; text-align: left; }
-        .textarea-wrapper textarea::placeholder { color: #665040; }
-        .clear-btn { background: transparent; border: none; color: #a06b35; font-size: 18px; cursor: pointer; padding: 0 4px; margin-left: 4px; display: flex; align-items: center; justify-content: center; height: 100%; }
+        .textarea-wrapper textarea::placeholder { color: ${AppTheme.textDim}; }
+        .clear-btn { background: transparent; border: none; color: ${AppTheme.textDim}; font-size: 18px; cursor: pointer; padding: 0 4px; margin-left: 4px; display: flex; align-items: center; justify-content: center; min-width: 36px; height: 100%; }
         .clear-btn:active { opacity: 0.5; }
-        .fast-input-btn { background: rgba(230, 106, 21, 0.14); border: 1px solid rgba(230, 106, 21, 0.5); color: #f2a45f; font-size: 16px; cursor: pointer; padding: 3px 7px; margin-left: 6px; border-radius: 7px; display: flex; align-items: center; justify-content: center; min-width: 32px; min-height: 30px; }
+        .fast-input-btn { background: ${colorWithAlpha(AppTheme.accent, 0.16)}; border: 1px solid ${colorWithAlpha(AppTheme.accent, 0.4)}; color: var(--primary-color); font-size: 16px; cursor: pointer; padding: 3px 7px; margin-left: 6px; border-radius: 8px; display: flex; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; }
         .fast-input-btn:active { opacity: 0.65; transform: scale(0.96); }
-        .btn { padding: 8px 16px; border: none; border-radius: 4px; font-size: 14px; font-weight: bold; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: all 0.2s; height: 38px; }
-        .btn-primary { background-color: var(--primary-color); color: #fff; height: 50px; }
+        .field-default-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-height: 28px; }
+        .field-default-btn { min-height: 30px; border-radius: 8px; padding: 4px 10px; border: 1px solid ${colorWithAlpha(AppTheme.accent, 0.42)}; background: ${colorWithAlpha(AppTheme.accent, 0.14)}; color: var(--primary-color); font-size: 12px; font-weight: 700; cursor: pointer; }
+        .field-default-btn.secondary { border-color: var(--border-panel); background: var(--section-bg); color: var(--text-muted); }
+        .field-default-btn:disabled { opacity: 0.42; cursor: default; }
+        .field-default-btn:not(:disabled):active { transform: scale(0.97); opacity: 0.78; }
+        .field-default-status { min-width: 0; flex: 1; color: var(--text-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .btn { padding: 8px 16px; border: none; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: all 0.2s; min-height: 44px; }
+        .btn-primary { background-color: var(--primary-action); color: var(--primary-ink); height: 50px; }
         .btn-success { background-color: var(--accent-color); color: #fff; height: 38px; }
-        .btn-warning { background-color: #e66a15; color: white; height: 38px; }
-        .btn-danger { background-color: #9c3328; color: white; padding: 5px 10px; font-size: 12px; height: auto; margin-top: 0; }
+        .btn-warning { background-color: ${AppTheme.warningStrong}; color: white; }
+        .btn-danger { background-color: ${AppTheme.dangerStrong}; color: white; padding: 5px 10px; font-size: 12px; min-height: 36px; margin-top: 0; }
+        .filename-date-prefix { flex-shrink: 0; color: var(--primary-color); font-size: 13px; font-weight: 700; margin-right: 3px; }
         .pdf-extension { flex-shrink: 0; color: var(--text-muted); font-size: 13px; margin-left: 6px; }
-        .items-list { overflow: visible; border: 1px solid var(--border-panel); border-radius: 4px; background: var(--section-bg); }
+        .items-list { overflow: visible; border: 1px solid var(--border-panel); border-radius: 12px; background: var(--section-bg); }
         .item-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--border-panel); }
         .item-row:last-child { border-bottom: none; }
         .item-row:nth-child(even) { background-color: var(--item-bg-alt); }
         .item-order-control { width: 48px; flex: 0 0 48px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
         .item-number { color: var(--primary-color); font-size: 15px; font-weight: bold; line-height: 1; }
-        .drag-handle { width: 36px; height: 34px; padding: 0; border-radius: 8px; border: 1px solid rgba(230, 106, 21, 0.55); background: rgba(230, 106, 21, 0.14); color: #f2a45f; font-size: 22px; line-height: 1; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: pan-y; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-        .drag-handle.is-pressing, .drag-handle.is-active { background: #e66a15; border-color: #e66a15; color: white; transform: scale(1.05); }
-        .item-row.drag-source { opacity: 0.18; background: rgba(230, 106, 21, 0.22); }
+        .drag-handle { width: 44px; height: 44px; padding: 0; border-radius: 10px; border: 1px solid ${colorWithAlpha(AppTheme.accent, 0.38)}; background: ${colorWithAlpha(AppTheme.accent, 0.14)}; color: var(--primary-color); font-size: 22px; line-height: 1; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+        .drag-handle.is-pressing, .drag-handle.is-active { background: var(--primary-action); border-color: var(--primary-action); color: var(--primary-ink); transform: scale(1.03); }
+        .item-row.drag-source { opacity: 0.18; background: ${colorWithAlpha(AppTheme.accent, 0.2)}; }
         body.is-row-dragging { cursor: grabbing; -webkit-user-select: none; user-select: none; }
-        .item-row.drag-ghost { position: fixed; z-index: 9999; margin: 0; border: 1px solid #e66a15; border-radius: 8px; background: var(--section-bg); box-shadow: 0 10px 28px rgba(0,0,0,0.55); opacity: 0.96; pointer-events: none; box-sizing: border-box; }
+        .item-row.drag-ghost { position: fixed; z-index: 9999; margin: 0; border: 1px solid var(--primary-color); border-radius: 8px; background: var(--section-bg); box-shadow: 0 10px 28px rgba(0,0,0,0.55); opacity: 0.96; pointer-events: none; box-sizing: border-box; }
         .drag-ghost-summary { padding: 11px 14px; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: center; color: var(--text-main); }
-        .drag-ghost-summary .ghost-number { grid-row: 1 / span 2; width: 34px; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center; background: #e66a15; color: white; font-weight: bold; }
+        .drag-ghost-summary .ghost-number { grid-row: 1 / span 2; width: 34px; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center; background: var(--primary-action); color: var(--primary-ink); font-weight: bold; }
         .drag-ghost-summary strong, .drag-ghost-summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .drag-ghost-summary span { color: var(--text-muted); font-size: 12px; }
         .preview-container { display: flex; justify-content: center; padding-bottom: 40px; }
@@ -180,15 +272,21 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
         .col-no { width: 6%; font-size: var(--report-row-font-size); line-height: var(--report-row-line-height); text-align: center; font-weight: bold; }
         .col-work { width: 22%; font-size: var(--report-row-font-size); line-height: var(--report-row-line-height); white-space: pre-wrap; }
         .col-desc { width: 37%; font-size: var(--report-row-font-size); line-height: var(--report-row-line-height); white-space: pre-wrap; }
-        .col-remark { width: 35%; padding: 0; vertical-align: middle; }
+        .col-remark { width: 35%; padding: 0; vertical-align: middle; overflow: hidden; }
         .page tr.row-green td { background-color: #e0eed3; }
         .resizer-col { position: absolute; top: 0; right: -3px; width: 6px; height: 100%; cursor: col-resize; z-index: 100; user-select: none; }
         .resizer-row { position: absolute; bottom: -3px; left: 0; width: 100%; height: 6px; cursor: row-resize; z-index: 100; user-select: none; }
         .is-resizing * { cursor: grabbing !important; user-select: none !important; }
-        .remark-overlay-container { position: absolute; right: 0; bottom: 0; display: block; pointer-events: none; z-index: 5; min-width: 0; min-height: 0; overflow: hidden; contain: layout paint; }
-        .remark-photo-grid { display: grid; grid-template-rows: repeat(4, minmax(0, 1fr)); width: 100%; height: 100%; padding: 4px; box-sizing: border-box; gap: 4px; pointer-events: auto; overflow: hidden; }
-        .remark-photo-slot { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; background-color: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center; overflow: hidden; box-sizing: border-box; border: 1px dashed rgba(0,0,0,0.2); }
+        /* 照片層獨立覆蓋整個備註欄，不掛在任何工作項目的列高之下。 */
+        .remark-overlay-container { position: absolute; z-index: 5; min-width: 0; min-height: 0; overflow: hidden; contain: layout paint; pointer-events: none; }
+        .remark-photo-grid { --remark-photo-count: 1; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(var(--remark-photo-count), minmax(0, 1fr)); align-content: center; justify-content: center; width: 100%; height: 100%; padding: 6px; box-sizing: border-box; gap: 6px; pointer-events: none; overflow: hidden; }
+        .remark-photo-slot { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; background-color: transparent; cursor: pointer; display: none; align-items: center; justify-content: center; overflow: hidden; box-sizing: border-box; border: 0; pointer-events: auto; }
+        .remark-photo-slot.has-photo { display: flex; }
+        .remark-photo-slot.is-placeholder { display: flex; width: min(88px, 70%); height: 88px; max-height: 70%; align-self: center; justify-self: center; border: 1px dashed rgba(0,0,0,0.28); border-radius: 8px; color: #666; font-family: -apple-system, BlinkMacSystemFont, '微軟正黑體', sans-serif; }
+        .remark-photo-slot.is-placeholder::after { content: '＋\\A加入照片'; white-space: pre; text-align: center; font-size: 11px; line-height: 1.5; }
         .remark-photo-slot img { display: none; width: 100%; height: 100%; min-width: 0; min-height: 0; max-width: 100%; max-height: 100%; object-fit: contain; object-position: center; }
+        .remark-photo-slot.has-photo img { display: block; }
+        .remark-photo-add { position: absolute; right: 8px; bottom: 8px; z-index: 2; width: 32px; height: 32px; padding: 0; border: 1px solid rgba(0,0,0,0.22); border-radius: 16px; background: rgba(255,255,255,0.92); color: #333; font-size: 20px; line-height: 1; align-items: center; justify-content: center; cursor: pointer; pointer-events: auto; box-shadow: 0 1px 4px rgba(0,0,0,0.16); }
         .remark-photo-slot input[type="file"] { display: none; }
         @media print {
             * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
@@ -200,28 +298,66 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
             .remark-photo-slot:hover::after { display: none; }
             .logo-area:hover::after { display: none; }
             .remark-photo-slot { border: none !important; background-color: transparent !important; }
+            .remark-photo-slot.is-placeholder { display: none !important; }
+        }
+
+        /* App 操作區採 iOS grouped form 風格；A4 預覽與列印規則保持獨立。 */
+        @media screen {
+            html { background: var(--bg-dark); color-scheme: dark; }
+            body { padding: 0 0 28px; background: var(--bg-dark); font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang TC', '微軟正黑體', sans-serif; -webkit-overflow-scrolling: touch; }
+            button, textarea { -webkit-tap-highlight-color: transparent; }
+            .control-panel { width: 100%; max-width: 760px; margin: 0 auto; padding: 12px 12px 18px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+            .panel-header { display: flex; flex-direction: column; align-items: stretch; gap: 9px; margin: 0 0 12px; padding: 0; border: 0; }
+            .panel-title { padding: 3px 4px 0; color: var(--text-muted); font-size: 12px; font-weight: 700; letter-spacing: 0.2px; }
+            .header-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+            .header-action { min-height: 50px; padding: 8px 10px; border: 1px solid ${colorWithAlpha(AppTheme.textMuted, 0.16)}; border-radius: 14px; background: var(--section-bg); box-shadow: none; color: var(--text-main); }
+            .header-action:active { transform: scale(0.98); box-shadow: none; filter: brightness(0.9); }
+            .header-action-icon { width: 30px; height: 30px; flex-basis: 30px; border-radius: 9px; background: ${colorWithAlpha(AppTheme.accent, 0.15)}; color: var(--primary-color); font-size: 15px; }
+            .header-action-copy strong { color: var(--text-main); font-size: 14px; font-weight: 700; }
+            .header-action-copy small { display: none; }
+            .header-action-ai, .header-action-photos, .header-action-clear { background: var(--section-bg); }
+            .header-action-clear .header-action-icon, .header-action-clear strong { color: ${AppTheme.danger}; }
+            .header-action-export { border-color: var(--primary-action); background: var(--primary-action); }
+            .header-action-export .header-action-icon { background: rgba(255,255,255,0.15); color: var(--primary-ink); }
+            .header-action-export strong { color: var(--primary-ink); }
+            .panel-section { margin: 0 0 12px; padding: 14px; border: 1px solid ${colorWithAlpha(AppTheme.textMuted, 0.14)}; border-radius: 16px; background: var(--panel-bg); }
+            .section-title { margin: 0 0 12px; color: var(--text-main); font-size: 15px; font-weight: 700; }
+            .section-title-hint { margin-left: 6px; color: var(--text-muted); font-size: 11px; font-weight: 500; }
+            .form-row { gap: 12px; margin: 0; align-items: stretch; }
+            .form-group { gap: 6px; }
+            .form-group label { padding-left: 2px; color: var(--text-muted); font-size: 13px; font-weight: 600; }
+            .textarea-wrapper, .textarea-wrapper.small-wrapper { min-height: 48px; padding: 6px 7px 6px 12px; border: 1px solid var(--border-panel); border-radius: 12px; background: var(--input-bg); box-shadow: none; }
+            .textarea-wrapper:focus-within { border-color: var(--primary-color); box-shadow: 0 0 0 2px ${colorWithAlpha(AppTheme.accent, 0.16)}; }
+            .textarea-wrapper textarea { width: auto; min-width: 0; min-height: 24px; flex: 1 1 0; color: var(--text-main); font-size: 16px; line-height: 22px; scroll-margin-top: 16px; scroll-margin-bottom: 120px; }
+            .fast-input-btn { min-width: 36px; min-height: 36px; margin-left: 5px; padding: 0; border-color: ${colorWithAlpha(AppTheme.accent, 0.28)}; border-radius: 10px; background: ${colorWithAlpha(AppTheme.accent, 0.12)}; }
+            .clear-btn { min-width: 34px; min-height: 36px; margin-left: 2px; padding: 0; border-radius: 10px; color: var(--text-muted); font-size: 21px; }
+            .field-default-row { min-height: 30px; gap: 4px; }
+            .field-default-btn { min-height: 30px; padding: 4px 7px; border: 0; border-radius: 8px; background: transparent; color: var(--primary-color); }
+            .field-default-btn.secondary { border: 0; background: transparent; color: var(--text-muted); }
+            .btn { border-radius: 12px; box-shadow: none; }
+            .btn-primary { width: 100%; height: 48px; margin: 2px 0 0; background: var(--primary-action); }
+            .items-list { display: flex; flex-direction: column; gap: 8px; overflow: visible; border: 0; border-radius: 0; background: transparent; }
+            .item-row, .item-row:nth-child(even) { position: relative; gap: 9px; padding: 12px 10px 12px 62px; border: 1px solid ${colorWithAlpha(AppTheme.textMuted, 0.14)}; border-radius: 14px; background: var(--section-bg); }
+            .item-row:last-child { border-bottom: 1px solid ${colorWithAlpha(AppTheme.textMuted, 0.14)}; }
+            .item-row .item-order-control { position: absolute; top: 12px; left: 9px; width: 44px; }
+            .drag-handle { border-color: ${colorWithAlpha(AppTheme.accent, 0.24)}; border-radius: 10px; background: ${colorWithAlpha(AppTheme.accent, 0.1)}; font-size: 19px; }
+            .item-number { padding-top: 3px; color: var(--text-muted); font-size: 12px; }
+            .item-row > div:last-child { display: flex; justify-content: flex-end; }
+            .btn-danger { min-height: 36px; padding: 4px 8px; background: transparent; color: ${AppTheme.danger}; }
+            .preview-container { position: relative; display: block; overflow: hidden; padding: 10px 12px 28px; border-top: 1px solid ${colorWithAlpha(AppTheme.textMuted, 0.12)}; background: ${AppTheme.panelDeep}; }
+            .preview-container::before { content: '表單預覽'; display: block; padding: 3px 2px 10px; color: var(--text-muted); font-size: 12px; font-weight: 700; }
+            .page { transform-origin: top left; box-shadow: 0 3px 16px rgba(0,0,0,0.42); }
         }
 
         @media screen and (max-width: 768px) {
-            body { padding-bottom: 30px; }
-            .control-panel { margin: 10px; padding: 15px 12px; width: calc(100% - 20px); border-radius: 12px; }
-            .panel-header { grid-template-columns: 1fr; align-items: stretch; gap: 14px; }
-            .header-actions { grid-template-columns: 1fr 1fr; gap: 9px; }
-            .header-action { min-height: 56px; padding: 9px 11px; }
-            .header-action-ai { grid-column: 1 / -1; }
-            .header-action-export { grid-column: 1 / -1; }
-            .header-actions .btn { font-size: 13px; padding: 6px 12px; height: 34px !important; margin-top: 0 !important; flex: 1; min-width: 100px; text-align: center; }
-            .form-row { flex-direction: column; align-items: stretch; gap: 12px; }
-            .form-group, .form-group.small, .form-group.large { flex: none; width: 100%; min-width: unset; }
-            .form-group label { font-size: 14px; margin-bottom: 4px; }
-            .btn-primary { height: 44px; margin-top: 5px; }
-            .item-row { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 10px 12px 58px; position: relative; }
-            .item-row .item-order-control { position: absolute; top: 12px; left: 10px; width: 38px !important; }
-            .item-row > div:nth-child(2), .item-row > div:nth-child(3) { margin-left: 0; }
-            .item-row > div:last-child { display: flex; justify-content: flex-end; margin-top: 5px; }
-            .item-row > div[style*="flex: 1"], .item-row > div[style*="flex: 2"] { flex: none !important; width: auto !important; }
-            .preview-container { overflow: hidden; padding: 10px; display: block; position: relative; }
-            .page { transform-origin: top left; box-shadow: 0 0 10px rgba(0,0,0,0.3); }
+            .control-panel { padding: 10px 10px 16px; }
+            .header-actions { grid-template-columns: 1fr 1fr; }
+            .form-row { flex-direction: column; align-items: stretch; }
+            .form-group, .form-group.small, .form-group.large { flex: none; width: 100%; min-width: 0; }
+            .item-row { display: flex; flex-direction: column; align-items: stretch; }
+            .item-row > div:nth-child(2), .item-row > div:nth-child(3) { width: auto !important; margin-left: 0; flex: none !important; }
+            .item-row > div:last-child { margin-top: 0; }
+            .preview-container { padding-left: 10px; padding-right: 10px; }
         }
     </style>
 
@@ -229,30 +365,32 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
 <body>
     <div class="control-panel no-print">
         <div class="panel-header">
-            <div class="panel-title">📝 工作日誌即時編輯器</div>
+            <div class="panel-title">快速操作</div>
             <div class="header-actions">
-                <button class="header-action header-action-ai" onclick="openDailyAiInput()"><span class="header-action-icon">AI</span><span class="header-action-copy"><strong>AI 智慧輸入</strong><small>說出或輸入整天工作內容</small></span></button>
-                <button class="header-action header-action-clear" onclick="clearAllInputs()"><span class="header-action-icon">↺</span><span class="header-action-copy"><strong>清除全部</strong><small>重新填寫內容</small></span></button>
+                <button class="header-action header-action-ai" onclick="openDailyAiInput()"><span class="header-action-icon">AI</span><span class="header-action-copy"><strong>AI 智慧輸入</strong><small>建立項目或整理目前格式</small></span></button>
                 <button class="header-action header-action-photos" onclick="document.getElementById('batch-upload').click()"><span class="header-action-icon">▧</span><span class="header-action-copy"><strong>批次加入照片</strong><small>最多加入四張</small></span></button>
                 <input type="file" id="batch-upload" accept="image/*" multiple style="display:none;" onchange="handleBatchUpload(event)">
                 <button class="header-action header-action-export" onclick="exportPDF()"><span class="header-action-icon">PDF</span><span class="header-action-copy"><strong>輸出成 PDF</strong><small>自動壓縮為 A4 單頁</small></span></button>
+                <button class="header-action header-action-clear" onclick="clearAllInputs()"><span class="header-action-icon">↺</span><span class="header-action-copy"><strong>清除全部</strong><small>重新填寫內容</small></span></button>
             </div>
         </div>
         <div class="panel-section">
+            <div class="section-title">基本資料</div>
             <div class="form-row">
-                <div class="form-group"><label>填表人</label><div class="textarea-wrapper small-wrapper"><textarea id="control-reporter" rows="1" oninput="autoExpand(this); updateHeaderMeta()">未填寫</textarea><button class="fast-input-btn" onclick="openFastInput('control-reporter')" aria-label="快速輸入">⚡</button><button class="clear-btn" onclick="clearInput('control-reporter')">×</button></div></div>
-                <div class="form-group large"><label>檔案名稱</label><div class="textarea-wrapper small-wrapper"><textarea id="control-filename" rows="1" placeholder="例如：C1工地工作日誌" oninput="autoExpand(this); updateFileName()"></textarea><span class="pdf-extension">.pdf</span><button class="fast-input-btn" onclick="openFastInput('control-filename')" aria-label="快速輸入">⚡</button><button class="clear-btn" onclick="clearInput('control-filename')">×</button></div></div>
+                <div class="form-group"><label>填表人</label><div class="textarea-wrapper small-wrapper"><textarea id="control-reporter" rows="1" oninput="autoExpand(this); updateHeaderMeta()">未填寫</textarea><button class="fast-input-btn" onclick="openFastInput('control-reporter')" aria-label="快速輸入">⚡</button><button class="clear-btn" onclick="clearInput('control-reporter')">×</button></div><div class="field-default-row"><button id="apply-default-reporter" class="field-default-btn" onclick="applyFieldDefault('control-reporter')">套用預設</button><button class="field-default-btn secondary" onclick="saveFieldDefault('control-reporter')">將目前設為預設</button><span id="default-reporter-status" class="field-default-status">尚未設定</span></div></div>
+                <div class="form-group large"><label>檔案名稱</label><div class="textarea-wrapper small-wrapper"><span id="filename-date-prefix" class="filename-date-prefix"></span><textarea id="control-filename" rows="1" placeholder="例如：C1工地工作日誌" oninput="autoExpand(this); updateFileName()"></textarea><span class="pdf-extension">.pdf</span><button class="fast-input-btn" onclick="openFastInput('control-filename')" aria-label="快速輸入">⚡</button><button class="clear-btn" onclick="clearInput('control-filename')">×</button></div><div class="field-default-row"><button id="apply-default-filename" class="field-default-btn" onclick="applyFieldDefault('control-filename')">套用預設</button><button class="field-default-btn secondary" onclick="saveFieldDefault('control-filename')">將目前設為預設</button><span id="default-filename-status" class="field-default-status">尚未設定</span></div></div>
             </div>
         </div>
         <div class="panel-section">
+            <div class="section-title">新增工作項目</div>
             <div class="form-row">
                 <div class="form-group"><label>工作內容</label><div class="textarea-wrapper"><textarea id="new-work" rows="1" oninput="autoExpand(this); persistReportData()"></textarea><button class="fast-input-btn" onclick="openFastInput('new-work')" aria-label="快速輸入">⚡</button><button class="clear-btn" onclick="clearInput('new-work')">×</button></div></div>
                 <div class="form-group large"><label>說明</label><div class="textarea-wrapper"><textarea id="new-desc" rows="1" oninput="autoExpand(this); persistReportData()"></textarea><button class="fast-input-btn" onclick="openFastInput('new-desc')" aria-label="快速輸入">⚡</button><button class="clear-btn" onclick="clearInput('new-desc')">×</button></div></div>
-                <button class="btn btn-primary" onclick="addNewRowFromTop()">＋ 新增<br>至表格</button>
+                <button class="btn btn-primary" onclick="addNewRowFromTop()">＋ 新增項目</button>
             </div>
         </div>
         <div class="panel-section">
-            <div class="section-title">📋 項目管理（長按 ☰ 可拖曳排序）</div>
+            <div class="section-title">已建立項目<span class="section-title-hint">長按 ☰ 可調整順序</span></div>
             <div class="items-list" id="items-list-container"></div>
         </div>
     </div>
@@ -294,6 +432,7 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
                         <div class="remark-photo-slot" onclick="document.getElementById('remark-appx-3').click()"><input type="file" id="remark-appx-3" accept="image/*" onchange="loadAppxImage(event, 3)"><img id="remark-appx-img-3"></div>
                         <div class="remark-photo-slot" onclick="document.getElementById('remark-appx-4').click()"><input type="file" id="remark-appx-4" accept="image/*" onchange="loadAppxImage(event, 4)"><img id="remark-appx-img-4"></div>
                     </div>
+                    <button class="remark-photo-add no-print" id="remark-photo-add" type="button" aria-label="再加入一張照片" onclick="openNextRemarkPhotoPicker()">＋</button>
                 </div>
             </div>
         </div>
@@ -344,6 +483,53 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
             });
         }
 
+        function getFieldDefault(fieldId) {
+            if (fieldId === 'control-reporter') return String(reportData.defaultReporter || '').trim();
+            if (fieldId === 'control-filename') return String(reportData.defaultFileName || '').trim();
+            return '';
+        }
+
+        function updateFieldDefaultControls() {
+            [
+                { fieldId: 'control-reporter', buttonId: 'apply-default-reporter', statusId: 'default-reporter-status' },
+                { fieldId: 'control-filename', buttonId: 'apply-default-filename', statusId: 'default-filename-status' }
+            ].forEach(config => {
+                const value = getFieldDefault(config.fieldId);
+                const button = document.getElementById(config.buttonId);
+                const status = document.getElementById(config.statusId);
+                if (button) button.disabled = !value;
+                if (status) status.textContent = value ? '預設：' + value : '尚未設定';
+            });
+        }
+
+        function saveFieldDefault(fieldId) {
+            const field = document.getElementById(fieldId);
+            let value = String(field?.value || '').trim();
+            if (fieldId === 'control-filename') value = value.replace(/\\.pdf$/i, '').trim();
+            if (!value) {
+                alert('請先輸入內容，再設為預設值。');
+                return;
+            }
+            if (fieldId === 'control-reporter') reportData.defaultReporter = value;
+            if (fieldId === 'control-filename') reportData.defaultFileName = value;
+            updateFieldDefaultControls();
+            persistReportData();
+        }
+
+        function applyFieldDefault(fieldId) {
+            const field = document.getElementById(fieldId);
+            const value = getFieldDefault(fieldId);
+            if (!field || !value) {
+                alert('尚未設定預設內容。');
+                return;
+            }
+            field.value = value;
+            autoExpand(field);
+            if (fieldId === 'control-reporter') updateHeaderMeta();
+            if (fieldId === 'control-filename') updateFileName();
+            persistReportData();
+        }
+
         function adjustPreviewScale() {
             const page = document.getElementById('print-page');
             const container = document.querySelector('.preview-container');
@@ -365,6 +551,7 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
         setTimeout(adjustPreviewScale, 100);
         let reportData = {
             reporter: "闕玄修", date: formatDisplayDate(getTodayIso()), fileName: "",
+            defaultReporter: "", defaultFileName: "",
             rows: [
                 { id: 1, work: "開工會議", desc: "1. C1-15F單元吊裝\\n2. C1-15F單元打膠\\n3. C1-30F T1區預埋件施作\\n4. C1-8F裙樓預埋件修改", isGreen: false },
                 { id: 2, work: "1. C1-15F單元吊裝", desc: "今日吊裝33樘，136/144完成90%", isGreen: false },
@@ -387,39 +574,91 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
                     reporter: reportData.reporter,
                     date: reportData.date,
                     fileName: reportData.fileName,
+                    defaultReporter: reportData.defaultReporter,
+                    defaultFileName: reportData.defaultFileName,
                     rows: reportData.rows,
                     nextId,
                     draftWork,
-                    draftDesc
+                    draftDesc,
+                    remarkPhotos: reportData.remarkPhotos
                 };
                 localStorage.setItem(REPORT_STORAGE_KEY, JSON.stringify(savedData));
+                if (window.ReactNativeWebView) {
+                    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'dailyReportPersist', payload: savedData }));
+                }
             } catch (error) {
                 console.warn('工作日誌自動儲存失敗', error);
             }
+        }
+
+        function normalizeReportRows(rows) {
+            if (!Array.isArray(rows)) return [];
+            const usedIds = new Set();
+            return rows
+                .filter(row => row && typeof row === 'object')
+                .map((row) => {
+                    let id = Number(row.id);
+                    if (!Number.isFinite(id) || usedIds.has(id)) {
+                        id = nextId++;
+                    }
+                    usedIds.add(id);
+                    return {
+                        id,
+                        work: String(row.work ?? ''),
+                        desc: String(row.desc ?? ''),
+                        isGreen: Boolean(row.isGreen)
+                    };
+                });
+        }
+
+        function applySavedReportData(saved) {
+            if (!saved || typeof saved !== 'object') return;
+            if (typeof saved.reporter === 'string') reportData.reporter = saved.reporter;
+            if (typeof saved.date === 'string' && saved.date) reportData.date = saved.date;
+            if (typeof saved.fileName === 'string') reportData.fileName = saved.fileName;
+            if (typeof saved.defaultReporter === 'string') reportData.defaultReporter = saved.defaultReporter;
+            if (typeof saved.defaultFileName === 'string') reportData.defaultFileName = saved.defaultFileName;
+            if (Array.isArray(saved.rows)) reportData.rows = normalizeReportRows(saved.rows);
+            if (Array.isArray(saved.remarkPhotos)) reportData.remarkPhotos = saved.remarkPhotos;
+            const largestRowId = reportData.rows.reduce((largest, row) => Math.max(largest, Number(row.id) || 0), 0);
+            if (Number.isFinite(saved.nextId)) nextId = Math.max(saved.nextId, largestRowId + 1);
+            else nextId = Math.max(nextId, largestRowId + 1);
+            const reporterEl = document.getElementById('control-reporter');
+            const fileNameEl = document.getElementById('control-filename');
+            const workEl = document.getElementById('new-work');
+            const descEl = document.getElementById('new-desc');
+            if (reporterEl) reporterEl.value = reportData.reporter;
+            if (fileNameEl) fileNameEl.value = reportData.fileName;
+            if (workEl) workEl.value = saved.draftWork || '';
+            if (descEl) descEl.value = saved.draftDesc || '';
+            updateFieldDefaultControls();
         }
 
         function restoreReportData() {
             try {
                 const raw = localStorage.getItem(REPORT_STORAGE_KEY);
                 if (!raw) return;
-                const saved = JSON.parse(raw);
-                if (typeof saved.reporter === 'string') reportData.reporter = saved.reporter;
-                if (typeof saved.date === 'string' && saved.date) reportData.date = saved.date;
-                if (typeof saved.fileName === 'string') reportData.fileName = saved.fileName;
-                if (Array.isArray(saved.rows)) reportData.rows = saved.rows;
-                if (Number.isFinite(saved.nextId)) nextId = saved.nextId;
-                const reporterEl = document.getElementById('control-reporter');
-                const fileNameEl = document.getElementById('control-filename');
-                const workEl = document.getElementById('new-work');
-                const descEl = document.getElementById('new-desc');
-                if (reporterEl) reporterEl.value = reportData.reporter;
-                if (fileNameEl) fileNameEl.value = reportData.fileName;
-                if (workEl) workEl.value = saved.draftWork || '';
-                if (descEl) descEl.value = saved.draftDesc || '';
+                applySavedReportData(JSON.parse(raw));
             } catch (error) {
                 console.warn('工作日誌還原失敗', error);
             }
         }
+
+        window.restoreNativeReportData = function(saved) {
+            try {
+                applySavedReportData(saved);
+                reportData.date = formatDisplayDate(getTodayIso());
+                updateHeaderMeta();
+                triggerAutoExpandAll();
+                renderEditorList();
+                renderTable();
+                renderPhotos();
+            } catch (error) {
+                console.warn('原生工作日誌還原失敗', error);
+            }
+        }
+
+        window.sendCurrentReportData = function() { persistReportData(); }
 
         function setReportDateFromNative(isoDate) {
             reportData.date = formatDisplayDate(isoDate || getTodayIso());
@@ -440,6 +679,37 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
         function openDailyAiInput() {
             window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'aiDailyInput' }));
         }
+
+        window.sendRowsForAiFormat = function() {
+            persistReportData();
+            window.ReactNativeWebView.postMessage(JSON.stringify({
+                type: 'aiDailyFormat',
+                rows: reportData.rows.map(row => ({
+                    work: String(row.work || ''),
+                    desc: String(row.desc || ''),
+                    isGreen: Boolean(row.isGreen)
+                }))
+            }));
+        };
+
+        window.applyFormattedRows = function(rows) {
+            if (!Array.isArray(rows) || rows.length !== reportData.rows.length) {
+                throw new Error('AI 整理結果與目前項目數量不一致');
+            }
+            reportData.rows = reportData.rows.map((row, index) => {
+                const formatted = rows[index] || {};
+                const nextWork = String(formatted.work ?? '').trim();
+                const nextDesc = String(formatted.desc ?? '').trim();
+                return {
+                    ...row,
+                    work: nextWork || row.work,
+                    desc: nextDesc || row.desc
+                };
+            });
+            renderEditorList();
+            renderTable();
+            persistReportData();
+        };
 
         function applyAiRows(rows, mode) {
             if (!Array.isArray(rows) || rows.length === 0) return;
@@ -478,7 +748,17 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
             if (reporterEl) reportData.reporter = reporterEl.value;
             document.getElementById('display-reporter').innerText = reportData.reporter;
             document.getElementById('display-date').innerText = reportData.date;
+            updateFilenameDatePrefix();
             persistReportData();
+        }
+
+        function getFilenameDatePrefix() {
+            return displayDateToIso(reportData.date || formatDisplayDate(getTodayIso()));
+        }
+
+        function updateFilenameDatePrefix() {
+            const prefixEl = document.getElementById('filename-date-prefix');
+            if (prefixEl) prefixEl.innerText = getFilenameDatePrefix() + '_';
         }
 
         function updateFileName() {
@@ -489,13 +769,7 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
 
         function calculateFilename() {
             const customName = reportData.fileName.trim().replace(/\\.pdf$/i, '');
-            if (customName) return customName;
-            const reporter = reportData.reporter.trim() || '玄修';
-            let ymd = reportData.date.trim().replace(/[^0-9]/g, '');
-            if (ymd.length < 8) {
-                const today = new Date(); ymd = '' + today.getFullYear() + String(today.getMonth()+1).padStart(2,'0') + String(today.getDate()).padStart(2,'0');
-            } else { ymd = ymd.substring(0, 8); }
-            return '工作日誌-' + (reporter.includes('玄修') ? '玄修' : reporter) + ymd;
+            return getFilenameDatePrefix() + '_' + (customName || '工作日誌');
         }
 
         function clearRowInput(id, field) {
@@ -508,183 +782,211 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
             }
         }
 
-        const ROW_DRAG_HOLD_MS = 280;
+        const ROW_DRAG_HOLD_MS = 200;
+        const ROW_DRAG_MOVE_THRESHOLD = 8;
         let rowDragState = null;
-        let ignoreMouseDragUntil = 0;
 
-        function getRowDragPoint(event, touchId) {
-            if (event.touches || event.changedTouches) {
-                const touches = Array.from(event.touches || []).concat(Array.from(event.changedTouches || []));
-                const touch = touches.find(item => touchId == null || item.identifier === touchId);
-                return touch ? { x: touch.clientX, y: touch.clientY, touchId: touch.identifier } : null;
-            }
-            return { x: event.clientX, y: event.clientY, touchId: null };
-        }
+        function startRowDrag(event) {
+            if (rowDragState || !event.isPrimary || event.button !== 0) return;
 
-        function startRowDrag(event, rowId) {
-            if (rowDragState) return;
-            if (event.type === 'mousedown' && Date.now() < ignoreMouseDragUntil) return;
-            const handle = event.currentTarget;
-            const row = handle.closest('.item-row');
-            if (!row) return;
+            const handle = event.target.closest('.drag-handle');
+            const row = handle?.closest('.item-row');
+            const container = event.currentTarget;
+            if (!row || row.parentElement !== container || container.children.length < 2) return;
 
-            const point = getRowDragPoint(event, null);
-            if (!point) return;
-            const inputType = event.type === 'touchstart' ? 'touch' : 'mouse';
-            if (inputType === 'touch') ignoreMouseDragUntil = Date.now() + 800;
-            else event.preventDefault();
+            // The list stays connected while its children are reordered.
+            container.setPointerCapture(event.pointerId);
+            event.preventDefault();
             handle.classList.add('is-pressing');
 
             const state = {
-                active: false,
                 animationFrame: null,
+                candidates: [],
+                centerOffset: 0,
+                container,
                 ghost: null,
                 handle,
-                inputType,
-                touchId: point.touchId,
+                lastY: event.clientY,
+                moved: false,
+                originalNext: row.nextElementSibling,
+                pointerId: event.pointerId,
                 row,
-                rowId,
-                startClientX: point.x,
-                startClientY: point.y,
-                lastClientY: point.y,
-                timer: null
+                startY: event.clientY,
+                timer: null,
             };
             rowDragState = state;
             state.timer = setTimeout(() => activateRowDrag(state), ROW_DRAG_HOLD_MS);
         }
 
         function activateRowDrag(state) {
-            if (rowDragState !== state) return;
+            if (rowDragState !== state || state.ghost) return;
+            clearTimeout(state.timer);
+
             const rect = state.row.getBoundingClientRect();
-            const sourceRow = reportData.rows.find(row => row.id === state.rowId);
+            state.centerOffset = rect.top + rect.height / 2 - state.startY;
+            // Keep the drop thresholds stable while rows change places.
+            state.candidates = Array.from(state.container.children)
+                .filter(row => row !== state.row)
+                .map(row => {
+                    const bounds = row.getBoundingClientRect();
+                    return { row, center: bounds.top + bounds.height / 2 + window.scrollY };
+                });
+
+            const sourceRow = reportData.rows.find(row => row.id === Number(state.row.dataset.rowId));
             const ghost = document.createElement('div');
             ghost.className = 'item-row drag-ghost drag-ghost-summary';
+            ghost.setAttribute('aria-hidden', 'true');
             ghost.innerHTML = '<span class="ghost-number">☰</span><strong>' + escapeHtml(sourceRow?.work || '未填寫工作內容') + '</strong><span>' + escapeHtml(sourceRow?.desc || '未填寫說明') + '</span>';
-
-            state.active = true;
-            state.ghost = ghost;
             ghost.style.left = rect.left + 'px';
-            ghost.style.top = (state.lastClientY - 31) + 'px';
             ghost.style.width = rect.width + 'px';
+            state.ghost = ghost;
             state.row.classList.add('drag-source');
             state.handle.classList.remove('is-pressing');
             state.handle.classList.add('is-active');
             document.body.classList.add('is-row-dragging');
             document.body.appendChild(ghost);
             window.getSelection()?.removeAllRanges();
-            if (navigator.vibrate) navigator.vibrate(30);
-            state.animationFrame = requestAnimationFrame(runRowDragFrame);
+            runRowDragFrame();
         }
 
         function moveRowDrag(event) {
             const state = rowDragState;
-            if (!state) return;
-            if (state.inputType === 'touch' && event.type !== 'touchmove') return;
-            if (state.inputType === 'mouse' && event.type !== 'mousemove') return;
-            const point = getRowDragPoint(event, state.touchId);
-            if (!point) return;
+            if (!state || event.pointerId !== state.pointerId) return;
+            state.lastY = event.clientY;
+            if (Math.abs(state.lastY - state.startY) < ROW_DRAG_MOVE_THRESHOLD && !state.moved) return;
+            state.moved = true;
+            activateRowDrag(state);
+        }
 
-            if (!state.active) {
-                const moved = Math.hypot(point.x - state.startClientX, point.y - state.startClientY);
-                if (moved > 12) cancelRowDrag();
-                return;
+        function previewRowDrop(state) {
+            const draggedCenter = state.lastY + state.centerOffset + window.scrollY;
+            const nextRow = state.candidates.find(candidate => draggedCenter < candidate.center)?.row ?? null;
+            if (nextRow !== state.row.nextElementSibling) {
+                state.container.insertBefore(state.row, nextRow);
             }
-
-            if (event.cancelable) event.preventDefault();
-            state.lastClientY = point.y;
         }
 
         function runRowDragFrame() {
             const state = rowDragState;
-            if (!state || !state.active || !state.ghost) return;
+            if (!state?.ghost) return;
 
-            state.ghost.style.top = (state.lastClientY - 31) + 'px';
-            const container = document.getElementById('items-list-container');
-            const otherRows = Array.from(container.querySelectorAll('.item-row:not(.drag-source)'));
-            const nextRow = otherRows.find(row => {
-                const rect = row.getBoundingClientRect();
-                return state.lastClientY < rect.top + rect.height / 2;
-            });
-            if (nextRow) container.insertBefore(state.row, nextRow);
-            else container.appendChild(state.row);
-
-            const edgeSize = 88;
-            let scrollSpeed = 0;
-            if (state.lastClientY < edgeSize) {
-                scrollSpeed = -Math.max(5, Math.round((edgeSize - state.lastClientY) / 4));
-            } else if (state.lastClientY > window.innerHeight - edgeSize) {
-                scrollSpeed = Math.max(5, Math.round((state.lastClientY - (window.innerHeight - edgeSize)) / 4));
+            state.ghost.style.top = (state.lastY - state.ghost.offsetHeight / 2) + 'px';
+            if (state.moved) {
+                const edgeSize = 72;
+                const above = edgeSize - state.lastY;
+                const below = state.lastY - (window.innerHeight - edgeSize);
+                if (above > 0) window.scrollBy(0, -Math.min(18, Math.ceil(above / 4)));
+                else if (below > 0) window.scrollBy(0, Math.min(18, Math.ceil(below / 4)));
+                previewRowDrop(state);
             }
-            if (scrollSpeed) window.scrollBy(0, scrollSpeed);
             state.animationFrame = requestAnimationFrame(runRowDragFrame);
         }
 
         function finishRowDrag(event) {
             const state = rowDragState;
-            if (!state) return;
-            if (state.inputType === 'touch' && !String(event.type).startsWith('touch')) return;
-            if (state.inputType === 'mouse' && event.type !== 'mouseup') return;
-            if (state.inputType === 'touch' && event.changedTouches && !Array.from(event.changedTouches).some(touch => touch.identifier === state.touchId)) return;
-            if (state.active && event.cancelable) event.preventDefault();
+            if (!state || event.pointerId !== state.pointerId) return;
+            if (state.moved) {
+                state.lastY = event.clientY;
+                previewRowDrop(state);
+            }
+            const orderChanged = state.row.nextElementSibling !== state.originalNext;
+            clearRowDrag(state);
+            if (!orderChanged) return;
 
+            const rowsById = new Map(reportData.rows.map(row => [row.id, row]));
+            reportData.rows = Array.from(state.container.children, row => rowsById.get(Number(row.dataset.rowId)));
+            renderEditorList();
+            renderTable();
+            persistReportData();
+        }
+
+        function clearRowDrag(state) {
+            rowDragState = null;
             clearTimeout(state.timer);
-            if (state.animationFrame) cancelAnimationFrame(state.animationFrame);
+            if (state.animationFrame !== null) cancelAnimationFrame(state.animationFrame);
             state.handle.classList.remove('is-pressing', 'is-active');
             state.row.classList.remove('drag-source');
             state.ghost?.remove();
             document.body.classList.remove('is-row-dragging');
-
-            if (state.active) {
-                const container = document.getElementById('items-list-container');
-                const rowIds = Array.from(container.querySelectorAll('.item-row')).map(row => Number(row.dataset.rowId));
-                const rowsById = new Map(reportData.rows.map(row => [row.id, row]));
-                reportData.rows = rowIds.map(id => rowsById.get(id)).filter(Boolean);
-            }
-            rowDragState = null;
-            if (state.active) {
-                renderEditorList();
-                renderTable();
-                persistReportData();
+            if (state.container.hasPointerCapture(state.pointerId)) {
+                state.container.releasePointerCapture(state.pointerId);
             }
         }
 
-        function cancelRowDrag() {
+        function cancelRowDrag(event) {
             const state = rowDragState;
-            if (!state) return;
-            clearTimeout(state.timer);
-            if (state.animationFrame) cancelAnimationFrame(state.animationFrame);
-            state.handle.classList.remove('is-pressing', 'is-active');
-            state.row.classList.remove('drag-source');
-            state.ghost?.remove();
-            document.body.classList.remove('is-row-dragging');
-            rowDragState = null;
+            if (!state || (event?.pointerId != null && event.pointerId !== state.pointerId)) return;
+            if (state.row.nextElementSibling !== state.originalNext) {
+                state.container.insertBefore(state.row, state.originalNext);
+            }
+            clearRowDrag(state);
         }
 
         function renderEditorList() {
+            cancelRowDrag();
             const container = document.getElementById('items-list-container');
             container.innerHTML = '';
             reportData.rows.forEach((row, index) => {
                 const rowDiv = document.createElement('div');
                 rowDiv.className = 'item-row';
                 rowDiv.dataset.rowId = String(row.id);
-                rowDiv.innerHTML = '<div class="item-order-control"><button class="drag-handle" aria-label="長按拖曳第 ' + (index + 1) + ' 項" oncontextmenu="return false" ontouchstart="startRowDrag(event, ' + row.id + ')" onmousedown="startRowDrag(event, ' + row.id + ')">☰</button><span class="item-number">' + (index + 1) + '</span></div><div style="flex: 1;"><div class="textarea-wrapper"><textarea id="row-' + row.id + '-work" rows="1" oninput="autoExpand(this); updateRowField(' + row.id + ', \\'work\\', this.value)" placeholder="工作內容">' + escapeHtml(row.work) + '</textarea><button class="fast-input-btn" onclick="openFastInput(\\'row-' + row.id + '-work\\')" aria-label="快速輸入">⚡</button><button class="clear-btn" onclick="clearRowInput(' + row.id + ', \\'work\\')">×</button></div></div><div style="flex: 2;"><div class="textarea-wrapper"><textarea id="row-' + row.id + '-desc" rows="1" oninput="autoExpand(this); updateRowField(' + row.id + ', \\'desc\\', this.value)" placeholder="說明">' + escapeHtml(row.desc) + '</textarea><button class="fast-input-btn" onclick="openFastInput(\\'row-' + row.id + '-desc\\')" aria-label="快速輸入">⚡</button><button class="clear-btn" onclick="clearRowInput(' + row.id + ', \\'desc\\')">×</button></div></div><div><button class="btn btn-danger" onclick="deleteRow(' + row.id + ')">🗑️ 刪除</button></div>';
+                rowDiv.innerHTML = '<div class="item-order-control"><button type="button" class="drag-handle" aria-label="按住拖曳第 ' + (index + 1) + ' 項" oncontextmenu="return false">☰</button><span class="item-number">' + (index + 1) + '</span></div><div style="flex: 1;"><div class="textarea-wrapper"><textarea id="row-' + row.id + '-work" rows="1" oninput="autoExpand(this); updateRowField(' + row.id + ', \\'work\\', this.value)" placeholder="工作內容">' + escapeHtml(row.work) + '</textarea><button class="fast-input-btn" onclick="openFastInput(\\'row-' + row.id + '-work\\')" aria-label="快速輸入">⚡</button><button class="clear-btn" onclick="clearRowInput(' + row.id + ', \\'work\\')">×</button></div></div><div style="flex: 2;"><div class="textarea-wrapper"><textarea id="row-' + row.id + '-desc" rows="1" oninput="autoExpand(this); updateRowField(' + row.id + ', \\'desc\\', this.value)" placeholder="說明">' + escapeHtml(row.desc) + '</textarea><button class="fast-input-btn" onclick="openFastInput(\\'row-' + row.id + '-desc\\')" aria-label="快速輸入">⚡</button><button class="clear-btn" onclick="clearRowInput(' + row.id + ', \\'desc\\')">×</button></div></div><div><button class="btn btn-danger" onclick="deleteRow(' + row.id + ')">🗑️ 刪除</button></div>';
                 container.appendChild(rowDiv);
             });
             triggerAutoExpandAll();
         }
 
         function adjustOverlayPosition() {
-            const wrapper = document.getElementById('main-table-wrapper');
-            const thead = document.getElementById('table-head');
-            const tbody = document.getElementById('table-body');
-            const thRemark = document.getElementById('th-remark');
             const overlay = document.getElementById('photo-overlay');
-            if (thead && tbody && thRemark && overlay && wrapper) {
-                overlay.style.top = thead.offsetHeight + 'px';
-                overlay.style.bottom = 'auto';
-                overlay.style.width = thRemark.offsetWidth + 'px';
-                overlay.style.height = tbody.offsetHeight + 'px';
-            }
+            const wrapper = document.getElementById('main-table-wrapper');
+            const remarkHeader = document.getElementById('th-remark');
+            const tbody = document.getElementById('table-body');
+            if (!overlay || !wrapper || !remarkHeader || !tbody) return;
+
+            /*
+             * getBoundingClientRect 會包含手機預覽縮放；除回縮放比例後，
+             * 存進 inline style 的仍是 A4 原始座標，預覽與 PDF 才會完全相同。
+             */
+            const wrapperRect = wrapper.getBoundingClientRect();
+            const headerRect = remarkHeader.getBoundingClientRect();
+            const bodyRect = tbody.getBoundingClientRect();
+            const scaleX = wrapper.clientWidth > 0 ? wrapperRect.width / wrapper.clientWidth : 1;
+            const scaleY = wrapper.clientHeight > 0 ? wrapperRect.height / wrapper.clientHeight : scaleX;
+            const safeScaleX = Number.isFinite(scaleX) && scaleX > 0 ? scaleX : 1;
+            const safeScaleY = Number.isFinite(scaleY) && scaleY > 0 ? scaleY : 1;
+            const borderInset = 1;
+            const left = (headerRect.left - wrapperRect.left) / safeScaleX + borderInset;
+            const top = (bodyRect.top - wrapperRect.top) / safeScaleY + borderInset;
+            const width = headerRect.width / safeScaleX - borderInset * 2;
+            /* 高度固定使用整個表格可用空間，不讓左側項目的數量改變照片欄。 */
+            const height = wrapper.clientHeight - top - borderInset;
+
+            overlay.style.left = Math.max(0, left).toFixed(2) + 'px';
+            overlay.style.top = Math.max(0, top).toFixed(2) + 'px';
+            overlay.style.width = Math.max(0, width).toFixed(2) + 'px';
+            overlay.style.height = Math.max(0, height).toFixed(2) + 'px';
+        }
+
+        let reportLayoutFrame = null;
+        let reportLayoutTimer = null;
+
+        function applyStableReportLayout() {
+            fitReportToSinglePage();
+            adjustOverlayPosition();
+            adjustPreviewScale();
+        }
+
+        function scheduleReportLayout() {
+            if (reportLayoutFrame !== null) cancelAnimationFrame(reportLayoutFrame);
+            if (reportLayoutTimer !== null) clearTimeout(reportLayoutTimer);
+            reportLayoutFrame = requestAnimationFrame(() => {
+                reportLayoutFrame = null;
+                applyStableReportLayout();
+                reportLayoutTimer = setTimeout(() => {
+                    reportLayoutTimer = null;
+                    applyStableReportLayout();
+                }, 80);
+            });
         }
 
         function fitReportToSinglePage() {
@@ -734,17 +1036,32 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
 
         function renderTable() {
             const tbody = document.getElementById('table-body');
+            const wrapper = document.getElementById('main-table-wrapper');
+            const photoOverlay = document.getElementById('photo-overlay');
+            if (!tbody || !wrapper || !photoOverlay) return;
             tbody.innerHTML = '';
-            reportData.rows.forEach((row, index) => {
+            const rowsToRender = reportData.rows.length > 0
+                ? reportData.rows
+                : [{ id: -1, work: '', desc: '', isGreen: true }];
+            rowsToRender.forEach((row, index) => {
                 const tr = document.createElement('tr');
-                if (index === reportData.rows.length - 1) tr.className = 'row-green';
+                tr.dataset.rowId = String(row.id);
+                if (index === rowsToRender.length - 1) tr.className = 'row-green';
                 const tdNo = document.createElement('td'); tdNo.className = 'col-no'; tdNo.innerText = index + 1; tr.appendChild(tdNo);
                 const tdWork = document.createElement('td'); tdWork.className = 'col-work'; tdWork.innerText = row.work; tr.appendChild(tdWork);
                 const tdDesc = document.createElement('td'); tdDesc.className = 'col-desc'; tdDesc.innerText = row.desc; tr.appendChild(tdDesc);
-                const tdRemark = document.createElement('td'); tdRemark.className = 'col-remark'; tr.appendChild(tdRemark);
+                if (index === 0) {
+                    const tdRemark = document.createElement('td');
+                    tdRemark.className = 'col-remark';
+                    tdRemark.rowSpan = rowsToRender.length;
+                    tr.appendChild(tdRemark);
+                }
                 tbody.appendChild(tr);
             });
-            setTimeout(() => { fitReportToSinglePage(); adjustOverlayPosition(); initResizers(); }, 50);
+            /* 保證照片層永遠是 table-wrapper 的直屬子元素，不受左側任何一列控制。 */
+            if (photoOverlay.parentElement !== wrapper) wrapper.appendChild(photoOverlay);
+            scheduleReportLayout();
+            setTimeout(initResizers, 50);
         }
 
         function initResizers() {
@@ -777,42 +1094,103 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
         }
 
         function renderPhotos() {
+            const grid = document.querySelector('.remark-photo-grid');
+            const photoCount = reportData.remarkPhotos.slice(0, 4).filter(Boolean).length;
+            if (grid) grid.style.setProperty('--remark-photo-count', String(Math.max(1, photoCount)));
             for (let i = 0; i < 4; i++) {
                 const src = reportData.remarkPhotos[i];
                 const img = document.getElementById('remark-appx-img-' + (i+1));
                 const slot = img.parentElement;
-                if (src) { img.src = src; img.style.display = 'block'; slot.style.border = 'none'; slot.style.backgroundColor = 'transparent'; } 
-                else { img.src = ''; img.style.display = 'none'; slot.style.border = '1px dashed rgba(0,0,0,0.15)'; slot.style.backgroundColor = 'transparent'; }
+                slot.classList.toggle('has-photo', Boolean(src));
+                slot.classList.toggle('is-placeholder', photoCount === 0 && i === 0);
+                if (src) img.src = src;
+                else img.removeAttribute('src');
             }
-            requestAnimationFrame(() => {
-                fitReportToSinglePage();
-                adjustOverlayPosition();
-                adjustPreviewScale();
-            });
-            setTimeout(() => {
-                fitReportToSinglePage();
-                adjustOverlayPosition();
-                adjustPreviewScale();
-            }, 80);
+            const addButton = document.getElementById('remark-photo-add');
+            if (addButton) addButton.style.display = photoCount > 0 && photoCount < 4 ? 'flex' : 'none';
+            scheduleReportLayout();
+        }
+
+        function openNextRemarkPhotoPicker() {
+            const emptyIndex = reportData.remarkPhotos.findIndex(src => !src);
+            if (emptyIndex < 0) return;
+            document.getElementById('remark-appx-' + (emptyIndex + 1))?.click();
+        }
+
+        function readOptimizedReportPhoto(file, onReady) {
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const originalDataUrl = event.target?.result;
+                if (typeof originalDataUrl !== 'string') return onReady('');
+                const image = new Image();
+                image.onload = function() {
+                    try {
+                        const maxSide = 1600;
+                        const scale = Math.min(1, maxSide / Math.max(image.naturalWidth || 1, image.naturalHeight || 1));
+                        const canvas = document.createElement('canvas');
+                        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+                        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+                        const context = canvas.getContext('2d');
+                        if (!context) return onReady(originalDataUrl);
+                        context.fillStyle = '#ffffff';
+                        context.fillRect(0, 0, canvas.width, canvas.height);
+                        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+                        onReady(canvas.toDataURL('image/jpeg', 0.84));
+                    } catch (error) {
+                        onReady(originalDataUrl);
+                    }
+                };
+                image.onerror = function() { onReady(originalDataUrl); };
+                image.src = originalDataUrl;
+            };
+            reader.onerror = function() { onReady(''); };
+            reader.readAsDataURL(file);
         }
 
         function loadAppxImage(event, slotNum) {
             const file = event.target.files[0];
-            if (file) { const reader = new FileReader(); reader.onload = function(e) { reportData.remarkPhotos[slotNum - 1] = e.target.result; renderPhotos(); }; reader.readAsDataURL(file); }
+            if (!file) return;
+            readOptimizedReportPhoto(file, function(dataUrl) {
+                if (!dataUrl) return;
+                reportData.remarkPhotos[slotNum - 1] = dataUrl;
+                renderPhotos();
+                persistReportData();
+            });
         }
 
         function handleBatchUpload(event) {
             const files = event.target.files; if (!files || files.length === 0) return;
             const limit = Math.min(files.length, 4); let loadedCount = 0;
             for (let i = 0; i < limit; i++) {
-                const reader = new FileReader();
-                reader.onload = function(e) { reportData.remarkPhotos[i] = e.target.result; loadedCount++; if (loadedCount === limit) renderPhotos(); };
-                reader.readAsDataURL(files[i]);
+                readOptimizedReportPhoto(files[i], function(dataUrl) {
+                    if (dataUrl) reportData.remarkPhotos[i] = dataUrl;
+                    loadedCount++;
+                    if (loadedCount === limit) {
+                        renderPhotos();
+                        persistReportData();
+                    }
+                });
             }
             event.target.value = '';
         }
 
-        function updateRowField(id, field, value) { const row = reportData.rows.find(r => r.id === id); if (row) { row[field] = value; renderTable(); persistReportData(); } }
+        function updateRowField(id, field, value) {
+            if (field !== 'work' && field !== 'desc') return;
+            const row = reportData.rows.find(item => item.id === id);
+            if (!row) return;
+
+            row[field] = String(value ?? '');
+            const previewRow = Array.from(document.querySelectorAll('#table-body tr'))
+                .find(item => Number(item.dataset.rowId) === Number(id));
+            const previewCell = previewRow?.querySelector(field === 'work' ? '.col-work' : '.col-desc');
+            if (previewCell) {
+                previewCell.textContent = row[field];
+                scheduleReportLayout();
+            } else {
+                renderTable();
+            }
+            persistReportData();
+        }
         function deleteRow(id) { reportData.rows = reportData.rows.filter(r => r.id !== id); renderEditorList(); renderTable(); persistReportData(); }
         function addNewRowFromTop() {
             const workVal = document.getElementById('new-work').value.trim(); const descVal = document.getElementById('new-desc').value.trim();
@@ -830,36 +1208,64 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
         // ==========================================
         // 原生 App 列印通訊邏輯
         // ==========================================
-        function exportPDF() {
+        function waitForReportImages(root) {
+            const images = Array.from(root.querySelectorAll('img')).filter(img => img.src && img.style.display !== 'none');
+            return Promise.all(images.map(img => {
+                if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+                if (typeof img.decode === 'function') {
+                    return img.decode().catch(() => undefined);
+                }
+                return new Promise(resolve => {
+                    const finish = () => resolve();
+                    img.addEventListener('load', finish, { once: true });
+                    img.addEventListener('error', finish, { once: true });
+                    setTimeout(finish, 1500);
+                });
+            }));
+        }
+
+        function buildDailyReportPrintHtml() {
+            const sourcePage = document.getElementById('print-page');
+            const sourceStyle = document.querySelector('head style');
+            if (!sourcePage || !sourceStyle) throw new Error('找不到工作日誌預覽內容');
+
+            const printPage = sourcePage.cloneNode(true);
+            printPage.style.transform = 'none';
+            printPage.style.boxShadow = 'none';
+            printPage.querySelectorAll('.resizer-col, .resizer-row, .remark-photo-add, input[type="file"]').forEach(node => node.remove());
+            printPage.querySelectorAll('[onclick]').forEach(node => node.removeAttribute('onclick'));
+            printPage.querySelectorAll('.remark-photo-slot').forEach(slot => {
+                slot.style.cursor = 'default';
+                slot.style.border = 'none';
+            });
+            printPage.querySelectorAll('.remark-photo-slot:not(.has-photo)').forEach(slot => slot.remove());
+
+            return '<!DOCTYPE html><html lang="zh-TW"><head><meta charset="UTF-8">' +
+                '<meta name="viewport" content="width=device-width, initial-scale=1.0">' +
+                '<style>' + sourceStyle.textContent +
+                'html,body{width:210mm!important;height:297mm!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#fff!important;}' +
+                '.preview-container{display:block!important;width:210mm!important;height:297mm!important;margin:0!important;padding:0!important;overflow:hidden!important;}' +
+                '.page{transform:none!important;box-shadow:none!important;margin:0!important;}' +
+                '</style></head><body><div class="preview-container">' + printPage.outerHTML + '</div></body></html>';
+        }
+
+        async function exportPDF() {
             const filename = calculateFilename();
             // 先把目前預覽的照片欄尺寸固定，再複製成列印文件。
             fitReportToSinglePage();
             adjustOverlayPosition();
             // 必須把 textarea 的 value 同步到 DOM 的 textContent，否則 WebView 轉出 HTML 時文字會空白
             document.querySelectorAll('textarea').forEach(ta => { ta.textContent = ta.value; });
-
-            // 手機預覽會以行內 transform 縮放；PDF 必須移除它，才能維持完整 A4 比例。
-            const printDocument = document.documentElement.cloneNode(true);
-            const printPage = printDocument.querySelector('#print-page');
-            const printContainer = printDocument.querySelector('.preview-container');
-            if (printPage) printPage.style.transform = 'none';
-            if (printContainer) {
-                printContainer.style.width = '210mm';
-                printContainer.style.height = '297mm';
-                printContainer.style.maxHeight = '297mm';
-            }
-            // 列印內容應是目前預覽的靜態快照，避免載入 PDF 時再次執行腳本並重建表格。
-            printDocument.querySelectorAll('script').forEach(script => script.remove());
-            printDocument.querySelectorAll('.no-print, .resizer-col, .resizer-row').forEach(node => node.remove());
-            printDocument.querySelectorAll('.remark-photo-slot').forEach(slot => {
-                slot.removeAttribute('onclick');
-                slot.style.cursor = 'default';
-            });
-            
+            const sourcePage = document.getElementById('print-page');
+            if (!sourcePage) throw new Error('找不到工作日誌預覽內容');
+            await waitForReportImages(sourcePage);
+            const printHtml = buildDailyReportPrintHtml();
             const payload = JSON.stringify({
                 type: 'print',
-                html: '<!DOCTYPE html>' + printDocument.outerHTML,
-                filename: filename
+                html: printHtml,
+                filename: filename,
+                reportDate: getFilenameDatePrefix(),
+                editableFileName: reportData.fileName
             });
             // 呼叫 React Native WebView
             window.ReactNativeWebView.postMessage(payload);
@@ -869,12 +1275,15 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
 
         window.onload = function() {
             restoreReportData();
+            reportData.date = formatDisplayDate(getTodayIso());
+            updateFieldDefaultControls();
             updateHeaderMeta(); renderEditorList(); renderTable(); renderPhotos();
-            document.addEventListener('touchmove', moveRowDrag, { passive: false });
-            document.addEventListener('touchend', finishRowDrag, { passive: false });
-            document.addEventListener('touchcancel', finishRowDrag, { passive: false });
-            document.addEventListener('mousemove', moveRowDrag);
-            document.addEventListener('mouseup', finishRowDrag);
+            const itemsList = document.getElementById('items-list-container');
+            itemsList.addEventListener('pointerdown', startRowDrag);
+            itemsList.addEventListener('pointermove', moveRowDrag);
+            itemsList.addEventListener('pointerup', finishRowDrag);
+            itemsList.addEventListener('pointercancel', cancelRowDrag);
+            itemsList.addEventListener('lostpointercapture', cancelRowDrag);
             window.addEventListener('blur', cancelRowDrag);
             document.addEventListener('visibilitychange', () => {
                 if (document.hidden) cancelRowDrag();
@@ -981,6 +1390,10 @@ const buildElevatorFormHtml = (data: ElevatorFormData) => {
         * { box-sizing: border-box; }
         body { font-family: "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif; font-size: 12px; color: #111; margin: 0;   background-color: #fff;
           }
+        @media print {
+          * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+        }
+
         .copy { padding: 6px 4px 14px; }
         .org1, .org2 { text-align: center; font-size: 12px; margin: 0; }
         .org2 { margin-bottom: 4px; }
@@ -1116,6 +1529,10 @@ const buildEntryExitFormHtml = (data: EntryExitFormData) => {
             margin: 0;
             background: #fff;
           }
+        @media print {
+          * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+        }
+
           .header-container {
             display: flex;
             justify-content: space-between;
@@ -1211,68 +1628,6 @@ const buildEntryExitFormHtml = (data: EntryExitFormData) => {
     `;
 };
 
-const CalendarModal = ({ visible, year, month, selectedDate, onSelect, onClose, onChangeMonth }: any) => {
-  const today = new Date();
-  const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
-  const grid = getMonthGrid(year, month);
-
-  return (
-    <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <View style={[styles.modalContent, { maxWidth: 380 }]}>
-          <Text style={styles.modalTitle}>選擇日期</Text>
-
-          <View style={styles.monthNavRow}>
-            <TouchableOpacity onPress={() => onChangeMonth(-1)}>
-              <Text style={styles.monthNavButton}>‹</Text>
-            </TouchableOpacity>
-            <Text style={styles.monthTitle}>{year} 年 {month + 1} 月</Text>
-            <TouchableOpacity onPress={() => onChangeMonth(1)}>
-              <Text style={styles.monthNavButton}>›</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.weekdayHeaderRow}>
-            {weekdays.map((w) => (
-              <Text key={w} style={styles.weekdayHeaderText}>{w}</Text>
-            ))}
-          </View>
-
-          <View style={styles.calendarGrid}>
-            {grid.map((d, i) => {
-              const dateStr = getLocalDateString(d);
-              const isCurrentMonth = d.getMonth() === month;
-              const isSelected = dateStr === selectedDate;
-              const isToday = dateStr === getLocalDateString(today);
-              return (
-                <TouchableOpacity
-                  key={i}
-                  style={[styles.calendarDay, isSelected && styles.calendarDaySelected]}
-                  onPress={() => onSelect(dateStr)}
-                >
-                  <Text style={[
-                    styles.calendarDayText,
-                    !isCurrentMonth && { color: AppTheme.textDim },
-                    isToday && !isSelected && { color: AppTheme.accent, fontWeight: '700' },
-                    isSelected && { color: AppTheme.white, fontWeight: '700' },
-                  ]}>
-                    {d.getDate()}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <TouchableOpacity style={styles.modalCloseButton} onPress={onClose}>
-            <Text style={styles.modalCloseButtonText}>完成</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    </Modal>
-  );
-};
-
-
 const WheelPicker = ({ data, value, onChange }: { data: string[], value: string, onChange: (v: string) => void }) => {
   const itemHeight = 44;
   const listRef = React.useRef<FlatList<string>>(null);
@@ -1308,7 +1663,7 @@ const WheelPicker = ({ data, value, onChange }: { data: string[], value: string,
         getItemLayout={(_, index) => ({ length: itemHeight, offset: itemHeight * index, index })}
         renderItem={({ item }) => (
           <View style={{ height: itemHeight, justifyContent: 'center', alignItems: 'center' }}>
-            <Text style={{ fontSize: 22, color: item === value ? AppTheme.white : '#888', fontWeight: item === value ? 'bold' : 'normal' }}>{item}</Text>
+            <Text style={{ fontSize: 22, color: item === value ? AppTheme.text : AppTheme.textDim, fontWeight: item === value ? 'bold' : 'normal' }}>{item}</Text>
           </View>
         )}
       />
@@ -1357,7 +1712,7 @@ const TimePickerModal = ({
             <TouchableOpacity onPress={onClose} style={{ flex: 1, padding: 12, alignItems: 'center', borderRadius: 8, backgroundColor: AppTheme.elevated, marginRight: 8 }}>
               <Text style={{ color: AppTheme.white, fontSize: 16 }}>取消</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => { onSelect(`${tempHour}:${tempMinute}`); onClose(); }} style={{ flex: 1, padding: 12, alignItems: 'center', borderRadius: 8, backgroundColor: AppTheme.accent, marginLeft: 8 }}>
+            <TouchableOpacity onPress={() => { onSelect(`${tempHour}:${tempMinute}`); onClose(); }} style={{ flex: 1, padding: 12, alignItems: 'center', borderRadius: 8, backgroundColor: AppTheme.accentStrong, marginLeft: 8 }}>
               <Text style={{ color: AppTheme.white, fontSize: 16, fontWeight: 'bold' }}>確定</Text>
             </TouchableOpacity>
           </View>
@@ -1381,124 +1736,12 @@ const DateTimePickerBlock = ({
   endTime: string;
   setEndTime: (s: string) => void;
 }) => {
-  const today = new Date();
-  const baseMonday = useMemo(() => getMondayOfWeek(new Date()), []);
-  const [currentMonday, setCurrentMonday] = useState<Date>(baseMonday);
-  const initialPageIndex = 3;
-  const weekPages = [-3, -2, -1, 0, 1, 2, 3];
-  const weekListRef = useRef<FlatList<number>>(null);
-  const [showCalendarModal, setShowCalendarModal] = useState(false);
-  const [calendarYear, setCalendarYear] = useState(new Date().getFullYear());
-  const [calendarMonth, setCalendarMonth] = useState(new Date().getMonth());
-  const [datePickerWidth, setDatePickerWidth] = useState(SCREEN_W - 40);
   const [pickerTarget, setPickerTarget] = useState<'start' | 'end' | null>(null);
-
-  const getDayOfWeekStr = (date: Date) => {
-    const days = ['日', '一', '二', '三', '四', '五', '六'];
-    return days[date.getDay()];
-  };
-
-  const formatSelectedDateFull = (dateStr: string) => {
-    const [y, m, d] = dateStr.split('-');
-    const dateObj = new Date(Number(y), Number(m) - 1, Number(d));
-    const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
-    const wd = weekdays[dateObj.getDay()];
-    return `${y}年${Number(m)}月${Number(d)}日 ${wd}`;
-  };
-
-  const onWeekScrollEnd = (e: any) => {
-    const positionIndex = Math.round(e.nativeEvent.contentOffset.x / datePickerWidth);
-    const weekOffset = weekPages[positionIndex] ?? (positionIndex - initialPageIndex);
-    const newMonday = addDays(baseMonday, weekOffset * 7);
-    setCurrentMonday(newMonday);
-  };
-
-  const changeMonth = (delta: number) => {
-    let newMonth = calendarMonth + delta;
-    let newYear = calendarYear;
-    if (newMonth < 0) {
-      newMonth = 11;
-      newYear -= 1;
-    } else if (newMonth > 11) {
-      newMonth = 0;
-      newYear += 1;
-    }
-    setCalendarMonth(newMonth);
-    setCalendarYear(newYear);
-  };
-
-  const handleCalendarSelect = (dateStr: string) => {
-    setUseDate(dateStr);
-    const [y, m, d] = dateStr.split('-').map(Number);
-    setCurrentMonday(getMondayOfWeek(new Date(y, m - 1, d)));
-    setShowCalendarModal(false);
-  };
 
   return (
     <View>
       <Text style={styles.label}>申請使用日期</Text>
-      <View style={styles.dateSelectorContainer}>
-        <View style={styles.dateHeaderRow}>
-          <Text style={styles.dateRangeLabel}>{formatWeekRange(currentMonday)}</Text>
-          <TouchableOpacity
-            onPress={() => {
-              const t = new Date();
-              setCalendarYear(t.getFullYear());
-              setCalendarMonth(t.getMonth());
-              setShowCalendarModal(true);
-            }}
-          >
-            <Text style={styles.calendarButtonText}>📅</Text>
-          </TouchableOpacity>
-        </View>
-
-        <FlatList
-          ref={weekListRef}
-          data={weekPages}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          initialScrollIndex={initialPageIndex}
-          onLayout={(e) => setDatePickerWidth(e.nativeEvent.layout.width)}
-          getItemLayout={(_, i) => ({ length: datePickerWidth, offset: datePickerWidth * i, index: i })}
-          onMomentumScrollEnd={onWeekScrollEnd}
-          keyExtractor={(item) => String(item)}
-          renderItem={({ item }) => {
-            const weekStart = addDays(baseMonday, item * 7);
-            const days = getWeekDays(weekStart);
-            return (
-              <View style={[styles.weekPage, { width: datePickerWidth }]}>
-                {days.map((d) => {
-                  const dateStr = getLocalDateString(d);
-                  const isSelected = dateStr === useDate;
-                  const isToday = dateStr === getLocalDateString(today);
-                  return (
-                    <TouchableOpacity
-                      key={dateStr}
-                      style={styles.dateItem}
-                      onPress={() => setUseDate(dateStr)}
-                    >
-                      <Text style={styles.dayOfWeekText}>{getDayOfWeekStr(d)}</Text>
-                      <View style={[styles.dayCircle, isSelected && styles.dayCircleSelected]}>
-                        <Text
-                          style={[
-                            styles.dayNumberText,
-                            isSelected && styles.dayNumberTextSelected,
-                            (!isSelected && isToday) && { color: AppTheme.accent },
-                          ]}
-                        >
-                          {d.getDate()}
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            );
-          }}
-        />
-        <Text style={styles.fullDateDisplay}>{formatSelectedDateFull(useDate)}</Text>
-      </View>
+      <ReportDateStrip selectedDate={useDate} onSelectDate={setUseDate} />
 
       <View style={{ flexDirection: 'row', gap: 12, marginTop: 8 }}>
         <View style={{ flex: 1 }}>
@@ -1524,15 +1767,6 @@ const DateTimePickerBlock = ({
           if (pickerTarget === 'start') setStartTime(t);
           else setEndTime(t);
         }}
-      />
-      <CalendarModal
-        visible={showCalendarModal}
-        year={calendarYear}
-        month={calendarMonth}
-        selectedDate={useDate}
-        onSelect={handleCalendarSelect}
-        onClose={() => setShowCalendarModal(false)}
-        onChangeMonth={changeMonth}
       />
     </View>
   );
@@ -1561,7 +1795,7 @@ const QuantitySlider = ({ value, onChange }: { value: string, onChange: (v: stri
           value={numValue}
           onValueChange={updateValue}
           minimumTrackTintColor={AppTheme.accent}
-          maximumTrackTintColor={AppTheme.elevated}
+          maximumTrackTintColor={AppThemeHex.elevated}
           thumbTintColor={AppTheme.accentSoft}
         />
         <TouchableOpacity onPress={() => updateValue(numValue + 1)} style={{ backgroundColor: AppTheme.elevated, width: 40, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 20 }}>
@@ -1704,7 +1938,7 @@ const GateSelector = ({
           return (
             <TouchableOpacity
               key={opt}
-              style={{ backgroundColor: active ? AppTheme.success : AppTheme.card, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: AppTheme.success }}
+              style={{ backgroundColor: active ? AppTheme.successStrong : AppTheme.card, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: AppTheme.success }}
               onPress={() => onChange(opt)}
               onLongPress={() => {
                 if (!ENTRY_EXIT_GATE_PRESETS.includes(opt)) removePreset(opt);
@@ -1715,7 +1949,7 @@ const GateSelector = ({
           );
         })}
         {!isPreset && value ? (
-          <View style={{ backgroundColor: AppTheme.success, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: AppTheme.success }}>
+          <View style={{ backgroundColor: AppTheme.successStrong, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: AppTheme.success }}>
             <Text style={{ color: AppTheme.white, fontSize: 12 }}>{value}</Text>
           </View>
         ) : null}
@@ -1738,37 +1972,21 @@ const GateSelector = ({
   );
 };
 
-const FormListCard = ({
-  icon,
-  title,
-  subtitle,
-  onPress,
-}: {
-  icon: any;
-  title: string;
-  subtitle: string;
-  onPress: () => void;
-}) => (
-  <TouchableOpacity style={styles.listCard} onPress={onPress} activeOpacity={0.65}>
-    <View style={styles.listCardIcon}>
-      <Ionicons name={icon} size={22} color={AppTheme.accentSoft} />
-    </View>
-    <View style={{ flex: 1 }}>
-      <Text style={styles.listCardTitle}>{title}</Text>
-      <Text style={styles.listCardSubtitle}>{subtitle}</Text>
-    </View>
-    <Ionicons name="chevron-forward" size={20} color={AppTheme.textMuted} />
-  </TouchableOpacity>
-);
-
 export default function FormsScreen() {
   const bottomInset = useIosBottomInset(24);
+  const formPadding = useInputBottomPadding(bottomInset);
   const { selectedModel, userVocabulary } = useGlobalContext();
+  const dailyAudioRecorder = useAudioRecorder(DAILY_AI_RECORDING_OPTIONS);
   const dailyReportWebViewRef = useRef<WebView>(null);
-  const dailyAiRecordingRef = useRef<Audio.Recording | null>(null);
+  const dailyReportWebViewReadyRef = useRef(false);
+  const dailyReportSnapshotLoadedRef = useRef(false);
+  const dailyReportSnapshotRef = useRef<DailyReportSnapshot | null>(null);
+  const dailyReportPhotoSourcesRef = useRef<string[]>([]);
+  const dailyAiRecordingRef = useRef<AudioRecorder | null>(null);
   const dailyAiAbortControllerRef = useRef<AbortController | null>(null);
-  // 新增 dailyReport 的狀態
-  const [activeView, setActiveView] = useState<'list' | 'elevator' | 'inspection' | 'entryExit' | 'dailyReport' | 'inspectionFormPrint' | 'measurementPhotoLayout' | 'coordElevTableGen'>('list');
+  const [activeView, setActiveView] = useState<'list' | 'elevator' | 'entryExit' | 'dailyReport' | 'pdfTemplates' | 'savedPdf'>('list');
+  const [pdfSelection, setPdfSelection] = useState<PdfTemplateSelection>();
+  const [builtInTitle, setBuiltInTitle] = useState('');
 
   const [company, setCompany] = useState('');
   const [elevatorLocation, setElevatorLocation] = useState('C棟EC-2');
@@ -1783,10 +2001,15 @@ export default function FormsScreen() {
   const [entryItemName, setEntryItemName] = useState('');
   const [entryQuantity, setEntryQuantity] = useState('');
   const [entryStorageLocation, setEntryStorageLocation] = useState('');
+  const [formDefaultsLoaded, setFormDefaultsLoaded] = useState(false);
+  const [formSessionLoaded, setFormSessionLoaded] = useState(false);
 
   const today = new Date();
   const [useDate, setUseDate] = useState(getLocalDateString(today));
   const [dailyReportDate, setDailyReportDate] = useState(getLocalDateString(today));
+  const localToday = useLocalToday();
+  useFocusEffect(useCallback(() => { setActiveView('list'); }, []));
+  useFocusEffect(useCallback(() => { setUseDate(localToday); }, [localToday]));
   const [dailyFastTargetId, setDailyFastTargetId] = useState<string | null>(null);
   const [dailyFastText, setDailyFastText] = useState('');
   const [dailyFastHistory, setDailyFastHistory] = useState<string[]>([]);
@@ -1802,6 +2025,82 @@ export default function FormsScreen() {
   const [items, setItems] = useState('');
   const [generating, setGenerating] = useState(false);
   const [previewEntryExitVisible, setPreviewEntryExitVisible] = useState(false);
+
+  const persistDailyReportSnapshot = async (payload: DailyReportSnapshot) => {
+    const sourcePhotos = Array.isArray(payload.remarkPhotos) ? payload.remarkPhotos : [];
+    const previousUris = dailyReportSnapshotRef.current?.remarkPhotos || [];
+    const previousSources = dailyReportPhotoSourcesRef.current;
+    const persistedPhotos = sourcePhotos.map((source, index) => {
+      if (!source) return '';
+      if (isManagedMediaUri(source, 'dailyReportPhotos')) return currentMediaUri(source);
+      if (previousSources[index] === source && isManagedMediaUri(previousUris[index] || '', 'dailyReportPhotos')) {
+        return previousUris[index];
+      }
+      return persistDailyReportDataUrl(source, index);
+    });
+    const snapshot: DailyReportSnapshot = {
+      reporter: typeof payload.reporter === 'string' ? payload.reporter : '',
+      date: typeof payload.date === 'string' ? payload.date : '',
+      fileName: typeof payload.fileName === 'string' ? payload.fileName : '',
+      defaultReporter: typeof payload.defaultReporter === 'string' ? payload.defaultReporter : '',
+      defaultFileName: typeof payload.defaultFileName === 'string' ? payload.defaultFileName : '',
+      rows: Array.isArray(payload.rows) ? payload.rows : [],
+      nextId: typeof payload.nextId === 'number' ? payload.nextId : undefined,
+      draftWork: typeof payload.draftWork === 'string' ? payload.draftWork : '',
+      draftDesc: typeof payload.draftDesc === 'string' ? payload.draftDesc : '',
+      remarkPhotos: persistedPhotos,
+    };
+    await AsyncStorage.setItem(DAILY_REPORT_STORAGE_KEY, JSON.stringify(snapshot));
+    dailyReportSnapshotRef.current = snapshot;
+    dailyReportPhotoSourcesRef.current = sourcePhotos;
+  };
+
+  const restoreDailyReportIntoWebView = async () => {
+    const snapshot = dailyReportSnapshotRef.current;
+    if (!snapshot || !dailyReportWebViewRef.current) return;
+    const photos = await Promise.all(
+      (snapshot.remarkPhotos || []).map(async (uri) => {
+        if (!uri) return '';
+        if (uri.startsWith('data:image/')) return uri;
+        if (!isManagedMediaUri(uri, 'dailyReportPhotos')) return '';
+        const file = new File(currentMediaUri(uri));
+        if (!file.exists) return '';
+        const extension = uri.match(/\.([a-zA-Z0-9]+)(?:\?|$)/)?.[1]?.toLowerCase() || 'jpeg';
+        const mimeSubtype = extension === 'jpg' ? 'jpeg' : extension;
+        return `data:image/${mimeSubtype};base64,${await file.base64()}`;
+      })
+    );
+    dailyReportPhotoSourcesRef.current = photos;
+    dailyReportWebViewRef.current.injectJavaScript(
+      `window.restoreNativeReportData(${JSON.stringify({ ...snapshot, remarkPhotos: photos })}); true;`,
+    );
+  };
+
+  const requestCurrentDailyReportFromWebView = () => {
+    dailyReportWebViewRef.current?.injectJavaScript('window.sendCurrentReportData(); true;');
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    AsyncStorage.getItem(DAILY_REPORT_STORAGE_KEY)
+      .then((raw) => {
+        if (!raw || cancelled) return;
+        const parsed = JSON.parse(raw) as DailyReportSnapshot;
+        if (!parsed || typeof parsed !== 'object') return;
+        dailyReportSnapshotRef.current = parsed;
+      })
+      .catch((error) => console.log('載入工作日誌備份失敗', error))
+      .finally(() => {
+        if (cancelled) return;
+        dailyReportSnapshotLoadedRef.current = true;
+        if (!dailyReportWebViewReadyRef.current) return;
+        if (dailyReportSnapshotRef.current) void restoreDailyReportIntoWebView();
+        else requestCurrentDailyReportFromWebView();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     loadSitePresets()
@@ -1845,11 +2144,27 @@ export default function FormsScreen() {
   const explainDailyAiError = (error: unknown) => {
     const message = String((error as any)?.message || error || '');
     const lowerMessage = message.toLowerCase();
+    if (lowerMessage.includes('proxy_not_configured') || lowerMessage.includes('openai_api_key')) {
+      return 'AI Proxy 尚未完成伺服器端設定，請確認後端的 OPENAI_API_KEY。';
+    }
     if (lowerMessage.includes('401') || lowerMessage.includes('api key')) {
-      return 'AI 金鑰無效或已過期，請確認 OpenAI API 設定。';
+      return 'AI Proxy 驗證失敗，請確認 App 與後端使用相同的存取權杖。';
     }
     if (lowerMessage.includes('429') || lowerMessage.includes('quota')) {
       return 'OpenAI 額度不足或請求太頻繁，請稍後再試。';
+    }
+    if (lowerMessage.includes('413') || lowerMessage.includes('too large')) {
+      return '錄音檔太大，請縮短內容後分次輸入。';
+    }
+    if (
+      lowerMessage.includes('multipart') ||
+      lowerMessage.includes('audio file') ||
+      lowerMessage.includes('錄音檔')
+    ) {
+      return message || '錄音檔格式不正確，請重新錄音。';
+    }
+    if (lowerMessage.includes('504') || lowerMessage.includes('timed out')) {
+      return 'AI 服務回應逾時，辨識文字會保留，請稍後再試。';
     }
     if (lowerMessage.includes('network request failed') || lowerMessage.includes('failed to fetch')) {
       return '網路連線失敗，請確認手機網路後再試。';
@@ -1872,26 +2187,17 @@ export default function FormsScreen() {
   };
 
   const transcribeDailyAiAudio = async (uri: string, signal: AbortSignal) => {
-    const formData = new FormData();
-    formData.append('file', {
-      uri,
-      name: 'daily-report-input.m4a',
-      type: 'audio/m4a',
-    } as any);
-    formData.append('model', 'whisper-1');
-    formData.append('language', 'zh');
     const vocabularyPrompt = (WHISPER_PROMPT_VOCABULARY + ' ' + (userVocabulary || '')).trim();
-    if (vocabularyPrompt) formData.append('prompt', vocabularyPrompt.slice(0, 1200));
-
-    const response = await fetchAiTranscription(formData, { signal });
-    const data = await readDailyAiApiResponse(response);
-    const transcript = String(data?.text || '').trim();
-    if (!transcript) throw new Error('語音辨識沒有取得內容，請重新錄音。');
-    return transcript;
+    return transcribeAiAudioFile({
+      uri,
+      uploadName: 'daily-report-input.m4a',
+      language: 'zh',
+      prompt: vocabularyPrompt,
+      signal,
+    });
   };
 
   const requestDailyAiRows = async (sourceText: string, signal: AbortSignal): Promise<DailyAiRow[]> => {
-    const model = selectedModel === 'gpt-4o' ? 'gpt-4o' : 'gpt-4o-mini';
     const configuredVocabulary = (userVocabulary || '').trim().slice(0, 4000);
     const systemPromptParts = [
       '你是營造工地工作日誌整理助理。請把使用者描述的一整天工作內容，依不同工項、事件或待辦事項拆成多筆紀錄。',
@@ -1914,15 +2220,18 @@ export default function FormsScreen() {
       '只回傳 JSON 物件，格式為 {"rows":[{"work":"工作內容","desc":"說明","isGreen":false}]}'
     );
     const systemPrompt = systemPromptParts.join('\n');
-    const response = await fetchAiChat({
-        model,
-        response_format: { type: 'json_object' },
-        temperature: 0.2,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: sourceText },
-        ],
-      }, { signal });
+    const requestBody: Record<string, unknown> = {
+      model: selectedModel,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: sourceText },
+      ],
+    };
+    if (!selectedModel.includes('luna') && !selectedModel.includes('o1')) {
+      requestBody.temperature = 0.2;
+    }
+    const response = await fetchAiChat(requestBody, { signal });
     const data = await readDailyAiApiResponse(response);
     const fence = String.fromCharCode(96).repeat(3);
     const content = String(data?.choices?.[0]?.message?.content || '')
@@ -1946,10 +2255,134 @@ export default function FormsScreen() {
     return normalizedRows;
   };
 
+  const requestDailyAiFormattedRows = async (
+    sourceRows: DailyAiRow[],
+    signal: AbortSignal
+  ): Promise<DailyAiFormatRow[]> => {
+    const configuredVocabulary = (userVocabulary || '').trim().slice(0, 4000);
+    const systemPromptParts = [
+      '你是營造工地工作日誌的格式整理助理。請整理既有項目的文字格式，讓 A4 表格更整齊、容易閱讀。',
+      '必須遵守：',
+      '1. 項目數量與原始順序完全不變，不得合併、刪除或新增項目。',
+      '2. 不得刪除或改變任何日期、樓層、區域、材料編號、人數、數量、進度、時間及施工專有名詞。',
+      '3. work 只整理成精簡標題；desc 整理標點、空白與換行，多項細節可使用 1. 2. 3. 分點。',
+      '4. 不得補充使用者沒有提供的內容；如果原文已清楚，只做最小必要調整。',
+      '5. 只回傳 JSON 物件，格式為 {"rows":[{"work":"工作內容","desc":"說明"}]}。',
+    ];
+    if (configuredVocabulary) {
+      systemPromptParts.push(
+        '以下是首頁設定的專有名詞，只能用於拼字校正，不得把詞庫本身新增到工作日誌：',
+        '<terminology>',
+        configuredVocabulary,
+        '</terminology>'
+      );
+    }
+
+    const requestBody: Record<string, unknown> = {
+      model: selectedModel,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPromptParts.join('\n') },
+        {
+          role: 'user',
+          content: JSON.stringify({
+            rows: sourceRows.map((row, index) => ({
+              index: index + 1,
+              work: row.work,
+              desc: row.desc,
+            })),
+          }),
+        },
+      ],
+    };
+    if (!selectedModel.includes('luna') && !selectedModel.includes('o1')) {
+      requestBody.temperature = 0.1;
+    }
+
+    const response = await fetchAiChat(requestBody, { signal });
+    const data = await readDailyAiApiResponse(response);
+    const fence = String.fromCharCode(96).repeat(3);
+    const content = String(data?.choices?.[0]?.message?.content || '')
+      .replace(new RegExp(fence + 'json', 'gi'), '')
+      .split(fence)
+      .join('')
+      .trim();
+    if (!content) throw new Error('AI 沒有回傳格式整理結果。');
+
+    const parsed = JSON.parse(content);
+    const formattedRows = Array.isArray(parsed?.rows) ? parsed.rows : [];
+    if (formattedRows.length !== sourceRows.length) {
+      throw new Error('AI 回傳的項目數量不一致，為避免資料遺失，本次不會套用。');
+    }
+
+    return formattedRows.map((row: any, index: number) => {
+      const source = sourceRows[index];
+      const work = String(row?.work ?? '').trim();
+      const desc = String(row?.desc ?? '').trim();
+      return {
+        work: work || source.work,
+        desc: desc || source.desc,
+      };
+    });
+  };
+
   const applyDailyAiRows = (rows: DailyAiRow[]) => {
     dailyReportWebViewRef.current?.injectJavaScript(
       'window.applyAiRows(' + JSON.stringify(rows) + ', ' + JSON.stringify(dailyAiInsertMode) + '); true;'
     );
+  };
+
+  const applyDailyAiFormattedRows = (rows: DailyAiFormatRow[]) => {
+    dailyReportWebViewRef.current?.injectJavaScript(
+      'window.applyFormattedRows(' + JSON.stringify(rows) + '); true;'
+    );
+  };
+
+  const requestDailyAiFormatFromWebView = () => {
+    if (dailyAiProcessingMessage !== null || dailyAiIsRecording) return;
+    const controller = new AbortController();
+    dailyAiAbortControllerRef.current?.abort();
+    dailyAiAbortControllerRef.current = controller;
+    setDailyAiProcessingMessage('正在讀取目前工作項目...');
+    dailyReportWebViewRef.current?.injectJavaScript('window.sendRowsForAiFormat(); true;');
+  };
+
+  const handleDailyAiFormatRows = async (rawRows: unknown) => {
+    const controller = dailyAiAbortControllerRef.current;
+    if (!controller || controller.signal.aborted) return;
+    const sourceRows = Array.isArray(rawRows)
+      ? rawRows
+          .filter((row) => row && typeof row === 'object')
+          .map((row: any) => ({
+            work: String(row.work || '').trim(),
+            desc: String(row.desc || '').trim(),
+            isGreen: Boolean(row.isGreen),
+          }))
+      : [];
+    if (sourceRows.length === 0) {
+      dailyAiAbortControllerRef.current = null;
+      setDailyAiProcessingMessage(null);
+      Alert.alert('沒有可整理的項目', '請先新增至少一筆工作內容。');
+      return;
+    }
+
+    try {
+      setDailyAiProcessingMessage('AI 正在整理目前格式...');
+      const formattedRows = await requestDailyAiFormattedRows(sourceRows, controller.signal);
+      if (controller.signal.aborted) return;
+      applyDailyAiFormattedRows(formattedRows);
+      setDailyAiModalVisible(false);
+      Alert.alert('格式整理完成', `已整理 ${formattedRows.length} 筆項目；項目數量、順序及原始數字均已保留。`);
+    } catch (error) {
+      if ((error as Error)?.name !== 'AbortError') {
+        Alert.alert('AI 格式整理失敗', explainDailyAiError(error));
+      }
+    } finally {
+      if (dailyAiAbortControllerRef.current === controller) {
+        dailyAiAbortControllerRef.current = null;
+        setDailyAiProcessingMessage(null);
+      }
+    }
   };
 
   const completeDailyAiAnalysis = async (sourceText: string, controller: AbortController) => {
@@ -1991,21 +2424,37 @@ export default function FormsScreen() {
       setDailyAiIsRecording(false);
       const controller = new AbortController();
       dailyAiAbortControllerRef.current = controller;
-      setDailyAiProcessingMessage('正在辨識語音...');
+      let processingStage: 'stopping' | 'transcribing' | 'analyzing' = 'stopping';
       try {
-        await activeRecording.stopAndUnloadAsync();
-        const uri = activeRecording.getURI();
-        await Audio.setAudioModeAsync({ allowsRecordingIOS: false, playsInSilentModeIOS: true });
+        setDailyAiProcessingMessage('正在結束錄音...');
+        await activeRecording.stop();
+        const uri = activeRecording.uri;
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
         if (!uri) throw new Error('沒有取得錄音檔，請重新錄音。');
+
+        processingStage = 'transcribing';
+        setDailyAiProcessingMessage('正在辨識語音...');
         const transcript = await transcribeDailyAiAudio(uri, controller.signal);
+        if (controller.signal.aborted) return;
+
+        // 先保留辨識結果。即使後續 AI 整理失敗，使用者也不需要重新錄音。
         setDailyAiText(transcript);
+        processingStage = 'analyzing';
         await completeDailyAiAnalysis(transcript, controller);
       } catch (error) {
         if ((error as Error)?.name !== 'AbortError') {
-          Alert.alert('語音輸入失敗', explainDailyAiError(error));
+          const title = processingStage === 'stopping'
+            ? '錄音結束失敗'
+            : processingStage === 'transcribing'
+              ? '語音辨識失敗'
+              : '語音已辨識，但 AI 整理失敗';
+          const suffix = processingStage === 'analyzing'
+            ? '\n\n辨識文字已保留在輸入框，可修改後再按「AI 分析並填入」。'
+            : '';
+          Alert.alert(title, explainDailyAiError(error) + suffix);
         }
       } finally {
-        Audio.setAudioModeAsync({ allowsRecordingIOS: false, playsInSilentModeIOS: true }).catch(() => {});
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
         if (dailyAiAbortControllerRef.current === controller) {
           dailyAiAbortControllerRef.current = null;
           setDailyAiProcessingMessage(null);
@@ -2015,19 +2464,23 @@ export default function FormsScreen() {
     }
 
     try {
-      const permission = await Audio.requestPermissionsAsync();
-      if (permission.status !== 'granted') {
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
+      if (!permission.granted) {
         Alert.alert('需要麥克風權限', '請允許麥克風權限後再使用 AI 語音輸入。');
         return;
       }
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
       });
-      const result = await Audio.Recording.createAsync(Audio.RecordingOptionsPresets.HIGH_QUALITY);
-      dailyAiRecordingRef.current = result.recording;
+      await dailyAudioRecorder.prepareToRecordAsync();
+      dailyAudioRecorder.record();
+      dailyAiRecordingRef.current = dailyAudioRecorder;
       setDailyAiIsRecording(true);
     } catch (error) {
+      dailyAiRecordingRef.current = null;
+      setDailyAiIsRecording(false);
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       Alert.alert('無法開始錄音', explainDailyAiError(error));
     }
   };
@@ -2038,25 +2491,32 @@ export default function FormsScreen() {
     const activeRecording = dailyAiRecordingRef.current;
     dailyAiRecordingRef.current = null;
     if (activeRecording) {
-      await activeRecording.stopAndUnloadAsync().catch(() => {});
+      await activeRecording.stop().catch(() => {});
     }
-    await Audio.setAudioModeAsync({ allowsRecordingIOS: false, playsInSilentModeIOS: true }).catch(() => {});
+    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
     setDailyAiIsRecording(false);
     setDailyAiProcessingMessage(null);
     setDailyAiModalVisible(false);
   };
 
-  useEffect(() => {
-    return () => {
-      dailyAiAbortControllerRef.current?.abort();
-      dailyAiRecordingRef.current?.stopAndUnloadAsync().catch(() => {});
-    };
-  }, []);
+  useFocusEffect(useCallback(() => () => {
+    dailyAiAbortControllerRef.current?.abort();
+    dailyAiAbortControllerRef.current = null;
+    void dailyAiRecordingRef.current?.stop().catch(() => {});
+    dailyAiRecordingRef.current = null;
+    setDailyAiIsRecording(false);
+    setDailyAiProcessingMessage(null);
+    setDailyAiModalVisible(false);
+    void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+  }, []));
 
   useEffect(() => {
     const load = async () => {
       try {
-        const saved = await AsyncStorage.getItem(FORM_DEFAULTS_KEY);
+        const [saved, sessionRaw] = await Promise.all([
+          AsyncStorage.getItem(FORM_DEFAULTS_KEY),
+          AsyncStorage.getItem(FORM_SESSION_DRAFT_KEY),
+        ]);
         if (saved) {
           const parsed = JSON.parse(saved);
           if (parsed.company) setCompany(parsed.company);
@@ -2071,14 +2531,25 @@ export default function FormsScreen() {
           if (parsed.entryStorageLocation) setEntryStorageLocation(parsed.entryStorageLocation);
 
         }
+        if (sessionRaw) {
+          const session = JSON.parse(sessionRaw) as FormSessionDraft;
+          if (typeof session.floor === 'string') setFloor(session.floor);
+          if (typeof session.startTime === 'string') setStartTime(session.startTime);
+          if (typeof session.endTime === 'string') setEndTime(session.endTime);
+          if (typeof session.items === 'string') setItems(session.items);
+        }
       } catch (e) {
         console.log('載入表單預設值失敗', e);
+      } finally {
+        setFormDefaultsLoaded(true);
+        setFormSessionLoaded(true);
       }
     };
     load();
   }, []);
 
   useEffect(() => {
+    if (!formDefaultsLoaded) return;
     AsyncStorage.setItem(
       FORM_DEFAULTS_KEY,
       JSON.stringify({
@@ -2094,7 +2565,30 @@ export default function FormsScreen() {
         entryStorageLocation,
       })
     ).catch((e) => console.log('儲存表單預設值失敗', e));
-  }, [company, elevatorLocation, floor, items, applicant, entryUnit, entryInGate, entryOutGate, entryVehicleNo, entryItemName, entryQuantity, entryStorageLocation]);
+  }, [
+    applicant,
+    company,
+    elevatorLocation,
+    entryInGate,
+    entryItemName,
+    entryOutGate,
+    entryQuantity,
+    entryStorageLocation,
+    entryUnit,
+    entryVehicleNo,
+    formDefaultsLoaded,
+  ]);
+
+  useEffect(() => {
+    if (!formSessionLoaded) return;
+    const timer = setTimeout(() => {
+      const session: FormSessionDraft = { useDate, floor, startTime, endTime, items };
+      AsyncStorage.setItem(FORM_SESSION_DRAFT_KEY, JSON.stringify(session)).catch((error) => {
+        console.log('儲存表單工作階段草稿失敗', error);
+      });
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [endTime, floor, formSessionLoaded, items, startTime, useDate]);
 
   const handleGenerateElevatorPdf = async () => {
     
@@ -2115,9 +2609,10 @@ export default function FormsScreen() {
     setGenerating(true);
     try {
       const { uri } = await Print.printToFileAsync({ html, base64: false, width: 595, height: 842 });
+      const namedPdf = await createNamedPdfCopy(uri, `elevator_${useDate}`);
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
-        await Sharing.shareAsync(uri, {
+        await Sharing.shareAsync(namedPdf.uri, {
           mimeType: 'application/pdf',
           dialogTitle: '施工電梯使用申請單',
           UTI: 'com.adobe.pdf',
@@ -2136,7 +2631,7 @@ export default function FormsScreen() {
   const handleGenerateEntryExitPdf = async () => {
     
 
-    const [y, m, d] = useDate.split('-').map(Number);
+    const [, m, d] = useDate.split('-').map(Number);
     const [sh, sm] = startTime.split(':').map(Number);
     const [eh, em] = endTime.split(':').map(Number);
     const dateTimeRange = ` ${m} 月 ${d} 日 ${String(sh).padStart(2, '0')}時 ${String(sm).padStart(2, '0')} 分  ～ ${m} 月 ${d} 日 ${String(eh).padStart(2, '0')} 時 ${String(em).padStart(2, '0')} 分`;
@@ -2156,9 +2651,10 @@ export default function FormsScreen() {
     setGenerating(true);
     try {
       const { uri } = await Print.printToFileAsync({ html, base64: false, width: 595, height: 842 });
+      const namedPdf = await createNamedPdfCopy(uri, `entry_exit_${useDate}`);
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
-        await Sharing.shareAsync(uri, {
+        await Sharing.shareAsync(namedPdf.uri, {
           mimeType: 'application/pdf',
           dialogTitle: '材料/機具進出場申請單',
           UTI: 'com.adobe.pdf',
@@ -2174,64 +2670,30 @@ export default function FormsScreen() {
     }
   };
 
+  if (activeView === 'pdfTemplates' || activeView === 'savedPdf') {
+    return <PdfTemplateWorkspace
+      selection={activeView === 'savedPdf' ? pdfSelection : undefined} onBack={() => setActiveView('list')} />;
+  }
+
   if (activeView === 'list') {
     return (
-      <IosScreen>
-        <IosNavBar
-          mode="large"
-          title="各項表單"
-          subtitle="工地常用申請表單，填一次快速產生 PDF"
-        />
-        <ScrollView
-          contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: bottomInset }}
-          contentInsetAdjustmentBehavior="automatic"
-        >
-          {/* 新增的工作日誌入口 */}
-          <FormListCard
-            icon="document-text-outline"
-            title="工作日誌"
-            subtitle="每日日誌填寫表（完美對齊版）"
-            onPress={() => setActiveView('dailyReport')}
-          />
-          <FormListCard
-            icon="swap-vertical"
-            title="施工電梯（載貨）使用申請單"
-            subtitle="電梯進料 / 清運申請"
-            onPress={() => setActiveView('elevator')}
-          />
-          <FormListCard
-            icon="car-sport-outline"
-            title="材料/機具 進、出場申請單"
-            subtitle="材料或機具車輛進出場申請（三聯式）"
-            onPress={() => setActiveView('entryExit')}
-          />
-          <FormListCard
-            icon="images"
-            title="預埋件查驗照片表"
-            subtitle="拍照依序排版，自動產生查驗紀錄 PDF"
-            onPress={() => setActiveView('inspection')}
-          />
-
-          <FormListCard
-            icon="print"
-            title="各項查驗表格列印"
-            subtitle="產生表單供列印"
-            onPress={() => setActiveView('inspectionFormPrint')}
-          />
-          <FormListCard
-            icon="images-outline"
-            title="測量查驗照片排版"
-            subtitle="查驗照片快速排版生成"
-            onPress={() => setActiveView('measurementPhotoLayout')}
-          />
-          <FormListCard
-            icon="grid-outline"
-            title="座標/高程表格生成"
-            subtitle="座標與高程查驗表生成"
-            onPress={() => setActiveView('coordElevTableGen')}
-          />
-        </ScrollView>
-      </IosScreen>
+      <FormTemplateLibrary bottomInset={bottomInset}
+        onImport={() => setActiveView('pdfTemplates')}
+        onOpen={row => {
+          if (row.kind === 'pdf') {
+            setPdfSelection({ id: row.id, mode: 'filler' });
+            setActiveView('savedPdf');
+          } else {
+            setBuiltInTitle(row.name);
+            if (row.id !== 'dailyReport') setUseDate(localToday);
+            setActiveView(row.id);
+          }
+        }}
+        onEdit={id => {
+          setPdfSelection({ id, mode: 'editor' });
+          setActiveView('savedPdf');
+        }}
+      />
     );
   }
 
@@ -2241,31 +2703,57 @@ export default function FormsScreen() {
   if (activeView === 'dailyReport') {
     return (
       <IosScreen>
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <IosNavBar
-            title="工作日誌填寫"
-            leftExtra={
-              <IosNavIconButton accessibilityLabel="返回表單列表" onPress={() => setActiveView('list')}>
-                <Ionicons name="chevron-back" size={28} color={AppTheme.text} />
-              </IosNavIconButton>
-            }
-          />
+        <IosNavBar
+          title={builtInTitle}
+          subtitle="內容會自動保存"
+          showHome={false}
+          leftExtra={
+            <IosNavIconButton accessibilityLabel="返回表單列表" onPress={() => setActiveView('list')}>
+              <Ionicons name="chevron-back" size={28} color={AppTheme.accentSoft} />
+            </IosNavIconButton>
+          }
+        />
+        <KeyboardAvoidingView
+          style={styles.dailyReportKeyboardArea}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <ReportDateStrip
             selectedDate={dailyReportDate}
             onSelectDate={handleDailyReportDate}
             closeCalendarOnSelect
             footerText=""
+            collapsible
+            defaultCollapsed
           />
           <WebView
             ref={dailyReportWebViewRef}
-            originWhitelist={['*']}
+            originWhitelist={['https://site-daily-report.local']}
             source={{ html: DAILY_REPORT_HTML, baseUrl: 'https://site-daily-report.local/' }}
             domStorageEnabled
-            style={{ flex: 1, backgroundColor: AppTheme.panel }}
+            injectedJavaScript={WEBVIEW_KEYBOARD_AWARE_JS}
+            style={styles.dailyReportWebView}
+            contentInsetAdjustmentBehavior="never"
+            automaticallyAdjustContentInsets={false}
+            showsVerticalScrollIndicator={false}
+            onLoadEnd={() => {
+              dailyReportWebViewReadyRef.current = true;
+              if (!dailyReportSnapshotLoadedRef.current) return;
+              if (dailyReportSnapshotRef.current) void restoreDailyReportIntoWebView();
+              else requestCurrentDailyReportFromWebView();
+            }}
             // 接收來自 WebView 的 JS PostMessage
             onMessage={async (event) => {
               try {
                 const data = JSON.parse(event.nativeEvent.data);
+                if (data.type === 'dailyReportPersist') {
+                  try {
+                    await persistDailyReportSnapshot(data.payload || {});
+                  } catch (error) {
+                    console.log('保存工作日誌備份失敗', error);
+                    Alert.alert('工作日誌未保存', '無法將工作日誌或照片寫入 App 文件目錄，請再試一次。');
+                  }
+                  return;
+                }
                 if (data.type === 'fastInput') {
                   setDailyFastTargetId(data.fieldId);
                   setDailyFastText(data.value || '');
@@ -2274,6 +2762,10 @@ export default function FormsScreen() {
                 }
                 if (data.type === 'aiDailyInput') {
                   setDailyAiModalVisible(true);
+                  return;
+                }
+                if (data.type === 'aiDailyFormat') {
+                  await handleDailyAiFormatRows(data.rows);
                   return;
                 }
                 if (data.type === 'reportReady') {
@@ -2289,7 +2781,12 @@ export default function FormsScreen() {
                     width: 595,
                     height: 842 // 標準 A4 尺寸
                   });
-                  const namedPdf = createNamedPdfCopy(uri, data.filename);
+                  const namedPdf = await createNamedPdfCopy(uri, data.filename);
+                  const expectedFilename = preparePdfFileName(data.filename);
+                  const namedPdfFile = new File(namedPdf.uri);
+                  if (namedPdf.filename !== expectedFilename || !namedPdfFile.exists || namedPdfFile.size === 0) {
+                    throw new Error('工作日誌 PDF 的檔名或檔案內容驗證失敗。');
+                  }
                   const canShare = await Sharing.isAvailableAsync();
                   if (canShare) {
                     await Sharing.shareAsync(namedPdf.uri, {
@@ -2328,7 +2825,7 @@ export default function FormsScreen() {
                     </View>
                     <View>
                       <Text style={styles.dailyAiModalTitle}>AI 智慧輸入</Text>
-                      <Text style={styles.dailyAiModalSubtitle}>一次整理整天的工作內容</Text>
+                      <Text style={styles.dailyAiModalSubtitle}>建立新項目或整理目前格式</Text>
                     </View>
                   </View>
                   <TouchableOpacity
@@ -2338,6 +2835,45 @@ export default function FormsScreen() {
                   >
                     <Ionicons name="close" size={23} color={AppTheme.text} />
                   </TouchableOpacity>
+                </View>
+
+                <ScrollView
+                  style={styles.dailyAiModalScroll}
+                  contentContainerStyle={styles.dailyAiModalScrollContent}
+                  keyboardShouldPersistTaps="handled"
+                  showsVerticalScrollIndicator={false}
+                >
+                <View style={styles.dailyAiFormatCard}>
+                  <View style={styles.dailyAiFormatInfo}>
+                    <View style={styles.dailyAiFormatIcon}>
+                      <Ionicons name="color-wand-outline" size={20} color={AppTheme.accentSoft} />
+                    </View>
+                    <View style={styles.dailyAiFormatCopy}>
+                      <Text style={styles.dailyAiFormatTitle}>AI 自動整理目前格式</Text>
+                      <Text style={styles.dailyAiFormatDescription}>
+                        保留項目順序、樓層、數量與編號，只整理標題、標點及換行
+                      </Text>
+                    </View>
+                  </View>
+                  <TouchableOpacity
+                    style={[
+                      styles.dailyAiFormatButton,
+                      (dailyAiProcessingMessage !== null || dailyAiIsRecording) && styles.dailyAiButtonDisabled,
+                    ]}
+                    onPress={requestDailyAiFormatFromWebView}
+                    disabled={dailyAiProcessingMessage !== null || dailyAiIsRecording}
+                    accessibilityRole="button"
+                    accessibilityLabel="使用 AI 自動整理目前工作日誌格式"
+                  >
+                    <Ionicons name="sparkles" size={17} color={AppTheme.white} />
+                    <Text style={styles.dailyAiFormatButtonText}>整理目前格式</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.dailyAiSectionDivider}>
+                  <View style={styles.dailyAiDividerLine} />
+                  <Text style={styles.dailyAiDividerText}>或建立新的工作項目</Text>
+                  <View style={styles.dailyAiDividerLine} />
                 </View>
 
                 <Text style={styles.dailyAiSectionLabel}>填入方式</Text>
@@ -2429,6 +2965,7 @@ export default function FormsScreen() {
                     </TouchableOpacity>
                   </View>
                 )}
+                </ScrollView>
               </View>
             </KeyboardAvoidingView>
           </Modal>
@@ -2510,20 +3047,6 @@ export default function FormsScreen() {
     );
   }
 
-  if (activeView === 'inspection') {
-    return <InspectionPhotoForm onBack={() => setActiveView('list')} />;
-  }
-
-  if (activeView === 'inspectionFormPrint') {
-    return <HtmlWebViewForm title="各項查驗表格列印" assetModule={require('../../assets/html/inspectionFormPrint.html')} onBack={() => setActiveView('list')} />;
-  }
-  if (activeView === 'measurementPhotoLayout') {
-    return <HtmlWebViewForm title="測量查驗照片排版" assetModule={require('../../assets/html/measurementPhotoLayout.html')} onBack={() => setActiveView('list')} />;
-  }
-  if (activeView === 'coordElevTableGen') {
-    return <HtmlWebViewForm title="座標/高程表格生成" assetModule={require('../../assets/html/coordElevTableGen.html')} onBack={() => setActiveView('list')} />;
-  }
-
   if (activeView === 'entryExit') {
     return (
       <IosScreen>
@@ -2532,7 +3055,7 @@ export default function FormsScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <IosNavBar
-          title="進出場申請單"
+          title={builtInTitle}
           leftExtra={
             <IosNavIconButton
               accessibilityLabel="返回表單列表"
@@ -2543,7 +3066,7 @@ export default function FormsScreen() {
           }
         />
 
-        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: bottomInset }} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: formPadding }} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
           <PresetInput label="申請單位" placeholder="例如：思源營造" value={entryUnit} onChange={setEntryUnit} presetKey="@preset_entry_unit" />
 
           <PresetInput label="車號" placeholder="例如：ABC-1234" value={entryVehicleNo} onChange={setEntryVehicleNo} presetKey="@preset_entry_vehicle" />
@@ -2569,7 +3092,7 @@ export default function FormsScreen() {
           <PresetInput label="存放位置" placeholder="例如：3F、B2F 鋼筋置放區" value={entryStorageLocation} onChange={setEntryStorageLocation} presetKey="@preset_entry_storage" />
 
           <TouchableOpacity
-            style={[styles.generateButton, { backgroundColor: AppTheme.success, marginBottom: 12 }]}
+            style={[styles.generateButton, { backgroundColor: AppTheme.successStrong, marginBottom: 12 }]}
             onPress={() => setPreviewEntryExitVisible(true)}
           >
             <Ionicons name="eye-outline" size={20} color={AppTheme.white} />
@@ -2600,7 +3123,7 @@ export default function FormsScreen() {
             />
             <View style={{ flex: 1 }}>
               <WebView
-                originWhitelist={['*']}
+                originWhitelist={['https://site-daily-report.local']}
                 source={{ html: buildEntryExitFormHtml({
                   unit: entryUnit,
                   vehicleNo: entryVehicleNo,
@@ -2630,7 +3153,7 @@ export default function FormsScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <IosNavBar
-        title="電梯申請表格"
+        title={builtInTitle}
         leftExtra={
           <IosNavIconButton
             accessibilityLabel="返回表單列表"
@@ -2641,7 +3164,7 @@ export default function FormsScreen() {
         }
       />
 
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: bottomInset }} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: formPadding }} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
         <PresetInput label="申請廠商" placeholder="例如：測試營造有限公司" value={company} onChange={setCompany} presetKey="@preset_elevator_company" />
 
         <PresetInput label="電梯位置" placeholder="例如：C棟EC-2" value={elevatorLocation} onChange={setElevatorLocation} presetKey="@preset_elevator_location" />
@@ -2679,6 +3202,14 @@ export default function FormsScreen() {
 }
 
 const styles = StyleSheet.create({
+  dailyReportKeyboardArea: {
+    flex: 1,
+    backgroundColor: AppTheme.bg,
+  },
+  dailyReportWebView: {
+    flex: 1,
+    backgroundColor: AppTheme.bg,
+  },
   dailyAiModalOverlay: {
     flex: 1,
     backgroundColor: AppTheme.overlay,
@@ -2711,7 +3242,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 13,
-    backgroundColor: '#596bb0',
+    backgroundColor: AppTheme.accentStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2731,12 +3262,87 @@ const styles = StyleSheet.create({
     marginTop: 3,
   },
   dailyAiCloseButton: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: 18,
     backgroundColor: AppTheme.elevated,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  dailyAiModalScroll: {
+    flexShrink: 1,
+  },
+  dailyAiModalScrollContent: {
+    paddingBottom: 4,
+  },
+  dailyAiFormatCard: {
+    padding: 12,
+    borderRadius: 14,
+    borderCurve: 'continuous',
+    gap: 12,
+    backgroundColor: AppTheme.inset,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.borderSoft,
+  },
+  dailyAiFormatInfo: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  dailyAiFormatIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: AppTheme.accentMuted,
+  },
+  dailyAiFormatCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  dailyAiFormatTitle: {
+    color: AppTheme.text,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  dailyAiFormatDescription: {
+    color: AppTheme.textMuted,
+    fontSize: 12,
+    lineHeight: 17,
+    paddingTop: 3,
+  },
+  dailyAiFormatButton: {
+    minHeight: 46,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: AppTheme.accentDeep,
+  },
+  dailyAiFormatButtonText: {
+    color: AppTheme.white,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  dailyAiSectionDivider: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  dailyAiDividerLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: AppTheme.borderSoft,
+  },
+  dailyAiDividerText: {
+    color: AppTheme.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
   },
   dailyAiSectionLabel: {
     color: AppTheme.textSecondary,
@@ -2763,8 +3369,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
   },
   dailyAiModeButtonActive: {
-    backgroundColor: '#596bb0',
-    borderColor: '#7183c8',
+    backgroundColor: AppTheme.accentStrong,
+    borderColor: AppTheme.accent,
   },
   dailyAiModeText: {
     color: AppTheme.textSecondary,
@@ -2775,7 +3381,7 @@ const styles = StyleSheet.create({
     color: AppTheme.white,
   },
   dailyAiInput: {
-    minHeight: 156,
+    minHeight: 80,
     maxHeight: 230,
     borderRadius: 13,
     borderWidth: 1,
@@ -2820,13 +3426,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   dailyAiVoiceButtonRecording: {
-    backgroundColor: AppTheme.error,
+    backgroundColor: AppTheme.dangerStrong,
   },
   dailyAiAnalyzeButton: {
     flex: 1.15,
     minHeight: 50,
     borderRadius: 13,
-    backgroundColor: '#596bb0',
+    backgroundColor: AppTheme.accentStrong,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -2846,8 +3452,8 @@ const styles = StyleSheet.create({
     marginTop: 18,
     borderRadius: 13,
     borderWidth: 1,
-    borderColor: 'rgba(113,131,200,0.45)',
-    backgroundColor: 'rgba(89,107,176,0.14)',
+    borderColor: colorWithAlpha(AppTheme.accent, 0.45),
+    backgroundColor: colorWithAlpha(AppTheme.accent, 0.14),
     paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
@@ -2879,13 +3485,13 @@ const styles = StyleSheet.create({
   },
   dailyFastModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    backgroundColor: AppTheme.overlay,
     justifyContent: 'flex-end',
   },
   dailyFastModalContent: {
     backgroundColor: AppTheme.surface,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     maxHeight: '90%',
     minHeight: '68%',
     paddingBottom: 20,
@@ -2926,28 +3532,6 @@ const styles = StyleSheet.create({
     padding: 12,
     fontSize: 16,
   },
-  listCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    backgroundColor: AppTheme.card,
-    borderRadius: 12,
-    padding: 16,
-    minHeight: 72,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(84, 84, 88, 0.45)',
-  },
-  listCardIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: AppTheme.border,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  listCardTitle: { color: AppTheme.text, fontSize: 16, fontWeight: '600', letterSpacing: -0.3 },
-  listCardSubtitle: { color: AppTheme.textSecondary, fontSize: 13, marginTop: 3 },
-
   label: { fontSize: 13, fontWeight: '600', color: AppTheme.textSecondary, marginBottom: 8, marginTop: 16, letterSpacing: -0.08 },
   input: {
     backgroundColor: AppTheme.card,
@@ -2983,13 +3567,13 @@ const styles = StyleSheet.create({
   dateItem: { alignItems: 'center', width: 44 },
   dayOfWeekText: { fontSize: 12, color: AppTheme.textMuted, fontWeight: '600', marginBottom: 6 },
   dayCircle: { width: 34, height: 34, borderRadius: 17, justifyContent: 'center', alignItems: 'center' },
-  dayCircleSelected: { backgroundColor: AppTheme.accent },
+  dayCircleSelected: { backgroundColor: AppTheme.accentStrong },
   dayNumberText: { fontSize: 15, fontWeight: '600', color: AppTheme.textSecondary },
   dayNumberTextSelected: { color: AppTheme.white },
   fullDateDisplay: { fontSize: 14, fontWeight: '500', color: AppTheme.textSecondary, paddingHorizontal: 14, marginTop: 8, paddingBottom: 4 },
 
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center', alignItems: 'center', padding: 20 },
-  modalContent: { backgroundColor: AppTheme.card, borderRadius: 16, padding: 20, width: '100%', maxWidth: 400 },
+  modalOverlay: { flex: 1, backgroundColor: AppTheme.overlay, justifyContent: 'center', alignItems: 'center', padding: 20 },
+  modalContent: { backgroundColor: AppTheme.card, borderRadius: 24, padding: 20, width: '100%', maxWidth: 400 },
   modalTitle: { fontSize: 18, fontWeight: '700', color: AppTheme.text, marginBottom: 16, textAlign: 'center' },
   monthNavRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
   monthTitle: { fontSize: 18, fontWeight: '700', color: AppTheme.text },
@@ -2998,7 +3582,7 @@ const styles = StyleSheet.create({
   weekdayHeaderText: { flex: 1, textAlign: 'center', color: AppTheme.textMuted, fontSize: 12, fontWeight: '600' },
   calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
   calendarDay: { width: '14.28%', aspectRatio: 1, justifyContent: 'center', alignItems: 'center', borderRadius: 8 },
-  calendarDaySelected: { backgroundColor: AppTheme.accent },
+  calendarDaySelected: { backgroundColor: AppTheme.accentStrong },
   calendarDayText: { color: AppTheme.text, fontSize: 15, fontWeight: '500' },
   modalCloseButton: { backgroundColor: AppTheme.accentStrong, paddingVertical: 14, borderRadius: 12, alignItems: 'center', marginTop: 8 },
   modalCloseButtonText: { color: 'white', fontSize: 16, fontWeight: '700' },

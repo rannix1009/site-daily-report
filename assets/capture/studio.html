@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; worker-src blob:; font-src data: blob:; connect-src blob:">
+<title>高畫質圖片擷取</title>
+<style>
+:root{color-scheme:dark;/* THEME */}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:15px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow:hidden;-webkit-text-size-adjust:100%}
+body{user-select:none;-webkit-user-select:none}
+[hidden]{display:none!important}
+h1,h2,p{margin:0}h1{font-size:22px;letter-spacing:.5px}h2{font-size:19px}
+p{line-height:1.6;color:var(--textMuted);font-size:14px}
+button,input{font:inherit;color:inherit;border-radius:11px;border:1px solid var(--border);background:var(--card);padding:0 10px;height:44px}
+button{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:600;white-space:nowrap;cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.38;cursor:default}button:active:not(:disabled){filter:brightness(1.24)}
+button:focus-visible,input:focus{outline:2px solid var(--accentSoft)}
+input{font-size:16px;user-select:text;-webkit-user-select:text;min-width:0}
+svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.plain{background:none;border-color:transparent;color:var(--accentSoft)}
+.icon{width:42px;height:42px;padding:0;flex:none}
+.primary{background:var(--accent);color:var(--textOnPrimary);border-color:transparent;font-weight:700}
+button[aria-pressed=true]{color:var(--accentSoft);background:var(--accentMuted);border-color:var(--accent)}
+.flex{display:flex;align-items:center;gap:7px}.spread{justify-content:space-between}
+.stack{display:grid;gap:12px}.equal{display:flex;gap:7px}.equal button{flex:1;min-width:0}
+#start{height:100%;overflow:auto;display:flex;padding:20px}
+#welcome{width:100%;max-width:430px;margin:auto;text-align:center;display:grid;gap:15px}
+#sketch{background:radial-gradient(var(--border) .8px,transparent .8px) center/13px 13px,var(--surface);width:100%;height:clamp(118px,25vh,218px);border-radius:18px;border:1px solid var(--border);color:var(--textMuted);stroke-width:1.4}
+#welcome .source{height:56px;font-size:16px;border-radius:13px}
+#edit{display:flex;height:100%;flex-direction:column}
+#bar,#zooms{padding:2px 7px;gap:0}
+#bar button,#zooms button{height:40px;padding:0 8px}
+#filename{max-width:42%;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;font-size:13px;color:var(--textMuted)}
+#pageIndex{width:50px;text-align:center;height:35px;padding:0 3px;font-variant-numeric:tabular-nums}
+#pager{gap:0;font-size:14px}#pager span{padding:0 3px}
+#stage{min-height:100px;position:relative;flex:1;background:var(--inset);touch-action:none;overflow:hidden;cursor:crosshair}
+#viewport{position:absolute;inset:0;width:100%;height:100%;touch-action:none;-webkit-touch-callout:none}
+#percent{font-variant-numeric:tabular-nums;color:var(--textMuted);font-size:13px;min-width:43px;text-align:center}
+#tools{display:grid;grid-template-columns:repeat(6,1fr);gap:3px;padding:0 7px}
+#tools button{flex-direction:column;gap:4px;padding:0;font-size:12px;height:58px;min-width:0;border-color:transparent;background:transparent}
+#tools button[aria-pressed=true]{border-color:var(--accent);background:var(--accentMuted)}
+#stylebar{padding:2px 10px;justify-content:center;gap:5px}
+#stylebar button{height:38px;width:38px;background:none;padding:0;border-color:transparent}
+#stylebar button[aria-pressed=true]{border-color:var(--accent)}
+.swatch{width:23px;height:23px;border-radius:50%;display:block}
+#hint{font-size:13px;text-align:center;min-height:29px;line-height:1.45;padding:4px 6px}
+#bottom{background:var(--surface);border-top:1px solid var(--border);padding:8px 12px;gap:12px}
+#next{min-width:112px;height:48px;font-size:16px}
+#bottom.pdf{display:grid;grid-template-columns:1fr 1fr;gap:5px 9px}
+#bottom.pdf>div{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between}
+#allPages{height:48px;color:var(--accentSoft);font-size:16px}
+#batch h2{font-size:18px}
+#batch .equal{margin-top:7px}
+#batch .equal button{padding:0 3px}
+#batch label{display:flex;gap:10px;align-items:center;min-height:40px}
+#batch input{width:21px;height:21px;accent-color:var(--accent);flex:none;margin:0}
+#batchInfo{color:var(--accentSoft);font-weight:650}
+#batchStatus{color:var(--accentSoft);overflow-wrap:anywhere}
+#batchActions{display:grid;gap:8px}
+#batchActions button{white-space:normal;min-height:46px;height:auto;padding:9px}
+#progress{max-width:90vw;white-space:pre-line;text-align:center}
+#summary{font-size:14px;font-weight:650;line-height:1.6}
+#pixels{display:block;font-size:13px;color:var(--textMuted);font-variant-numeric:tabular-nums}
+dialog{padding:0;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:20px 20px 0 0;position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,540px);max-width:none;max-height:97%;overflow:auto;overscroll-behavior:contain}
+dialog::backdrop{background:rgba(0,0,0,.58)}
+.panel{padding:14px 16px 16px;display:grid;gap:14px}
+#note{margin:auto;border-radius:18px;width:min(94%,420px);inset:0;transform:translateY(-8vh)}
+#note button,#export button{min-height:44px}
+#preview{height:clamp(82px,24vh,260px);background:var(--inset);border-radius:12px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#preview canvas{max-width:100%;max-height:100%;object-fit:contain}
+#outSize{text-align:center;color:var(--accentSoft);font-weight:650;font-size:16px;font-variant-numeric:tabular-nums}
+#mode{font-size:13px;color:var(--textMuted);text-align:center;margin-top:5px}
+#budget{font-size:13px;color:var(--textMuted)}
+#budget summary{cursor:pointer;padding:5px 0;color:var(--accentSoft)}
+#levels{margin:6px 0}
+#levels button{padding:0 2px;font-size:13px}
+#quality button,#format button{padding:0 3px}
+#quality,#format{margin-top:7px}
+#limit{color:var(--danger);font-size:14px}
+#fitSize{width:100%;margin-top:7px}
+#busy{position:fixed;inset:0;background:rgba(0,0,0,.6);display:grid;place-content:center;gap:10px;z-index:5}
+#meter{accent-color:var(--accent);width:100%;height:8px}
+#busy p,#toast{padding:12px 16px;background:var(--card);border-radius:12px;color:var(--text);border:1px solid var(--border)}
+#toast{position:fixed;bottom:15%;left:50%;transform:translateX(-50%);width:max-content;max-width:92%;font-size:14px;box-shadow:0 4px 24px #0006;pointer-events:none;z-index:8}
+@media(max-width:365px){#bar .icon,#zooms .icon{width:35px}#bar,#zooms{font-size:13px;padding:1px 4px}#stylebar{gap:1px}#pager span{padding:0}#pageIndex{width:39px}.panel{padding:12px}}
+@media(max-height:530px){#hint{display:none}#tools button{height:45px;gap:1px}#bottom{padding:4px 8px}#next{height:40px}#preview{height:78px}.panel{gap:9px}#edit{overflow:auto}}
+</style>
+</head>
+<body>
+<main id="start">
+  <section id="welcome">
+    <svg id="sketch" viewBox="0 0 330 175" aria-hidden="true">
+      <g opacity=".68"><path d="M42 27H287V148H42ZM49 34H280V141H49ZM121 34V79H49M121 105V141M188 34V141M188 107H245M269 107H280M76 79V141M121 79A26 26 0 0 1 147 105H121M245 107V83A24 24 0 0 1 269 107M206 34V74H280M215 34V74M224 34V74M233 34V74M242 34V74M251 34V74M260 34V74M269 34V74"/>
+      <path d="M26 27V148M21 27H32M21 148H32M42 159H287M42 154V165M287 154V165M85 17V151M170 15V156M258 18V151" stroke-dasharray="3 4"/></g>
+      <g stroke="var(--accent)"><rect x="91" y="48" width="137" height="78" fill="var(--accentMuted)" stroke-dasharray="5 4"/>
+      <path stroke-width="4" d="M91 61V48H104M215 48H228V61M228 113V126H215M104 126H91V113"/></g>
+    </svg>
+    <div><h1>框選圖面或整份轉圖</h1><p style="margin-top:7px">擷取局部細節，或將 PDF 每一頁轉成圖片。<br>檔案只在本機處理，原圖保持不變。</p></div>
+    <div class="stack">
+      <button id="file" class="source primary"><svg viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v12H3ZM3 10h18"/></svg>開啟 PDF 或圖片</button>
+      <button id="photo" class="source"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.6"/><path d="m4 18 6-5 3 3 4-5 4 5"/></svg>從相簿選取</button>
+    </div>
+    <p>支援 PDF、JPG、PNG，單檔上限 48 MB<br>DWG 請先轉為 PDF</p>
+    <button id="demo" class="plain">用範例圖試試 ›</button>
+    <button id="resume" hidden>返回目前的圖面</button>
+  </section>
+</main>
+<input id="browse" type="file" hidden>
+<main id="edit" hidden>
+  <div class="flex spread" id="bar">
+    <button class="plain" id="change">更換</button>
+    <span id="filename"></span>
+    <div id="pager" class="flex">
+      <button class="plain icon" id="prevPage" aria-label="上一頁"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+      <input id="pageIndex" aria-label="頁碼" inputmode="numeric" enterkeyhint="go"><span id="pages"></span>
+      <button class="plain icon" id="nextPage" aria-label="下一頁"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+    </div>
+    <div class="flex" style="gap:0">
+      <button class="plain icon" id="undo" aria-label="上一步"><svg viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M3 11h11q6 0 6 7"/></svg></button>
+      <button class="plain icon" id="redo" aria-label="下一步"><svg viewBox="0 0 24 24"><path d="m15 5 6 6-6 6m6-6H10q-6 0-6 7"/></svg></button>
+    </div>
+  </div>
+  <section id="stage"><canvas id="viewport" aria-label="拖曳框選圖面，雙指縮放與移動"></canvas></section>
+  <div id="zooms" class="flex spread">
+    <button id="full" class="plain">選取整頁</button>
+    <div class="flex" style="gap:0"><button id="minus" class="plain icon" aria-label="縮小"><svg viewBox="0 0 24 24"><path d="M4 12h16"/></svg></button>
+      <span id="percent"></span>
+      <button id="plus" class="plain icon" aria-label="放大"><svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></svg></button>
+    </div>
+    <button id="fit" class="plain">看全圖</button>
+  </div>
+  <div id="tools" role="group" aria-label="編輯工具">
+    <button data-tool="crop"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/><rect x="8" y="8" width="8" height="8" stroke-dasharray="2 3"/></svg>框選</button>
+    <button data-tool="pan"><svg viewBox="0 0 24 24"><path d="M3 12h18M12 3v18M6 9l-3 3 3 3m12-6 3 3-3 3M9 6l3-3 3 3M9 18l3 3 3-3"/></svg>移動</button>
+    <button data-tool="arrow"><svg viewBox="0 0 24 24"><path d="M4 20 20 4M9 4h11v11"/></svg>箭頭</button>
+    <button data-tool="circle"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="10" ry="8"/></svg>圈選</button>
+    <button data-tool="text"><svg viewBox="0 0 24 24"><path d="M4 8V4h16v4M12 4v16M8 20h8"/></svg>文字</button>
+    <button data-tool="dim"><svg viewBox="0 0 24 24"><path d="M2 5v14M22 5v14M5 12h14M8 9l-3 3 3 3m8-6 3 3-3 3"/></svg>尺寸</button>
+  </div>
+  <div id="stylebar" class="flex" hidden></div>
+  <p id="hint"></p>
+  <footer id="bottom" class="flex spread">
+    <div><div id="summary"></div><span id="pixels"></span></div>
+    <button id="allPages" hidden><svg viewBox="0 0 24 24"><rect x="3" y="7" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v12M4 18l5-5 3 3 2-2 3 3"/><circle cx="13" cy="11" r="1"/></svg>整份轉圖</button>
+    <button id="next" class="primary">預覽輸出<svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+  </footer>
+</main>
+<dialog id="batch" aria-labelledby="batchTitle"><div class="panel">
+  <header class="flex spread"><h2 id="batchTitle">整份 PDF 轉圖片</h2><button id="batchBack" class="plain">返回</button></header>
+  <div><div id="batchInfo"></div><p>依頁碼輸出完整頁面，忽略局部框選，原檔保持不變。</p></div>
+  <div><strong>圖片格式</strong><div class="equal" id="batchFormats">
+    <button data-format="png">PNG・線條清晰</button><button data-format="jpg">JPG・較省空間</button>
+  </div></div>
+  <div><strong>每頁畫質（PPI）</strong><div class="equal" id="batchQuality">
+    <button>150</button><button>300</button><button>600</button><button>1200</button>
+  </div></div>
+  <div>
+    <label id="includeMarks"><input id="batchMarks" type="checkbox">包含我在此 PDF 加上的標註</label>
+    <label><input id="batchFit" type="checkbox" checked>僅超過尺寸上限的頁面等比例縮小</label>
+    <p id="batchHint"></p>
+  </div>
+  <p id="batchStatus" role="status" hidden></p>
+  <div id="batchActions">
+    <button id="batchResume" hidden></button>
+    <button id="batchPhotos" class="primary">全部存入相簿</button>
+    <button id="batchZip">分享 ZIP</button>
+  </div>
+</div></dialog>
+<dialog id="note"><form class="panel" id="textForm">
+  <h2 id="noteTitle"></h2><p id="noteHelp"></p>
+  <input id="label" maxlength="60" autocomplete="off" aria-label="標註內容" enterkeyhint="done">
+  <div class="equal"><button type="button" id="cancel">取消</button><button id="confirm" class="primary" type="submit">加入</button></div>
+</form></dialog>
+<dialog id="export"><div class="panel">
+  <header class="flex spread"><h2>預覽輸出</h2><button class="plain" id="back">返回編輯</button></header>
+  <div id="preview"></div><div><div id="outSize"></div><div id="mode"></div></div>
+  <div><strong id="qualityTitle">輸出畫質（PPI）</strong><div class="equal" id="quality">
+    <button>150</button><button>300</button><button>600</button><button>1200</button>
+  </div></div>
+  <div><strong>檔案格式</strong><div class="equal" id="format"><button>PNG</button><button>JPG</button><button>PDF</button></div></div>
+  <details id="budget"><summary id="budgetLabel">調整輸出上限</summary>
+    <div id="levels" class="equal"><button>標準</button><button>高畫質</button><button>超高畫質</button><button>專業</button></div>
+    上限依序為 1,600 萬、3,200 萬、6,400 萬、3.2 億像素。選擇較小上限可節省空間，不會放大原圖。
+  </details>
+  <div id="oversize"><div id="limit"></div><button id="fitSize"></button></div>
+  <p id="explain"></p>
+  <div class="equal"><button id="save">儲存相簿</button><button class="primary" id="share">分享・LINE</button></div>
+</div></dialog>
+<div id="busy" hidden><p role="status" id="progress"></p>
+  <progress id="meter" value="0" max="1" hidden></progress>
+  <button id="stopOutput" hidden>取消輸出</button>
+</div>
+<div id="toast" role="status" hidden></div>
+<!-- SCRIPTS -->
+</body></html>

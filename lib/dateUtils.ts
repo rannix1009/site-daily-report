@@ -71,3 +71,13 @@ export const formatRocDate = (input: Date | string): string => {
   const rocYear = date.getFullYear() - 1911;
   return `${rocYear}.${date.getMonth() + 1}.${date.getDate()}`;
 };
+export function formatYearMonthDay(timestamp: number) {
+  return getLocalDateString(new Date(timestamp));
+}
+
+export function replaceTimestampDate(timestamp: number, day: string) {
+  const [year, month, date] = day.split('-').map(Number);
+  const result = new Date(timestamp);
+  result.setFullYear(year, month - 1, date);
+  return result.getTime();
+}

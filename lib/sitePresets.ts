@@ -4,6 +4,8 @@
  * - 支援：改名、排序、隱藏、系統類不可刪、自訂分類
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { restoreTagColor, SITE_PRESET_COLORS } from '@/constants/tag-colors';
+import { normalizePresetItemSystem, type PresetItemSystem } from './sitePresetItem';
 
 export const SITE_PRESETS_KEY = 'sitePresets_v1';
 
@@ -40,6 +42,7 @@ export type SitePresetCategory = {
   id: string;
   title: string;
   items: string[];
+  itemSystems?: (PresetItemSystem | null)[];
   order: number;
   /** false = 主畫面暫時隱藏 */
   visible: boolean;
@@ -59,7 +62,13 @@ export type SitePresetsStore = {
   updatedAt: number;
 };
 
-const DEFAULT_COLORS = ['#a8733d', '#8a6a4a', '#6b5744', '#c9955a', '#9a8778', '#7d9b6a', '#b8895c', '#c46b5a'];
+export function supportsPresetItemSystems(category: Pick<SitePresetCategory, 'kind' | 'role'>) {
+  return category.kind === 'preset' &&
+    category.role !== 'project' && category.role !== 'building' &&
+    category.role !== 'embedType' && category.role !== 'mjType' && category.role !== 'pmjType';
+}
+
+const DEFAULT_COLORS = SITE_PRESET_COLORS;
 
 /** 埋件類型代碼（不含前綴；前綴為 MJ- 或 PMJ-） */
 export const DEFAULT_EMBED_TYPE_CODES = [
@@ -213,7 +222,7 @@ export function createDefaultCategories(): SitePresetCategory[] {
 
 /** 確保舊資料也有系統「埋件類型」分類；代碼正規化為不含前綴 */
 export function ensureEmbedTypeCategory(cats: SitePresetCategory[]): SitePresetCategory[] {
-  let list = [...cats];
+  const list = sortCategories(cats);
   const oldEmbedIdx = list.findIndex(c => c.role === 'embedType' || c.id === 'embedType');
   let migratedItems: string[] = [];
   
@@ -261,7 +270,7 @@ export function ensureEmbedTypeCategory(cats: SitePresetCategory[]): SitePresetC
     list[pmjIdx] = { ...list[pmjIdx], system: true, role: 'pmjType', items: uniq };
   }
 
-  return reindexOrders(list);
+  return list.map((category, order) => ({ ...category, order }));
 }
 
 /** 確保舊資料也有系統「材料編號」分類 */
@@ -286,7 +295,7 @@ export function ensureMaterialCodeCategory(cats: SitePresetCategory[]): SitePres
   return reindexOrders(next);
 }
 
-export function sortCategories(cats: SitePresetCategory[]): SitePresetCategory[] {
+export function sortCategories<T extends SitePresetCategory>(cats: T[]): T[] {
   return [...cats].sort((a, b) => a.order - b.order);
 }
 
@@ -487,17 +496,21 @@ function normalizeCategory(raw: any, index: number): SitePresetCategory | null {
           'materialCode',
         ].includes(id);
 
+  const items = Array.isArray(raw.items) ? raw.items.map(String) : Array.isArray(raw.options) ? raw.options.map(String) : [];
+  const itemSystems = Array.isArray(raw.itemSystems) && supportsPresetItemSystems({ kind, role })
+    ? items.map((_: string, itemIndex: number) => normalizePresetItemSystem(raw.itemSystems[itemIndex])) : undefined;
   return {
     id,
     title: String(raw.title || '未命名'),
-    items: Array.isArray(raw.items) ? raw.items.map(String) : Array.isArray(raw.options) ? raw.options.map(String) : [],
+    items,
+    itemSystems: itemSystems?.some(Boolean) ? itemSystems : undefined,
     order: typeof raw.order === 'number' ? raw.order : index,
     // 明確布林：避免 JSON／舊資料把 false 弄丟
     visible: raw.visible === false || raw.visible === 'false' || raw.visible === 0 ? false : true,
     system,
     kind,
     role,
-    color: raw.color || DEFAULT_COLORS[index % DEFAULT_COLORS.length],
+    color: restoreTagColor(raw.color, DEFAULT_COLORS[index % DEFAULT_COLORS.length]),
   };
 }
 
@@ -606,7 +619,7 @@ async function migrateFromLegacy(): Promise<SitePresetCategory[]> {
               system: false,
               kind: 'preset',
               role: null,
-              color: color || DEFAULT_COLORS[cats.length % DEFAULT_COLORS.length],
+              color: restoreTagColor(color, DEFAULT_COLORS[cats.length % DEFAULT_COLORS.length]),
             });
           }
         }
@@ -666,6 +679,8 @@ export async function saveSitePresets(categories: SitePresetCategory[]): Promise
     return {
       ...c,
       items,
+      itemSystems: supportsPresetItemSystems(c) && c.itemSystems?.some(Boolean)
+        ? items.map((_, index) => normalizePresetItemSystem(c.itemSystems?.[index])) : undefined,
       visible: c.visible === false || c.visible === ('false' as unknown as boolean) ? false : true,
     };
   });

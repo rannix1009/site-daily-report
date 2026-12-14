@@ -1,0 +1,238 @@
+const CaptureRender = ((G, assets) => {
+  'use strict';
+  let writerReady, resources, workerUrl;
+  // PDF.js 5.4 shares its page map within a module. Keep the original
+  // document independent while a replacement is being opened and checked.
+  const idleReaders = [];
+  const moduleUrl = source => URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+  const bytes = base64 => {
+    if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(base64);
+    const binary = atob(base64), array = new Uint8Array(binary.length);
+    for (let i = 0; i < array.length; i++) array[i] = binary.charCodeAt(i);
+    return array;
+  };
+  function resource(group, name) {
+    resources ||= JSON.parse(assets.resources);
+    const value = resources[group]?.[name];
+    if (typeof value !== 'string') throw new Error('找不到圖面字型或顯示資源。');
+    return bytes(value);
+  }
+  async function reader() {
+    if (idleReaders.length) return idleReaders.pop();
+    const url = moduleUrl(assets.renderer);
+    try {
+      const runtime = await import(url);
+      workerUrl ||= moduleUrl(assets.worker);
+      runtime.GlobalWorkerOptions.workerSrc = workerUrl;
+      return runtime;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  async function writer() {
+    if (!writerReady) writerReady = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = moduleUrl(assets.writer);
+      script.onload = () => { URL.revokeObjectURL(script.src); resolve(window.PDFLib); };
+      script.onerror = () => { URL.revokeObjectURL(script.src); reject(new Error('無法載入 PDF 輸出工具。')); };
+      document.head.append(script);
+    });
+    return writerReady;
+  }
+  async function open(file) {
+    if (!file.pdf) {
+      const photo = new Image();
+      const uri = URL.createObjectURL(new Blob([file.bytes], { type: file.mime || 'image/jpeg' }));
+      try {
+        photo.src = uri;
+        await photo.decode();
+        if (!photo.naturalWidth || !photo.naturalHeight) throw new Error();
+      } catch {
+        throw new Error('無法開啟這張圖片，請改用 JPG 或 PNG。');
+      } finally { URL.revokeObjectURL(uri); }
+      return { count: 1, at: async () => ({ ...G.bounds(photo.naturalWidth, photo.naturalHeight), photo, pdf: false }),
+        close() { photo.removeAttribute('src'); } };
+    }
+    const lib = await reader();
+    let task, closing;
+    function close() {
+      return closing ||= Promise.resolve().then(() => task?.destroy()).then(() => {
+        idleReaders.push(lib);
+      }, () => {});
+    }
+    const options = {
+      data: file.bytes, isEvalSupported: false, useWorkerFetch: false, useSystemFonts: true,
+      CMapReaderFactory: class {
+        async fetch({ name }) { return { cMapData: resource('cmaps', name + '.bcmap'), isCompressed: true }; }
+      },
+      StandardFontDataFactory: class {
+        async fetch({ filename }) { return resource('standard_fonts', filename); }
+      },
+      WasmFactory: class {
+        async fetch({ filename }) { return resource('wasm', filename); }
+      },
+    };
+    try {
+      task = lib.getDocument(options);
+      const doc = await task.promise;
+      return {
+        count: doc.numPages,
+        async at(index) {
+          const pdfPage = await doc.getPage(index);
+          const size = pdfPage.getViewport({ scale: 1 });
+          if (!(size.width > 0 && size.height > 0 && Number.isFinite(size.width + size.height))) throw new Error('頁面尺寸無效。');
+          return { ...G.bounds(size.width, size.height), pdfPage, pdf: true };
+        },
+        close,
+      };
+    } catch (error) {
+      await close();
+      throw new Error(error?.name === 'PasswordException' ? '請先解除 PDF 密碼保護。' : '無法開啟 PDF，請確認檔案完整。');
+    }
+  }
+  function surface(w, h) {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    if (!canvas.getContext('2d')) throw new Error('記憶體不足，請縮小範圍或降低畫質。');
+    return canvas;
+  }
+  function release(canvas) {
+    if (canvas) { canvas.width = 0; canvas.height = 0; }
+  }
+  // Render just this rectangle, even at 1200 PPI. The viewport includes
+  // CropBox, UserUnit and the PDF's own page rotation.
+  async function region(page, rect, { width, height }, marks = []) {
+    const canvas = surface(width, height);
+    try {
+      const ctx = canvas.getContext('2d');
+      const sx = width / rect.w, sy = height / rect.h;
+      if (page.pdf) {
+        const viewport = page.pdfPage.getViewport({ scale: sx });
+        await page.pdfPage.render({
+          canvas, viewport, transform: [1, 0, 0, sy / sx, -rect.x * sx, -rect.y * sy],
+          background: 'white',
+        }).promise;
+      } else {
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 0, width, height);
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(page.photo, rect.x, rect.y, rect.w, rect.h, 0, 0, width, height);
+      }
+      ctx.setTransform(sx, 0, 0, sy, -rect.x * sx, -rect.y * sy);
+      for (const mark of marks) drawMark(ctx, mark);
+      return canvas;
+    } catch (error) { release(canvas); throw error; }
+  }
+
+  function drawMark(ctx, mark) {
+    const { kind, a, b, color, weight, text } = mark;
+    const length = G.distance(a, b);
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = ctx.fillStyle = color;
+    ctx.lineWidth = weight;
+    function label(point) {
+      ctx.font = 'bold ' + (6 * weight) + 'px -apple-system, "PingFang TC", sans-serif';
+      ctx.textAlign = kind === 'text' ? 'left' : 'center';
+      ctx.textBaseline = 'middle';
+      ctx.strokeStyle = 'white';
+      ctx.lineWidth = 1.45 * weight;
+      ctx.strokeText(text, point.x, point.y);
+      ctx.fillText(text, point.x, point.y);
+    }
+    if (kind === 'text') label(a);
+    if (kind === 'circle') {
+      const c = G.mid(a, b);
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+    if (kind === 'arrow' || kind === 'dim') {
+      const angle = Math.atan2(b.y - a.y, b.x - a.x);
+      const head = Math.min(length * 0.32, weight * 4.5);
+      function tip(p, angle) {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(angle);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-head, head * 0.45);
+        ctx.lineTo(-head, -head * 0.45);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      tip(b, angle);
+      if (kind === 'dim') {
+        tip(a, angle + Math.PI);
+        if (text) label(G.mid(a, b));
+      }
+    }
+    ctx.restore();
+  }
+
+  async function encode(page, rect, marks, plan, format) {
+    if (plan.tooLarge) throw new Error('請縮小框選範圍或降低畫質。');
+    const canvas = await region(page, rect, plan, marks);
+    let image;
+    try {
+      const mime = format === 'png' ? 'image/png' : 'image/jpeg';
+      image = await new Promise(resolve => canvas.toBlob(resolve, mime, 0.985));
+      if (!image || image.type !== mime) throw new Error('無法產生圖片，請縮小範圍。');
+    } finally { release(canvas); }
+    const pixels = new Uint8Array(await image.arrayBuffer());
+    if (format !== 'pdf') return G.setDensity(pixels, format, plan.ppi);
+    // Only include the rendered crop in the file. Cropped-out source material
+    // must not be recoverable by expanding a PDF clipping rectangle.
+    const lib = await writer();
+    const doc = await lib.PDFDocument.create();
+    const embedded = await doc.embedJpg(pixels);
+    const width = plan.paperWidth, height = plan.paperHeight;
+    doc.addPage([width, height]).drawImage(embedded, { x: 0, y: 0, width, height });
+    return new Blob([await doc.save()], { type: 'application/pdf' });
+  }
+
+  // A real, offline vector drawing lets people try the tool before importing.
+  async function sample() {
+    const { PDFDocument, rgb, degrees } = await writer();
+    const doc = await PDFDocument.create();
+    const ink = rgb(.12,.2,.28), blue = rgb(.12,.35,.69), grid = rgb(.78,.83,.87);
+    for (let i = 1; i <= 2; i++) {
+      const p = doc.addPage([612, 432]);
+      const line = (x, y, x2, y2, thickness = 1, color = ink) =>
+        p.drawLine({ start: { x, y }, end: { x: x2, y: y2 }, thickness, color });
+      const text = (s, x, y, size, color = ink) => p.drawText(s, { x, y, size, color });
+      for (let x = 30; x <= 582; x += 12) line(x, 82, x, 365, .3, grid);
+      for (let y = 82; y <= 365; y += 12) line(30, y, 582, y, .3, grid);
+      text('C1   /   ' + (28 + i) + 'F', 32, 388, 20);
+      text('FACADE PLAN     A-0' + i, 440, 390, 12, blue);
+      for (let j = 0; j < 4; j++) {
+        const x = 54 + 126 * j;
+        line(x, 115, x, 331, 4);
+        line(x, 211, x + 126, 211, 3);
+        line(x + 30, 115, x + 30, 183, 2);
+        text('C1-' + (28 + i) + '-0' + (j + 1), x + 34, 267, 12);
+        for (let k = 0; k < 3; k++) {
+          const u = x + k * 42;
+          line(u, 331, u, 342, 2, blue);
+          line(u, 342, u + 42, 342, 2, blue);
+          text('1400', u + 12, 348, 7, blue);
+        }
+        text('4200', x + 51, 92, 10, blue);
+      }
+      line(558, 115, 558, 342, 4);
+      line(54, 331, 558, 331, 4);
+      line(54, 115, 558, 115, 4);
+      line(30, 62, 582, 62, 1);
+      text('SAMPLE    /    NOT FOR CONSTRUCTION', 30, 33, 10);
+      text('A-0' + i, 540, 30, 16, blue);
+      if (i === 2) p.setRotation(degrees(90));
+    }
+    return { name: '帷幕平面示意圖.pdf', pdf: true, bytes: await doc.save() };
+  }
+  return { bytes, open, region, release, drawMark, encode, sample };
+})(CaptureGeometry, window.captureAssets);
+delete window.captureAssets;

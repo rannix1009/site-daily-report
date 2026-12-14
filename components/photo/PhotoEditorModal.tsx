@@ -1,3 +1,5 @@
+import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
+import { useAppWindowDimensions } from '@/hooks/use-app-window-dimensions';
 /**
  * 相機回報全螢幕照片編輯器
  * - 筆刷 / 圖形 / 箭頭 / 文字 / 時間浮水印
@@ -6,14 +8,16 @@
  * - 雙指縮放／平移檢視
  */
 import { Ionicons } from '@expo/vector-icons';
+import Slider from '@react-native-community/slider';
 import * as ImageManipulator from 'expo-image-manipulator';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Dimensions,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
+  Pressable,
   Modal,
   Platform,
   ScrollView,
@@ -22,20 +26,29 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import ViewShot, { captureRef } from 'react-native-view-shot';
+import { captureRef } from 'react-native-view-shot';
+import { captureWebReportPhoto } from '@/lib/reportPhotoCapture';
+import { BorderRow, ColorRow, ObjectControls, photoColors as COLORS } from './ObjectControls';
 
-import { AppTheme } from '@/constants/app-theme';
-
-const { width: SW, height: SH } = Dimensions.get('window');
+import { PhotoStamp } from '@/components/photo/PhotoStamp';
+import { openPhotoHistory, recordPhotoEdit, stepPhotoHistory } from '@/lib/photoEditHistory';
+import { defaultStampAppearance, deleteStampPreset, loadStampPreferences, normalizeStampOpacity, sameStampAppearance,
+  saveStampPreset, stampAlpha, stampColors, type PhotoBorder, stampDisplayText, stampSizeBounds, stampStyles, type StampAppearance, type StampKind, type StampPosition,
+  type StampPreset } from '@/lib/photoStampPrefs';
+import { AppTheme, colorWithAlpha } from '@/constants/app-theme';
 
 export type PhotoEditorResult = {
   uri: string;
+  baseUri: string;
   width: number;
   height: number;
+  annotations: PhotoEditorAnnotation[];
 };
 
 type Tool =
@@ -46,13 +59,15 @@ type Tool =
   | 'arrow'
   | 'text'
   | 'crop'
-  | 'watermark';
+  | 'watermark'
+  | 'time';
 
 type Pt = { x: number; y: number };
 
 type BrushAnno = {
   id: string;
   kind: 'brush';
+  marker?: boolean;
   points: Pt[];
   color: string;
   width: number;
@@ -61,6 +76,7 @@ type BrushAnno = {
 type ShapeAnno = {
   id: string;
   kind: 'rect' | 'circle' | 'arrow';
+  border?: PhotoBorder;
   a: Pt;
   b: Pt;
   color: string;
@@ -70,6 +86,9 @@ type ShapeAnno = {
 type TextAnno = {
   id: string;
   kind: 'text';
+  border?: PhotoBorder;
+  bold?: boolean;
+  shadow?: boolean;
   at: Pt;
   text: string;
   color: string;
@@ -83,16 +102,73 @@ type WatermarkAnno = {
   text: string;
   color: string;
   fontSize: number;
+  stampKind?: StampKind;
+  appearance?: StampAppearance['style'];
+  opacity?: number;
+  border?: PhotoBorder;
+  ink?: string;
+  backdrop?: boolean;
+  anchor?: StampPosition;
 };
 
-type Anno = BrushAnno | ShapeAnno | TextAnno | WatermarkAnno;
+export type PhotoEditorAnnotation = BrushAnno | ShapeAnno | TextAnno | WatermarkAnno;
+type Anno = PhotoEditorAnnotation;
 
 type CropBox = { a: Pt; b: Pt }; // 兩角，不保證順序
 type CropHandle = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se' | 'move';
 
-const COLORS = ['#ffffff', '#f7f0e8', '#e0b27a', '#c9955a', '#ef4444', '#22c55e', '#3b82f6', '#000000'];
 const BRUSH_SIZES = [0.004, 0.008, 0.014, 0.022];
 const HIT_R = 0.045; // 選取命中半徑（相對影像）
+const MIN_HIT_SIZE_PX = 44;
+const DRAG_THRESHOLD_PX = 3;
+const fullCropBox: CropBox = { a: { x: 0, y: 0 }, b: { x: 1, y: 1 } };
+const stampIcons: Record<StampAppearance['style'], keyof typeof Ionicons.glyphMap> = {
+  light: 'sunny-outline', dark: 'moon-outline', plain: 'text-outline', retro: 'camera-outline',
+};
+const stampStyleList = Object.keys(stampStyles) as StampAppearance['style'][];
+
+function EditorIconButton({ icon, label, onPress, selected, disabled, color, style }: {
+  icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; selected?: boolean;
+  disabled?: boolean; color?: string; style?: StyleProp<ViewStyle>;
+}) {
+  return <TouchableOpacity accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected }}
+    disabled={disabled} onPress={onPress} style={[styles.actionBtn, selected && styles.toolBtnActive, style]}>
+    <Ionicons name={icon} size={20} color={disabled ? AppTheme.textDim : color ?? AppTheme.accentSoft} />
+  </TouchableOpacity>;
+}
+
+function StampPresetStrip({ kind, appearance, defaultAppearance, presets, apply, remove }: {
+  kind: StampKind; appearance: StampAppearance; defaultAppearance: StampAppearance; presets: StampPreset[];
+  apply: (value: StampAppearance) => void; remove: (id: string) => void;
+}) {
+  const choices = [
+    { id: 'default', appearance: defaultAppearance, icon: 'star' as const, label: '目前預設' },
+    ...stampStyleList.filter(style => kind === 'time' || style !== 'retro').map(style => ({
+      id: style, appearance: { ...defaultStampAppearance[kind], style }, icon: stampIcons[style], label: stampStyles[style],
+    })),
+    ...presets.map((preset, index) => ({
+      ...preset, icon: 'bookmark' as const, label: `自訂預設 ${index + 1}，${stampStyles[preset.appearance.style]}`, saved: true,
+    })),
+  ];
+  return <ScrollView horizontal contentContainerStyle={styles.stampControls} keyboardShouldPersistTaps="handled"
+    accessibilityLabel="浮水印預設樣式">
+    {choices.map(choice => {
+      const selected = sameStampAppearance(appearance, choice.appearance);
+      return <View key={choice.id} style={styles.presetTile}>
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={'套用' + choice.label}
+          style={[styles.presetButton, selected && styles.toolBtnActive]} onPress={() => apply({ border: undefined, ink: undefined, backdrop: undefined, ...choice.appearance })}>
+          <Ionicons name={choice.icon} size={16} color={selected ? AppTheme.accentSoft : AppTheme.textSecondary} />
+          <View style={styles.presetSample} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <PhotoStamp width={109} height={36} anchor="bottom-left" text={kind === 'time' ? '115.6.8 08:30' : '工地回報'}
+              appearance={{ ...choice.appearance, size: Math.min(0.38, Math.max(0.17, choice.appearance.size * 6)) }} />
+          </View>
+        </TouchableOpacity>
+        {'saved' in choice && <EditorIconButton icon="trash-outline" label={'移除' + choice.label} color={AppTheme.danger}
+          onPress={() => remove(choice.id)} />}
+      </View>;
+    })}
+  </ScrollView>;
+}
 
 function uid(prefix: string) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -160,37 +236,114 @@ function cropFromEdges(left: number, top: number, right: number, bottom: number)
   return { a: { x: L, y: T }, b: { x: R, y: B } };
 }
 
-function translateAnno(anno: Anno, dx: number, dy: number): Anno {
-  const shift = (p: Pt): Pt => ({
-    x: clamp01(p.x + dx),
-    y: clamp01(p.y + dy),
-  });
-  if (anno.kind === 'brush') {
-    return { ...anno, points: anno.points.map(shift) };
-  }
-  if (anno.kind === 'rect' || anno.kind === 'circle' || anno.kind === 'arrow') {
-    return { ...anno, a: shift(anno.a), b: shift(anno.b) };
-  }
-  if (anno.kind === 'text' || anno.kind === 'watermark') {
-    return { ...anno, at: shift(anno.at) };
-  }
-  return anno;
+function stampKind(annotation: WatermarkAnno): StampKind {
+  return annotation.stampKind ?? (annotation.id.startsWith('report_') ? 'report' : 'time');
 }
 
-/** 從後往前命中可移動物件 */
-function hitTest(annos: Anno[], p: Pt): Anno | null {
+function stampFields(appearance: StampAppearance) {
+  return { appearance: appearance.style, fontSize: appearance.size, opacity: normalizeStampOpacity(appearance.opacity),
+    border: appearance.border, ink: appearance.ink, backdrop: appearance.backdrop };
+}
+
+function appearanceOf(a: WatermarkAnno): StampAppearance {
+  return { style: a.appearance ?? 'dark', size: a.fontSize, opacity: normalizeStampOpacity(a.opacity),
+    border: a.border, ink: a.ink, backdrop: a.backdrop };
+}
+
+function translateAnno(anno: Anno, dx: number, dy: number): Anno {
+  // Move as a unit. Clamping each point separately distorts arrows and pen strokes.
+  if ('points' in anno || 'a' in anno) {
+    const points = 'points' in anno ? anno.points : [anno.a, anno.b];
+    let left = 1, right = 0, top = 1, bottom = 0;
+    for (const point of points) {
+      left = Math.min(left, point.x); right = Math.max(right, point.x);
+      top = Math.min(top, point.y); bottom = Math.max(bottom, point.y);
+    }
+    const x = Math.min(Math.max(0, 1 - right), Math.max(Math.min(0, -left), dx));
+    const y = Math.min(Math.max(0, 1 - bottom), Math.max(Math.min(0, -top), dy));
+    const shift = (p: Pt) => ({ x: p.x + x, y: p.y + y });
+    return 'points' in anno ? { ...anno, points: points.map(shift) } : { ...anno, a: shift(anno.a), b: shift(anno.b) };
+  }
+  const x = anno.at.x + dx, y = anno.at.y + dy;
+  return { ...anno, at: anno.kind === 'watermark' && anno.anchor ? { x, y } : { x: clamp01(x), y: clamp01(y) } };
+}
+
+function pointToSegmentDistance(p: Pt, a: Pt, b: Pt) {
+  const abX = b.x - a.x;
+  const abY = b.y - a.y;
+  const lengthSquared = abX * abX + abY * abY;
+  if (lengthSquared <= 0.000001) return dist(p, a);
+  const t = Math.max(
+    0,
+    Math.min(1, ((p.x - a.x) * abX + (p.y - a.y) * abY) / lengthSquared)
+  );
+  return dist(p, { x: a.x + abX * t, y: a.y + abY * t });
+}
+
+function textHitBounds(a: TextAnno | WatermarkAnno, boxW: number, boxH: number) {
+  const fontSize = a.kind === 'watermark' ? Math.min(boxW * 0.24, a.fontSize * boxH) : Math.max(1, a.fontSize * boxH);
+  const lines = stampDisplayText(a.text, a.kind === 'watermark' ? a.appearance ?? 'dark' : 'plain').split('\n');
+  const maxTextWidth = boxW * 0.88;
+  const lineWidths = lines.map((line) => Math.max(
+    fontSize,
+    Array.from(line).reduce(
+      (width, character) => width + fontSize * (/[^\u0000-\u00ff]/.test(character) ? 1 : 0.62),
+      0
+    )
+  ));
+  const estimatedWidth = Math.min(
+    maxTextWidth,
+    Math.max(MIN_HIT_SIZE_PX, ...lineWidths) +
+      (a.kind === 'watermark' ? 20 : 4)
+  );
+  const visualLineCount = lineWidths.reduce(
+    (total, lineWidth) => total + Math.max(1, Math.ceil(lineWidth / maxTextWidth)),
+    0
+  );
+  const estimatedHeight = Math.max(
+    MIN_HIT_SIZE_PX,
+    visualLineCount * fontSize * 1.3 + (a.kind === 'watermark' ? 12 : 4)
+  );
+  let x = a.at.x * boxW;
+  let y = a.at.y * boxH;
+  if (a.kind === 'watermark' && a.anchor) {
+    const w = Math.min(boxW * 0.94, Math.max(...lineWidths) + fontSize * 1.1);
+    const h = visualLineCount * fontSize * 1.32 + fontSize * 0.7;
+    x += a.anchor.endsWith('left') ? boxW * 0.03 : a.anchor.endsWith('right') ? boxW * 0.97 - w : (boxW - w) / 2;
+    y += a.anchor.startsWith('top') ? boxH * 0.03 : boxH * 0.97 - h;
+  }
+  return { left: x, top: y, right: x + estimatedWidth, bottom: y + estimatedHeight };
+}
+
+/** 從最上層往下命中；所有物件至少提供約 44pt 的可點擊範圍。 */
+function hitTest(annos: Anno[], p: Pt, boxW: number, boxH: number): Anno | null {
+  const px = { x: p.x * boxW, y: p.y * boxH };
+  const hitX = Math.max(HIT_R, MIN_HIT_SIZE_PX / Math.max(1, boxW));
+  const hitY = Math.max(HIT_R, MIN_HIT_SIZE_PX / Math.max(1, boxH));
   for (let i = annos.length - 1; i >= 0; i--) {
     const a = annos[i];
     if (a.kind === 'text' || a.kind === 'watermark') {
-      if (dist(a.at, p) <= HIT_R * 1.4) return a;
+      const bounds = textHitBounds(a, boxW, boxH);
+      const inset = MIN_HIT_SIZE_PX * 0.18;
+      if (
+        px.x >= bounds.left - inset &&
+        px.x <= bounds.right + inset &&
+        px.y >= bounds.top - inset &&
+        px.y <= bounds.bottom + inset
+      ) return a;
     } else if (a.kind === 'rect' || a.kind === 'circle' || a.kind === 'arrow') {
-      const left = Math.min(a.a.x, a.b.x) - HIT_R * 0.5;
-      const right = Math.max(a.a.x, a.b.x) + HIT_R * 0.5;
-      const top = Math.min(a.a.y, a.b.y) - HIT_R * 0.5;
-      const bottom = Math.max(a.a.y, a.b.y) + HIT_R * 0.5;
+      const left = Math.min(a.a.x, a.b.x) - hitX * 0.5;
+      const right = Math.max(a.a.x, a.b.x) + hitX * 0.5;
+      const top = Math.min(a.a.y, a.b.y) - hitY * 0.5;
+      const bottom = Math.max(a.a.y, a.b.y) + hitY * 0.5;
       if (p.x >= left && p.x <= right && p.y >= top && p.y <= bottom) return a;
+    } else if (a.kind === 'brush') {
+      const tolerance = Math.max(a.width * 1.5, Math.min(hitX, hitY) * 0.45);
+      if (a.points.length === 1 && dist(a.points[0], p) <= tolerance) return a;
+      for (let j = 1; j < a.points.length; j++) {
+        if (pointToSegmentDistance(p, a.points[j - 1], a.points[j]) <= tolerance) return a;
+      }
     }
-    // brush 不提供點選移動（路徑複雜）
   }
   return null;
 }
@@ -231,6 +384,20 @@ function LineSeg({
       }}
     />
   );
+}
+
+function ArrowShaft({ a, b, stroke, color, style }: { a: Pt; b: Pt; stroke: number; color: string; style?: PhotoBorder }) {
+  if (!style || style === 'solid' || style === 'none') {
+    return <LineSeg x1={a.x} y1={a.y} x2={b.x} y2={b.y} color={color} stroke={stroke} />;
+  }
+  const count = Math.min(140, Math.max(1, Math.floor(dist(a, b) / (stroke * (style === 'dashed' ? 6 : 2.6)))));
+  return <>{Array.from({ length: count }, (_, i) => {
+    const x = a.x + (b.x - a.x) * i / count, y = a.y + (b.y - a.y) * i / count;
+    return style === 'dotted' ? <View key={i} style={{ position: 'absolute', left: x - stroke/2, top: y - stroke/2,
+      width: stroke, height: stroke, backgroundColor: color, borderRadius: stroke/2 }} /> :
+      <LineSeg key={i} x1={x} y1={y} x2={x + (b.x - a.x) * .62 / count} y2={y + (b.y - a.y) * .62 / count}
+        color={color} stroke={stroke} />;
+  })}</>;
 }
 
 function ArrowHead({
@@ -276,7 +443,7 @@ const BrushStroke = React.memo(function BrushStroke({
   boxH: number;
 }) {
   if (!points.length) return null;
-  const sw = Math.max(2.5, strokeNorm * boxW);
+  const sw = Math.max(1, strokeNorm * boxW);
   const r = sw / 2;
   const pts = points.map((p) => ({ x: p.x * boxW, y: p.y * boxH }));
   return (
@@ -334,8 +501,13 @@ type Props = {
   uri: string;
   width: number;
   height: number;
+  initialAnnotations?: PhotoEditorAnnotation[];
+  initialReportText?: string;
+  initialReportStamp?: { text: string; position: StampPosition; appearance: StampAppearance };
+  onStampDefaultChanged?: (kind: StampKind, appearance: StampAppearance) => void;
   onCancel: () => void;
-  onSave: (result: PhotoEditorResult) => void;
+  onSave: (result: PhotoEditorResult) => void | Promise<void>;
+  saveAsCopy?: boolean;
 };
 
 export default function PhotoEditorModal({
@@ -343,34 +515,63 @@ export default function PhotoEditorModal({
   uri,
   width: imgW0,
   height: imgH0,
+  initialAnnotations,
+  initialReportText,
+  initialReportStamp,
+  onStampDefaultChanged,
   onCancel,
   onSave,
+  saveAsCopy,
 }: Props) {
   const insets = useSafeAreaInsets();
-  const exportRef = useRef<ViewShot>(null);
+  const toolbarPadding = useInputBottomPadding(Math.max(10, insets.bottom));
+  const { width: screenWidth, height: screenHeight } = useAppWindowDimensions();
+  const exportRef = useRef<View>(null);
   const imgLayerSize = useRef({ w: 1, h: 1 });
 
-  const [baseUri, setBaseUri] = useState(uri);
-  const [imgW, setImgW] = useState(Math.max(1, imgW0 || 1600));
-  const [imgH, setImgH] = useState(Math.max(1, imgH0 || 1200));
+  const [history, setHistory] = useState(() => openPhotoHistory<Anno>({
+    uri, width: Math.max(1, imgW0 || 1600), height: Math.max(1, imgH0 || 1200), annotations: [],
+  }));
+  const { current: photo, past: undoStack, future: redoStack } = history;
+  const { uri: baseUri, width: imgW, height: imgH, annotations: annos } = photo;
 
-  const [tool, setTool] = useState<Tool>('brush');
+  const [tool, setTool] = useState<Tool>('select');
   const [color, setColor] = useState(COLORS[2]);
   const [brushIdx, setBrushIdx] = useState(1);
 
-  const [annos, setAnnos] = useState<Anno[]>([]);
-  const [undoStack, setUndoStack] = useState<Anno[][]>([]);
-  const [redoStack, setRedoStack] = useState<Anno[][]>([]);
-
   const [draft, setDraft] = useState<Anno | null>(null);
-  const [textDraft, setTextDraft] = useState<{ at: Pt; text: string } | null>(null);
+  const [textDraft, setTextDraft] = useState<{ at: Pt; text: string; id?: string; stamp?: boolean } | null>(null);
+  const [objectPreview, setObjectPreview] = useState<Anno | null>(null);
+  const textInput = useRef<TextInput>(null);
   /** 裁剪框（常駐在 crop 工具下，預設整張） */
-  const [cropBox, setCropBox] = useState<CropBox>({ a: { x: 0, y: 0 }, b: { x: 1, y: 1 } });
+  const [cropBox, setCropBox] = useState<CropBox>(fullCropBox);
   /** 裁剪即時真相：拖曳只改 ref，套用時以此為準（勿每 render 用 state 覆寫） */
   const cropRef = useRef<CropBox>(cropBox);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const operation = useRef<symbol | null>(null);
   const [viewZoom, setViewZoom] = useState(1);
+  const [stampDefaults, setStampDefaults] = useState(defaultStampAppearance);
+  const [stampPresets, setStampPresets] = useState<Record<StampKind, StampPreset[]>>({ report: [], time: [] });
+  const [showPresets, setShowPresets] = useState(false);
+  const [savingStampDefault, setSavingStampDefault] = useState(false);
+  const [stampDefaultSaved, setStampDefaultSaved] = useState(false);
+  const [stampAdjustment, setStampAdjustment] = useState<{ id: string; field: 'size' | 'opacity'; value: number } | null>(null);
+  const stampSliding = useRef(false);
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    setStampDefaultSaved(false);
+    setStampAdjustment(null);
+    setShowPresets(false);
+    Promise.all([loadStampPreferences('report'), loadStampPreferences('time')]).then(([report, time]) => {
+      if (active) {
+        setStampDefaults({ report: report.appearance, time: time.appearance });
+        setStampPresets({ report: report.presets, time: time.presets });
+      }
+    }).catch(error => console.warn('讀取照片標記樣式失敗', error));
+    return () => { active = false; };
+  }, [visible]);
 
   const vScale = useSharedValue(1);
   const vTx = useSharedValue(0);
@@ -379,11 +580,13 @@ export default function PhotoEditorModal({
   const startTx = useSharedValue(0);
   const startTy = useSharedValue(0);
 
+  const [canvasSize, setCanvasSize] = useState<{ w: number; h: number } | null>(null);
   const canvasBox = useMemo(() => {
+    if (canvasSize) return canvasSize;
     const topBar = 52 + insets.top;
     const bottomBar = 200 + insets.bottom;
-    return { w: SW, h: Math.max(220, SH - topBar - bottomBar) };
-  }, [insets.top, insets.bottom]);
+    return { w: screenWidth, h: Math.max(220, screenHeight - topBar - bottomBar) };
+  }, [canvasSize, insets.top, insets.bottom, screenHeight, screenWidth]);
 
   const layout = useMemo(
     () => containRect(imgW, imgH, canvasBox.w, canvasBox.h),
@@ -392,33 +595,40 @@ export default function PhotoEditorModal({
 
   useEffect(() => {
     if (!visible) return;
-    setBaseUri(uri);
     const w = Math.max(1, imgW0 || 1600);
     const h = Math.max(1, imgH0 || 1200);
-    setImgW(w);
-    setImgH(h);
-    Image.getSize(
-      uri,
-      (rw, rh) => {
-        if (rw > 0 && rh > 0) {
-          setImgW(rw);
-          setImgH(rh);
-        }
-      },
-      () => {}
-    );
-    setAnnos([]);
-    setUndoStack([]);
-    setRedoStack([]);
+    const stampText = initialReportStamp?.text || initialReportText?.trim();
+    const appearance = initialReportStamp?.appearance ?? defaultStampAppearance.report;
+    const seededAnnotations: Anno[] = initialAnnotations !== undefined
+      ? JSON.parse(JSON.stringify(initialAnnotations)) as Anno[]
+      : stampText
+        ? [{
+            id: uid('report'),
+            kind: 'watermark',
+            at: { x: 0, y: 0 },
+            stampKind: 'report',
+            anchor: initialReportStamp?.position ?? 'bottom-left',
+            text: stampText, color: '#ffffff', ...stampFields(appearance),
+          }]
+        : [];
+    setHistory(openPhotoHistory({ uri, width: w, height: h, annotations: seededAnnotations }));
+    let active = true;
+    Image.getSize(uri, (width, height) => {
+      if (!active || width <= 0 || height <= 0) return;
+      setHistory(previous => {
+        const resize = (snapshot: typeof previous.current) => snapshot.uri === uri
+          ? { ...snapshot, width, height } : snapshot;
+        return { current: resize(previous.current), past: previous.past.map(resize), future: previous.future.map(resize) };
+      });
+    }, () => {});
     setDraft(null);
     setTextDraft(null);
-    {
-      const resetCrop: CropBox = { a: { x: 0.02, y: 0.02 }, b: { x: 0.98, y: 0.98 } };
-      cropRef.current = resetCrop;
-      setCropBox(resetCrop);
-    }
+    cropRef.current = fullCropBox;
+    setCropBox(fullCropBox);
     setSelectedId(null);
-    setTool('brush');
+    moveRef.current = null;
+    viewPanRef.current = null;
+    setTool('select');
     setExporting(false);
     vScale.value = 1;
     vTx.value = 0;
@@ -427,7 +637,8 @@ export default function PhotoEditorModal({
     startTx.value = 0;
     startTy.value = 0;
     setViewZoom(1);
-  }, [visible, uri, imgW0, imgH0]);
+    return () => { active = false; operation.current = null; };
+  }, [visible, uri, imgW0, imgH0, initialAnnotations, initialReportText, initialReportStamp, startScale, startTx, startTy, vScale, vTx, vTy]);
 
   const resetView = () => {
     vScale.value = 1;
@@ -440,51 +651,30 @@ export default function PhotoEditorModal({
   };
 
   const commitAnnos = useCallback((updater: (prev: Anno[]) => Anno[]) => {
-    setAnnos((prev) => {
-      const next = updater(prev);
-      setUndoStack((u) => [...u.slice(-40), prev]);
-      setRedoStack([]);
-      return next;
-    });
+    setHistory(previous => recordPhotoEdit(previous, { ...previous.current, annotations: updater(previous.current.annotations) }));
   }, []);
 
   /** 移動物件時：先 push 原始快照一次 */
   const replaceAnno = useCallback((id: string, next: Anno, recordUndo: boolean) => {
-    setAnnos((prev) => {
-      if (recordUndo) {
-        setUndoStack((u) => [...u.slice(-40), prev]);
-        setRedoStack([]);
-      }
-      return prev.map((a) => (a.id === id ? next : a));
-    });
+    setHistory(previous => recordPhotoEdit(previous, {
+      ...previous.current, annotations: previous.current.annotations.map(a => a.id === id ? next : a),
+    }, recordUndo));
   }, []);
 
-  const undo = () => {
-    setUndoStack((u) => {
-      if (!u.length) return u;
-      const prev = u[u.length - 1];
-      setAnnos((cur) => {
-        setRedoStack((r) => [...r, cur]);
-        return prev;
-      });
-      return u.slice(0, -1);
-    });
+  const stepEdit = (direction: 'undo' | 'redo') => {
+    const target = direction === 'undo' ? undoStack.at(-1) : redoStack[0];
+    if (!target || operation.current) return;
+    setHistory(previous => stepPhotoHistory(previous, direction));
+    draftRef.current = null;
     setDraft(null);
+    setTextDraft(null);
     setSelectedId(null);
-  };
-
-  const redo = () => {
-    setRedoStack((r) => {
-      if (!r.length) return r;
-      const next = r[r.length - 1];
-      setAnnos((cur) => {
-        setUndoStack((u) => [...u, cur]);
-        return next;
-      });
-      return r.slice(0, -1);
-    });
-    setDraft(null);
-    setSelectedId(null);
+    if (target.uri !== baseUri) {
+      cropRef.current = fullCropBox;
+      setCropBox(fullCropBox);
+      setTool('select');
+      resetView();
+    }
   };
 
   const toPx = useCallback((p: Pt, w: number, h: number) => ({ x: p.x * w, y: p.y * h }), []);
@@ -495,7 +685,6 @@ export default function PhotoEditorModal({
   const colorRef = useRef(color);
   const strokeRef = useRef(strokeW);
   const annosRef = useRef(annos);
-  const selectedIdRef = useRef(selectedId);
   const draftRef = useRef<Anno | null>(null);
   const rafFlushRef = useRef<number | null>(null);
 
@@ -505,6 +694,13 @@ export default function PhotoEditorModal({
     startP: Pt;
     origin: Anno;
     recorded: boolean;
+    hasMoved: boolean;
+  } | null>(null);
+
+  const viewPanRef = useRef<{
+    startScreen: Pt;
+    startTx: number;
+    startTy: number;
   } | null>(null);
 
   // 裁剪拉柄 session
@@ -518,7 +714,6 @@ export default function PhotoEditorModal({
   colorRef.current = color;
   strokeRef.current = strokeW;
   annosRef.current = annos;
-  selectedIdRef.current = selectedId;
   // 注意：cropRef 是裁剪框的即時真相來源，拖曳時只寫 cropRef，
   // 不可在每次 render 用 state 覆寫，否則套用裁剪會永遠用到舊範圍。
 
@@ -541,6 +736,27 @@ export default function PhotoEditorModal({
       rafFlushRef.current = null;
     }
   }, []);
+
+  const touchOrigin = useRef<{ image: Pt; page: Pt } | null>(null);
+  const reportZoom = (zoom: number) => setViewZoom(Math.round(zoom * 10) / 10);
+  const settleView = () => {
+    'worklet';
+    const imageWidth = layout.w * vScale.value;
+    const imageHeight = layout.h * vScale.value;
+    const outside = Math.abs(vTx.value) >= (imageWidth + canvasBox.w) / 2
+      || Math.abs(vTy.value) >= (imageHeight + canvasBox.h) / 2;
+    if (outside) {
+      vScale.value = withTiming(1, { duration: 185 });
+      vTx.value = withTiming(0, { duration: 185 });
+      vTy.value = withTiming(0, { duration: 185 });
+      runOnJS(reportZoom)(1);
+      return;
+    }
+    const maxX = Math.max(0, (imageWidth - canvasBox.w) / 2);
+    const maxY = Math.max(0, (imageHeight - canvasBox.h) / 2);
+    vTx.value = withTiming(Math.max(-maxX, Math.min(maxX, vTx.value)), { duration: 185 });
+    vTy.value = withTiming(Math.max(-maxY, Math.min(maxY, vTy.value)), { duration: 185 });
+  };
 
   const pointFromImageTouch = (e: any): Pt => {
     const { locationX, locationY } = e.nativeEvent;
@@ -576,7 +792,8 @@ export default function PhotoEditorModal({
     return null;
   };
 
-  const startAt = (p: Pt) => {
+  const startAt = (p: Pt, screenPoint: Pt) => {
+    if (operation.current) return;
     const t = toolRef.current;
 
     // —— 裁剪工具：拉柄優先 ——
@@ -594,20 +811,30 @@ export default function PhotoEditorModal({
 
     // —— 手形：選取／拖曳 ——
     if (t === 'select') {
-      const hit = hitTest(annosRef.current, p);
+      const hit = hitTest(
+        annosRef.current,
+        p,
+        imgLayerSize.current.w,
+        imgLayerSize.current.h
+      );
       if (hit) {
-        setSelectedId(hit.id);
         drawing.current = true;
         moveRef.current = {
           id: hit.id,
           startP: p,
           origin: JSON.parse(JSON.stringify(hit)) as Anno,
           recorded: false,
+          hasMoved: false,
         };
+        viewPanRef.current = null;
       } else {
-        setSelectedId(null);
         moveRef.current = null;
-        drawing.current = false;
+        drawing.current = true;
+        viewPanRef.current = {
+          startScreen: screenPoint,
+          startTx: vTx.value,
+          startTy: vTy.value,
+        };
       }
       return;
     }
@@ -619,18 +846,22 @@ export default function PhotoEditorModal({
       return;
     }
 
-    if (t === 'watermark') {
-      const wm: WatermarkAnno = {
-        id: uid('wm'),
-        kind: 'watermark',
-        at: p,
-        text: formatSiteTimestamp(),
-        color: colorRef.current === '#000000' ? '#ffffff' : colorRef.current,
-        fontSize: 0.035,
-      };
-      commitAnnos((prev) => [...prev, wm]);
-      setSelectedId(wm.id);
-      // 放完自動切手形，方便立刻拖位置
+    if (t === 'watermark' || t === 'time') {
+      const kind = t === 'time' ? 'time' : 'report';
+      const existing = annosRef.current.find(a => a.kind === 'watermark' && stampKind(a) === kind);
+      if (existing) setSelectedId(existing.id);
+      else {
+        const text = kind === 'time' ? formatSiteTimestamp() : initialReportStamp?.text || initialReportText?.trim();
+        if (text) {
+          const value = stampDefaults[kind];
+          const annotation: WatermarkAnno = {
+            id: uid(kind), kind: 'watermark', stampKind: kind, at: p, text,
+            color: '#ffffff', ...stampFields(value),
+          };
+          commitAnnos(previous => [...previous, annotation]);
+          setSelectedId(annotation.id);
+        } else setTextDraft({ at: p, text: '', stamp: true });
+      }
       setTool('select');
       drawing.current = false;
       return;
@@ -638,7 +869,7 @@ export default function PhotoEditorModal({
 
     // 若點到已存在的文字／時間，即使非手形也可快捷選取移動
     if (t !== 'brush' && t !== 'rect' && t !== 'circle' && t !== 'arrow') {
-      const hit = hitTest(annosRef.current, p);
+      const hit = hitTest(annosRef.current, p, imgLayerSize.current.w, imgLayerSize.current.h);
       if (hit && (hit.kind === 'text' || hit.kind === 'watermark')) {
         setTool('select');
         setSelectedId(hit.id);
@@ -648,6 +879,7 @@ export default function PhotoEditorModal({
           startP: p,
           origin: JSON.parse(JSON.stringify(hit)) as Anno,
           recorded: false,
+          hasMoved: false,
         };
         return;
       }
@@ -682,7 +914,7 @@ export default function PhotoEditorModal({
     }
   };
 
-  const moveAt = (p: Pt) => {
+  const moveAt = (p: Pt, screenPoint: Pt) => {
     if (!drawing.current) return;
     const t = toolRef.current;
 
@@ -735,10 +967,23 @@ export default function PhotoEditorModal({
       const sess = moveRef.current;
       const dx = p.x - sess.startP.x;
       const dy = p.y - sess.startP.y;
+      const movedPx = Math.hypot(
+        dx * imgLayerSize.current.w,
+        dy * imgLayerSize.current.h
+      );
+      if (!sess.hasMoved && movedPx < DRAG_THRESHOLD_PX) return;
+      sess.hasMoved = true;
       const moved = translateAnno(sess.origin, dx, dy);
       // 第一次移動才記 undo
       replaceAnno(sess.id, moved, !sess.recorded);
       sess.recorded = true;
+      return;
+    }
+
+    if (t === 'select' && viewPanRef.current) {
+      const session = viewPanRef.current;
+      vTx.value = session.startTx + screenPoint.x - session.startScreen.x;
+      vTy.value = session.startTy + screenPoint.y - session.startScreen.y;
       return;
     }
 
@@ -776,7 +1021,15 @@ export default function PhotoEditorModal({
     }
 
     if (toolRef.current === 'select') {
+      // Show the properties only after the drag ends so the canvas cannot resize under the finger.
+      setSelectedId(moveRef.current?.id ?? null);
       moveRef.current = null;
+      if (viewPanRef.current) {
+        startTx.value = vTx.value;
+        startTy.value = vTy.value;
+        viewPanRef.current = null;
+        settleView();
+      }
       return;
     }
 
@@ -805,63 +1058,96 @@ export default function PhotoEditorModal({
 
   const onImgTouchStart = (e: any) => {
     if (e.nativeEvent.touches && e.nativeEvent.touches.length > 1) return;
-    startAt(pointFromImageTouch(e));
+    const { pageX = 0, pageY = 0 } = e.nativeEvent;
+    const image = pointFromImageTouch(e);
+    const page = { x: pageX, y: pageY };
+    touchOrigin.current = { image, page };
+    startAt(image, page);
   };
   const onImgTouchMove = (e: any) => {
-    if (e.nativeEvent.touches && e.nativeEvent.touches.length > 1) return;
-    moveAt(pointFromImageTouch(e));
-  };
-  const onImgTouchEnd = () => endAt();
-
-  const commitText = () => {
-    if (!textDraft) return;
-    const t = textDraft.text.trim();
-    if (!t) {
-      setTextDraft(null);
+    if (e.nativeEvent.touches?.length > 1) {
+      drawing.current = false;
+      moveRef.current = null;
+      viewPanRef.current = null;
+      touchOrigin.current = null;
       return;
     }
-    const anno: TextAnno = {
-      id: uid('text'),
-      kind: 'text',
-      at: textDraft.at,
-      text: t,
-      color: colorRef.current,
-      fontSize: 0.04,
-    };
-    commitAnnos((prev) => [...prev, anno]);
-    setSelectedId(anno.id);
-    setTool('select');
+    const origin = touchOrigin.current;
+    if (!origin) return;
+    const { pageX = 0, pageY = 0 } = e.nativeEvent;
+    moveAt({
+      x: clamp01(origin.image.x + (pageX - origin.page.x) / (imgLayerSize.current.w * vScale.value)),
+      y: clamp01(origin.image.y + (pageY - origin.page.y) / (imgLayerSize.current.h * vScale.value)),
+    }, { x: pageX, y: pageY });
+  };
+  const onImgTouchEnd = () => { touchOrigin.current = null; endAt(); };
+
+  const cancelText = () => {
+    Keyboard.dismiss();
     setTextDraft(null);
+  };
+  const commitText = () => {
+    if (!textDraft) return;
+    const text = textDraft.text.trim();
+    if (!text) return;
+    if (textDraft.id) {
+      const original = annos.find(a => a.id === textDraft.id);
+      if (original && 'text' in original && original.text !== text) replaceAnno(original.id, { ...original, text }, true);
+    } else {
+      const anno: TextAnno | WatermarkAnno = textDraft.stamp
+        ? { id: uid('report'), kind: 'watermark', at: textDraft.at, text, stampKind: 'report',
+            color: '#ffffff', ...stampFields(stampDefaults.report) }
+        : { id: uid('text'), kind: 'text', at: textDraft.at, text, color: colorRef.current, fontSize: 0.04 };
+      commitAnnos(prev => [...prev, anno]);
+      setSelectedId(anno.id);
+    }
+    setTool('select');
+    cancelText();
   };
 
   const renderOneAnno = (a: Anno, boxW: number, boxH: number, selected: boolean) => {
-    const selStyle = selected
-      ? {
-          borderWidth: 1,
-          borderColor: AppTheme.accentSoft,
-        }
-      : null;
-
     if (a.kind === 'brush') {
+      const points = a.points.map((point) => toPx(point, boxW, boxH));
+      const xs = points.map((point) => point.x);
+      const ys = points.map((point) => point.y);
+      const selectionPadding = 8;
       return (
-        <BrushStroke
-          key={a.id}
-          points={a.points}
-          color={a.color}
-          strokeNorm={a.width}
-          boxW={boxW}
-          boxH={boxH}
-        />
+        <View key={a.id} pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <View style={[StyleSheet.absoluteFill, a.marker && { opacity: 0.4 }]} needsOffscreenAlphaCompositing={!!a.marker}>
+          <BrushStroke
+            points={a.points}
+            color={a.color}
+            strokeNorm={a.width}
+            boxW={boxW}
+            boxH={boxH}
+          />
+          </View>
+          {selected && points.length > 0 && (
+            <View
+              style={{
+                position: 'absolute',
+                left: Math.min(...xs) - selectionPadding,
+                top: Math.min(...ys) - selectionPadding,
+                width: Math.max(MIN_HIT_SIZE_PX, Math.max(...xs) - Math.min(...xs) + selectionPadding * 2),
+                height: Math.max(MIN_HIT_SIZE_PX, Math.max(...ys) - Math.min(...ys) + selectionPadding * 2),
+                borderWidth: 1,
+                borderColor: AppTheme.accentSoft,
+                borderStyle: 'dashed',
+                borderRadius: 6,
+              }}
+            />
+          )}
+        </View>
       );
     }
     if (a.kind === 'rect' || a.kind === 'circle' || a.kind === 'arrow') {
       const p1 = toPx(a.a, boxW, boxH);
       const p2 = toPx(a.b, boxW, boxH);
-      const sw = Math.max(2, a.width * boxW);
+      const sw = Math.max(1, a.width * boxW);
       if (a.kind === 'arrow') {
         return (
           <View key={a.id} pointerEvents="none" style={StyleSheet.absoluteFill}>
-            <LineSeg x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} color={a.color} stroke={sw} />
+            <ArrowShaft a={p1} b={p2} color={a.color} stroke={sw} style={a.border} />
             <ArrowHead x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} color={a.color} stroke={sw} />
             {selected && (
               <View
@@ -894,10 +1180,11 @@ export default function PhotoEditorModal({
             top,
             width: Math.max(1, width),
             height: Math.max(1, height),
-            borderWidth: sw,
+            borderWidth: a.border === 'none' ? 0 : sw,
+            borderStyle: a.border === 'none' ? 'solid' : a.border ?? 'solid',
             borderColor: a.color,
             borderRadius: a.kind === 'circle' ? 9999 : 2,
-            backgroundColor: 'transparent',
+            backgroundColor: a.border === 'none' ? colorWithAlpha(a.color, .32) : 'transparent',
             ...(selected
               ? {
                   shadowColor: AppTheme.accentSoft,
@@ -912,7 +1199,8 @@ export default function PhotoEditorModal({
     }
     if (a.kind === 'text') {
       const p = toPx(a.at, boxW, boxH);
-      const fs = Math.max(12, a.fontSize * boxH);
+      const fs = Math.max(1, a.fontSize * boxH);
+      const frame = a.border ?? 'none';
       return (
         <View
           key={a.id}
@@ -922,10 +1210,10 @@ export default function PhotoEditorModal({
             left: p.x,
             top: p.y,
             maxWidth: boxW * 0.85,
-            padding: selected ? 2 : 0,
-            borderWidth: selected ? 1 : 0,
-            borderColor: AppTheme.accentSoft,
-            borderStyle: 'dashed',
+            padding: frame === 'none' ? 0 : fs * .18,
+            borderWidth: frame === 'none' ? 0 : Math.max(1, fs * .07),
+            borderColor: a.color,
+            borderStyle: frame === 'none' ? 'solid' : frame,
             borderRadius: 4,
           }}
         >
@@ -933,41 +1221,21 @@ export default function PhotoEditorModal({
             style={{
               color: a.color,
               fontSize: fs,
-              fontWeight: '700',
-              textShadowColor: 'rgba(0,0,0,0.65)',
+              fontWeight: a.bold === false ? '400' : '700',
+              textShadowColor: a.shadow === false ? 'transparent' : 'rgba(0,0,0,0.65)',
               textShadowOffset: { width: 0, height: 1 },
               textShadowRadius: 3,
             }}
           >
             {a.text}
           </Text>
+          {selected && <View style={styles.selectionFrame} />}
         </View>
       );
     }
     if (a.kind === 'watermark') {
-      const p = toPx(a.at, boxW, boxH);
-      const fs = Math.max(14, a.fontSize * boxH);
-      return (
-        <View
-          key={a.id}
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            left: Math.max(4, p.x - 4),
-            top: Math.max(4, p.y - fs * 0.3),
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            paddingHorizontal: 10,
-            paddingVertical: 6,
-            borderRadius: 8,
-            borderWidth: selected ? 2 : StyleSheet.hairlineWidth,
-            borderColor: selected ? AppTheme.accentSoft : 'rgba(255,255,255,0.28)',
-          }}
-        >
-          <Text style={{ color: a.color, fontSize: fs, fontWeight: '800', letterSpacing: 0.3 }}>
-            {a.text}
-          </Text>
-        </View>
-      );
+      return <PhotoStamp key={a.id} text={a.text} anchor={a.anchor} point={a.at} color={a.color}
+        appearance={appearanceOf(a)} width={boxW} height={boxH} selected={selected} />;
     }
     return null;
   };
@@ -978,9 +1246,14 @@ export default function PhotoEditorModal({
   const exportH = Math.max(1, Math.round(imgH * exportScale));
 
   const committedLayer = useMemo(
-    () => annos.map((a) => renderOneAnno(a, layout.w, layout.h, a.id === selectedId)),
+    () => annos.map((a) => {
+      const adjusting = stampAdjustment && a.id === stampAdjustment.id && a.kind === 'watermark';
+      const preview = adjusting ? { ...a, ...(stampAdjustment.field === 'size'
+        ? { fontSize: stampAdjustment.value } : { opacity: stampAdjustment.value, backdrop: true }) } : a;
+      return renderOneAnno(objectPreview?.id === a.id ? objectPreview : preview, layout.w, layout.h, a.id === selectedId);
+    }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [annos, layout.w, layout.h, selectedId]
+    [annos, layout.w, layout.h, selectedId, stampAdjustment, objectPreview]
   );
 
   const draftLayer = useMemo(
@@ -995,7 +1268,6 @@ export default function PhotoEditorModal({
     [annos, exportW, exportH]
   );
 
-  const reportZoom = (z: number) => setViewZoom(Math.round(z * 10) / 10);
 
   const pinchGesture = Gesture.Pinch()
     .onBegin(() => {
@@ -1011,6 +1283,7 @@ export default function PhotoEditorModal({
     .onFinalize(() => {
       startScale.value = vScale.value;
       runOnJS(reportZoom)(vScale.value);
+      settleView();
     });
 
   const panGesture = Gesture.Pan()
@@ -1024,10 +1297,7 @@ export default function PhotoEditorModal({
       vTx.value = startTx.value + e.translationX;
       vTy.value = startTy.value + e.translationY;
     })
-    .onEnd(() => {
-      startTx.value = vTx.value;
-      startTy.value = vTy.value;
-    });
+    .onFinalize(settleView);
 
   const composed = Gesture.Simultaneous(pinchGesture, panGesture);
   const animatedStyle = useAnimatedStyle(() => ({
@@ -1046,7 +1316,7 @@ export default function PhotoEditorModal({
     if (!exportRef.current) throw new Error('export ref missing');
     await new Promise((r) => requestAnimationFrame(() => r(null)));
     await new Promise((r) => setTimeout(r, 160));
-    const captured = await captureRef(exportRef, {
+    const captured = Platform.OS === 'web' ? await captureWebReportPhoto(exportRef.current) : await captureRef(exportRef, {
       format: 'jpg',
       quality: 0.92,
       result: 'tmpfile',
@@ -1058,6 +1328,7 @@ export default function PhotoEditorModal({
   };
 
   const applyCrop = async () => {
+    if (operation.current) return;
     // 先沖掉 rAF，確保用到最新拖曳結果
     cancelDraftFlush();
     cropDragRef.current = null;
@@ -1069,66 +1340,80 @@ export default function PhotoEditorModal({
       Alert.alert('範圍太小', '請拉大裁剪範圍');
       return;
     }
-    // 幾乎整張（誤觸未調整）也允許，但提示使用者
+    const job = Symbol();
+    operation.current = job;
     try {
       setExporting(true);
-      const flat = await flattenToUri();
-      // 依「目前裁剪框」映射到匯出像素（與畫面 0~1 一致）
-      let originX = Math.round(e.left * flat.width);
-      let originY = Math.round(e.top * flat.height);
-      let cropW = Math.round((e.right - e.left) * flat.width);
-      let cropH = Math.round((e.bottom - e.top) * flat.height);
-      originX = Math.max(0, Math.min(originX, flat.width - 1));
-      originY = Math.max(0, Math.min(originY, flat.height - 1));
-      cropW = Math.max(1, Math.min(cropW, flat.width - originX));
-      cropH = Math.max(1, Math.min(cropH, flat.height - originY));
-
-      const result = await ImageManipulator.manipulateAsync(
-        flat.uri,
-        [
-          {
-            crop: {
-              originX,
-              originY,
-              width: cropW,
-              height: cropH,
-            },
-          },
-        ],
-        { compress: 0.92, format: ImageManipulator.SaveFormat.JPEG }
-      );
-      setBaseUri(result.uri);
-      setImgW(result.width);
-      setImgH(result.height);
-      setAnnos([]);
-      setUndoStack([]);
-      setRedoStack([]);
+      const originX = Math.max(0, Math.min(imgW - 1, Math.round(e.left * imgW)));
+      const originY = Math.max(0, Math.min(imgH - 1, Math.round(e.top * imgH)));
+      const cropWidth = Math.max(1, Math.round(e.right * imgW) - originX);
+      const cropHeight = Math.max(1, Math.round(e.bottom * imgH) - originY);
+      if (originX === 0 && originY === 0 && cropWidth === imgW && cropHeight === imgH) {
+        setTool('select');
+        return;
+      }
+      const result = await ImageManipulator.manipulateAsync(baseUri, [{ crop: {
+        originX, originY, width: cropWidth, height: cropHeight,
+      } }], { compress: 0.96, format: ImageManipulator.SaveFormat.JPEG });
+      if (operation.current !== job) return;
+      const remap = (point: Pt): Pt => ({
+        x: (point.x * imgW - originX) / cropWidth,
+        y: (point.y * imgH - originY) / cropHeight,
+      });
+      const annotations = annos.map(annotation => {
+        if (annotation.kind === 'brush') return { ...annotation, points: annotation.points.map(remap), width: annotation.width * imgW / cropWidth };
+        if ('a' in annotation) return { ...annotation, a: remap(annotation.a), b: remap(annotation.b), width: annotation.width * imgW / cropWidth };
+        if (annotation.kind === 'watermark' && annotation.anchor) return annotation;
+        return { ...annotation, at: remap(annotation.at), fontSize: annotation.fontSize * imgH / cropHeight };
+      });
+      setHistory(previous => recordPhotoEdit(previous, {
+        uri: result.uri, width: result.width, height: result.height, annotations,
+      }));
       setSelectedId(null);
-      const resetCrop: CropBox = { a: { x: 0.02, y: 0.02 }, b: { x: 0.98, y: 0.98 } };
-      cropRef.current = resetCrop;
-      setCropBox(resetCrop);
-      setTool('brush');
+      cropRef.current = fullCropBox;
+      setCropBox(fullCropBox);
+      setTool('select');
       resetView();
     } catch (err) {
-      console.log('crop failed', err);
-      Alert.alert('裁剪失敗', '請再試一次');
+      if (operation.current === job) {
+        console.log('crop failed', err);
+        Alert.alert('裁剪失敗', '請再試一次');
+      }
     } finally {
-      setExporting(false);
+      if (operation.current === job) {
+        operation.current = null;
+        setExporting(false);
+      }
     }
   };
 
   const handleSave = async () => {
+    if (operation.current) return;
+    const job = Symbol();
+    operation.current = job;
     try {
       setExporting(true);
       setDraft(null);
       await new Promise((r) => setTimeout(r, 40));
       const flat = await flattenToUri();
-      onSave({ uri: flat.uri, width: flat.width, height: flat.height });
+      if (operation.current !== job) return;
+      await onSave({
+        uri: flat.uri,
+        baseUri,
+        width: flat.width,
+        height: flat.height,
+        annotations: JSON.parse(JSON.stringify(annos)) as PhotoEditorAnnotation[],
+      });
     } catch (e) {
-      console.log('save editor failed', e);
-      Alert.alert('儲存失敗', '無法輸出編輯結果，請再試一次');
+      if (operation.current === job) {
+        console.log('save editor failed', e);
+        Alert.alert('儲存失敗', '無法輸出編輯結果，請再試一次');
+      }
     } finally {
-      setExporting(false);
+      if (operation.current === job) {
+        operation.current = null;
+        setExporting(false);
+      }
     }
   };
 
@@ -1139,9 +1424,71 @@ export default function PhotoEditorModal({
     { id: 'circle', icon: 'ellipse-outline', label: '圓形' },
     { id: 'arrow', icon: 'arrow-forward', label: '箭頭' },
     { id: 'text', icon: 'text', label: '文字' },
-    { id: 'watermark', icon: 'time-outline', label: '時間' },
+    { id: 'watermark', icon: 'pricetag-outline', label: '浮水印' },
+    { id: 'time', icon: 'time-outline', label: '時間' },
     { id: 'crop', icon: 'crop', label: '裁剪' },
   ];
+
+  const selected = tool === 'select' ? annos.find(a => a.id === selectedId) : undefined;
+  const editingStamp = selected?.kind === 'watermark' ? selected : null;
+  const editingKind = editingStamp ? stampKind(editingStamp) : null;
+  const editingAppearance = editingStamp ? appearanceOf(editingStamp) : null;
+  useEffect(() => {
+    stampSliding.current = false;
+    setObjectPreview(null);
+    setStampDefaultSaved(false);
+    setStampAdjustment(null);
+    setShowPresets(false);
+  }, [selectedId, tool]);
+  const changeStamp = (appearance: Partial<StampAppearance>) => {
+    if (!editingStamp || !editingAppearance) return;
+    const next = { ...editingAppearance, ...appearance };
+    if ('opacity' in appearance && !('style' in appearance)) next.backdrop = true;
+    if (sameStampAppearance(editingAppearance, next)) return;
+    setStampDefaultSaved(false);
+    replaceAnno(editingStamp.id, {
+      ...editingStamp, ...stampFields(next),
+    }, true);
+  };
+  const persistStamp = async () => {
+    if (!editingKind || !editingAppearance || savingStampDefault || stampAdjustment) return;
+    setSavingStampDefault(true);
+    try {
+      const { appearance, presets } = await saveStampPreset(editingKind, editingAppearance);
+      setStampDefaults(previous => ({ ...previous, [editingKind]: appearance }));
+      setStampPresets(previous => ({ ...previous, [editingKind]: presets }));
+      onStampDefaultChanged?.(editingKind, appearance);
+      setStampDefaultSaved(true);
+      setShowPresets(true);
+    } catch {
+      Alert.alert('儲存樣式失敗', '請再試一次');
+    } finally { setSavingStampDefault(false); }
+  };
+  const removePreset = async (kind: StampKind, id: string) => {
+    try {
+      const { presets } = await deleteStampPreset(kind, id);
+      setStampPresets(previous => ({ ...previous, [kind]: presets }));
+    } catch {
+      Alert.alert('移除預設失敗', '請再試一次');
+    }
+  };
+  const stampSliderValue = (field: 'size' | 'opacity') =>
+    stampAdjustment?.field === field && stampAdjustment?.id === editingStamp?.id ? stampAdjustment.value
+      : field === 'size' ? editingStamp?.fontSize ?? defaultStampAppearance.report.size : editingAppearance ? stampAlpha(editingAppearance) : 1;
+  const updateStampSlider = (field: 'size' | 'opacity', value: number) => {
+    if (!editingStamp) return;
+    if (stampSliding.current) {
+      setStampAdjustment({ id: editingStamp.id, field, value });
+      return;
+    }
+    const previous = field === 'size' ? editingStamp.fontSize : stampAlpha(appearanceOf(editingStamp));
+    if (Math.abs(previous - value) > 0.00001) changeStamp({ [field]: value });
+  };
+  const finishStampSlider = (field: 'size' | 'opacity', value: number) => {
+    stampSliding.current = false;
+    setStampAdjustment(null);
+    updateStampSlider(field, value);
+  };
 
   // Crop overlay geometry
   const cropEdges = normCrop(cropBox);
@@ -1154,41 +1501,42 @@ export default function PhotoEditorModal({
   if (!visible) return null;
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onCancel}>
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={() => {
+      if (exporting) return;
+      if (textDraft) cancelText();
+      else onCancel();
+    }}>
       <GestureHandlerRootView style={{ flex: 1, backgroundColor: AppTheme.bg }}>
         <KeyboardAvoidingView
           style={{ flex: 1 }}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          enabled={!!textDraft} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           <View style={[styles.topBar, { paddingTop: insets.top + 6 }]}>
-            <TouchableOpacity onPress={onCancel} style={styles.topBtn} hitSlop={8}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel={textDraft ? '取消文字' : '取消編輯'} disabled={exporting} onPress={textDraft ? cancelText : onCancel} style={styles.topBtn}>
               <Ionicons name="close" size={24} color={AppTheme.text} />
-              <Text style={styles.topBtnText}>取消</Text>
             </TouchableOpacity>
             <View style={{ alignItems: 'center' }}>
-              <Text style={styles.topTitle}>編輯照片</Text>
-              <Text style={styles.zoomHint}>
-                檢視 {viewZoom.toFixed(1)}x · 雙指縮放 · 手形可移動物件
-              </Text>
+              <Text style={styles.topTitle}>{textDraft ? '編輯文字' : '編輯照片'}</Text>
+              <Text style={styles.zoomHint}>{viewZoom.toFixed(1)}×{saveAsCopy ? ' · 另存副本' : ''}</Text>
             </View>
             <TouchableOpacity
-              onPress={handleSave}
+              accessibilityRole="button" accessibilityLabel={textDraft ? '套用文字' : tool === 'crop' ? '套用裁剪' : saveAsCopy ? '另存副本' : '完成編輯'}
+              onPress={textDraft ? commitText : tool === 'crop' ? applyCrop : handleSave}
               style={[styles.topBtn, styles.saveBtn]}
-              disabled={exporting}
-              hitSlop={8}
+              disabled={exporting || !!stampAdjustment || !!objectPreview || !!(textDraft && !textDraft.text.trim())}
             >
               {exporting ? (
                 <ActivityIndicator color={AppTheme.white} />
               ) : (
-                <>
-                  <Ionicons name="checkmark" size={22} color={AppTheme.white} />
-                  <Text style={[styles.topBtnText, { color: AppTheme.white }]}>完成</Text>
-                </>
+                <Ionicons name="checkmark" size={22} color={AppTheme.white} />
               )}
             </TouchableOpacity>
           </View>
 
-          <View style={[styles.canvasWrap, { height: canvasBox.h }]} collapsable={false}>
+          <View style={styles.canvasWrap} collapsable={false} onLayout={event => {
+            const { width, height } = event.nativeEvent.layout;
+            if (width > 0 && height > 0) setCanvasSize({ w: width, h: height });
+          }}>
             <GestureDetector gesture={composed}>
               <Animated.View
                 style={[
@@ -1212,6 +1560,7 @@ export default function PhotoEditorModal({
                     const { width, height } = e.nativeEvent.layout;
                     imgLayerSize.current = { w: Math.max(1, width), h: Math.max(1, height) };
                   }}
+                  accessibilityLabel="編輯中的照片"
                   onStartShouldSetResponder={() => true}
                   onMoveShouldSetResponder={() => true}
                   onResponderTerminationRequest={() => false}
@@ -1220,11 +1569,9 @@ export default function PhotoEditorModal({
                   onResponderRelease={onImgTouchEnd}
                   onResponderTerminate={onImgTouchEnd}
                 >
-                  <Image
-                    source={{ uri: baseUri }}
-                    style={{ width: '100%', height: '100%' }}
-                    resizeMode="stretch"
-                  />
+                  <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                    <Image accessibilityLabel="編輯中的照片" source={{ uri: baseUri }} style={{ width: '100%', height: '100%' }} resizeMode="stretch" />
+                  </View>
                   {committedLayer}
                   {draftLayer}
 
@@ -1293,7 +1640,7 @@ export default function PhotoEditorModal({
                           top: cTop,
                           width: 1,
                           height: cH,
-                          backgroundColor: 'rgba(224,178,122,0.45)',
+                          backgroundColor: colorWithAlpha(AppTheme.accentSoft, 0.45),
                         }}
                       />
                       <View
@@ -1304,7 +1651,7 @@ export default function PhotoEditorModal({
                           top: cTop,
                           width: 1,
                           height: cH,
-                          backgroundColor: 'rgba(224,178,122,0.45)',
+                          backgroundColor: colorWithAlpha(AppTheme.accentSoft, 0.45),
                         }}
                       />
                       <View
@@ -1315,7 +1662,7 @@ export default function PhotoEditorModal({
                           top: cTop + cH / 3,
                           width: cW,
                           height: 1,
-                          backgroundColor: 'rgba(224,178,122,0.45)',
+                          backgroundColor: colorWithAlpha(AppTheme.accentSoft, 0.45),
                         }}
                       />
                       <View
@@ -1326,7 +1673,7 @@ export default function PhotoEditorModal({
                           top: cTop + (2 * cH) / 3,
                           width: cW,
                           height: 1,
-                          backgroundColor: 'rgba(224,178,122,0.45)',
+                          backgroundColor: colorWithAlpha(AppTheme.accentSoft, 0.45),
                         }}
                       />
                       {/* corner handles */}
@@ -1399,13 +1746,13 @@ export default function PhotoEditorModal({
                 </View>
               </Animated.View>
             </GestureDetector>
+            {textDraft && <Pressable accessibilityRole="button" accessibilityLabel="收起鍵盤" style={StyleSheet.absoluteFill} onPress={Keyboard.dismiss} />}
           </View>
 
           <View style={styles.exportHost} pointerEvents="none" collapsable={false}>
-            <ViewShot
+            <View collapsable={false}
               ref={exportRef}
-              style={{ width: exportW, height: exportH, backgroundColor: '#000' }}
-              options={{ format: 'jpg', quality: 0.92, result: 'tmpfile' }}
+              style={{ width: exportW, height: exportH, backgroundColor: '#000', overflow: 'hidden' }}
             >
               <Image
                 source={{ uri: baseUri }}
@@ -1413,142 +1760,154 @@ export default function PhotoEditorModal({
                 resizeMode="stretch"
               />
               {exportAnnosLayer}
-            </ViewShot>
+            </View>
           </View>
 
-          {textDraft && (
-            <View style={styles.textSheet}>
-              <Text style={styles.textSheetLabel}>文字位置已選 · 放置後可用「移動」拖曳調整</Text>
-              <TextInput
-                autoFocus
+          {textDraft ? (
+            <View style={[styles.textSheet, { paddingBottom: toolbarPadding }]}>
+              <TextInput ref={textInput} autoFocus multiline accessibilityLabel="照片文字"
                 value={textDraft.text}
-                onChangeText={(t) => setTextDraft({ ...textDraft, text: t })}
-                placeholder="輸入文字…"
-                placeholderTextColor={AppTheme.textMuted}
-                style={styles.textInput}
-                onSubmitEditing={commitText}
-              />
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                <TouchableOpacity
-                  style={[styles.sheetBtn, { backgroundColor: AppTheme.card }]}
-                  onPress={() => setTextDraft(null)}
-                >
-                  <Text style={styles.sheetBtnText}>取消</Text>
+                onChangeText={text => setTextDraft(previous => previous && { ...previous, text })}
+                placeholder="輸入文字…" placeholderTextColor={AppTheme.textMuted}
+                style={styles.textInput} />
+              <View style={styles.actionRow}>
+                <EditorIconButton icon="close" label="取消文字" onPress={cancelText} />
+                <TouchableOpacity accessibilityRole="button" style={styles.keyboardBtn} onPress={() => {
+                  textInput.current?.blur();
+                  Keyboard.dismiss();
+                }}>
+                  <Ionicons name="chevron-down" color={AppTheme.textSecondary} size={18} />
+                  <Text style={styles.keyboardText}>收起鍵盤</Text>
                 </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.sheetBtn, { backgroundColor: AppTheme.accentStrong, flex: 1 }]}
-                  onPress={commitText}
-                >
-                  <Text style={[styles.sheetBtnText, { color: AppTheme.white }]}>放置文字</Text>
+                <TouchableOpacity accessibilityRole="button" disabled={!textDraft.text.trim()} onPress={commitText}
+                  style={[styles.doneBtn, !textDraft.text.trim() && { opacity: .5 }]}>
+                  <Text style={styles.doneText}>完成</Text>
                 </TouchableOpacity>
               </View>
             </View>
-          )}
-
-          <View style={[styles.toolbar, { paddingBottom: Math.max(10, insets.bottom) }]}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolRow}>
+          ) : (
+          <View style={[styles.toolbar, { paddingBottom: toolbarPadding, maxHeight: Math.max(165, screenHeight * .47) }]}>
+            <ScrollView horizontal style={{ flexShrink: 0, height: 44 }} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolRow}>
               {tools.map((t) => {
-                const active = tool === t.id;
+                const active = editingKind ? t.id === (editingKind === 'time' ? 'time' : 'watermark') : tool === t.id;
                 return (
                   <TouchableOpacity
                     key={t.id}
+                    accessibilityRole="button" accessibilityLabel={t.label} accessibilityState={{ selected: active }}
                     style={[styles.toolBtn, active && styles.toolBtnActive]}
                     onPress={() => {
+                      setStampDefaultSaved(false);
+                      if (t.id === 'watermark' || t.id === 'time') {
+                        const kind = t.id === 'time' ? 'time' : 'report';
+                        const existing = annos.find(a => a.kind === 'watermark' && stampKind(a) === kind);
+                        if (existing) {
+                          setSelectedId(existing.id);
+                          setTool('select');
+                          return;
+                        }
+                      }
+                      if (t.id !== 'select') setSelectedId(null);
                       setTool(t.id);
                       setDraft(null);
                       draftRef.current = null;
                       if (t.id === 'crop') {
-                        // 進入裁剪：預設幾乎全圖，可拉邊調整
-                        const full: CropBox = { a: { x: 0.02, y: 0.02 }, b: { x: 0.98, y: 0.98 } };
-                        cropRef.current = full;
-                        setCropBox(full);
+                        resetView();
+                        // 每次從完整相片開始。
+                        cropRef.current = fullCropBox;
+                        setCropBox(fullCropBox);
                       }
                       if (t.id !== 'text') setTextDraft(null);
-                      if (t.id !== 'select') {
-                        // keep selection for visual when switching back
-                      }
                     }}
                   >
                     <Ionicons
                       name={t.icon}
-                      size={18}
+                      size={20}
                       color={active ? AppTheme.accentSoft : AppTheme.textSecondary}
                     />
-                    <Text style={[styles.toolLabel, active && { color: AppTheme.accentSoft }]}>
-                      {t.label}
-                    </Text>
                   </TouchableOpacity>
                 );
               })}
             </ScrollView>
 
             <View style={styles.actionRow}>
-              <TouchableOpacity style={styles.actionBtn} onPress={undo} disabled={!undoStack.length}>
-                <Ionicons
-                  name="arrow-undo"
-                  size={20}
-                  color={undoStack.length ? AppTheme.accentSoft : AppTheme.textDim}
-                />
-                <Text style={[styles.actionText, !undoStack.length && { color: AppTheme.textDim }]}>
-                  上一動
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.actionBtn} onPress={redo} disabled={!redoStack.length}>
-                <Ionicons
-                  name="arrow-redo"
-                  size={20}
-                  color={redoStack.length ? AppTheme.accentSoft : AppTheme.textDim}
-                />
-                <Text style={[styles.actionText, !redoStack.length && { color: AppTheme.textDim }]}>
-                  下一動
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.actionBtn} onPress={resetView}>
-                <Ionicons name="expand-outline" size={20} color={AppTheme.accentSoft} />
-                <Text style={styles.actionText}>重置檢視</Text>
-              </TouchableOpacity>
-              {tool === 'crop' && (
-                <TouchableOpacity
-                  style={[styles.actionBtn, styles.cropApply]}
-                  onPress={applyCrop}
-                  disabled={exporting}
-                >
-                  <Ionicons name="checkmark-circle" size={20} color={AppTheme.white} />
-                  <Text style={[styles.actionText, { color: AppTheme.white }]}>套用裁剪</Text>
-                </TouchableOpacity>
-              )}
+              <EditorIconButton icon="arrow-undo" label="上一動" onPress={() => stepEdit('undo')} disabled={exporting || !undoStack.length} />
+              <EditorIconButton icon="arrow-redo" label="下一動" onPress={() => stepEdit('redo')} disabled={exporting || !redoStack.length} />
+              <EditorIconButton icon="expand-outline" label="重置檢視" onPress={resetView} />
               {selectedId && tool === 'select' && (
-                <TouchableOpacity
-                  style={[styles.actionBtn, { borderColor: AppTheme.danger }]}
+                <EditorIconButton icon="trash-outline" label="刪除選取項目" color={AppTheme.danger}
                   onPress={() => {
                     commitAnnos((prev) => prev.filter((a) => a.id !== selectedId));
                     setSelectedId(null);
-                  }}
-                >
-                  <Ionicons name="trash-outline" size={18} color={AppTheme.danger} />
-                  <Text style={[styles.actionText, { color: AppTheme.danger }]}>刪除</Text>
-                </TouchableOpacity>
+                  }} />
               )}
             </View>
 
-            {tool !== 'select' && tool !== 'crop' && (
+            {selected && <ScrollView key={selected.id} style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
+              {selected.kind !== 'watermark' && <View style={styles.stampSettings}>
+                <ObjectControls item={selected} preview={setObjectPreview}
+                  commit={next => replaceAnno(next.id, next, true)}
+                  editText={() => { if (selected.kind === 'text') setTextDraft(selected); }} />
+              </View>}
+            {editingStamp && editingKind && editingAppearance && <View style={styles.stampSettings}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.stampControls} keyboardShouldPersistTaps="handled">
+                {stampStyleList.filter(style => editingKind === 'time' || style !== 'retro').map(style =>
+                  <EditorIconButton key={style} icon={stampIcons[style]} label={stampStyles[style]}
+                    selected={editingAppearance.style === style} onPress={() => {
+                      if (editingAppearance.style !== style) changeStamp({ style, ink: undefined, backdrop: undefined,
+                        opacity: style === 'light' ? .92 : style === 'dark' ? .62 : 0 });
+                    }} />)}
+                <EditorIconButton icon="create-outline" label="修改標記文字" onPress={() => setTextDraft(editingStamp)} />
+                <EditorIconButton icon="albums-outline" label="套用預設" selected={showPresets}
+                  onPress={() => setShowPresets(open => !open)} />
+                <EditorIconButton icon={stampDefaultSaved ? 'checkmark-circle-outline' : 'save-outline'}
+                  label={stampDefaultSaved ? '已儲存預設' : '儲存為預設'} disabled={savingStampDefault || stampDefaultSaved || !!stampAdjustment}
+                  onPress={() => void persistStamp()} />
+              </ScrollView>
+              {showPresets && <StampPresetStrip kind={editingKind} appearance={editingAppearance}
+                defaultAppearance={stampDefaults[editingKind]} presets={stampPresets[editingKind]} apply={changeStamp}
+                remove={id => Alert.alert('移除這組預設？', undefined, [
+                  { text: '取消', style: 'cancel' }, { text: '移除', style: 'destructive', onPress: () => void removePreset(editingKind, id) },
+                ])} />}
+              <View style={styles.stampSliderRow}>
+                <Text style={styles.sliderLabel}>大小</Text>
+                <Slider style={styles.stampSlider} accessibilityLabel="浮水印大小"
+                  minimumValue={stampSizeBounds.min} maximumValue={stampSizeBounds.max} step={0.001}
+                  value={Math.min(stampSizeBounds.max, Math.max(stampSizeBounds.min, editingStamp.fontSize))}
+                  minimumTrackTintColor={AppTheme.accentSoft} maximumTrackTintColor={AppTheme.border}
+                  thumbTintColor={AppTheme.accentSoft}
+                  onSlidingStart={() => { stampSliding.current = true; }}
+                  onValueChange={(value) => updateStampSlider('size', value)}
+                  onSlidingComplete={(value) => finishStampSlider('size', value)} />
+                <Text style={styles.stampSliderReadout}>{Math.round(stampSliderValue('size') / defaultStampAppearance[editingKind].size * 100)}%</Text>
+              </View>
+              <View style={styles.stampSliderRow}>
+                <Text style={styles.sliderLabel}>背景透明度</Text>
+                <Slider style={styles.stampSlider} accessibilityLabel="背景透明度"
+                  accessibilityHint="只調整背景，文字和邊框維持清晰"
+                  minimumValue={0} maximumValue={100} step={1}
+                  value={Math.round((1 - stampAlpha(editingAppearance)) * 100)}
+                  minimumTrackTintColor={AppTheme.accentSoft} maximumTrackTintColor={AppTheme.border}
+                  thumbTintColor={AppTheme.accentSoft}
+                  onSlidingStart={() => { stampSliding.current = true; }}
+                  onValueChange={(value) => updateStampSlider('opacity', 1 - value / 100)}
+                  onSlidingComplete={(value) => finishStampSlider('opacity', 1 - value / 100)} />
+                <Text style={styles.stampSliderReadout}>{Math.round((1 - stampSliderValue('opacity')) * 100)}%</Text>
+              </View>
+              <BorderRow value={editingAppearance.border ?? 'none'} change={border => changeStamp({ border })} />
+              <ColorRow value={stampColors(editingAppearance).ink} change={ink => changeStamp({ ink })} />
+            </View>}
+            </ScrollView>}
+
+            {tool !== 'select' && tool !== 'crop' && tool !== 'watermark' && tool !== 'time' && (
               <View style={styles.colorRow}>
-                {COLORS.map((c) => (
-                  <TouchableOpacity
-                    key={c}
-                    onPress={() => setColor(c)}
-                    style={[
-                      styles.swatch,
-                      { backgroundColor: c },
-                      color === c && styles.swatchActive,
-                      c === '#000000' && { borderColor: '#666' },
-                    ]}
-                  />
-                ))}
-                <View style={styles.sizeGroup}>
+                <View style={{ width: '100%' }}><ColorRow value={color} change={setColor} /></View>
+                {tool !== 'text' && <View style={styles.sizeGroup}>
                   {BRUSH_SIZES.map((s, i) => (
                     <TouchableOpacity
                       key={s}
+                      accessibilityRole="button" accessibilityLabel={`筆畫粗細 ${i + 1}`}
+                      accessibilityState={{ selected: brushIdx === i }}
                       onPress={() => setBrushIdx(i)}
                       style={[styles.sizeDotWrap, brushIdx === i && styles.sizeDotWrapActive]}
                     >
@@ -1557,26 +1916,27 @@ export default function PhotoEditorModal({
                           width: 6 + i * 4,
                           height: 6 + i * 4,
                           borderRadius: 99,
-                          backgroundColor: color === '#ffffff' ? AppTheme.textSecondary : color,
+                          backgroundColor: color === AppTheme.white ? AppTheme.textSecondary : color,
                         }}
                       />
                     </TouchableOpacity>
                   ))}
-                </View>
+                </View>}
               </View>
             )}
 
-            <Text style={styles.hint}>
-              {tool === 'select' && '點選文字／時間／圖形後拖曳移動 · 可刪除選取物件'}
+            {!selected && <Text style={styles.hint}>
+              {tool === 'select' && '點選物件修改樣式 · 按住拖移位置'}
               {tool === 'brush' && '單指繪製 · 雙指縮放／平移'}
               {tool === 'rect' && '拖曳矩形 · 完成後可用「移動」調整'}
               {tool === 'circle' && '拖曳圓形 · 完成後可用「移動」調整'}
               {tool === 'arrow' && '拖出箭頭 · 完成後可用「移動」調整'}
               {tool === 'text' && '點位置輸入文字 · 放置後用手形拖曳調整'}
-              {tool === 'watermark' && '點位置放入時間 · 自動切手形，可再拖曳'}
-              {tool === 'crop' && '拖四邊／四角調整範圍 · 框內拖曳可平移 · 再按套用裁剪'}
-            </Text>
-          </View>
+              {tool === 'watermark' && '點照片放入浮水印'}
+              {tool === 'time' && '點照片放入時間'}
+              {tool === 'crop' && '拖動邊框調整範圍，再點右上角勾號。'}
+            </Text>}
+          </View>)}
 
           {exporting && (
             <View style={styles.blocking}>
@@ -1604,21 +1964,18 @@ const styles = StyleSheet.create({
   topTitle: { color: AppTheme.text, fontSize: 17, fontWeight: '700' },
   zoomHint: { color: AppTheme.textMuted, fontSize: 11, marginTop: 2 },
   topBtn: {
-    flexDirection: 'row',
+    width: 44,
+    height: 44,
     alignItems: 'center',
-    gap: 4,
-    minWidth: 72,
-    paddingVertical: 6,
-    paddingHorizontal: 8,
+    justifyContent: 'center',
   },
   saveBtn: {
     backgroundColor: AppTheme.accentStrong,
     borderRadius: 10,
     justifyContent: 'center',
-    minHeight: 36,
+    minHeight: 44,
   },
-  topBtnText: { color: AppTheme.textSecondary, fontSize: 15, fontWeight: '600' },
-  canvasWrap: { width: SW, backgroundColor: '#0a0806', overflow: 'hidden' },
+  canvasWrap: { flex: 1, minHeight: 0, backgroundColor: AppTheme.panelDeep, overflow: 'hidden' },
   exportHost: { position: 'absolute', left: -5000, top: 0, opacity: 1 },
   toolbar: {
     backgroundColor: AppTheme.surface,
@@ -1635,9 +1992,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   toolBtn: {
-    width: 58,
+    width: 44,
+    height: 44,
     alignItems: 'center',
-    paddingVertical: 8,
+    justifyContent: 'center',
     borderRadius: 10,
     backgroundColor: AppTheme.card,
     borderWidth: 1,
@@ -1647,38 +2005,30 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.accentSoft,
     backgroundColor: AppTheme.accentMuted,
   },
-  toolLabel: {
-    marginTop: 2,
-    fontSize: 10,
-    color: AppTheme.textMuted,
-    fontWeight: '600',
-  },
   actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   actionBtn: {
-    flexDirection: 'row',
+    width: 44,
+    height: 44,
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'center',
     backgroundColor: AppTheme.card,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: AppTheme.borderSoft,
   },
-  cropApply: {
-    backgroundColor: AppTheme.accentStrong,
-    borderColor: AppTheme.accent,
-  },
-  actionText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
+  sliderLabel: { color: AppTheme.textSecondary, fontWeight: '600', fontSize: 14 },
+  selectionFrame: { position: 'absolute', top: -4, left: -4, right: -4, bottom: -4,
+    borderWidth: 1, borderColor: AppTheme.accentSoft, borderStyle: 'dashed', borderRadius: 4 },
+  stampControls: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  presetTile: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  presetButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 7,
+    borderWidth: 1, borderColor: AppTheme.borderSoft, borderRadius: 9, backgroundColor: AppTheme.card },
+  presetSample: { width: 109, height: 36, backgroundColor: AppTheme.panelDeep, borderRadius: 5, overflow: 'hidden' },
+  stampSettings: { gap: 3, borderWidth: 1, borderColor: AppTheme.border, borderRadius: 10, padding: 7, backgroundColor: AppTheme.inset },
+  stampSliderRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36 },
+  stampSlider: { flex: 1, height: 36, minWidth: 40 },
+  stampSliderReadout: { ...AppTheme.typography.footnote, minWidth: 43, color: AppTheme.accentSoft, textAlign: 'right', fontVariant: ['tabular-nums'] },
   colorRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  swatch: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  swatchActive: { borderColor: AppTheme.accentSoft },
   sizeGroup: { flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 4 },
   sizeDotWrap: {
     width: 28,
@@ -1695,21 +2045,15 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 2,
   },
-  textSheet: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
-    bottom: 230,
-    backgroundColor: AppTheme.modal,
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-    gap: 10,
-    zIndex: 20,
-  },
-  textSheetLabel: { color: AppTheme.accentSoft, fontWeight: '700', fontSize: 13 },
+  textSheet: { backgroundColor: AppTheme.modal, padding: 10, gap: 8, borderTopWidth: 1, borderColor: AppTheme.border },
+  keyboardBtn: { minHeight: 44, borderRadius: 10, backgroundColor: AppTheme.card, flex: 1, flexDirection: 'row',
+    gap: 5, alignItems: 'center', justifyContent: 'center' },
+  keyboardText: { fontSize: 15, color: AppTheme.textSecondary },
+  doneBtn: { minHeight: 44, minWidth: 78, alignItems: 'center', justifyContent: 'center',
+    borderRadius: 10, backgroundColor: AppTheme.primaryFill },
+  doneText: { color: AppTheme.textOnPrimary, fontWeight: '700', fontSize: 15 },
   textInput: {
+    minHeight: 46, maxHeight: 98, textAlignVertical: 'top',
     backgroundColor: AppTheme.inset,
     color: AppTheme.text,
     borderRadius: 10,
@@ -1719,16 +2063,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
-  sheetBtn: {
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  sheetBtnText: { color: AppTheme.textSecondary, fontWeight: '700', fontSize: 15 },
   blocking: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(12,8,5,0.55)',
+    backgroundColor: colorWithAlpha(AppTheme.panelDeep, 0.55),
     justifyContent: 'center',
     alignItems: 'center',
     gap: 10,

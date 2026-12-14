@@ -1,11 +1,20 @@
+import { SitePresetItemChoices } from '@/components/site/SitePresetItemFields';
+import { siteOptionBorder, siteOptionGroup, siteOptionControl } from '@/components/site/siteOptionBorders';
+import { PhotoStamp } from '@/components/photo/PhotoStamp';
+import { PhotoStampLayoutSettings } from '@/components/photo/PhotoStampLayoutSettings';
+import { buildStampText, defaultStampAppearance, defaultStampLayout, loadStampAppearance, loadStampLayout, saveStampLayout } from '@/lib/photoStampPrefs';
+import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Slider from '@react-native-community/slider';
-import { Directory, File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
-import * as MediaLibrary from 'expo-media-library';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as Clipboard from 'expo-clipboard';
-import { useRouter } from 'expo-router';
+import {
+  requestPhotoLibraryWritePermissionAsync,
+  savePhotoToLibraryAsync,
+} from '@/lib/photoLibrary';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -34,27 +43,28 @@ import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsM
 import {
   buildDraftPayload,
   clearCameraReportDraft,
-  formatDraftTime,
   isMeaningfulDraft,
   loadCameraReportDraft,
   saveCameraReportDraft,
+  type CameraReportDraftPhoto,
 } from '@/lib/cameraReportDraft';
 import { getLocalDateString } from '@/lib/dateUtils';
-import { AppTheme } from '@/constants/app-theme';
-import PhotoEditorModal from '@/components/photo/PhotoEditorModal';
+import { AppTheme, AppThemeHex, colorWithAlpha } from '@/constants/app-theme';
+import PhotoEditorModal, {
+  type PhotoEditorAnnotation,
+  type PhotoEditorResult,
+} from '@/components/photo/PhotoEditorModal';
 import {
   BUILDING_LAST_KEY,
   DEFAULT_FLOOR_KEY,
   FLOOR_LAST_KEY,
   PROJECT_NAME_KEY,
   REMEMBER_FLOOR_KEY,
-  type SiteInputPrefs,
 } from '@/lib/siteInputPrefs';
 import {
   addEmbedTypeCode,
   categoryIsShown,
   formatEmbedType,
-  getAllQuickTagCategories,
   sortCategories,
   getBuildingItemsAll,
   getEmbedTypeCategory,
@@ -75,15 +85,28 @@ import {
   UNIT_DIRS,
 } from '@/lib/materialTypes';
 import { addCameraReportToVoiceLogs } from '@/lib/voiceLogStorage';
+import { getImageAsset, makeImageAttachment, releaseImageAsset } from '@/lib/siteImageAssets';
+import { findSiteImage, importSiteImage } from '@/lib/siteImageLibrary';
+import { captureWebReportPhoto } from '@/lib/reportPhotoCapture';
+import {
+  cleanupUnreferencedManagedMediaFiles,
+  isManagedMediaUri,
+  persistMediaFile,
+} from '@/lib/persistentFiles';
 
 const REPORTS_STORAGE_KEY = 'dailyReports';
+const AUTO_SAVE_COMPOSITED_PHOTOS_KEY = '@camera_report_auto_save_composited_photos';
 /** 浮水印合成分辨率上限。愈高愈清橚但愈容易發熱；1600 對工地紀錄已足夠 */
 const MAX_PHOTO_DIM = 1600;
+const PHOTO_PREPARE_TIMEOUT_MS = 25_000;
+const PHOTO_LOAD_TIMEOUT_MS = 20_000;
+const PHOTO_CAPTURE_TIMEOUT_MS = 20_000;
+const PHOTO_PERSIST_TIMEOUT_MS = 25_000;
+const PHOTO_ALBUM_TIMEOUT_MS = 30_000;
 const FLOOR_RANGE_TOKEN_RE = /\b\d{1,3}F(?:~\d{1,3}F)?\b/g;
 const FLOOR_MAX = 50;
 const UNIT_SEQ_MAX = 50;
 
-type CameraPrefs = SiteInputPrefs;
 type EmbedFormPrefix = 'MJ' | 'PMJ';
 
 /** 材料編號類型 */
@@ -129,7 +152,7 @@ const CodeStepper = memo(function CodeStepper({
   return (
     <View style={styles.codeStepperBlock}>
       <View style={styles.codeStepperTop}>
-        <Text style={styles.codeMiniLabel}>{label}</Text>
+        <Text numberOfLines={1} style={styles.codeMiniLabel}>{label}</Text>
         <Text style={styles.codeValueText}>{formatDisplay(shown)}</Text>
         <TouchableOpacity style={styles.codeStepBtn} onPress={() => onDelta(-10)}>
           <Text style={styles.codeStepBtnText}>-10</Text>
@@ -161,7 +184,7 @@ const CodeStepper = memo(function CodeStepper({
           onCommit(n);
         }}
         minimumTrackTintColor={AppTheme.accentSoft}
-        maximumTrackTintColor={AppTheme.border}
+        maximumTrackTintColor={AppThemeHex.border}
         thumbTintColor={AppTheme.accentSoft}
       />
     </View>
@@ -198,12 +221,64 @@ const formatUnitCodes = (
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const withTimeout = <T,>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+};
+
 const scalePhotoSize = (originalW: number, originalH: number) => {
   const scale = Math.min(1, MAX_PHOTO_DIM / Math.max(originalW, originalH));
   return {
     width: Math.round(originalW * scale),
     height: Math.round(originalH * scale),
   };
+};
+
+type PhotoAssetInput = {
+  uri: string;
+  width?: number;
+  height?: number;
+  mimeType?: string | null;
+  fileSize?: number;
+};
+
+/**
+ * 先在背景把相簿原圖真正縮到合成尺寸，再交給 ViewShot。
+ * 只縮小畫面上的 Image 寬高不會降低原圖解碼記憶體，因此必須產生較小的新檔。
+ */
+const preparePhotoAsset = async (asset: PhotoAssetInput) => {
+  const originalW = asset.width || 4032;
+  const originalH = asset.height || 3024;
+  const target = scalePhotoSize(originalW, originalH);
+
+  if (Platform.OS === 'web') {
+    return { uri: asset.uri, ...target };
+  }
+
+  const context = ImageManipulator.manipulate(asset.uri);
+  let rendered: Awaited<ReturnType<typeof context.renderAsync>> | null = null;
+  try {
+    context.resize({ width: target.width, height: target.height });
+    rendered = await withTimeout(
+      context.renderAsync(),
+      PHOTO_PREPARE_TIMEOUT_MS,
+      '照片縮小處理逾時',
+    );
+    const saved = await withTimeout(
+      rendered.saveAsync({ compress: 0.78, format: SaveFormat.JPEG }),
+      PHOTO_PREPARE_TIMEOUT_MS,
+      '照片轉檔處理逾時',
+    );
+    return { uri: saved.uri, width: saved.width, height: saved.height };
+  } finally {
+    rendered?.release();
+    context.release();
+  }
 };
 
 /** 浮水印合成任務：預覽 / 相簿 / 歷史共用同一張成品 */
@@ -213,9 +288,7 @@ type WatermarkJob = {
   rawUri: string;
   width: number;
   height: number;
-  text: string;
-  reportDate: string;
-  projectName: string;
+  stamp: NonNullable<CameraReportDraftPhoto['reportStamp']>;
   generation: number;
   saveToAlbum: boolean;
 };
@@ -231,39 +304,21 @@ type PhotoItem = {
   status: 'processing' | 'ready' | 'error';
   generation: number;
   savedToAlbum: boolean;
-};
-
-const getReportPhotoDir = () => {
-  if (Platform.OS === 'web') return null;
-  return new Directory(Paths.document, 'reportPhotos');
-};
-
-const ensureReportsPhotoDir = () => {
-  if (Platform.OS === 'web') return;
-  const dir = getReportPhotoDir();
-  if (dir) {
-    dir.create({ intermediates: true, idempotent: true });
-  }
+  /** 尚未壓平的照片編輯圖層；空陣列代表使用者已刪除所有物件。 */
+  editorAnnotations?: PhotoEditorAnnotation[];
+  reportStamp?: CameraReportDraftPhoto['reportStamp'];
+  reportDate?: string;
+  projectName?: string;
+  libraryPhotoId?: string;
 };
 
 const persistPhotoUri = async (sourceUri: string): Promise<string> => {
-  if (Platform.OS === 'web') return sourceUri;
-  try {
-    ensureReportsPhotoDir();
-    const sourceFile = new File(sourceUri);
-    const extMatch = sourceUri.match(/\.(\w+)$/);
-    const extension = extMatch ? `.${extMatch[1]}` : '.jpg';
-    const filename = `photo_${Date.now()}_${Math.floor(Math.random() * 100000)}${extension}`;
-    const dir = getReportPhotoDir();
-    if (!dir) return sourceUri;
-    const destinationFile = new File(dir, filename);
-    await sourceFile.copy(destinationFile);
-    return destinationFile.uri;
-  } catch (error) {
-    return sourceUri; 
-  }
+  if (Platform.OS === 'web') return makeImageAttachment(sourceUri, 'report');
+  return persistMediaFile(sourceUri, 'reportPhotos', 'photo');
 };
 
+const isStoredReportPhoto = (uri: string) => Platform.OS === 'web'
+  ? uri.startsWith('data:image/') : isManagedMediaUri(uri, 'reportPhotos');
 
 /**
  * 離屏浮水印合成：完成後回傳單一成品 URI。
@@ -278,14 +333,30 @@ const HiddenWatermarkProcessor = ({
   onDone: (job: WatermarkJob, uri: string) => void;
   onError: (job: WatermarkJob, error?: unknown) => void;
 }) => {
-  const viewShotRef = useRef<any>(null);
+  const viewShotRef = useRef<ViewShot>(null);
+  const webCaptureRef = useRef<View>(null);
   const finishedRef = useRef(false);
+  const callbacksRef = useRef({ onDone, onError });
   const [imageLoaded, setImageLoaded] = useState(false);
+
+  useEffect(() => {
+    callbacksRef.current = { onDone, onError };
+  }, [onDone, onError]);
 
   useEffect(() => {
     finishedRef.current = false;
     setImageLoaded(false);
   }, [job.jobId]);
+
+  useEffect(() => {
+    if (imageLoaded) return;
+    const timer = setTimeout(() => {
+      if (finishedRef.current) return;
+      finishedRef.current = true;
+      callbacksRef.current.onError(job, new Error('照片載入逾時'));
+    }, PHOTO_LOAD_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [imageLoaded, job]);
 
   useEffect(() => {
     if (!imageLoaded) return;
@@ -296,18 +367,20 @@ const HiddenWatermarkProcessor = ({
       await sleep(120);
       if (cancelled || finishedRef.current) return;
       try {
-        if (!viewShotRef.current) {
-          onError(job, new Error('ViewShot ref missing'));
-          return;
-        }
-        const uri = await viewShotRef.current.capture();
+        const capture = Platform.OS === 'web' ? captureWebReportPhoto(webCaptureRef.current) : viewShotRef.current?.capture?.();
+        if (!capture) throw new Error('照片版面尚未載入。');
+        const uri = await withTimeout<string>(
+          capture,
+          PHOTO_CAPTURE_TIMEOUT_MS,
+          '照片合成逾時',
+        );
         if (cancelled || finishedRef.current) return;
         finishedRef.current = true;
-        onDone(job, uri);
+        callbacksRef.current.onDone(job, uri);
       } catch (e) {
         if (cancelled || finishedRef.current) return;
         finishedRef.current = true;
-        onError(job, e);
+        callbacksRef.current.onError(job, e);
       }
     };
 
@@ -315,57 +388,54 @@ const HiddenWatermarkProcessor = ({
     return () => {
       cancelled = true;
     };
-  }, [imageLoaded, job.jobId]);
+  }, [imageLoaded, job]);
 
-  const { width, height, rawUri, text, reportDate, projectName } = job;
-  const fontSize = Math.max(14, width * 0.025);
+  const { width, height, rawUri, stamp } = job;
 
+  const content = (
+    <View ref={Platform.OS === 'web' ? webCaptureRef : undefined} style={{ width, height, backgroundColor: AppTheme.black }}>
+      <Image
+        source={{ uri: rawUri }}
+        style={{ width, height }}
+        resizeMode="contain"
+        onLoad={() => setImageLoaded(true)}
+        onError={() => {
+          if (finishedRef.current) return;
+          finishedRef.current = true;
+          callbacksRef.current.onError(job, new Error('照片載入失敗'));
+        }}
+      />
+      <PhotoStamp text={stamp.text} anchor={stamp.position} appearance={stamp.appearance} width={width} height={height} />
+    </View>
+  );
   return (
     <View style={styles.captureContainer} pointerEvents="none">
-      <ViewShot
-        ref={viewShotRef}
-        options={{ format: 'jpg', quality: 0.8 }}
-        style={{ width, height }}
-      >
-        <View style={{ width, height, backgroundColor: AppTheme.black }}>
-          <Image
-            source={{ uri: rawUri }}
-            style={{ width, height }}
-            resizeMode="contain"
-            onLoad={() => setImageLoaded(true)}
-            onError={() => onError(job, new Error('image load failed'))}
-          />
-          <View
-            style={[
-              styles.captureTextOverlay,
-              {
-                bottom: height * 0.03,
-                left: width * 0.03,
-                maxWidth: width * 0.94,
-                paddingHorizontal: width * 0.02,
-                paddingVertical: height * 0.015,
-                borderRadius: width * 0.008,
-              },
-            ]}
-          >
-            <Text style={[styles.captureTextLine, { fontSize, lineHeight: fontSize * 1.35 }]}>
-              {reportDate} {projectName}
-            </Text>
-            {!!text && (
-              <Text style={[styles.captureTextLine, { fontSize, lineHeight: fontSize * 1.35 }]}>
-                {text}
-              </Text>
-            )}
-          </View>
-        </View>
-      </ViewShot>
+      {Platform.OS === 'web' ? content : (
+        <ViewShot ref={viewShotRef} options={{ format: 'jpg', quality: 0.8 }} style={{ width, height }}>
+          {content}
+        </ViewShot>
+      )}
     </View>
   );
 };
 
 export default function DailyReportScreen() {
   const router = useRouter();
+  const {
+    incomingPhotoId,
+    incomingPhotoUri,
+    incomingPhotoWidth,
+    incomingPhotoHeight,
+    fromImageId,
+  } = useLocalSearchParams<{
+    incomingPhotoId?: string;
+    incomingPhotoUri?: string;
+    incomingPhotoWidth?: string;
+    incomingPhotoHeight?: string;
+    fromImageId?: string;
+  }>();
   const bottomInset = useIosBottomInset(8);
+  const dockPadding = useInputBottomPadding(Math.max(bottomInset, 12));
   const [today] = useState(new Date());
   const [reportDate, setReportDate] = useState(getLocalDateString(today));
 
@@ -382,6 +452,8 @@ export default function DailyReportScreen() {
   const [currentBuilding, setCurrentBuilding] = useState<string>('');
   const [rememberLastFloor, setRememberLastFloor] = useState(true);
   const [defaultFloor, setDefaultFloor] = useState('12');
+  /** 預設關閉：只有使用者按「僅存相簿」才寫入系統相簿。 */
+  const [autoSaveCompositedPhotos, setAutoSaveCompositedPhotos] = useState(false);
 
   // 材料編號選擇器（數字用滑桿／±；預設單號，可切區間）
   const [codeKind, setCodeKind] = useState<MaterialCodeKind>('embed');
@@ -398,10 +470,13 @@ export default function DailyReportScreen() {
   const [customMjCode, setCustomMjCode] = useState('');
   const [customPmjCode, setCustomPmjCode] = useState('');
 
-  const [submitSuccess, setSubmitSuccess] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitProgress, setSubmitProgress] = useState('');
   const [isSavingAlbum, setIsSavingAlbum] = useState(false);
+  const [isImportingPhotos, setIsImportingPhotos] = useState(false);
+  const [importProgress, setImportProgress] = useState('');
+  const [isArchivingLibrary, setIsArchivingLibrary] = useState(false);
+  const [libraryMessage, setLibraryMessage] = useState('');
   /** 是否已從草稿還原（顯示橫幅） */
   const [draftBanner, setDraftBanner] = useState<{ updatedAt: number } | null>(null);
   const [draftSaving, setDraftSaving] = useState(false);
@@ -413,8 +488,12 @@ export default function DailyReportScreen() {
   const [editingPhotoId, setEditingPhotoId] = useState<string | null>(null);
   const captionDebounceRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const isBusyRef = useRef(false);
+  const isImportingPhotosRef = useRef(false);
   /** 初始載入完成前不寫草稿，避免空狀態覆蓋 */
   const draftHydratedRef = useRef(false);
+  const [draftHydrated, setDraftHydrated] = useState(false);
+  const handledIncomingPhotoIdRef = useRef<string | null>(null);
+  const attachingLibraryPhotoRef = useRef(false);
   const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipNextDraftSaveRef = useRef(false);
 
@@ -494,14 +573,20 @@ export default function DailyReportScreen() {
   }, []);
 
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [stampLayout, setStampLayout] = useState(defaultStampLayout);
+  const [draftStampLayout, setDraftStampLayout] = useState(defaultStampLayout);
+  const [stampAppearance, setStampAppearance] = useState(defaultStampAppearance.report);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    Promise.all([loadStampLayout(), loadStampAppearance('report')]).then(([layout, appearance]) => {
+      if (active) { setStampLayout(layout); setStampAppearance(appearance); }
+    }).catch(error => console.warn('讀取浮水印設定失敗', error));
+    return () => { active = false; };
+  }, []));
 
   const [siteCategories, setSiteCategories] = useState<SitePresetCategory[]>([]);
   const projectPresets = useMemo(() => getProjectItemsAll(siteCategories), [siteCategories]);
   const buildingPresets = useMemo(() => getBuildingItemsAll(siteCategories), [siteCategories]);
-  const quickTagCategories = useMemo(
-    () => getAllQuickTagCategories(siteCategories),
-    [siteCategories]
-  );
   const mjCat = useMemo(() => getEmbedTypeCategory(siteCategories, 'MJ'), [siteCategories]);
   const pmjCat = useMemo(() => getEmbedTypeCategory(siteCategories, 'PMJ'), [siteCategories]);
   const mjCodes = useMemo(() => getEmbedTypeCodes(siteCategories, 'MJ'), [siteCategories]);
@@ -520,20 +605,16 @@ export default function DailyReportScreen() {
     });
   }, []);
   // 從其他頁回來時同步詞庫（節流 30 秒，減少反覆讀寫與重繪）
-  const lastPresetLoadRef = useRef(0);
   useFocusEffect(
     useCallback(() => {
       if (!draftHydratedRef.current) return;
-      const now = Date.now();
-      if (now - lastPresetLoadRef.current < 30000) return;
-      lastPresetLoadRef.current = now;
       loadSitePresets()
         .then(setSiteCategories)
         .catch((e) => console.log('同步全站 preset 失敗', e));
     }, [])
   );
 
-  const extractBuildingPrefix = (text: string): { found: string | null; rest: string } => {
+  const extractBuildingPrefix = useCallback((text: string): { found: string | null; rest: string } => {
     let rest = text.trim();
     const sortedPresets = buildingPresets.slice().sort((a, b) => b.length - a.length);
     for (const b of sortedPresets) {
@@ -543,16 +624,15 @@ export default function DailyReportScreen() {
         rest = (rest.slice(0, idx) + ' ' + rest.slice(idx + withDash.length)).replace(/\s+/g, ' ').trim();
         return { found: b, rest };
       }
-      const wordRegex = new RegExp(`(^|\\s)${b}(?=\\s|$)`);
-      const match = rest.match(wordRegex);
-      if (match && match.index !== undefined) {
-        const start = match.index + (match[1] ? match[1].length : 0);
-        rest = (rest.slice(0, start) + rest.slice(start + b.length)).replace(/\s+/g, ' ').trim();
-        return { found: b, rest };
+      const words = rest.split(/\s+/);
+      const index = words.indexOf(b);
+      if (index >= 0) {
+        words.splice(index, 1);
+        return { found: b, rest: words.join(' ') };
       }
     }
     return { found: null, rest };
-  };
+  }, [buildingPresets]);
 
   const updateWorkItemContent = (updater: (rest: string) => string, opts?: { undo?: boolean }) => {
     const recordUndo = opts?.undo !== false;
@@ -813,6 +893,7 @@ export default function DailyReportScreen() {
           savedLastFloor,
           savedRememberFloor,
           savedDefaultFloor,
+          savedAutoSaveCompositedPhotos,
           draft,
         ] = await Promise.all([
           loadSitePresets(),
@@ -821,6 +902,7 @@ export default function DailyReportScreen() {
           AsyncStorage.getItem(FLOOR_LAST_KEY),
           AsyncStorage.getItem(REMEMBER_FLOOR_KEY),
           AsyncStorage.getItem(DEFAULT_FLOOR_KEY),
+          AsyncStorage.getItem(AUTO_SAVE_COMPOSITED_PHOTOS_KEY),
           loadCameraReportDraft(),
         ]);
         setSiteCategories(loadedCats);
@@ -829,6 +911,7 @@ export default function DailyReportScreen() {
         const rememberFloor = savedRememberFloor !== '0';
         setRememberLastFloor(rememberFloor);
         if (savedDefaultFloor?.trim()) setDefaultFloor(savedDefaultFloor.trim());
+        setAutoSaveCompositedPhotos(savedAutoSaveCompositedPhotos === '1');
 
         if (draft) {
           // 有未完成草稿：整筆還原（優先於單純偏好）
@@ -839,7 +922,15 @@ export default function DailyReportScreen() {
           setFloorNumber(draft.floorNumber || '');
           setCurrentBuilding(draft.currentBuilding || '');
           setFloorWorkItem(draft.floorWorkItem || '');
-          // 草稿只還原文字，不還原照片
+          const restoredPhotos: PhotoItem[] = draft.photos
+            .filter((photo) => isStoredReportPhoto(photo.uri))
+            .map((photo) => ({
+              ...photo,
+              rawUri: isStoredReportPhoto(photo.rawUri) ? photo.rawUri : photo.uri,
+              status: 'ready' as const,
+              generation: 1,
+            }));
+          setPhotoItems(restoredPhotos);
           setDraftBanner({ updatedAt: draft.updatedAt });
         } else {
           const lastBuilding = savedLastBuilding?.trim() || '';
@@ -861,13 +952,14 @@ export default function DailyReportScreen() {
             });
           }
         }
-      } catch (e) {
-        console.log('載入相機回報預設／草稿失敗', e);
-      } finally {
         // 等一幀再允許自動存，避免還原當下被空寫入蓋掉
         requestAnimationFrame(() => {
           draftHydratedRef.current = true;
+          setDraftHydrated(true);
         });
+      } catch (e) {
+        console.log('載入相機回報預設／草稿失敗', e);
+        Alert.alert('無法讀取相機草稿', '已暫停自動儲存。請重新開啟頁面後再編輯。');
       }
     };
     loadPresetsAndDraft();
@@ -920,15 +1012,32 @@ export default function DailyReportScreen() {
     }
 
     const f = draftFieldsRef.current;
+    const photos: CameraReportDraftPhoto[] = photoItemsRef.current
+      .filter((photo) => photo.status === 'ready' && isStoredReportPhoto(photo.uri))
+      .map((photo) => ({
+        id: photo.id,
+        uri: photo.uri,
+        rawUri: isStoredReportPhoto(photo.rawUri) ? photo.rawUri : photo.uri,
+        text: photo.text,
+        width: photo.width,
+        height: photo.height,
+        savedToAlbum: photo.savedToAlbum,
+        editorAnnotations: photo.editorAnnotations,
+        reportStamp: photo.reportStamp,
+        reportDate: photo.reportDate,
+        projectName: photo.projectName,
+        libraryPhotoId: photo.libraryPhotoId,
+      }));
     const fingerprint = [
       f.reportDate,
       f.projectName,
       f.floorNumber,
       f.floorWorkItem,
       f.currentBuilding,
+      JSON.stringify(photos),
     ].join('\u0001');
 
-    if (!isMeaningfulDraft(f)) {
+    if (!isMeaningfulDraft({ ...f, photos })) {
       if (lastDraftFingerprintRef.current === '__empty__') return;
       lastDraftFingerprintRef.current = '__empty__';
       try {
@@ -947,6 +1056,7 @@ export default function DailyReportScreen() {
       floorNumber: f.floorNumber,
       floorWorkItem: f.floorWorkItem,
       currentBuilding: f.currentBuilding,
+      photos,
     });
 
     try {
@@ -976,7 +1086,15 @@ export default function DailyReportScreen() {
   // 內容變更 → 自動存草稿（只跟文字欄位有關，照片不觸發）
   useEffect(() => {
     scheduleDraftSave();
-  }, [reportDate, projectName, floorNumber, floorWorkItem, currentBuilding, scheduleDraftSave]);
+  }, [
+    reportDate,
+    projectName,
+    floorNumber,
+    floorWorkItem,
+    currentBuilding,
+    photoItems,
+    scheduleDraftSave,
+  ]);
 
   // App 進背景時立刻存一次（畫面失焦時自動移除，避免首頁駐留 listener 發熱）
   useFocusEffect(
@@ -1002,6 +1120,7 @@ export default function DailyReportScreen() {
         text: '捨棄',
         style: 'destructive',
         onPress: async () => {
+          const discardedUris = photoItemsRef.current.flatMap((photo) => [photo.rawUri, photo.uri]);
           skipNextDraftSaveRef.current = true;
           setWatermarkJobs([]);
           setPhotoItems([]);
@@ -1016,6 +1135,7 @@ export default function DailyReportScreen() {
           });
           try {
             await clearCameraReportDraft();
+            await cleanupUnreferencedManagedMediaFiles(discardedUris);
           } catch (e) {
             console.log('清除草稿失敗', e);
           }
@@ -1028,21 +1148,29 @@ export default function DailyReportScreen() {
   };
 
   useEffect(() => {
+    const captionTimers = captionDebounceRef.current;
     return () => {
-      Object.values(captionDebounceRef.current).forEach((t) => clearTimeout(t));
+      Object.values(captionTimers).forEach((t) => clearTimeout(t));
     };
   }, []);
 
-  const enqueueWatermark = (photo: PhotoItem, opts: { text: string; saveToAlbum: boolean; generation: number }) => {
+  const enqueueWatermark = useCallback((photo: PhotoItem, opts: { text: string; saveToAlbum: boolean; generation: number }) => {
+    const { found, rest } = extractBuildingPrefix(opts.text);
+    const stamp = {
+      text: buildStampText(stampLayout, {
+        date: photo.reportDate || reportDate, project: photo.projectName || projectName,
+        building: found || '', caption: rest,
+      }),
+      position: stampLayout.position,
+      appearance: stampAppearance,
+    };
     const job: WatermarkJob = {
       jobId: `${photo.id}_${opts.generation}_${Date.now()}`,
       photoId: photo.id,
       rawUri: photo.rawUri,
       width: photo.width,
       height: photo.height,
-      text: opts.text,
-      reportDate,
-      projectName,
+      stamp,
       generation: opts.generation,
       saveToAlbum: opts.saveToAlbum,
     };
@@ -1051,49 +1179,67 @@ export default function DailyReportScreen() {
       const filtered = prev.filter((j) => j.photoId !== photo.id);
       return [...filtered, job];
     });
-  };
+  }, [extractBuildingPrefix, projectName, reportDate, stampAppearance, stampLayout]);
 
   const handleWatermarkDone = async (job: WatermarkJob, capturedUri: string) => {
-    setWatermarkJobs((prev) => prev.filter((j) => j.jobId !== job.jobId));
-
-    const latest = photoItemsRef.current.find((p) => p.id === job.photoId);
-    if (!latest || latest.generation !== job.generation) return;
-
-    let finalUri = capturedUri;
     try {
-      finalUri = await persistPhotoUri(capturedUri);
-    } catch (e) {
-      console.log('persist watermark failed', e);
-    }
+      const latest = photoItemsRef.current.find((p) => p.id === job.photoId);
+      if (!latest || latest.generation !== job.generation) return;
 
-    // 再次確認 generation，避免慢速 persist 期間又改了說明
-    const still = photoItemsRef.current.find((p) => p.id === job.photoId);
-    if (!still || still.generation !== job.generation) return;
-
-    setPhotoItems((prev) =>
-      prev.map((p) =>
-        p.id === job.photoId && p.generation === job.generation
-          ? { ...p, uri: finalUri, text: job.text, status: 'ready' as const }
-          : p
-      )
-    );
-
-    if (job.saveToAlbum && Platform.OS !== 'web') {
-      try {
-        const { status } = await MediaLibrary.requestPermissionsAsync();
-        if (status === 'granted') {
-          await MediaLibrary.saveToLibraryAsync(finalUri);
-          setPhotoItems((prev) =>
-            prev.map((p) =>
-              p.id === job.photoId && p.generation === job.generation
-                ? { ...p, savedToAlbum: true }
-                : p
-            )
-          );
-        }
-      } catch (e) {
-        console.log('存入相簿失敗', e);
+      const finalUri = await withTimeout(
+        persistPhotoUri(capturedUri),
+        PHOTO_PERSIST_TIMEOUT_MS,
+        '合成照片保存逾時',
+      );
+      let rawUri = job.rawUri;
+      if (!isStoredReportPhoto(rawUri)) {
+        rawUri = await withTimeout(
+          persistPhotoUri(rawUri),
+          PHOTO_PERSIST_TIMEOUT_MS,
+          '原始照片保存逾時',
+        );
       }
+
+      // 再次確認 generation，避免慢速 persist 期間又改了說明
+      const still = photoItemsRef.current.find((p) => p.id === job.photoId);
+      if (!still || still.generation !== job.generation) return;
+
+      setPhotoItems((prev) =>
+        prev.map((p) =>
+          p.id === job.photoId && p.generation === job.generation
+            ? { ...p, rawUri, uri: finalUri, status: 'ready' as const, reportStamp: job.stamp }
+            : p
+        )
+      );
+      if (still.libraryPhotoId) requestAnimationFrame(() => void persistDraftNow({ silent: true }));
+
+      if (job.saveToAlbum && Platform.OS !== 'web') {
+        try {
+          const granted = await requestPhotoLibraryWritePermissionAsync();
+          if (granted) {
+            await withTimeout(
+              savePhotoToLibraryAsync(finalUri),
+              PHOTO_ALBUM_TIMEOUT_MS,
+              '寫入系統相簿逾時',
+            );
+            setPhotoItems((prev) =>
+              prev.map((p) =>
+                p.id === job.photoId && p.generation === job.generation
+                  ? { ...p, savedToAlbum: true }
+                  : p
+              )
+            );
+          }
+        } catch (e) {
+          // 成品已完成；相簿寫入失敗不應阻塞後續照片，使用者仍可按「僅存相簿」重試。
+          console.log('存入相簿失敗', e);
+        }
+      }
+    } catch (error) {
+      handleWatermarkError(job, error);
+    } finally {
+      // 完成「合成＋App 檔案保存」後才啟動下一張，避免多張照片同時占用記憶體與磁碟。
+      setWatermarkJobs((prev) => prev.filter((j) => j.jobId !== job.jobId));
     }
   };
 
@@ -1110,61 +1256,159 @@ export default function DailyReportScreen() {
   };
 
   /** 相機／相簿共用：加入照片並走同一條浮水印管線 */
-  const addPhotoAssets = (
-    assets: { uri: string; width?: number; height?: number }[],
-    options?: { saveToAlbum?: boolean }
+  const addPhotoAssets = useCallback(async (
+    assets: PhotoAssetInput[],
+    options?: { saveToAlbum?: boolean; libraryPhotoId?: string; caption?: string }
   ) => {
-    if (!assets.length) return;
+    if (!assets.length || isImportingPhotosRef.current) return 0;
+    isImportingPhotosRef.current = true;
+    setIsImportingPhotos(true);
     pushUndo();
     const saveToAlbum = options?.saveToAlbum !== false;
-    const text = floorWorkItem.trim();
+    const text = options?.caption || floorWorkItem.trim();
     const now = Date.now();
-    const items: PhotoItem[] = assets.map((photo, index) => {
-      const originalW = photo.width || 4032;
-      const originalH = photo.height || 3024;
-      const { width, height } = scalePhotoSize(originalW, originalH);
-      return {
-        id: `photo_${now}_${index}_${Math.floor(Math.random() * 10000)}`,
-        rawUri: photo.uri,
-        uri: photo.uri,
-        text,
-        width,
-        height,
-        status: 'processing' as const,
-        generation: 1,
-        savedToAlbum: false,
-      };
-    });
+    let failedCount = 0;
+    const newItems: PhotoItem[] = [];
+    const itemsToCompose: PhotoItem[] = [];
 
-    setPhotoItems((prev) => [...prev, ...items]);
-    items.forEach((item) => {
-      enqueueWatermark(item, { text, saveToAlbum, generation: 1 });
+    try {
+      // 先逐張縮圖，全部準備完才啟動 ViewShot，避免「縮圖」和「合成」同時搶記憶體。
+      for (let index = 0; index < assets.length; index++) {
+        const asset = assets[index];
+        setImportProgress(`準備照片 ${index + 1}/${assets.length}`);
+        try {
+          const prepared = await preparePhotoAsset(asset);
+          const item: PhotoItem = {
+            id: `photo_${now}_${index}_${Math.floor(Math.random() * 10000)}`,
+            rawUri: prepared.uri,
+            uri: prepared.uri,
+            text,
+            width: prepared.width,
+            height: prepared.height,
+            status: 'processing' as const,
+            generation: 1,
+            savedToAlbum: false,
+            reportDate,
+            projectName,
+            libraryPhotoId: options?.libraryPhotoId,
+          };
+          newItems.push(item);
+          itemsToCompose.push(item);
+        } catch (error) {
+          failedCount += 1;
+          console.log(`第 ${index + 1} 張照片準備失敗`, error);
+          if (options?.libraryPhotoId) continue;
+          const fallbackSize = scalePhotoSize(asset.width || 4032, asset.height || 3024);
+          const fallback: PhotoItem = {
+            id: `photo_${now}_${index}_${Math.floor(Math.random() * 10000)}`,
+            rawUri: asset.uri,
+            uri: asset.uri,
+            text,
+            width: fallbackSize.width,
+            height: fallbackSize.height,
+            status: 'error' as const,
+            generation: 1,
+            savedToAlbum: false,
+            reportDate,
+            projectName,
+          };
+          newItems.push(fallback);
+        }
+      }
+
+      setPhotoItems((prev) => [...prev, ...newItems]);
+      itemsToCompose.forEach((item) => {
+        enqueueWatermark(item, { text, saveToAlbum, generation: 1 });
+      });
+    } finally {
+      isImportingPhotosRef.current = false;
+      setIsImportingPhotos(false);
+      setImportProgress('');
+    }
+
+    if (failedCount > 0 && !options?.libraryPhotoId) {
+      Alert.alert(
+        '部分照片需要重試',
+        `${failedCount} 張照片未能完成前置處理，原圖已保留。請在照片下方按「重新合成」。`,
+      );
+    }
+    return newItems.length;
+  }, [enqueueWatermark, floorWorkItem, projectName, pushUndo, reportDate]);
+
+  useEffect(() => {
+    if (!draftHydrated || typeof fromImageId !== 'string' || !fromImageId || attachingLibraryPhotoRef.current ||
+        isImportingPhotosRef.current || isBusyRef.current || isSavingAlbum) return;
+    attachingLibraryPhotoRef.current = true;
+    router.setParams({ fromImageId: undefined });
+    void (async () => {
+      let uri: string | null = null;
+      try {
+        if (photoItemsRef.current.some((photo) => photo.libraryPhotoId === fromImageId)) {
+          setLibraryMessage('這張照片已在目前回報中。');
+          return;
+        }
+        const photo = await findSiteImage(fromImageId);
+        if (photo) uri = await getImageAsset(photo.id, false);
+        if (!photo || !uri) throw new Error('找不到這張資料庫照片。');
+        skipNextDraftSaveRef.current = false;
+        const imported = await addPhotoAssets([{
+          uri: await makeImageAttachment(uri, 'report'), width: photo.width, height: photo.height,
+        }], { saveToAlbum: false, libraryPhotoId: photo.id, caption: photo.name });
+        if (!imported) throw new Error('照片未能加入目前回報，請再試一次。');
+        setLibraryMessage('已加入目前回報。確認內容後即可提出回報。');
+      } catch (error) {
+        setLibraryMessage(error instanceof Error ? error.message : '無法加入資料庫照片。');
+      } finally {
+        if (uri) releaseImageAsset(uri);
+        attachingLibraryPhotoRef.current = false;
+      }
+    })();
+  }, [addPhotoAssets, draftHydrated, fromImageId, isImportingPhotos, isSavingAlbum, isSubmitting, isArchivingLibrary, router]);
+
+  useEffect(() => {
+    if (!draftHydrated || !incomingPhotoId || !incomingPhotoUri) return;
+    if (handledIncomingPhotoIdRef.current === incomingPhotoId) return;
+
+    handledIncomingPhotoIdRef.current = incomingPhotoId;
+    void addPhotoAssets([
+      {
+        uri: incomingPhotoUri,
+        width: Number(incomingPhotoWidth) || undefined,
+        height: Number(incomingPhotoHeight) || undefined,
+      },
+    ], { saveToAlbum: autoSaveCompositedPhotos });
+    router.setParams({
+      incomingPhotoId: '',
+      incomingPhotoUri: '',
+      incomingPhotoWidth: '',
+      incomingPhotoHeight: '',
     });
-  };
+  }, [
+    addPhotoAssets,
+    autoSaveCompositedPhotos,
+    draftHydrated,
+    incomingPhotoHeight,
+    incomingPhotoId,
+    incomingPhotoUri,
+    incomingPhotoWidth,
+    router,
+  ]);
 
   const takePhoto = async () => {
-    if (isBusyRef.current || isSubmitting) return;
+    if (isBusyRef.current || isSubmitting || isImportingPhotosRef.current) return;
     const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
     if (!permissionResult.granted) {
       Alert.alert('需要相機權限', '請到設定開啟相機權限');
       return;
     }
-    if (Platform.OS !== 'web') {
-      const libraryPermission = await MediaLibrary.requestPermissionsAsync();
-      if (libraryPermission.status !== 'granted') {
-        Alert.alert('需要相簿權限', '請開啟相簿寫入權限，以便儲存帶浮水印的照片');
-        return;
-      }
-    }
-
     // quality 0.7：相機檔較小，後續浮水印合成較不燙
     const result = await ImagePicker.launchCameraAsync({ allowsEditing: false, quality: 0.7 });
     if (result.canceled || !result.assets?.length) return;
-    addPhotoAssets(result.assets, { saveToAlbum: true });
+    await addPhotoAssets(result.assets, { saveToAlbum: autoSaveCompositedPhotos });
   };
 
   const pickFromLibrary = async () => {
-    if (isBusyRef.current || isSubmitting) return;
+    if (isBusyRef.current || isSubmitting || isImportingPhotosRef.current) return;
 
     const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permissionResult.granted) {
@@ -1172,23 +1416,14 @@ export default function DailyReportScreen() {
       return;
     }
 
-    // 匯入後會合成浮水印並可寫回相簿
-    if (Platform.OS !== 'web') {
-      const writePermission = await MediaLibrary.requestPermissionsAsync();
-      if (writePermission.status !== 'granted') {
-        Alert.alert('需要相簿權限', '請開啟相簿寫入權限，以便儲存帶浮水印的成品');
-        return;
-      }
-    }
-
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       allowsMultipleSelection: true,
       quality: 0.7,
       selectionLimit: 12,
     });
     if (result.canceled || !result.assets?.length) return;
-    addPhotoAssets(result.assets, { saveToAlbum: true });
+    await addPhotoAssets(result.assets, { saveToAlbum: autoSaveCompositedPhotos });
   };
 
   const updatePhotoCaption = (photoId: string, newText: string) => {
@@ -1224,6 +1459,52 @@ export default function DailyReportScreen() {
     }, 900);
   };
 
+  const retryPhotoProcessing = async (photoId: string) => {
+    if (isImportingPhotosRef.current) return;
+    const photo = photoItemsRef.current.find((item) => item.id === photoId);
+    if (!photo) return;
+
+    isImportingPhotosRef.current = true;
+    setIsImportingPhotos(true);
+    setImportProgress('重新準備照片…');
+    pushUndo();
+
+    try {
+      const prepared = await preparePhotoAsset({
+        uri: photo.rawUri,
+        width: photo.width,
+        height: photo.height,
+      });
+      const nextGeneration = photo.generation + 1;
+      const nextPhoto: PhotoItem = {
+        ...photo,
+        rawUri: prepared.uri,
+        uri: prepared.uri,
+        width: prepared.width,
+        height: prepared.height,
+        generation: nextGeneration,
+        status: 'processing',
+        savedToAlbum: false,
+      };
+      setPhotoItems((prev) => prev.map((item) => (item.id === photoId ? nextPhoto : item)));
+      enqueueWatermark(nextPhoto, {
+        text: nextPhoto.text,
+        saveToAlbum: autoSaveCompositedPhotos,
+        generation: nextGeneration,
+      });
+    } catch (error) {
+      console.log('重新準備照片失敗', error);
+      setPhotoItems((prev) =>
+        prev.map((item) => (item.id === photoId ? { ...item, status: 'error' as const } : item)),
+      );
+      Alert.alert('重新合成失敗', '照片可能尚未從 iCloud 完整下載，請確認網路後再試一次。');
+    } finally {
+      isImportingPhotosRef.current = false;
+      setIsImportingPhotos(false);
+      setImportProgress('');
+    }
+  };
+
   const editingPhoto = useMemo(
     () => (editingPhotoId ? photoItems.find((p) => p.id === editingPhotoId) ?? null : null),
     [editingPhotoId, photoItems]
@@ -1239,12 +1520,17 @@ export default function DailyReportScreen() {
     setEditingPhotoId(photoId);
   };
 
-  const handlePhotoEditorSave = async (result: { uri: string; width: number; height: number }) => {
+  const handlePhotoEditorSave = async (result: PhotoEditorResult) => {
     if (!editingPhotoId) return;
     pushUndo();
     let finalUri = result.uri;
+    let editorBaseUri = result.baseUri;
     try {
       finalUri = await persistPhotoUri(result.uri);
+      const previousBaseUri = photoItemsRef.current.find((photo) => photo.id === editingPhotoId)?.rawUri;
+      if (result.baseUri !== previousBaseUri) {
+        editorBaseUri = await persistPhotoUri(result.baseUri);
+      }
     } catch (e) {
       console.log('persist edited photo failed', e);
     }
@@ -1254,12 +1540,13 @@ export default function DailyReportScreen() {
         p.id === id
           ? {
               ...p,
-              rawUri: finalUri,
+              rawUri: editorBaseUri,
               uri: finalUri,
               width: result.width,
               height: result.height,
               status: 'ready' as const,
               savedToAlbum: false,
+              editorAnnotations: result.annotations,
             }
           : p
       )
@@ -1301,8 +1588,41 @@ export default function DailyReportScreen() {
     }
   };
 
-  const anyProcessing = photoItems.some((p) => p.status === 'processing') || watermarkJobs.length > 0;
+  const anyProcessing =
+    isImportingPhotos || photoItems.some((p) => p.status === 'processing') || watermarkJobs.length > 0;
   const readyCount = photoItems.filter((p) => p.status === 'ready').length;
+  const processingCount = photoItems.filter((p) => p.status === 'processing').length;
+
+  const archiveReportPhotos = async () => {
+    if (isBusyRef.current || isSavingAlbum || isImportingPhotosRef.current || attachingLibraryPhotoRef.current || !photoItems.length) return;
+    isBusyRef.current = true;
+    setIsArchivingLibrary(true);
+    let added = 0;
+    let already = 0;
+    let failed = 0;
+    const location = [currentBuilding.trim(), floorWritePhrase].filter(Boolean).join('-');
+    for (const [index, photo] of photoItems.entries()) {
+      setLibraryMessage(`正在存入影像資料庫 ${index + 1} / ${photoItems.length}…`);
+      try {
+        const result = await importSiteImage({
+          source: { uri: photo.rawUri || photo.uri, width: photo.width, height: photo.height },
+          sourceReportPhotoId: photo.id, existingPhotoId: photo.libraryPhotoId,
+          projectAlbum: projectName,
+          date: reportDate, location,
+          name: photo.text.trim() || floorWorkItem.trim() || '相機回報照片',
+          tags: floorWorkItem.trim() || photo.text.trim(),
+        });
+        if (result.added) added++; else already++;
+      } catch (error) {
+        failed++;
+        console.log('相機回報入庫失敗', error);
+      }
+    }
+    setLibraryMessage(`已入庫 ${added} 張${already ? `，${already} 張已在資料庫` : ''}${failed ? `，${failed} 張未能存入，可重試` : ''}。`);
+    isBusyRef.current = false;
+    setIsArchivingLibrary(false);
+    scheduleDraftSave();
+  };
 
   const handleJustSavePhotos = async () => {
     if (photoItems.length === 0) {
@@ -1321,18 +1641,24 @@ export default function DailyReportScreen() {
         Alert.alert('提示', 'Web 版無法寫入手機相簿');
         return;
       }
-      const { status } = await MediaLibrary.requestPermissionsAsync();
-      if (status !== 'granted') {
+      const photosToSave = photoItems.filter((photo) => !photo.savedToAlbum && photo.status === 'ready');
+      if (photosToSave.length === 0) {
+        Alert.alert('已完成', '目前所有照片都已存入相簿');
+        return;
+      }
+      const writePermissionGranted = await requestPhotoLibraryWritePermissionAsync();
+      if (!writePermissionGranted) {
         Alert.alert('需要權限', '請允許存取相簿');
         return;
       }
       let savedCount = 0;
-      for (let i = 0; i < photoItems.length; i++) {
-        setSubmitProgress(`儲存相簿 ${i + 1}/${photoItems.length}`);
-        await MediaLibrary.saveToLibraryAsync(photoItems[i].uri);
+      for (let i = 0; i < photosToSave.length; i++) {
+        setSubmitProgress(`儲存相簿 ${i + 1}/${photosToSave.length}`);
+        await savePhotoToLibraryAsync(photosToSave[i].uri);
         savedCount++;
       }
-      setPhotoItems((prev) => prev.map((p) => ({ ...p, savedToAlbum: true })));
+      const savedIds = new Set(photosToSave.map((photo) => photo.id));
+      setPhotoItems((prev) => prev.map((p) => savedIds.has(p.id) ? { ...p, savedToAlbum: true } : p));
       Alert.alert('儲存成功', `已將 ${savedCount} 張（含浮水印）照片儲存至相簿`);
     } catch (error) {
       console.log(error);
@@ -1344,7 +1670,7 @@ export default function DailyReportScreen() {
   };
 
   const handleSubmit = async () => {
-    if (isBusyRef.current || isSubmitting) return;
+    if (isBusyRef.current || isSubmitting || isImportingPhotosRef.current) return;
     if (photoItems.length === 0 && !floorWorkItem.trim()) {
       Alert.alert('請填寫完整', '請至少拍攝一張照片，或輸入工項名稱');
       return;
@@ -1356,7 +1682,6 @@ export default function DailyReportScreen() {
 
     isBusyRef.current = true;
     setIsSubmitting(true);
-    setSubmitSuccess(false);
 
     try {
       const processedPhotos: { uri: string; text: string }[] = [];
@@ -1382,15 +1707,15 @@ export default function DailyReportScreen() {
       await saveReport(reportData);
 
       // 相簿：僅補存「尚未寫入相簿」的成品，避免重複
-      if (Platform.OS !== 'web') {
+      if (autoSaveCompositedPhotos && Platform.OS !== 'web') {
         const needAlbum = photoItems.filter((p) => !p.savedToAlbum && p.status === 'ready');
         if (needAlbum.length > 0) {
-          const { status } = await MediaLibrary.requestPermissionsAsync();
-          if (status === 'granted') {
+          const writePermissionGranted = await requestPhotoLibraryWritePermissionAsync();
+          if (writePermissionGranted) {
             for (let i = 0; i < needAlbum.length; i++) {
               setSubmitProgress(`補存相簿 ${i + 1}/${needAlbum.length}`);
               try {
-                await MediaLibrary.saveToLibraryAsync(needAlbum[i].uri);
+                await savePhotoToLibraryAsync(needAlbum[i].uri);
               } catch (e) {
                 console.log('補存相簿失敗', e);
               }
@@ -1402,10 +1727,16 @@ export default function DailyReportScreen() {
       // 正式送出成功 → 清除草稿
       skipNextDraftSaveRef.current = true;
       await clearCameraReportDraft();
+      try {
+        await cleanupUnreferencedManagedMediaFiles(
+          photoItems.flatMap((photo) => [photo.rawUri, photo.uri]),
+        );
+      } catch (cleanupError) {
+        console.log('submit media cleanup failed', cleanupError);
+      }
       setDraftBanner(null);
       undoStackRef.current = [];
       setCanUndo(false);
-      setSubmitSuccess(true);
       setPhotoItems([]);
       setWatermarkJobs([]);
       setFloorWorkItem(() => {
@@ -1436,7 +1767,6 @@ export default function DailyReportScreen() {
         { cancelable: false },
       );
       setTimeout(() => {
-        setSubmitSuccess(false);
         skipNextDraftSaveRef.current = false;
       }, 2500);
     } catch (error) {
@@ -1451,6 +1781,113 @@ export default function DailyReportScreen() {
 
   // 一次只跑 1 筆浮水印合成，避免多張並行解圖／ViewShot 把 CPU/GPU 打滿發燙
   const activeWatermarkJob = watermarkJobs[0] ?? null;
+
+  const renderPhotoGallery = () => {
+    if (photoItems.length === 0) {
+      return libraryMessage ? <Text accessibilityLiveRegion="polite" style={styles.floorHint}>{libraryMessage}</Text> : null;
+    }
+    return (
+      <View style={styles.photoGallerySection}>
+        <View style={styles.photoGalleryHeader}>
+          <Text style={styles.photoGalleryLabel}>
+            已選照片 {readyCount}/{photoItems.length}{processingCount > 0 ? ` · 處理中 ${processingCount}` : ''}
+          </Text>
+          <TouchableOpacity style={styles.archiveLibraryButton} onPress={() => void archiveReportPhotos()}
+            disabled={isArchivingLibrary || isSubmitting || isImportingPhotos} accessibilityRole="button" accessibilityLabel="存入影像資料庫">
+            <Ionicons name="folder-open-outline" size={17} color={AppTheme.accentSoft} />
+            <Text style={styles.archiveLibraryText}>存入影像資料庫</Text>
+          </TouchableOpacity>
+        </View>
+        {libraryMessage ? <Text accessibilityLiveRegion="polite" style={styles.floorHint}>{libraryMessage}</Text> : null}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <View style={styles.photoGalleryRow}>
+            {photoItems.map((p, index) => (
+              <View key={p.id} style={styles.photoCard}>
+                <View style={styles.photoThumbWrap}>
+                  <Image
+                    source={{ uri: p.uri || p.rawUri }}
+                    style={styles.photoThumbImage}
+                  />
+                  {p.status === 'processing' && (
+                    <View style={styles.photoProcessingOverlay}>
+                      <ActivityIndicator color={AppTheme.white} />
+                      <Text style={styles.photoProcessingText}>
+                        {activeWatermarkJob?.photoId === p.id ? '合成中…' : '等待處理'}
+                      </Text>
+                    </View>
+                  )}
+                  {p.status === 'error' && (
+                    <View style={styles.photoProcessingOverlay}>
+                      <Text style={styles.photoErrorText}>合成失敗{'\n'}仍可編輯原圖</Text>
+                    </View>
+                  )}
+                  <View style={styles.photoIndexBadge}>
+                    <Text style={styles.photoIndexBadgeText}>{index + 1}</Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.photoDeleteBtn}
+                    onPress={() => removePhoto(p.id)}
+                    accessibilityLabel="刪除照片"
+                    accessibilityRole="button"
+                    hitSlop={10}
+                  >
+                    <Ionicons name="close" size={16} color={AppTheme.white} />
+                  </TouchableOpacity>
+                </View>
+
+                {p.status === 'error' && (
+                  <TouchableOpacity
+                    style={styles.photoRetryBtn}
+                    onPress={() => void retryPhotoProcessing(p.id)}
+                    disabled={isImportingPhotos}
+                    accessibilityLabel={`重新合成第 ${index + 1} 張照片`}
+                    accessibilityRole="button"
+                  >
+                    <Ionicons name="refresh" size={16} color={AppTheme.accentSoft} />
+                    <Text style={styles.photoRetryBtnText}>重新合成</Text>
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  style={[
+                    styles.photoEditBtn,
+                    p.status === 'processing' && styles.photoEditBtnDisabled,
+                  ]}
+                  onPress={() => openPhotoEditor(p.id)}
+                  disabled={p.status === 'processing'}
+                  accessibilityLabel={`編輯第 ${index + 1} 張照片`}
+                  accessibilityRole="button"
+                >
+                  <Ionicons
+                    name="create-outline"
+                    size={16}
+                    color={p.status === 'processing' ? AppTheme.textDim : AppTheme.white}
+                  />
+                  <Text
+                    style={[
+                      styles.photoEditBtnText,
+                      p.status === 'processing' && { color: AppTheme.textDim },
+                    ]}
+                  >
+                    {p.status === 'processing' ? '請稍候…' : '編輯照片'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TextInput
+                  style={styles.photoCaptionInput}
+                  placeholder="照片說明..."
+                  placeholderTextColor={AppTheme.textMuted}
+                  value={p.text}
+                  onChangeText={(text) => updatePhotoCaption(p.id, text)}
+                  multiline
+                />
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+      </View>
+    );
+  };
 
   return (
     <IosScreen>
@@ -1469,7 +1906,7 @@ export default function DailyReportScreen() {
         right={
           <IosNavIconButton
             accessibilityLabel="設定預設詞"
-            onPress={() => setShowSettingsModal(true)}
+            onPress={() => { setDraftStampLayout(stampLayout); setShowSettingsModal(true); }}
           >
             <Ionicons name="settings-outline" size={22} color={AppTheme.accentSoft} />
           </IosNavIconButton>
@@ -1481,13 +1918,16 @@ export default function DailyReportScreen() {
         selectedDate={reportDate}
         onSelectDate={setReportDate}
         collapsible
-        defaultCollapsed={false}
+        defaultCollapsed
       />
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         
         {/* 主流程：基本資訊 → 快速標籤 → 照片 → 送出 */}
         <ScrollView style={styles.content} showsVerticalScrollIndicator={false} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled">
+
+          {/* 拍攝／匯入後立即顯示在日期列下方，方便先確認照片。 */}
+          {renderPhotoGallery()}
 
           {/* 單一連續捲動：欄位 + 選項 + 照片 + 送出 */}
           <View style={styles.flowBlock}>
@@ -1833,6 +2273,112 @@ export default function DailyReportScreen() {
                 );
               }
 
+              const embedPrefix =
+                cat.role === 'mjType' || cat.id === 'mjType'
+                  ? ('MJ' as const)
+                  : cat.role === 'pmjType' || cat.id === 'pmjType'
+                    ? ('PMJ' as const)
+                    : null;
+
+              if (embedPrefix) {
+                const codes = embedPrefix === 'MJ' ? mjCodes : pmjCodes;
+                const custom = embedPrefix === 'MJ' ? customMjCode : customPmjCode;
+                const setCustom = embedPrefix === 'MJ' ? setCustomMjCode : setCustomPmjCode;
+                const bodyShown = isCatBodyShown(cat);
+                return (
+                  <View key={cat.id} style={styles.sectionBlock}>
+                    <View style={styles.fieldLabelRow}>
+                      <Text style={styles.fieldLabelInline}>{cat.title}</Text>
+                      <TouchableOpacity
+                        style={styles.sectionEyeBtn}
+                        onPress={() => toggleCategoryBody(cat.id)}
+                        accessibilityLabel={bodyShown ? `收合${cat.title}` : `展開${cat.title}`}
+                      >
+                        <Ionicons
+                          name={bodyShown ? 'eye-outline' : 'eye-off-outline'}
+                          size={20}
+                          color={bodyShown ? AppTheme.accentSoft : AppTheme.textDim}
+                        />
+                      </TouchableOpacity>
+                    </View>
+                    {bodyShown && (
+                      <>
+                        <View style={styles.embedCustomRow}>
+                          <Text style={styles.embedPrefixBadge}>{embedPrefix}-</Text>
+                          <TextInput
+                            style={styles.embedCustomInput}
+                            value={custom}
+                            onChangeText={setCustom}
+                            placeholder={`新增 ${embedPrefix} 代碼（如 80A）`}
+                            placeholderTextColor={AppTheme.textDim}
+                            autoCapitalize="characters"
+                            autoCorrect={false}
+                          />
+                          <TouchableOpacity
+                            style={[styles.titleWriteBtn, !custom.trim() && styles.titleWriteBtnDisabled]}
+                            onPress={() => {
+                              if (!custom.trim()) return;
+                              appendPhraseToWorkItem(formatEmbedType(embedPrefix, custom));
+                              setCustom('');
+                            }}
+                            disabled={!custom.trim()}
+                          >
+                            <Text style={styles.titleWriteBtnText}>寫入</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.embedAddBtn, !custom.trim() && styles.titleWriteBtnDisabled]}
+                            onPress={() => handleAddEmbedCode(embedPrefix, custom, () => setCustom(''))}
+                            disabled={!custom.trim()}
+                          >
+                            <Text style={styles.titleWriteBtnText}>加入</Text>
+                          </TouchableOpacity>
+                        </View>
+                        <View style={styles.chipRow}>
+                          {codes.map((code) => {
+                            const full = formatEmbedType(embedPrefix, code);
+                            return (
+                              <TouchableOpacity
+                                key={`${embedPrefix}_${code}`}
+                                style={styles.presetButton}
+                                onPress={() => appendPhraseToWorkItem(full)}
+                                onLongPress={() => handleRemoveEmbedCode(embedPrefix, code)}
+                                delayLongPress={420}
+                              >
+                                <Text style={styles.presetButtonText}>{full}</Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                        <Text style={styles.floorHint}>點選寫入 · 「加入」會存進此清單 · 長按可移除</Text>
+                      </>
+                    )}
+                  </View>
+                );
+              }
+
+              if (cat.kind === 'preset') {
+                const bodyShown = isCatBodyShown(cat);
+                return (
+                  <View key={cat.id} style={styles.tagCategoryBlock}>
+                    <View style={styles.fieldLabelRow}>
+                      <Text style={styles.fieldLabelInline}>{cat.title}</Text>
+                      <TouchableOpacity
+                        style={styles.sectionEyeBtn}
+                        onPress={() => toggleCategoryBody(cat.id)}
+                        accessibilityLabel={bodyShown ? `收合${cat.title}` : `展開${cat.title}`}
+                      >
+                        <Ionicons
+                          name={bodyShown ? 'eye-outline' : 'eye-off-outline'}
+                          size={20}
+                          color={bodyShown ? AppTheme.accentSoft : AppTheme.textDim}
+                        />
+                      </TouchableOpacity>
+                    </View>
+                    {bodyShown && <SitePresetItemChoices category={cat} onAppend={appendToFloorWorkItem} />}
+                  </View>
+                );
+              }
+
               return null;
             })}
 
@@ -1858,7 +2404,9 @@ export default function DailyReportScreen() {
                   placeholder: '新增 PMJ 代碼（如 80A）',
                 },
               ] as const
-            ).map((block) => {
+            )
+              .filter((block) => !block.cat)
+              .map((block) => {
               const categoryId =
                 block.cat?.id || (block.prefix === 'MJ' ? 'mjType' : 'pmjType');
               const bodyShown = block.cat ? isCatBodyShown(block.cat) : true;
@@ -1946,11 +2494,6 @@ export default function DailyReportScreen() {
                 </View>
               );
             })}
-          </View>
-
-          <View style={styles.flowDivider} />
-
-          <View style={styles.flowBlock}>
             <View style={styles.sectionBlock}>
               <View style={styles.fieldLabelRow}>
                 <Text style={styles.fieldLabelInline}>完成進度</Text>
@@ -1994,7 +2537,6 @@ export default function DailyReportScreen() {
                     }
                     onCommit={(value) => setProgressNum(clampNum(value, 1, 152))}
                   />
-                  <View style={styles.progressGap} />
                   <CodeStepper
                     label="總數"
                     value={progressTotal}
@@ -2010,253 +2552,159 @@ export default function DailyReportScreen() {
               )}
             </View>
 
-            {quickTagCategories.length === 0 ? (
-              <Text style={styles.floorHint}>尚無標籤，請到右上角設定新增分類</Text>
-            ) : (
-              quickTagCategories.map((category) => {
-                const bodyShown = isCatBodyShown(category);
-                return (
-                  <View key={category.id} style={styles.tagCategoryBlock}>
-                    <View style={styles.fieldLabelRow}>
-                      <Text style={styles.fieldLabelInline}>{category.title}</Text>
-                      <TouchableOpacity
-                        style={styles.sectionEyeBtn}
-                        onPress={() => toggleCategoryBody(category.id)}
-                        accessibilityLabel={bodyShown ? `收合${category.title}` : `展開${category.title}`}
-                      >
-                        <Ionicons
-                          name={bodyShown ? 'eye-outline' : 'eye-off-outline'}
-                          size={20}
-                          color={bodyShown ? AppTheme.accentSoft : AppTheme.textDim}
-                        />
-                      </TouchableOpacity>
-                    </View>
-                    {bodyShown && (
-                      <View style={styles.chipRow}>
-                        {category.items.length === 0 ? (
-                          <Text style={styles.floorHint}>尚無選項</Text>
-                        ) : (
-                          category.items.map((item) => (
-                            <TouchableOpacity
-                              key={`${category.id}_${item}`}
-                              style={[
-                                styles.presetButton,
-                                category.color ? { borderColor: category.color } : null,
-                              ]}
-                              onPress={() => appendToFloorWorkItem(item)}
-                            >
-                              <Text style={styles.presetButtonText}>{item}</Text>
-                            </TouchableOpacity>
-                          ))
-                        )}
-                      </View>
-                    )}
-                  </View>
-                );
-              })
-            )}
           </View>
 
-          {/* 照片預覽 + 編輯入口 */}
-          {photoItems.length > 0 && (
-            <View style={{ marginTop: 20 }}>
-              <Text style={styles.fieldLabel}>已選照片 ({photoItems.length})</Text>
-              <Text style={[styles.floorHint, { marginBottom: 8 }]}>
-                每張照片下方有「編輯照片」：時間浮水印、筆刷、圖形、箭頭、文字、裁剪
-              </Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View style={{ flexDirection: 'row', gap: 12, paddingBottom: 4 }}>
-                  {photoItems.map((p, index) => (
-                    <View key={p.id} style={styles.photoCard}>
-                      <View style={styles.photoThumbWrap}>
-                        <Image
-                          source={{ uri: p.uri || p.rawUri }}
-                          style={styles.photoThumbImage}
-                        />
-                        {p.status === 'processing' && (
-                          <View style={styles.photoProcessingOverlay}>
-                            <ActivityIndicator color={AppTheme.white} />
-                            <Text style={styles.photoProcessingText}>合成中…</Text>
-                          </View>
-                        )}
-                        {p.status === 'error' && (
-                          <View style={styles.photoProcessingOverlay}>
-                            <Text style={styles.photoErrorText}>合成失敗{'\n'}仍可編輯原圖</Text>
-                          </View>
-                        )}
-                        <View style={styles.photoIndexBadge}>
-                          <Text style={styles.photoIndexBadgeText}>{index + 1}</Text>
-                        </View>
-                        <TouchableOpacity
-                          style={styles.photoDeleteBtn}
-                          onPress={() => removePhoto(p.id)}
-                          accessibilityLabel="刪除照片"
-                        >
-                          <Ionicons name="close" size={16} color={AppTheme.white} />
-                        </TouchableOpacity>
-                      </View>
+          </ScrollView>
 
-                      {/* 編輯按鈕：放在縮圖下方，避免被圖片／遮罩蓋住 */}
-                      <TouchableOpacity
-                        style={[
-                          styles.photoEditBtn,
-                          p.status === 'processing' && styles.photoEditBtnDisabled,
-                        ]}
-                        onPress={() => openPhotoEditor(p.id)}
-                        disabled={p.status === 'processing'}
-                        accessibilityLabel={`編輯第 ${index + 1} 張照片`}
-                        accessibilityRole="button"
-                      >
-                        <Ionicons
-                          name="create-outline"
-                          size={16}
-                          color={p.status === 'processing' ? AppTheme.textDim : AppTheme.white}
-                        />
-                        <Text
-                          style={[
-                            styles.photoEditBtnText,
-                            p.status === 'processing' && { color: AppTheme.textDim },
-                          ]}
-                        >
-                          {p.status === 'processing' ? '請稍候…' : '編輯照片'}
-                        </Text>
-                      </TouchableOpacity>
+        {/* 底部固定輸入列：操作按鈕 + 輸入區 */}
+        <View style={[styles.bottomDockedContainer, { paddingBottom: dockPadding }]}>
 
-                      <TextInput
-                        style={styles.photoCaptionInput}
-                        placeholder="照片說明..."
-                        placeholderTextColor={AppTheme.textMuted}
-                        value={p.text}
-                        onChangeText={(t) => updatePhotoCaption(p.id, t)}
-                        multiline
-                      />
-                    </View>
-                  ))}
-                </View>
-              </ScrollView>
-            </View>
-          )}
-
-          {/* 相機與相簿按鈕 */}
-          <View style={{ marginTop: 24, paddingBottom: 24 }}>
-            <View style={{ flexDirection: 'row', gap: 12, marginBottom: 16 }}>
-              <TouchableOpacity
-                style={[styles.photoActionBtn, { flex: 1 }]}
-                onPress={takePhoto}
-              >
-                <Ionicons name="camera" size={24} color={AppTheme.white} style={{ marginBottom: 4 }} />
-                <Text style={styles.photoActionBtnText}>相機拍照</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.photoActionBtn, { flex: 1 }]}
-                onPress={pickFromLibrary}
-              >
-                <Ionicons name="images" size={24} color={AppTheme.white} style={{ marginBottom: 4 }} />
-                <Text style={styles.photoActionBtnText}>相簿匯入</Text>
-              </TouchableOpacity>
-            </View>
-
+          <View style={styles.dockedActionRow}>
             <TouchableOpacity
-              style={[styles.submitButton, isSubmitting && { opacity: 0.5 }]}
-              onPress={handleSubmit}
-              disabled={isSubmitting}
+              style={[
+                styles.dockedActionBtn,
+                { backgroundColor: AppTheme.card },
+                isImportingPhotos && styles.dockedCameraBtnDisabled,
+              ]}
+              onPress={pickFromLibrary}
+              disabled={isSubmitting || isSavingAlbum || isImportingPhotos}
             >
-              <Text style={styles.submitButtonText}>{isSubmitting ? '處理中...' : '提出回報'}</Text>
+              {isImportingPhotos ? (
+                <ActivityIndicator size="small" color={AppTheme.accentSoft} style={{ marginRight: 4 }} />
+              ) : (
+                <Ionicons name="images" size={16} color={AppTheme.accentSoft} style={{ marginRight: 4 }} />
+              )}
+              <Text
+                style={[styles.dockedActionBtnText, { color: AppTheme.accentSoft }]}
+                numberOfLines={1}
+              >
+                {isImportingPhotos ? (importProgress || '準備照片…') : '相簿匯入'}
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.saveOnlyButton, (isSavingAlbum || isSubmitting) && { opacity: 0.5 }]}
+              style={[styles.dockedActionBtn, { backgroundColor: AppTheme.card }]}
               onPress={handleJustSavePhotos}
-              disabled={isSavingAlbum || isSubmitting}
+              disabled={isSavingAlbum || isSubmitting || isImportingPhotos}
             >
-              <Text style={styles.saveOnlyButtonText}>
-                {isSavingAlbum ? '儲存相簿中...' : '僅將照片儲存至相簿'}
+              <Ionicons name="save-outline" size={16} color={AppTheme.accentSoft} style={{ marginRight: 4 }} />
+              <Text style={[styles.dockedActionBtnText, { color: AppTheme.accentSoft }]} numberOfLines={1}>
+                {isSavingAlbum ? (submitProgress || '儲存中…') : '僅存相簿'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.dockedActionBtn, { backgroundColor: AppTheme.accentMuted, borderColor: AppTheme.accentSoft }]}
+              onPress={handleSubmit}
+              disabled={isSubmitting || isImportingPhotos}
+            >
+              <Ionicons name="paper-plane-outline" size={16} color={AppTheme.accentSoft} style={{ marginRight: 4 }} />
+              <Text style={[styles.dockedActionBtnText, { color: AppTheme.accentSoft }]} numberOfLines={1}>
+                {isSubmitting ? (submitProgress || '處理中…') : '提出回報'}
               </Text>
             </TouchableOpacity>
           </View>
-        </ScrollView>
 
-        {/* 底部固定輸入列：輸入區 + 工具列 + 拍照主按鈕 */}
-        <View style={[styles.bottomDockedContainer, { paddingBottom: Math.max(bottomInset, 12) }]}>
-          <View style={styles.dockedInputWrapper}>
-            <TextInput
-              style={styles.dockedInput}
-              placeholder="工項名稱..."
-              placeholderTextColor={AppTheme.textDim}
-              value={floorWorkItem}
-              onChangeText={(t) => {
-                if (!typingUndoArmedRef.current && t !== floorWorkItem) {
-                  pushUndo();
-                  typingUndoArmedRef.current = true;
+          <View style={styles.dockedUtilityRow}>
+            <TouchableOpacity
+              style={[styles.pasteDockBtn, (!floorWorkItem || isSubmitting) && styles.undoDockBtnDisabled]}
+              onPress={async () => {
+                if (floorWorkItem) {
+                  await Clipboard.setStringAsync(floorWorkItem);
                 }
-                setFloorWorkItem(t);
               }}
-              onBlur={() => {
-                typingUndoArmedRef.current = false;
-              }}
-              multiline
-              editable={!isSubmitting}
-              maxLength={500}
-            />
-            {floorWorkItem.length > 0 && (
-              <TouchableOpacity
-                onPress={() => {
+              disabled={isSubmitting || !floorWorkItem}
+              accessibilityLabel="複製"
+            >
+              <Ionicons
+                name="copy-outline"
+                size={20}
+                color={floorWorkItem && !isSubmitting ? AppTheme.accentSoft : AppTheme.textDim}
+              />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.pasteDockBtn}
+              onPress={async () => {
+                const text = await Clipboard.getStringAsync();
+                if (text) {
                   pushUndo();
-                  setFloorWorkItem('');
+                  setFloorWorkItem((prev) => prev + text);
+                }
+              }}
+              disabled={isSubmitting}
+              accessibilityLabel="貼上"
+            >
+              <Ionicons name="clipboard-outline" size={20} color={AppTheme.accentSoft} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.undoDockBtn, (!canUndo || isSubmitting) && styles.undoDockBtnDisabled]}
+              onPress={handleUndo}
+              disabled={!canUndo || isSubmitting}
+              accessibilityLabel="復原上一步"
+            >
+              <Ionicons
+                name="arrow-undo"
+                size={20}
+                color={canUndo && !isSubmitting ? AppTheme.accentSoft : AppTheme.textDim}
+              />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.dockedCameraBtn,
+                (isSubmitting || isSavingAlbum || isImportingPhotos) && styles.dockedCameraBtnDisabled,
+              ]}
+              onPress={takePhoto}
+              disabled={isSubmitting || isSavingAlbum || isImportingPhotos}
+              accessibilityLabel="相機拍照"
+            >
+              <Ionicons name="camera" size={24} color={AppTheme.white} style={{ marginLeft: 1 }} />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.dockedInputRow}>
+            <View style={styles.dockedInputWrapper}>
+              <TextInput
+                style={styles.dockedInput}
+                placeholder="工項名稱..."
+                placeholderTextColor={AppTheme.textDim}
+                value={floorWorkItem}
+                onChangeText={(t) => {
+                  if (!typingUndoArmedRef.current && t !== floorWorkItem) {
+                    pushUndo();
+                    typingUndoArmedRef.current = true;
+                  }
+                  setFloorWorkItem(t);
+                }}
+                onBlur={() => {
                   typingUndoArmedRef.current = false;
                 }}
-                disabled={isSubmitting}
-                style={{ marginLeft: 8 }}
-                accessibilityLabel="清除"
-              >
-                <Ionicons name="close-circle" size={18} color={AppTheme.textMuted} />
-              </TouchableOpacity>
-            )}
+                multiline={false}
+                returnKeyType="done"
+                editable={!isSubmitting}
+                maxLength={500}
+                accessibilityLabel="工項名稱"
+              />
+              {floorWorkItem.length > 0 && (
+                <TouchableOpacity
+                  onPress={() => {
+                    pushUndo();
+                    setFloorWorkItem('');
+                    typingUndoArmedRef.current = false;
+                  }}
+                  disabled={isSubmitting}
+                  hitSlop={8}
+                  style={styles.dockedInputClearButton}
+                  accessibilityLabel="清除工項名稱"
+                >
+                  <Ionicons name="close-circle" size={19} color={AppTheme.textMuted} />
+                </TouchableOpacity>
+              )}
+            </View>
           </View>
-
-          <TouchableOpacity
-            style={styles.pasteDockBtn}
-            onPress={async () => {
-              const text = await Clipboard.getStringAsync();
-              if (text) {
-                pushUndo();
-                setFloorWorkItem((prev) => prev + text);
-              }
-            }}
-            disabled={isSubmitting}
-            accessibilityLabel="貼上"
-          >
-            <Ionicons name="clipboard-outline" size={20} color={AppTheme.accentSoft} />
-            <Text style={styles.pasteDockBtnText}>貼上</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.undoDockBtn, (!canUndo || isSubmitting) && styles.undoDockBtnDisabled]}
-            onPress={handleUndo}
-            disabled={!canUndo || isSubmitting}
-            accessibilityLabel="復原上一步"
-          >
-            <Ionicons
-              name="arrow-undo"
-              size={20}
-              color={canUndo && !isSubmitting ? AppTheme.accentSoft : AppTheme.textDim}
-            />
-            <Text style={[styles.undoDockBtnText, (!canUndo || isSubmitting) && { color: AppTheme.textDim }]}>復原</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.dockedCameraBtn,
-              (isSubmitting || isSavingAlbum) && styles.dockedCameraBtnDisabled,
-            ]}
-            onPress={takePhoto}
-            disabled={isSubmitting || isSavingAlbum}
-            accessibilityLabel="相機拍照"
-          >
-            <Ionicons name="camera" size={24} color={AppTheme.white} style={{ marginLeft: 1 }} />
-          </TouchableOpacity>
         </View>
-
       </KeyboardAvoidingView>
 
       {showSettingsModal && (
@@ -2270,26 +2718,39 @@ export default function DailyReportScreen() {
           rememberLastFloor,
           defaultFloor,
         }}
-        onSave={async ({ categories, prefs }) => {
-          // 先套用畫面（含 visible），再寫檔／讀回
+        initialAutoSaveCompositedPhotos={autoSaveCompositedPhotos}
+        extraSettings={(onDragActiveChange) => <>
+          {draftBanner && (
+            <View style={styles.draftBanner}>
+              <Ionicons name="document-text-outline" size={21} color={AppTheme.accentSoft} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.draftBannerTitle}>{draftSaving ? '正在儲存草稿…' : '未送出草稿'}</Text>
+                <Text style={styles.draftBannerSub}>最後更新 {new Date(draftBanner.updatedAt).toLocaleString('zh-TW')}</Text>
+              </View>
+              <TouchableOpacity style={styles.draftDiscardBtn} onPress={discardDraft}>
+                <Text style={styles.draftDiscardText}>捨棄</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+          {showSettingsModal && <PhotoStampLayoutSettings layout={draftStampLayout}
+            appearance={stampAppearance} change={setDraftStampLayout} onDragActiveChange={onDragActiveChange} />}
+        </>}
+        onSave={async ({ categories, prefs, autoSaveCompositedPhotos: nextAutoSave }) => {
           const applied = categories.map((c) => ({
             ...c,
             items: [...c.items],
             visible: c.visible === false ? false : true,
           }));
+          await saveStampLayout(draftStampLayout);
+          setStampLayout(draftStampLayout);
+          await saveSitePresets(applied);
           setSiteCategories(applied);
-          try {
-            await saveSitePresets(applied);
-            const reloaded = await loadSitePresets();
-            setSiteCategories(reloaded);
-          } catch (e) {
-            console.log('儲存全站 preset 失敗', e);
-            Alert.alert('儲存警告', '本機寫入可能失敗，畫面已先套用設定');
-          }
 
           setProjectName(prefs.projectName);
           setRememberLastFloor(prefs.rememberLastFloor);
           setDefaultFloor(prefs.defaultFloor || '12');
+          const resolvedAutoSave = nextAutoSave ?? autoSaveCompositedPhotos;
+          setAutoSaveCompositedPhotos(resolvedAutoSave);
 
           if (prefs.preferredBuilding !== currentBuilding) {
             if (prefs.preferredBuilding) {
@@ -2319,6 +2780,7 @@ export default function DailyReportScreen() {
           await AsyncStorage.setItem(BUILDING_LAST_KEY, prefs.preferredBuilding);
           await AsyncStorage.setItem(REMEMBER_FLOOR_KEY, prefs.rememberLastFloor ? '1' : '0');
           await AsyncStorage.setItem(DEFAULT_FLOOR_KEY, prefs.defaultFloor || '12');
+          await AsyncStorage.setItem(AUTO_SAVE_COMPOSITED_PHOTOS_KEY, resolvedAutoSave ? '1' : '0');
           if (prefs.rememberLastFloor && floorNumber) {
             await AsyncStorage.setItem(FLOOR_LAST_KEY, floorNumber);
           }
@@ -2328,15 +2790,20 @@ export default function DailyReportScreen() {
 
       <PhotoEditorModal
         visible={!!editingPhoto}
-        uri={
-          editingPhoto
-            ? editingPhoto.status === 'processing'
-              ? editingPhoto.rawUri
-              : editingPhoto.uri || editingPhoto.rawUri
-            : ''
-        }
+        uri={editingPhoto?.rawUri || ''}
         width={editingPhoto?.width || 1600}
         height={editingPhoto?.height || 1200}
+        initialAnnotations={editingPhoto?.editorAnnotations}
+        initialReportStamp={editingPhoto?.reportStamp}
+        onStampDefaultChanged={(kind, appearance) => { if (kind === 'report') setStampAppearance(appearance); }}
+        initialReportText={
+          editingPhoto
+            ? [
+                `${editingPhoto.reportDate || reportDate} ${editingPhoto.projectName || projectName}`.trim(),
+                editingPhoto.text.trim(),
+              ].filter(Boolean).join('\n')
+            : ''
+        }
         onCancel={() => setEditingPhotoId(null)}
         onSave={handlePhotoEditorSave}
       />
@@ -2363,12 +2830,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: 'rgba(201, 149, 90, 0.14)',
+    backgroundColor: colorWithAlpha(AppTheme.accent, 0.14),
     borderRadius: 12,
     paddingVertical: 12,
     paddingHorizontal: 14,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(201, 149, 90, 0.35)',
+    borderColor: colorWithAlpha(AppTheme.accent, 0.35),
   },
   draftBannerTitle: {
     color: AppTheme.accentSoft,
@@ -2381,10 +2848,12 @@ const styles = StyleSheet.create({
     marginTop: 3,
   },
   draftDiscardBtn: {
+    ...siteOptionBorder,
+    borderColor: AppTheme.danger,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 8,
-    backgroundColor: 'rgba(196, 107, 90, 0.2)',
+    backgroundColor: colorWithAlpha(AppTheme.danger, 0.2),
   },
   draftDiscardText: {
     color: AppTheme.danger,
@@ -2394,14 +2863,7 @@ const styles = StyleSheet.create({
   flowBlock: {
     paddingTop: 4,
   },
-  flowDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: AppTheme.border,
-    marginVertical: 12,
-  },
-  tagCategoryBlock: {
-    marginBottom: 4,
-  },
+  tagCategoryBlock: { ...siteOptionGroup },
   fieldLabel: {
     fontSize: 13,
     fontWeight: '700',
@@ -2450,12 +2912,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     borderRadius: 8,
     backgroundColor: AppTheme.card,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
     alignItems: 'center',
+    ...siteOptionBorder,
   },
   codeKindChipActive: {
-    backgroundColor: 'rgba(168, 115, 61, 0.3)',
+    backgroundColor: colorWithAlpha(AppTheme.accent, 0.3),
     borderColor: AppTheme.accentSoft,
   },
   codeKindChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
@@ -2470,11 +2931,10 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 8,
     backgroundColor: AppTheme.card,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
+    ...siteOptionBorder,
   },
   codeModeChipActive: {
-    backgroundColor: 'rgba(168, 115, 61, 0.3)',
+    backgroundColor: colorWithAlpha(AppTheme.accent, 0.3),
     borderColor: AppTheme.accentSoft,
   },
   codeModeChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
@@ -2484,6 +2944,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     marginBottom: 8,
+    ...siteOptionControl,
   },
   embedPrefixBadge: {
     color: AppTheme.accentSoft,
@@ -2503,13 +2964,13 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   embedAddBtn: {
-    backgroundColor: AppTheme.accent,
+    backgroundColor: AppTheme.accentStrong,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 12,
+    ...siteOptionBorder,
   },
-  progressControls: { marginBottom: 12, paddingHorizontal: 12 },
-  progressGap: { height: 12 },
+  progressControls: { marginBottom: 2 },
   codeControls: { marginBottom: 4 },
   unitDirRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 },
   unitDirChip: {
@@ -2517,11 +2978,10 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 8,
     backgroundColor: AppTheme.card,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
+    ...siteOptionBorder,
   },
   unitDirChipActive: {
-    backgroundColor: 'rgba(168, 115, 61, 0.3)',
+    backgroundColor: colorWithAlpha(AppTheme.accent, 0.3),
     borderColor: AppTheme.accentSoft,
   },
   unitDirChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
@@ -2535,7 +2995,7 @@ const styles = StyleSheet.create({
   },
   codeMiniLabel: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '600', width: 24 },
   codeHint: { color: AppTheme.textMuted, fontSize: 11, marginLeft: 2 },
-  codeStepperBlock: { marginBottom: 4 },
+  codeStepperBlock: { ...siteOptionControl, marginBottom: 5 },
   codeStepperTop: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2554,6 +3014,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
+    ...siteOptionBorder,
   },
   codeStepBtnText: { color: AppTheme.text, fontSize: 12, fontWeight: '700' },
   codeSlider: { width: '100%', height: 28 },
@@ -2583,6 +3044,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 12,
+    ...siteOptionBorder,
   },
   titleWriteBtnDisabled: { opacity: 0.45 },
   titleWriteBtnText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
@@ -2622,12 +3084,27 @@ const styles = StyleSheet.create({
     minHeight: 38,
   },
 
+  photoGallerySection: { gap: 6, paddingTop: 3, paddingBottom: 7 },
+  photoGalleryHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+  photoGalleryLabel: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '700' },
+  archiveLibraryButton: {
+    alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44,
+    paddingHorizontal: 10, borderRadius: 9, backgroundColor: AppTheme.accentMuted,
+    ...siteOptionBorder,
+  },
+  archiveLibraryText: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '700' },
+  photoGalleryRow: {
+    flexDirection: 'row',
+    gap: 12,
+    paddingBottom: 4,
+  },
   photoCard: {
     width: 168,
+    ...siteOptionControl, padding: 6,
   },
   photoThumbWrap: {
     position: 'relative',
-    width: 168,
+    width: '100%',
     height: 126,
     borderRadius: 12,
     overflow: 'hidden',
@@ -2651,8 +3128,12 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.inset,
   },
   photoProcessingOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(23, 17, 13, 0.72)',
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: colorWithAlpha(AppTheme.bg, 0.72),
     justifyContent: 'center',
     alignItems: 'center',
     gap: 6,
@@ -2660,6 +3141,7 @@ const styles = StyleSheet.create({
   photoProcessingText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '600' },
   photoErrorText: { color: AppTheme.danger, fontSize: 12, fontWeight: '600', textAlign: 'center' },
   photoDeleteBtn: {
+    ...siteOptionBorder,
     position: 'absolute',
     top: 6,
     right: 6,
@@ -2689,9 +3171,27 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
   },
-  photoEditBtn: {
+  photoRetryBtn: {
     marginTop: 8,
     minHeight: 40,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: AppTheme.accentSoft,
+    backgroundColor: AppTheme.surface,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+  },
+  photoRetryBtnText: {
+    color: AppTheme.accentSoft,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  photoEditBtn: {
+    marginTop: 8,
+    minHeight: 44,
     borderRadius: 10,
     backgroundColor: AppTheme.accentStrong,
     borderWidth: 1,
@@ -2716,7 +3216,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 6,
     bottom: 6,
-    backgroundColor: 'rgba(125, 155, 106, 0.92)',
+    backgroundColor: colorWithAlpha(AppTheme.successStrong, 0.92),
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 8,
@@ -2760,6 +3260,13 @@ const styles = StyleSheet.create({
   successBannerText: { color: AppTheme.success, fontSize: 16, fontWeight: '600' },
   buttonRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   buttonDisabled: { opacity: 0.55 },
+  submissionProgress: {
+    marginBottom: 4,
+    textAlign: 'center',
+    color: AppTheme.accentSoft,
+    fontSize: 13,
+    fontWeight: '600',
+  },
   
   submitButton: {
     flexDirection: 'row',
@@ -2800,11 +3307,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
+    ...siteOptionBorder,
   },
   presetButtonActive: {
-    backgroundColor: 'rgba(168, 115, 61, 0.35)',
+    backgroundColor: colorWithAlpha(AppTheme.accent, 0.35),
     borderColor: AppTheme.accentSoft,
   },
   presetButtonText: { color: AppTheme.text, fontSize: 12, fontWeight: '700' },
@@ -2813,11 +3319,11 @@ const styles = StyleSheet.create({
   floorAdjustButton: {
     flex: 1,
     backgroundColor: AppTheme.border,
-    height: 30,
+    height: 44,
     borderRadius: 7,
     justifyContent: 'center',
     alignItems: 'center',
-    minWidth: 40,
+    minWidth: 44,
   },
   floorAdjustButtonText: {
     color: AppTheme.white,
@@ -2825,14 +3331,40 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   bottomDockedContainer: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
+    flexDirection: 'column',
     paddingHorizontal: 12,
-    paddingTop: 10,
-    gap: 8,
+    paddingTop: 7,
+    gap: 6,
     backgroundColor: AppTheme.bg,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: AppTheme.border,
+  },
+  dockedActionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  dockedActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 8,
+    ...siteOptionBorder,
+  },
+  dockedActionBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  dockedUtilityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  dockedInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   dockedInputWrapper: {
     flex: 1,
@@ -2843,17 +3375,24 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: AppTheme.border,
     paddingHorizontal: 14,
-    minHeight: 44,
-    maxHeight: 120,
+    height: 48,
   },
   dockedInput: {
     flex: 1,
+    height: 46,
     color: AppTheme.accentSoft,
     fontSize: 16,
-    paddingVertical: 10,
-    paddingTop: Platform.OS === 'ios' ? 12 : 10,
+    lineHeight: 21,
+    paddingVertical: Platform.OS === 'ios' ? 12 : 10,
+  },
+  dockedInputClearButton: {
+    width: 32,
+    height: 44,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
   },
   pasteDockBtn: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     minWidth: 44,
@@ -2861,6 +3400,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: AppTheme.accentDeep,
     paddingHorizontal: 6,
+    ...siteOptionBorder,
   },
   pasteDockBtnText: {
     color: AppTheme.white,
@@ -2869,6 +3409,7 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   undoDockBtn: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     minWidth: 44,
@@ -2876,6 +3417,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: AppTheme.accentDeep,
     paddingHorizontal: 6,
+    ...siteOptionBorder,
   },
   undoDockBtnDisabled: {
     opacity: 0.55,
@@ -2887,12 +3429,14 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   dockedCameraBtn: {
+    flex: 1,
     backgroundColor: AppTheme.accentDeep,
-    width: 44,
+    minWidth: 44,
     height: 44,
     borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
+    ...siteOptionBorder,
   },
   dockedCameraBtnDisabled: {
     opacity: 0.5,
@@ -2904,7 +3448,7 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(12, 8, 5, 0.78)',
+    backgroundColor: AppTheme.overlay,
     justifyContent: 'flex-end',
     alignItems: 'center',
     paddingHorizontal: 12,
@@ -2913,7 +3457,7 @@ const styles = StyleSheet.create({
   },
   modalContent: {
     backgroundColor: AppTheme.surface,
-    borderRadius: 16,
+    borderRadius: 24,
     width: '100%',
     maxWidth: 420,
     borderWidth: 1,
@@ -2924,13 +3468,13 @@ const styles = StyleSheet.create({
 
   settingsModalCard: {
     backgroundColor: AppTheme.surface,
-    borderRadius: 16,
+    borderRadius: 24,
     width: '100%',
     maxWidth: 420,
     maxHeight: '92%',
     flexShrink: 1,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(196, 152, 104, 0.28)',
+    borderColor: AppTheme.borderSoft,
     overflow: 'hidden',
   },
   settingsModalHeader: {
@@ -2982,12 +3526,12 @@ const styles = StyleSheet.create({
     marginTop: 12,
     marginBottom: 8,
   },
-  sectionBlock: { marginBottom: 2 },
+  sectionBlock: { ...siteOptionGroup },
   fieldLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 8,
+    marginTop: 2,
     marginBottom: 4,
     minHeight: 28,
   },
@@ -3006,6 +3550,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 4,
     borderRadius: 8,
+    ...siteOptionBorder,
   },
   settingsInput: {
     backgroundColor: AppTheme.bg,
@@ -3088,7 +3633,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(224, 178, 122, 0.12)',
+    backgroundColor: AppTheme.accentMuted,
   },
   settingsOrderBtnDisabled: {
     backgroundColor: 'transparent',
@@ -3118,7 +3663,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingLeft: 2,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(74, 56, 44, 0.7)',
+    borderBottomColor: colorWithAlpha(AppTheme.border, 0.7),
     gap: 4,
   },
   settingsItemOrderCol: {
@@ -3188,6 +3733,4 @@ const styles = StyleSheet.create({
   modalCloseButtonText: { color: AppTheme.textSecondary, fontSize: 16, fontWeight: '700' },
   
   captureContainer: { position: 'absolute', left: 0, top: 0, zIndex: -100, opacity: 0 },
-  captureTextOverlay: { position: 'absolute', backgroundColor: 'rgba(255,255,255,0.92)' },
-  captureTextLine: { color: AppTheme.bg, fontWeight: '800' },
 });

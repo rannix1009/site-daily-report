@@ -1,0 +1,75 @@
+const CaptureBatch = ((G, tiles) => {
+  'use strict';
+
+  // Already-compressed PNG/JPEG streams go into the archive unchanged.
+  // Flush each chunk before rendering more, even when the bridge is slow.
+  function archive(write) {
+    let failure, finished = false;
+    const pending = [];
+    const zip = new fflate.Zip((error, bytes, final) => {
+      if (error) failure = error;
+      else if (bytes.length) pending.push(bytes);
+      if (final) finished = true;
+    });
+    async function drain() {
+      if (failure) throw failure;
+      for (const bytes of pending) await write(bytes);
+      pending.length = 0;
+    }
+    return {
+      entry(name) {
+        const file = new fflate.ZipPassThrough(name);
+        zip.add(file);
+        return {
+          async write(bytes) { file.push(bytes); await drain(); },
+          async finish() { file.push(new Uint8Array(0), true); await drain(); },
+        };
+      },
+      async finish() {
+        zip.end();
+        await drain();
+        if (!finished) throw new Error('ZIP 尚未完成，請再試一次。');
+      },
+    };
+  }
+
+  async function convert(doc, options, io) {
+    const { format, ppi, fit, first = 1 } = options;
+    if (!Number.isInteger(first) || first < 1 || first > doc.count || !['png','jpg'].includes(format))
+      throw new Error('請確認轉換頁碼和圖片格式。');
+    if (io.archive && doc.count - first + 1 > 65535) throw new Error('ZIP 頁數過多，請改存相簿。');
+    const zip = io.archive ? archive(io.archive) : null;
+    const digits = Math.max(3, String(doc.count).length);
+    for (let n = first; n <= doc.count; n++) {
+      io.check();
+      io.progress(n, 0);
+      const page = await doc.at(n);
+      try {
+        io.check();
+        const rect = G.bounds(page.w, page.h);
+        const original = G.outputPlan(rect, true, ppi);
+        const plan = original.tooLarge && fit ? G.outputPlan(rect, true, ppi, true) : original;
+        if (plan.tooLarge) throw new Error('此頁超過尺寸上限，請降低 PPI 或開啟超大頁面縮放。');
+        const name = 'page-' + String(n).padStart(digits, '0') + '.' + format;
+        const dest = zip ? zip.entry(name) : await io.photo(n, format);
+        let size = 0;
+        await tiles.stream(page, rect, io.marks(n), plan, format, async bytes => {
+          io.check();
+          size += bytes.length;
+          if (size > 256 * 1024 * 1024) throw new Error('單頁超過 256 MB，請降低 PPI 或改用 JPG。');
+          await dest.write(bytes);
+        }, fraction => io.progress(n, fraction), io.check);
+        io.check();
+        await dest.finish();
+        io.complete(n, original.tooLarge);
+      } finally {
+        page.pdfPage.cleanup();
+      }
+    }
+    if (zip) {
+      io.check();
+      await zip.finish();
+    }
+  }
+  return { convert };
+})(CaptureGeometry, CaptureTiles);

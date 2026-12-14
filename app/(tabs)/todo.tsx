@@ -1,25 +1,53 @@
+import { EntryEditFields, EntryEditSheet, type EntryEditValues } from '@/components/site/EntryEditSheet';
+import { EntryFastInputModal } from '@/components/site/EntryFastInputModal';
 import { Ionicons } from '@expo/vector-icons';
+import { ENTRY_COMPOSER_DOCK_HEIGHT, EntryComposerSheet, type EntryComposerHandle, type EntryCreationMode } from '@/components/site/EntryComposerSheet';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Slider from '@react-native-community/slider';
 import { useFocusEffect } from '@react-navigation/native';
 import { useGlobalContext } from '@/app/context/GlobalContext';
-import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { FastInputPanel } from '@/components/FastInputPanel';
+import { ENTRY_FIELD_ORDER, ENTRY_FLOORS, EntryCreateFields } from '@/components/site/EntryCreateFields';
+import { AppEmptyState } from '@/components/ui/app-empty-state';
+import { ListBulkActions } from '@/components/ui/list-bulk-actions';
+import { useLocalToday } from '@/hooks/use-local-today';
+import { TagManagerModal } from '@/components/ui/tag-manager-modal';
+import { restoreTagColor, SITE_PRESET_COLORS } from '@/constants/tag-colors';
+import { TagBadge } from '@/components/ui/tag-badge';
+import PhotoEditorModal from '@/components/photo/PhotoEditorModal';
+import { EditablePhotoPreviewModal } from '@/components/photo/editable-photo-preview-modal';
+import { AlbumPhotoActions } from '@/components/photo/album-photo-actions';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
-import { fetchAiChat, fetchAiTranscription } from '@/lib/aiProxy';
+import { fetchAiChat } from '@/lib/aiProxy';
+import { transcribeAiAudioFile } from '@/lib/aiTranscription';
+import { findVoiceMemo, type VoiceLogRecord } from '@/lib/voiceLogStorage';
+import { TODO_STORAGE_KEY } from '@/lib/todoStorage';
+import { getImageAsset, makeImageAttachment, releaseImageAsset } from '@/lib/siteImageAssets';
+import { findSiteImage, type SiteImage } from '@/lib/siteImageLibrary';
+import {
+  cleanupUnreferencedManagedMediaFiles,
+  persistMediaFile,
+} from '@/lib/persistentFiles';
+import {
+  persistPhotoEditorResult,
+  repairStoredPhotoReferences,
+  replacePhotoEditorState,
+} from '@/lib/photoEditorStorage';
+import type { PhotoEditorResult, PhotoEditorStateMap } from '@/lib/photoEditorTypes';
 // ====== 新增：用來接收首頁傳過來的參數 ======
 import {
   IosNavBar,
+  IosNavIconButton,
   IosScreen,
   useIosBottomInset,
 } from '@/components/ios/IosNavBar';
-import { AppTheme } from '@/constants/app-theme';
+import { AppTheme, AppThemeHex, colorWithAlpha } from '@/constants/app-theme';
 import {
   loadSitePresets,
   saveSitePresets,
   sortCategories,
   type SitePresetCategory,
 } from '@/lib/sitePresets';
+import { formatYearMonthDay } from '@/lib/dateUtils';
 import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
 import {
@@ -31,73 +59,76 @@ import {
 } from 'expo-audio';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
+import Animated, {
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import {
-  ActivityIndicator,
   Alert,
-  Dimensions,
-  FlatList,
   Keyboard,
-  KeyboardAvoidingView,
-  Modal,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
-import Animated, {
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-} from 'react-native-reanimated';
 
-const SCREEN_W = Dimensions.get('window').width;
-
-const TODO_STORAGE_KEY = 'constructionTodos';
 const DEFAULT_SETTINGS_KEY = 'todoDefaultSettings';
 const FLOOR_PRESETS_KEY = 'todoFloorPresets';
-const CUSTOM_GROUPS_KEY = 'todoCustomPresetGroups';
+const CATEGORY_COLORS_KEY = 'todoCategoryColors';
 
 type Priority = 'high' | 'medium' | 'low';
-type CategoryKey = 'progress' | 'safety' | 'material' | 'manpower' | 'other';
 type TodoFastInputTarget = 'todo' | 'note';
+type TodoPhotoPreviewTarget = {
+  uri: string;
+  todoId?: string;
+};
 
 type Todo = {
   id: string;
   text: string;
   priority: Priority;
-  category: CategoryKey;
+  tags?: string[];
   dueDate: string | null; // YYYY-MM-DD
   floor: string;
   customValues: { [groupId: string]: string }; // 自訂類別 → 選中的選項
   /** 輔助說明照片（本機 URI） */
   photoUris?: string[];
+  /** 原圖與尚未壓平的編輯圖層，讓照片可重複進入編輯器。 */
+  photoEditorStates?: PhotoEditorStateMap;
   /** 可複製回報的補充備註 */
   note?: string;
+  sourceMemoId?: string;
+  sourceImageId?: string;
   completed: boolean;
   createdAt: number;
 };
+
+type TodoDraftSource = { kind: 'memo'; memo: VoiceLogRecord } | { kind: 'image'; photo: SiteImage };
 
 /** 新增表單區塊 id：固定欄位 + cg:{groupId} */
 type FormSectionId = string;
 
 type DefaultSettings = {
   priority: Priority;
-  category: CategoryKey;
+  tags: string[];
+  floor?: string;
   /** 新增表單區塊順序（可在預設值設定調整） */
   formSectionOrder?: FormSectionId[];
   /** 在新增／編輯表單中隱藏的自訂類別 id（仍可在設定中管理） */
   hiddenGroupIds?: string[];
+  /** 舊版本使用的單選類別，僅供讀取舊資料時轉換 */
+  category?: string | string[];
 };
 
 const MAX_TODO_PHOTOS = 5;
-const REORDER_ROW_H = 48;
 
 const FIXED_FORM_SECTIONS: { id: FormSectionId; label: string }[] = [
   // 「待辦內容」使用建立卡片內的單一主要輸入框，不在額外欄位中重複顯示
@@ -108,7 +139,7 @@ const FIXED_FORM_SECTIONS: { id: FormSectionId; label: string }[] = [
   { id: 'category', label: '類別' },
 ];
 
-const DEFAULT_FORM_SECTION_ORDER: FormSectionId[] = FIXED_FORM_SECTIONS.map((s) => s.id);
+const DEFAULT_FORM_SECTION_ORDER: FormSectionId[] = ['photos', ...ENTRY_FIELD_ORDER];
 
 // 自訂類別：使用者可以自己建立像「區域」「常用材料」這樣的類別，每個類別有自己的一組選項
 type CustomPresetGroup = {
@@ -122,15 +153,6 @@ function customSectionId(groupId: string) {
   return `cg:${groupId}`;
 }
 
-function reorderArray<T>(items: T[], from: number, to: number): T[] {
-  if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) {
-    return items;
-  }
-  const next = items.slice();
-  const [moved] = next.splice(from, 1);
-  next.splice(to, 0, moved);
-  return next;
-}
 
 /** 合併固定欄位 + 可見自訂類別，並保留使用者排序 */
 function buildFormSectionOrder(
@@ -154,136 +176,14 @@ function buildFormSectionOrder(
   return base;
 }
 
-function formSectionLabel(id: FormSectionId, groups: CustomPresetGroup[]): string {
-  const fixed = FIXED_FORM_SECTIONS.find((s) => s.id === id);
-  if (fixed) return fixed.label;
-  if (id.startsWith('cg:')) {
-    const gid = id.slice(3);
-    return groups.find((g) => g.id === gid)?.title || '自訂類別';
-  }
-  return id;
-}
-
-/** 長按拖拉排序列（子項目） */
-function ReorderableRow({
-  index,
-  count,
-  rowHeight = REORDER_ROW_H,
-  onMove,
-  onDragActiveChange,
-  children,
-  trailing,
-  disabled,
-}: {
-  index: number;
-  count: number;
-  rowHeight?: number;
-  onMove: (from: number, to: number) => void;
-  onDragActiveChange?: (active: boolean) => void;
-  children: React.ReactNode;
-  trailing?: React.ReactNode;
-  disabled?: boolean;
-}) {
-  const translateY = useSharedValue(0);
-  const zIndex = useSharedValue(0);
-  const scale = useSharedValue(1);
-  const dragging = useSharedValue(false);
-
-  const notifyDrag = useCallback(
-    (active: boolean) => {
-      onDragActiveChange?.(active);
-      if (active) {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-      }
-    },
-    [onDragActiveChange]
-  );
-
-  const commitMove = useCallback(
-    (from: number, to: number) => {
-      if (from !== to) {
-        Haptics.selectionAsync().catch(() => {});
-        onMove(from, to);
-      }
-    },
-    [onMove]
-  );
-
-  const gesture = useMemo(() => {
-    if (disabled || count < 2) {
-      return Gesture.Pan().enabled(false);
-    }
-    return Gesture.Pan()
-      .activateAfterLongPress(280)
-      .onStart(() => {
-        dragging.value = true;
-        zIndex.value = 20;
-        scale.value = withSpring(1.03);
-        runOnJS(notifyDrag)(true);
-      })
-      .onUpdate((e) => {
-        translateY.value = e.translationY;
-      })
-      .onEnd((e) => {
-        const delta = Math.round(e.translationY / rowHeight);
-        let to = index + delta;
-        if (to < 0) to = 0;
-        if (to > count - 1) to = count - 1;
-        translateY.value = withSpring(0);
-        scale.value = withSpring(1);
-        zIndex.value = 0;
-        dragging.value = false;
-        runOnJS(notifyDrag)(false);
-        runOnJS(commitMove)(index, to);
-      })
-      .onFinalize(() => {
-        translateY.value = withSpring(0);
-        scale.value = withSpring(1);
-        zIndex.value = 0;
-        if (dragging.value) {
-          dragging.value = false;
-          runOnJS(notifyDrag)(false);
-        }
-      });
-  }, [disabled, count, index, rowHeight, notifyDrag, commitMove, translateY, zIndex, scale, dragging]);
-
-  const animStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }, { scale: scale.value }],
-    zIndex: zIndex.value,
-    elevation: zIndex.value > 0 ? 10 : 0,
-  }));
-
-  return (
-    <GestureDetector gesture={gesture}>
-      <Animated.View
-        style={[
-          styles.reorderRow,
-          { minHeight: rowHeight },
-          disabled || count < 2 ? null : styles.reorderRowDraggable,
-          animStyle,
-        ]}
-      >
-        <View style={styles.reorderHandle}>
-          <Ionicons
-            name="menu"
-            size={18}
-            color={disabled || count < 2 ? AppTheme.border : AppTheme.textMuted}
-          />
-        </View>
-        <View style={styles.reorderBody}>{children}</View>
-        {trailing ? <View style={styles.reorderTrailing}>{trailing}</View> : null}
-      </Animated.View>
-    </GestureDetector>
-  );
-}
 
 // 新增自訂類別時依序輪流套用的顏色
-const CUSTOM_GROUP_COLOR_PALETTE = [AppTheme.accentStrong, AppTheme.modules.fast_input, AppTheme.textDim, AppTheme.accent, AppTheme.textMuted, AppTheme.success, AppTheme.modules.fast_input, AppTheme.danger];
+const CUSTOM_GROUP_COLOR_PALETTE = SITE_PRESET_COLORS;
 
 // 預先建立「區域」「常用材料」「常用工項類型」三個類別，跟相機回報目前的預設值一致
 const DEFAULT_CUSTOM_GROUPS: CustomPresetGroup[] = [
-  { id: 'area', title: '區域', color: AppTheme.accentStrong, options: ['裙樓A區', '裙樓B區', '塔樓T1', '塔樓T2', '回補區'] },
-  { id: 'material', title: '常用材料', color: AppTheme.modules.fast_input, options: ['預埋件', '二次件', '樑下件', '單元'] },
+  { id: 'area', title: '區域', color: AppTheme.primaryFill, options: ['裙樓A區', '裙樓B區', '塔樓T1', '塔樓T2', '回補區'] },
+  { id: 'material', title: '常用材料', color: AppTheme.tagPalette[5], options: ['預埋件', '二次件', '樑下件', '單元'] },
   { id: 'worktype', title: '常用工項類型', color: AppTheme.success, options: ['放樣', '安裝', '滿銲', '運輸', '到料', '查驗', '打膠', '試水', '一級', '二級'] },
 ];
 
@@ -375,78 +275,76 @@ const getLocalDateString = (d: Date) => {
   return `${year}-${month}-${day}`;
 };
 
-const getMondayOfWeek = (d: Date): Date => {
-  const date = new Date(d);
-  const day = date.getDay();
-  const diff = day === 0 ? -6 : 1 - day;
-  date.setDate(date.getDate() + diff);
-  return date;
-};
-
-const getWeekDays = (monday: Date): Date[] => {
-  return Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(monday);
-    d.setDate(monday.getDate() + i);
-    return d;
-  });
-};
-
-const getMonthGrid = (year: number, month: number): Date[] => {
-  const firstDay = new Date(year, month, 1);
-  const firstDayOfWeek = firstDay.getDay();
-  const startOffset = firstDayOfWeek === 0 ? -6 : 1 - firstDayOfWeek;
-  const start = new Date(year, month, 1 + startOffset);
-  return Array.from({ length: 42 }, (_, i) => {
-    const d = new Date(start);
-    d.setDate(start.getDate() + i);
-    return d;
-  });
-};
-
-const addDays = (d: Date, n: number): Date => {
-  const result = new Date(d);
-  result.setDate(result.getDate() + n);
-  return result;
-};
-
-const formatWeekRange = (monday: Date): string => {
-  const sunday = addDays(monday, 6);
-  return `${monday.getMonth() + 1}/${monday.getDate()} ~ ${sunday.getMonth() + 1}/${sunday.getDate()}`;
-};
-
 const formatShortDate = (dateStr: string) => {
   const [, m, d] = dateStr.split('-');
   return `${Number(m)}/${Number(d)}`;
 };
 
-const getDayOfWeekStr = (date: Date) => {
-  const days = ['日', '一', '二', '三', '四', '五', '六'];
-  return days[date.getDay()];
-};
-
 // --- 配置常數 ---
 const PRIORITY_CONFIG: Record<Priority, { label: string; color: string }> = {
-  high: { label: '高', color: AppTheme.danger },
-  medium: { label: '中', color: AppTheme.warning },
-  low: { label: '低', color: AppTheme.textMuted },
+  high: { label: '高', color: AppTheme.tagPalette[0] },
+  medium: { label: '中', color: AppTheme.tagPalette[2] },
+  low: { label: '低', color: AppTheme.tagPalette[10] },
 };
 
-const CATEGORY_CONFIG: Record<CategoryKey, { label: string; icon: any; color: string }> = {
-  progress: { label: '進度', icon: 'trending-up', color: AppTheme.accent },
-  safety: { label: '安全', icon: 'shield-checkmark', color: AppTheme.danger },
-  material: { label: '材料', icon: 'cube', color: AppTheme.modules.fast_input },
-  manpower: { label: '人力', icon: 'people', color: AppTheme.accentStrong },
-  other: { label: '其他', icon: 'ellipsis-horizontal', color: AppTheme.textMuted },
+const TODO_PRIORITY_COLOR_KEYS: Record<Priority, string> = {
+  high: '__priority_high',
+  medium: '__priority_medium',
+  low: '__priority_low',
 };
+
+const getTodoPriorityColor = (priority: Priority, colors: Record<string, string>) =>
+  colors[TODO_PRIORITY_COLOR_KEYS[priority]] ?? PRIORITY_CONFIG[priority].color;
+
+
+const TODO_TAGS_STORAGE_KEY = '@todo_tags';
+const TODO_TAG_COLORS_STORAGE_KEY = '@todo_tag_colors';
+
+const DEFAULT_TODO_TAGS = ['進度', '安全', '材料', '人力', '其他'];
+const DEFAULT_TODO_TAG_COLOR_MAP: Record<string, string> = {
+  [TODO_PRIORITY_COLOR_KEYS.high]: PRIORITY_CONFIG.high.color,
+  [TODO_PRIORITY_COLOR_KEYS.medium]: PRIORITY_CONFIG.medium.color,
+  [TODO_PRIORITY_COLOR_KEYS.low]: PRIORITY_CONFIG.low.color,
+  進度: AppTheme.tagPalette[6],
+  安全: AppTheme.tagPalette[3],
+  材料: AppTheme.tagPalette[1],
+  人力: AppTheme.tagPalette[8],
+  其他: AppTheme.tagPalette[11],
+};
+
+const LEGACY_TODO_TAG_LABELS: Record<string, string> = {
+  progress: '進度',
+  safety: '安全',
+  material: '材料',
+  manpower: '人力',
+  other: '其他',
+};
+
+/** 將舊版單一 category 或新版 tags 統一轉成不重複的標籤陣列。 */
+const normalizeTodoTags = (value: unknown): string[] => {
+  const source = Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
+  return Array.from(
+    new Set(
+      source
+        .map((tag) => LEGACY_TODO_TAG_LABELS[String(tag)] ?? String(tag))
+        .map((tag) => tag.trim())
+        .filter(Boolean)
+    )
+  );
+};
+
+const getTagColor = (tag: string, colors: Record<string, string>) =>
+  colors[tag] ?? AppTheme.tagPalette[11];
 
 const PRIORITY_RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2 };
-const FLOOR_PRESETS = ['B3', 'B2', 'B1', '1F', '2F', '3F', '4F', '5F', '6F', '7F', '8F', '9F', '10F', 'RF'];
 
 type AiTodoDraft = {
   text: string;
   note?: string;
   priority?: Priority;
-  category?: CategoryKey;
+  tags?: string[];
+  /** 相容舊版 AI 回傳格式 */
+  category?: string | string[];
   floor?: string;
   dueDate?: string | null;
 };
@@ -457,7 +355,7 @@ const formatTodoForCopy = (
   index?: number
 ) => {
   const priority = PRIORITY_CONFIG[todo.priority]?.label || '低';
-  const category = CATEGORY_CONFIG[todo.category]?.label || '其他';
+  const category = Array.isArray(todo.tags) && todo.tags.length > 0 ? todo.tags.join(', ') : '其他';
   const customLabels = customGroups
     .map((group) => todo.customValues?.[group.id] ? `${group.title}：${todo.customValues[group.id]}` : '')
     .filter(Boolean);
@@ -486,16 +384,24 @@ const parseAiTodoDraft = (raw: string): AiTodoDraft => {
 const getDueBadge = (dueDate: string | null, completed: boolean) => {
   if (!dueDate) return null;
   const todayStr = getLocalDateString(new Date());
-  if (completed) return { label: formatShortDate(dueDate), color: AppTheme.textMuted };
+  if (completed) return { label: formatShortDate(dueDate), color: AppThemeHex.textMuted };
   if (dueDate < todayStr) return { label: '已逾期', color: AppTheme.danger };
   if (dueDate === todayStr) return { label: '今天到期', color: AppTheme.warning };
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
-  if (dueDate === getLocalDateString(tomorrow)) return { label: '明天到期', color: AppTheme.accentStrong };
-  return { label: formatShortDate(dueDate), color: AppTheme.textMuted };
+  if (dueDate === getLocalDateString(tomorrow)) return { label: '明天到期', color: AppTheme.warning };
+  return { label: formatShortDate(dueDate), color: AppThemeHex.textMuted };
 };
 
-/** 相機／相簿挑選照片，回傳 URI 列表（不超過上限） */
+const persistTodoPhotos = async (sourceUris: string[]) => {
+  const persistedUris: string[] = [];
+  for (const uri of sourceUris) {
+    persistedUris.push(await persistMediaFile(uri, 'todoPhotos', 'todo'));
+  }
+  return persistedUris;
+};
+
+/** 相機／相簿挑選照片，回傳已保存至 App 文件目錄的 URI 列表（不超過上限） */
 function pickTodoPhotoUris(currentCount: number, onPicked: (uris: string[]) => void) {
   const remain = MAX_TODO_PHOTOS - currentCount;
   if (remain <= 0) {
@@ -516,7 +422,12 @@ function pickTodoPhotoUris(currentCount: number, onPicked: (uris: string[]) => v
           quality: 0.7,
         });
         if (result.canceled || !result.assets?.length) return;
-        onPicked(result.assets.map((a) => a.uri).slice(0, remain));
+        try {
+          onPicked(await persistTodoPhotos(result.assets.map((a) => a.uri).slice(0, remain)));
+        } catch (error) {
+          console.log('保存待辦照片失敗', error);
+          Alert.alert('照片未保存', '無法將照片寫入 App 文件目錄，請再試一次。');
+        }
       },
     },
     {
@@ -528,13 +439,18 @@ function pickTodoPhotoUris(currentCount: number, onPicked: (uris: string[]) => v
           return;
         }
         const result = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          mediaTypes: ['images'],
           allowsMultipleSelection: true,
           selectionLimit: remain,
           quality: 0.7,
         });
         if (result.canceled || !result.assets?.length) return;
-        onPicked(result.assets.map((a) => a.uri).slice(0, remain));
+        try {
+          onPicked(await persistTodoPhotos(result.assets.map((a) => a.uri).slice(0, remain)));
+        } catch (error) {
+          console.log('保存待辦照片失敗', error);
+          Alert.alert('照片未保存', '無法將照片寫入 App 文件目錄，請再試一次。');
+        }
       },
     },
     { text: '取消', style: 'cancel' },
@@ -545,1151 +461,317 @@ function pickTodoPhotoUris(currentCount: number, onPicked: (uris: string[]) => v
 const TodoCard = ({
   todo,
   customGroups,
+  tagColorMap,
+  priorityColorMap,
+  expanded,
+  highlighted,
+  onToggleExpanded,
   onToggle,
   onEdit,
   onDelete,
   onCopy,
+  onOpenMemo,
+  onOpenLibraryPhoto,
   onOpenPhoto,
+  onLayout,
 }: {
   todo: Todo;
   customGroups: CustomPresetGroup[];
+  tagColorMap: Record<string, string>;
+  priorityColorMap: Record<string, string>;
+  expanded: boolean;
+  highlighted: boolean;
+  onToggleExpanded: (id: string) => void;
   onToggle: (id: string) => void;
   onEdit: (todo: Todo) => void;
   onDelete: (id: string) => void;
   onCopy: (todo: Todo) => void;
-  onOpenPhoto?: (uri: string) => void;
+  onOpenMemo: (memoId: string) => void;
+  onOpenLibraryPhoto: (photoId: string) => void;
+  onOpenPhoto?: (todoId: string, uri: string) => void;
+  onLayout?: (todoId: string, y: number) => void;
 }) => {
   const priorityCfg = PRIORITY_CONFIG[todo.priority] || PRIORITY_CONFIG['low'];
-  const categoryCfg = CATEGORY_CONFIG[todo.category] || CATEGORY_CONFIG['other'];
+  const priorityColor = getTodoPriorityColor(todo.priority, priorityColorMap);
   const dueBadge = getDueBadge(todo.dueDate, todo.completed);
   const photos = todo.photoUris || [];
+  const sourceMemoId = todo.sourceMemoId;
+  const sourceImageId = todo.sourceImageId;
+  const hasPhoto = photos.length > 0 || !!sourceImageId;
+  const createdDateLabel = formatYearMonthDay(todo.createdAt);
+  const highlightOpacity = useSharedValue(0);
+
+  useEffect(() => {
+    highlightOpacity.set(withTiming(highlighted ? 1 : 0, {
+      duration: highlighted ? 180 : 240,
+      easing: Easing.bezier(0.23, 1, 0.32, 1),
+      reduceMotion: ReduceMotion.System,
+    }));
+  }, [highlightOpacity, highlighted]);
+
+  const highlightStyle = useAnimatedStyle(() => ({
+    opacity: highlightOpacity.get(),
+  }));
+
+  const renderRightActions = useCallback((
+    _progress: unknown,
+    _translation: unknown,
+    swipeableMethods: { close: () => void },
+  ) => (
+    <TouchableOpacity
+      style={styles.swipeDeleteAction}
+      onPress={() => {
+        swipeableMethods.close();
+        onDelete(todo.id);
+      }}
+      activeOpacity={0.82}
+      accessibilityRole="button"
+      accessibilityLabel={`刪除待辦：${todo.text}`}
+    >
+      <Ionicons name="trash-outline" size={22} color={AppTheme.white} />
+      <Text style={styles.swipeDeleteText}>刪除</Text>
+    </TouchableOpacity>
+  ), [onDelete, todo.id, todo.text]);
 
   return (
-    <View style={[styles.todoCard, todo.completed && styles.todoCardCompleted]}>
-      <TouchableOpacity style={styles.checkbox} onPress={() => onToggle(todo.id)}>
-        {todo.completed ? (
-          <View style={styles.checkboxFilled}>
-            <Ionicons name="checkmark" size={16} color={AppTheme.white} />
-          </View>
-        ) : (
-          <View style={[styles.checkboxEmpty, { borderColor: priorityCfg.color }]} />
-        )}
-      </TouchableOpacity>
-
-      <TouchableOpacity style={{ flex: 1 }} onPress={() => onEdit(todo)} activeOpacity={0.7}>
-        <Text selectable style={[styles.todoText, todo.completed && styles.todoTextCompleted]}>{todo.text}</Text>
-        <View style={styles.todoTagRow}>
-          <View style={[styles.tagPill, { backgroundColor: `${categoryCfg.color}26` }]}>
-            <Ionicons name={categoryCfg.icon} size={11} color={categoryCfg.color} />
-            <Text style={[styles.tagPillText, { color: categoryCfg.color }]}>{categoryCfg.label}</Text>
-          </View>
-          {!todo.completed && (
-            <View style={[styles.tagPill, { backgroundColor: `${priorityCfg.color}26` }]}>
-              <View style={[styles.tagDot, { backgroundColor: priorityCfg.color }]} />
-              <Text style={[styles.tagPillText, { color: priorityCfg.color }]}>{priorityCfg.label}</Text>
-            </View>
-          )}
-          {dueBadge && (
-            <View style={[styles.tagPill, { backgroundColor: `${dueBadge.color}26` }]}>
-              <Ionicons name="calendar-outline" size={11} color={dueBadge.color} />
-              <Text style={[styles.tagPillText, { color: dueBadge.color }]}>{dueBadge.label}</Text>
-            </View>
-          )}
-          {todo.floor && (
-            <View style={[styles.tagPill, { backgroundColor: 'rgba(201, 149, 90, 0.18)' }]}>
-              <Ionicons name="layers-outline" size={11} color={AppTheme.accent} />
-              <Text style={[styles.tagPillText, { color: AppTheme.accent }]}>{todo.floor}</Text>
-            </View>
-          )}
-          {photos.length > 0 && (
-            <View style={[styles.tagPill, { backgroundColor: 'rgba(201, 149, 90, 0.18)' }]}>
-              <Ionicons name="image-outline" size={11} color={AppTheme.accent} />
-              <Text style={[styles.tagPillText, { color: AppTheme.accent }]}>{photos.length} 張照片</Text>
-            </View>
-          )}
-          {customGroups.map((group) => {
-            const value = todo.customValues?.[group.id];
-            if (!value) return null;
-            return (
-              <View key={group.id} style={[styles.tagPill, { backgroundColor: `${group.color}26` }]}>
-                <View style={[styles.tagDot, { backgroundColor: group.color }]} />
-                <Text style={[styles.tagPillText, { color: group.color }]}>{value}</Text>
-              </View>
-            );
-          })}
-        </View>
-        {!!todo.note?.trim() && (
-          <View style={styles.todoNoteBox}>
-            <Ionicons name="document-text-outline" size={14} color={AppTheme.textMuted} />
-            <Text selectable style={styles.todoNoteText}>{todo.note.trim()}</Text>
-          </View>
-        )}
-        {photos.length > 0 && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.todoPhotoRow}
-          >
-            {photos.map((uri) => (
-              <TouchableOpacity
-                key={uri}
-                onPress={() => onOpenPhoto?.(uri)}
-                activeOpacity={0.85}
-              >
-                <Image source={{ uri }} style={styles.todoPhotoThumb} />
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-        )}
-        <Text style={styles.todoEditHint}>點擊編輯</Text>
-      </TouchableOpacity>
-
-      <View style={styles.todoCardActions}>
+    <View
+      style={styles.todoSwipeRow}
+      onLayout={(event) => onLayout?.(todo.id, event.nativeEvent.layout.y)}
+    >
+      <ReanimatedSwipeable
+        friction={1.7}
+        rightThreshold={44}
+        dragOffsetFromRightEdge={12}
+        overshootRight={false}
+        renderRightActions={renderRightActions}
+        containerStyle={styles.todoSwipeContainer}
+      >
+        <Animated.View style={[styles.todoCard, todo.completed && styles.todoCardCompleted]}>
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.todoHighlightOverlay, highlightStyle]}
+          />
+      <View style={styles.todoCardHeader}>
         <TouchableOpacity
-          style={styles.cardIconButton}
-          onPress={() => onCopy(todo)}
-          accessibilityLabel="複製待辦資訊"
+          style={styles.checkbox}
+          onPress={() => onToggle(todo.id)}
+          accessibilityLabel={todo.completed ? '設為未完成' : '設為已完成'}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: todo.completed }}
         >
-          <Ionicons name="copy-outline" size={18} color={AppTheme.textSecondary} />
+          {todo.completed ? (
+            <View style={styles.checkboxFilled}>
+              <Ionicons name="checkmark" size={16} color={AppTheme.white} />
+            </View>
+          ) : (
+            <View style={styles.checkboxEmpty} />
+          )}
         </TouchableOpacity>
+
         <TouchableOpacity
-          style={styles.cardIconButton}
-          onPress={() => onDelete(todo.id)}
-          accessibilityLabel="刪除待辦"
+          style={styles.todoSummary}
+          onPress={() => onToggleExpanded(todo.id)}
+          activeOpacity={0.72}
+          accessibilityRole="button"
+          accessibilityLabel={`${expanded ? '收起' : '展開'}待辦 ${todo.text}，${priorityCfg.label}優先，${hasPhoto ? '有照片' : '無照片'}`}
+          accessibilityState={{ expanded }}
         >
-          <Ionicons name="trash-outline" size={18} color={AppTheme.danger} />
+          <TagBadge label={priorityCfg.label} color={priorityColor} style={styles.rowPriority} />
+          <View accessible={false} style={styles.rowPhoto}>
+            <Ionicons name={hasPhoto ? 'image' : 'image-outline'} size={17}
+              color={hasPhoto ? AppTheme.accentSoft : AppTheme.textMuted} />
+          </View>
+          <Text numberOfLines={1} style={[styles.todoText, styles.rowText, todo.completed && styles.todoTextCompleted]}>
+            {todo.text}
+          </Text>
         </TouchableOpacity>
       </View>
+
+      {expanded && (
+        <View style={styles.todoExpandedContent}>
+          <Text selectable style={[styles.todoText, todo.completed && styles.todoTextCompleted]}>{todo.text}</Text>
+          <View style={styles.todoTagRow}>
+            {todo.tags?.map(tag => <TagBadge key={tag} label={tag} color={getTagColor(tag, tagColorMap)} />)}
+            {dueBadge && (
+              <View style={[styles.tagPill, { backgroundColor: `${dueBadge.color}26` }]}>
+                <Ionicons name="calendar-outline" size={11} color={dueBadge.color} />
+                <Text style={[styles.tagPillText, { color: dueBadge.color }]}>{dueBadge.label}</Text>
+              </View>
+            )}
+            {todo.floor && (
+              <View style={[styles.tagPill, { backgroundColor: colorWithAlpha(AppTheme.accent, 0.18) }]}>
+                <Ionicons name="layers-outline" size={11} color={AppTheme.accent} />
+                <Text style={[styles.tagPillText, { color: AppTheme.accent }]}>{todo.floor}</Text>
+              </View>
+            )}
+            {customGroups.map((group) => {
+              const value = todo.customValues?.[group.id];
+              if (!value) return null;
+              return <TagBadge key={group.id} label={value} color={group.color} />;
+            })}
+          </View>
+          {!!todo.note?.trim() && (
+            <View style={styles.todoNoteBox}>
+              <Ionicons name="document-text-outline" size={14} color={AppTheme.textMuted} />
+              <Text selectable style={styles.todoNoteText}>{todo.note.trim()}</Text>
+            </View>
+          )}
+          {!!sourceMemoId && (
+            <TouchableOpacity style={styles.memoSourceLink} accessibilityRole="button" accessibilityLabel="查看原備忘錄"
+              onPress={() => onOpenMemo(sourceMemoId)}>
+              <Ionicons name="document-text-outline" size={16} color={AppTheme.accentSoft} />
+              <Text style={styles.memoSourceLinkText}>查看原備忘錄</Text>
+              <Ionicons name="chevron-forward" size={14} color={AppTheme.accentSoft} />
+            </TouchableOpacity>
+          )}
+          {!!sourceImageId && (
+            <TouchableOpacity style={styles.memoSourceLink} accessibilityRole="button" accessibilityLabel="查看資料庫照片"
+              onPress={() => onOpenLibraryPhoto(sourceImageId)}>
+              <Ionicons name="images-outline" size={16} color={AppTheme.accentSoft} />
+              <Text style={styles.memoSourceLinkText}>查看資料庫照片</Text>
+              <Ionicons name="chevron-forward" size={14} color={AppTheme.accentSoft} />
+            </TouchableOpacity>
+          )}
+          {photos.length > 0 && (
+            <View>
+              <AlbumPhotoActions photos={photos} />
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.todoPhotoRow}
+              >
+                {photos.map((uri, index) => (
+                  <TouchableOpacity
+                    key={uri}
+                    onPress={() => onOpenPhoto?.(todo.id, uri)}
+                    activeOpacity={0.85}
+                    accessibilityRole="button"
+                    accessibilityLabel={`檢視照片 ${index + 1}`}
+                  >
+                    <Image source={{ uri }} style={styles.todoPhotoThumb} />
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
+          <View style={styles.todoExpandedFooter}>
+            <View style={styles.createdDateMeta}>
+              <Ionicons name="calendar-clear-outline" size={12} color={AppTheme.textMuted} />
+              <Text style={styles.createdDateMetaText}>建立 {createdDateLabel}</Text>
+            </View>
+            <View style={styles.todoExpandedActions}>
+              <TouchableOpacity
+                style={styles.todoExpandedActionButton}
+                onPress={() => onEdit(todo)}
+                accessibilityLabel="編輯待辦"
+              >
+                <Ionicons name="create-outline" size={17} color={AppTheme.accentSoft} />
+                <Text style={styles.todoExpandedActionText}>編輯</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.todoExpandedActionButton}
+                onPress={() => onCopy(todo)}
+                accessibilityLabel="複製待辦資訊"
+              >
+                <Ionicons name="copy-outline" size={17} color={AppTheme.textSecondary} />
+                <Text style={styles.todoExpandedActionText}>複製</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.todoExpandedActionButton}
+                onPress={() => onDelete(todo.id)}
+                accessibilityLabel="刪除待辦"
+              >
+                <Ionicons name="trash-outline" size={17} color={AppTheme.danger} />
+                <Text style={[styles.todoExpandedActionText, { color: AppTheme.danger }]}>刪除</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      )}
+        </Animated.View>
+      </ReanimatedSwipeable>
     </View>
   );
 };
 
 // --- 元件：編輯待辦 Modal ---
 const EditTodoModal = ({
-  visible,
-  todo,
-  customGroups,
-  floorPresets,
-  onSave,
-  onClose,
-  onPreviewPhoto,
+  todo, availableTags, tagColorMap, onSave, onClose,
 }: {
-  visible: boolean;
-  todo: Todo | null;
-  customGroups: CustomPresetGroup[];
-  floorPresets: string[];
+  todo: Todo;
+  availableTags: string[];
+  tagColorMap: Record<string, string>;
   onSave: (updated: Todo) => void;
   onClose: () => void;
-  onPreviewPhoto: (uri: string) => void;
 }) => {
-  const [text, setText] = useState('');
-  const [note, setNote] = useState('');
-  const [priority, setPriority] = useState<Priority>('medium');
-  const [category, setCategory] = useState<CategoryKey>('other');
-  const [floor, setFloor] = useState('');
-  const [dueDate, setDueDate] = useState<string | null>(null);
-  const [customValues, setCustomValues] = useState<{ [groupId: string]: string }>({});
-  const [photoUris, setPhotoUris] = useState<string[]>([]);
-  const [showCalendar, setShowCalendar] = useState(false);
-  const [calYear, setCalYear] = useState(new Date().getFullYear());
-  const [calMonth, setCalMonth] = useState(new Date().getMonth());
-
-  useEffect(() => {
-    if (!visible || !todo) return;
-    setText(todo.text || '');
-    setNote(todo.note || '');
-    setPriority(todo.priority || 'medium');
-    setCategory(todo.category || 'other');
-    setFloor(todo.floor || '');
-    setDueDate(todo.dueDate ?? null);
-    setCustomValues({ ...(todo.customValues || {}) });
-    setPhotoUris([...(todo.photoUris || [])]);
-    setShowCalendar(false);
-    if (todo.dueDate) {
-      const [y, m] = todo.dueDate.split('-').map(Number);
-      if (y && m) {
-        setCalYear(y);
-        setCalMonth(m - 1);
-      }
-    } else {
-      const t = new Date();
-      setCalYear(t.getFullYear());
-      setCalMonth(t.getMonth());
-    }
-  }, [visible, todo]);
-
-  const todayStr = getLocalDateString(new Date());
-  const tomorrow = addDays(new Date(), 1);
-  const tomorrowStr = getLocalDateString(tomorrow);
+  const [values, setValues] = useState<EntryEditValues & { due: string | null }>(() => ({
+    text: todo.text || '', note: todo.note || '',
+    due: todo.dueDate ?? null, floor: todo.floor || '',
+  }));
+  const [priority, setPriority] = useState<Priority>(todo.priority || 'medium');
+  const [tags, setTags] = useState(() => normalizeTodoTags(todo.tags));
 
   const handleSave = () => {
-    if (!todo) return;
-    const trimmed = text.trim();
-    if (!trimmed) {
-      Alert.alert('請輸入內容', '待辦內容不能是空白');
-      return;
-    }
-    onSave({
-      ...todo,
-      text: trimmed,
-      note: note.trim(),
-      priority,
-      category,
-      floor: floor.trim(),
-      dueDate,
-      customValues: { ...customValues },
-      photoUris: [...photoUris],
-    });
+    const text = values.text.trim();
+    if (!text) return;
+    onSave({ ...todo, text, note: values.note.trim(), priority, tags, floor: values.floor.trim(),
+      dueDate: values.due });
   };
 
-  const pickPhotos = () => {
-    pickTodoPhotoUris(photoUris.length, (uris) => {
-      setPhotoUris((prev) => [...prev, ...uris].slice(0, MAX_TODO_PHOTOS));
-    });
-  };
-
-  const removePhoto = (uri: string) => {
-    setPhotoUris((prev) => prev.filter((u) => u !== uri));
-  };
-
-  return (
-    <Modal
-      visible={visible && !!todo}
-      animationType="slide"
-      transparent
-      onRequestClose={onClose}
-    >
-      <KeyboardAvoidingView
-        style={styles.editModalRoot}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <View style={styles.editModalSheet}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>編輯待辦</Text>
-            <TouchableOpacity onPress={onClose} style={styles.modalCloseButton} accessibilityLabel="關閉">
-              <Ionicons name="close" size={24} color={AppTheme.textSecondary} />
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView
-            style={styles.modalBody}
-            contentContainerStyle={{ paddingBottom: 12 }}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            <Text style={styles.modalSectionLabel}>待辦內容</Text>
-            <TextInput
-              style={[styles.fieldInput, styles.editTextArea]}
-              placeholder="例如：訂購鋼筋、12F 放樣…"
-              placeholderTextColor={AppTheme.textMuted}
-              value={text}
-              onChangeText={setText}
-              multiline
-              maxLength={500}
-            />
-
-            <Text style={styles.modalSectionLabel}>備註</Text>
-            <TextInput
-              style={[styles.fieldInput, styles.noteTextArea]}
-              placeholder="補充聯絡人、數量、注意事項或回報內容…"
-              placeholderTextColor={AppTheme.textMuted}
-              value={note}
-              onChangeText={setNote}
-              multiline
-              maxLength={1000}
-            />
-
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.addSectionLabel}>
-                照片說明（{photoUris.length}/{MAX_TODO_PHOTOS}）
-              </Text>
-              <TouchableOpacity onPress={pickPhotos} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <Text style={styles.manageLabel}>新增照片</Text>
-              </TouchableOpacity>
-            </View>
-            {photoUris.length === 0 ? (
-              <TouchableOpacity style={styles.photoAddDashed} onPress={pickPhotos}>
-                <Ionicons name="camera-outline" size={22} color={AppTheme.accentSoft} />
-                <Text style={styles.photoAddDashedText}>相機／相簿加入輔助說明照片</Text>
-              </TouchableOpacity>
-            ) : (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.todoPhotoRow}
-              >
-                {photoUris.map((uri) => (
-                  <View key={uri} style={styles.photoThumbWrap}>
-                    <TouchableOpacity onPress={() => onPreviewPhoto(uri)}>
-                      <Image source={{ uri }} style={styles.todoPhotoThumb} />
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.photoRemoveBtn}
-                      onPress={() => removePhoto(uri)}
-                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                    >
-                      <Ionicons name="close-circle" size={20} color={AppTheme.danger} />
-                    </TouchableOpacity>
-                  </View>
-                ))}
-                {photoUris.length < MAX_TODO_PHOTOS && (
-                  <TouchableOpacity style={styles.photoAddMore} onPress={pickPhotos}>
-                    <Ionicons name="add" size={22} color={AppTheme.accentSoft} />
-                  </TouchableOpacity>
-                )}
-              </ScrollView>
-            )}
-
-            <Text style={styles.modalSectionLabel}>期限</Text>
-            <View style={styles.chipRow}>
-              <TouchableOpacity
-                style={[styles.choiceChip, dueDate === todayStr && styles.choiceChipActive]}
-                onPress={() => setDueDate(todayStr)}
-              >
-                <Text style={[styles.choiceChipText, dueDate === todayStr && styles.choiceChipTextActive]}>
-                  今天
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.choiceChip, dueDate === tomorrowStr && styles.choiceChipActive]}
-                onPress={() => setDueDate(tomorrowStr)}
-              >
-                <Text
-                  style={[styles.choiceChipText, dueDate === tomorrowStr && styles.choiceChipTextActive]}
-                >
-                  明天
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.choiceChip}
-                onPress={() => {
-                  const t = new Date();
-                  setCalYear(t.getFullYear());
-                  setCalMonth(t.getMonth());
-                  setShowCalendar(true);
-                }}
-              >
-                <Ionicons name="calendar-outline" size={14} color={AppTheme.accentSoft} />
-                <Text style={styles.choiceChipText}>
-                  {dueDate && dueDate !== todayStr && dueDate !== tomorrowStr
-                    ? formatShortDate(dueDate)
-                    : '選日期'}
-                </Text>
-              </TouchableOpacity>
-              {dueDate && (
-                <TouchableOpacity style={styles.choiceChip} onPress={() => setDueDate(null)}>
-                  <Text style={styles.choiceChipText}>清除</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-
-            <Text style={styles.modalSectionLabel}>樓層</Text>
-            <View style={styles.floorInputRow}>
-              <TextInput
-                style={[styles.fieldInput, styles.floorInputFlex]}
-                placeholder="樓層（數字或名稱）"
-                placeholderTextColor={AppTheme.textMuted}
-                value={floor}
-                onChangeText={setFloor}
-              />
-              <TouchableOpacity
-                style={styles.stepBtn}
-                onPress={() => {
-                  const num = parseInt(floor, 10) || 0;
-                  if (num > 1) setFloor(String(num - 1));
-                }}
-              >
-                <Text style={styles.stepBtnText}>−1</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.stepBtn}
-                onPress={() => {
-                  const num = parseInt(floor, 10) || 0;
-                  if (num < 100) setFloor(String(num + 1));
-                }}
-              >
-                <Text style={styles.stepBtnText}>+1</Text>
-              </TouchableOpacity>
-            </View>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chipScroll}
-            >
-              {floorPresets.map((f) => {
-                const active = floor === f;
-                return (
-                  <TouchableOpacity
-                    key={f}
-                    style={[styles.choiceChip, active && styles.choiceChipActive]}
-                    onPress={() => setFloor(f)}
-                  >
-                    <Text style={[styles.choiceChipText, active && styles.choiceChipTextActive]}>{f}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-
-            <Text style={styles.modalSectionLabel}>優先度</Text>
-            <View style={styles.chipRow}>
-              {(Object.keys(PRIORITY_CONFIG) as Priority[]).map((p) => {
-                const active = priority === p;
-                const cfg = PRIORITY_CONFIG[p];
-                return (
-                  <TouchableOpacity
-                    key={p}
-                    onPress={() => setPriority(p)}
-                    style={[
-                      styles.choiceChip,
-                      { borderColor: cfg.color },
-                      active && { backgroundColor: cfg.color, borderColor: cfg.color },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.priorityDot,
-                        { backgroundColor: active ? AppTheme.white : cfg.color },
-                      ]}
-                    />
-                    <Text style={[styles.choiceChipText, active && styles.choiceChipTextActive]}>
-                      {cfg.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            <Text style={styles.modalSectionLabel}>類別</Text>
-            <View style={styles.chipRow}>
-              {(Object.keys(CATEGORY_CONFIG) as CategoryKey[]).map((key) => {
-                const cfg = CATEGORY_CONFIG[key];
-                const active = category === key;
-                return (
-                  <TouchableOpacity
-                    key={key}
-                    onPress={() => setCategory(key)}
-                    style={[
-                      styles.choiceChip,
-                      active && { backgroundColor: cfg.color, borderColor: cfg.color },
-                    ]}
-                  >
-                    <Ionicons name={cfg.icon} size={15} color={active ? AppTheme.white : cfg.color} />
-                    <Text style={[styles.choiceChipText, active && styles.choiceChipTextActive]}>
-                      {cfg.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            {customGroups.map((group) => (
-              <View key={group.id}>
-                <Text style={styles.modalSectionLabel}>{group.title}</Text>
-                <View style={styles.chipRow}>
-                  {group.options.map((opt) => {
-                    const active = customValues[group.id] === opt;
-                    return (
-                      <TouchableOpacity
-                        key={opt}
-                        onPress={() =>
-                          setCustomValues((prev) => ({
-                            ...prev,
-                            [group.id]: active ? '' : opt,
-                          }))
-                        }
-                        style={[
-                          styles.choiceChip,
-                          active && { backgroundColor: group.color, borderColor: group.color },
-                        ]}
-                      >
-                        <Text style={[styles.choiceChipText, active && styles.choiceChipTextActive]}>
-                          {opt}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                  {group.options.length === 0 && (
-                    <Text style={styles.presetEmptyText}>尚無選項</Text>
-                  )}
-                </View>
-              </View>
-            ))}
-          </ScrollView>
-
-
-          <View style={styles.modalFooter}>
-            <TouchableOpacity style={styles.modalCancelButton} onPress={onClose}>
-              <Text style={styles.modalCancelButtonText}>取消</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.modalSaveButton, !text.trim() && { opacity: 0.5 }]}
-              disabled={!text.trim()}
-              onPress={handleSave}
-            >
-              <Text style={styles.modalSaveButtonText}>儲存</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        <CalendarModal
-          visible={showCalendar}
-          year={calYear}
-          month={calMonth}
-          selectedDate={dueDate || todayStr}
-          onSelect={(dateStr: string) => {
-            setDueDate(dateStr);
-            setShowCalendar(false);
-          }}
-          onClose={() => setShowCalendar(false)}
-          onChangeMonth={(delta: number) => {
-            let m = calMonth + delta;
-            let y = calYear;
-            if (m < 0) {
-              m = 11;
-              y -= 1;
-            } else if (m > 11) {
-              m = 0;
-              y += 1;
-            }
-            setCalMonth(m);
-            setCalYear(y);
-          }}
-        />
-      </KeyboardAvoidingView>
-    </Modal>
-  );
+  return <EntryEditSheet visible title="編輯待辦" blocked={!values.text.trim()} onClose={onClose} onSave={handleSave}>
+    <EntryEditFields values={values} onChange={change => setValues(previous => ({ ...previous, ...change }))} maxLength={500}
+      calendar={{ title: '期限', value: values.due,
+        onSelect: due => setValues(previous => ({ ...previous, due })),
+        onClear: () => setValues(previous => ({ ...previous, due: null })) }}
+      tags={availableTags.map(tag => ({
+        key: tag, label: tag, color: getTagColor(tag, tagColorMap), selected: tags.includes(tag),
+        onPress: () => setTags(previous => previous.includes(tag) ? previous.filter(item => item !== tag) : [...previous, tag]),
+      }))}
+      priorities={(Object.keys(PRIORITY_CONFIG) as Priority[]).map(value => ({
+        key: value, label: PRIORITY_CONFIG[value].label + '優先', color: getTodoPriorityColor(value, tagColorMap),
+        selected: priority === value, onPress: () => setPriority(value),
+      }))} />
+  </EntryEditSheet>;
 };
-
-// --- 元件：全月曆 Modal ---
-const CalendarModal = ({ visible, year, month, selectedDate, onSelect, onClose, onChangeMonth }: any) => {
-  const today = new Date();
-  const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
-  const grid = getMonthGrid(year, month);
-
-  return (
-    <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <View style={[styles.modalContent, { maxWidth: 380 }]}>
-          <Text style={styles.modalTitle}>選擇日期</Text>
-
-          <View style={styles.monthNavRow}>
-            <TouchableOpacity onPress={() => onChangeMonth(-1)}>
-              <Text style={styles.monthNavButton}>‹</Text>
-            </TouchableOpacity>
-            <Text style={styles.monthTitle}>{year} 年 {month + 1} 月</Text>
-            <TouchableOpacity onPress={() => onChangeMonth(1)}>
-              <Text style={styles.monthNavButton}>›</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.weekdayHeaderRow}>
-            {weekdays.map((w) => (
-              <Text key={w} style={styles.weekdayHeaderText}>{w}</Text>
-            ))}
-          </View>
-
-          <View style={styles.calendarGrid}>
-            {grid.map((d, i) => {
-              const dateStr = getLocalDateString(d);
-              const isCurrentMonth = d.getMonth() === month;
-              const isSelected = dateStr === selectedDate;
-              const isToday = dateStr === getLocalDateString(today);
-              return (
-                <TouchableOpacity
-                  key={i}
-                  style={[styles.calendarDay, isSelected && styles.calendarDaySelected]}
-                  onPress={() => onSelect(dateStr)}
-                >
-                  <Text style={[
-                    styles.calendarDayText,
-                    !isCurrentMonth && { color: AppTheme.textDim },
-                    isToday && !isSelected && { color: AppTheme.accentStrong, fontWeight: '700' },
-                    isSelected && { color: AppTheme.textOnAccent, fontWeight: '700' },
-                  ]}>
-                    {d.getDate()}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <TouchableOpacity style={styles.modalCloseButton} onPress={onClose}>
-            <Text style={styles.modalCloseButtonText}>完成</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    </Modal>
-  );
-};
-
-// --- 元件：預設值管理 Modal ---
-// --- 元件：單一自訂類別的選項管理 Modal ---
-const PresetManagerModal = ({
-  visible,
-  title,
-  presets,
-  placeholder,
-  onAdd,
-  onRemove,
-  onClose,
-}: {
-  visible: boolean;
-  title: string;
-  presets: string[];
-  placeholder: string;
-  onAdd: (value: string) => void;
-  onRemove: (index: number) => void;
-  onClose: () => void;
-}) => {
-  const [inputText, setInputText] = useState('');
-
-  return (
-    <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <View style={[styles.modalContent, { padding: 20 }]}>
-          <Text style={styles.modalTitle}>{title}</Text>
-
-          <ScrollView style={{ maxHeight: 260, marginTop: 12 }}>
-            {presets.map((p, idx) => (
-              <View key={idx} style={styles.presetListRow}>
-                <Text style={styles.presetListText}>{p}</Text>
-                <TouchableOpacity onPress={() => onRemove(idx)}>
-                  <Ionicons name="close-circle" size={20} color={AppTheme.danger} />
-                </TouchableOpacity>
-              </View>
-            ))}
-            {presets.length === 0 && (
-              <Text style={styles.presetEmptyText}>目前沒有項目，新增一個吧</Text>
-            )}
-          </ScrollView>
-
-          <View style={styles.presetAddRow}>
-            <TextInput
-              style={[styles.presetModalInput, { flex: 1 }]}
-              value={inputText}
-              onChangeText={setInputText}
-              placeholder={placeholder}
-              placeholderTextColor={AppTheme.textMuted}
-            />
-            <TouchableOpacity
-              style={styles.presetAddButton}
-              onPress={() => {
-                if (inputText.trim()) {
-                  onAdd(inputText.trim());
-                  setInputText('');
-                }
-              }}
-            >
-              <Ionicons name="add" size={20} color={AppTheme.white} />
-            </TouchableOpacity>
-          </View>
-
-          <TouchableOpacity style={styles.presetModalDoneButton} onPress={onClose}>
-            <Text style={styles.presetModalDoneButtonText}>完成</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    </Modal>
-  );
-};
-
-// --- 元件：建立全新的自訂類別（標題＋選項） ---
-const CreateCustomGroupModal = ({
-  visible,
-  onCreate,
-  onClose,
-}: {
-  visible: boolean;
-  onCreate: (title: string, options: string[]) => void;
-  onClose: () => void;
-}) => {
-  const [title, setTitle] = useState('');
-  const [optionInput, setOptionInput] = useState('');
-  const [options, setOptions] = useState<string[]>([]);
-
-  const reset = () => {
-    setTitle('');
-    setOptionInput('');
-    setOptions([]);
-  };
-
-  return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent={true}
-      onRequestClose={() => {
-        reset();
-        onClose();
-      }}
-    >
-      <View style={styles.modalOverlay}>
-        <View style={[styles.modalContent, { padding: 20 }]}>
-          <Text style={styles.modalTitle}>新增自訂類別</Text>
-
-          <Text style={styles.modalSectionLabel}>類別標題</Text>
-          <TextInput
-            style={styles.presetModalInput}
-            value={title}
-            onChangeText={setTitle}
-            placeholder="例如：施工方法"
-            placeholderTextColor={AppTheme.textMuted}
-          />
-
-          <Text style={[styles.modalSectionLabel, { marginTop: 16 }]}>選項</Text>
-          <ScrollView style={{ maxHeight: 180 }}>
-            {options.map((opt, idx) => (
-              <View key={idx} style={styles.presetListRow}>
-                <Text style={styles.presetListText}>{opt}</Text>
-                <TouchableOpacity onPress={() => setOptions((prev) => prev.filter((_, i) => i !== idx))}>
-                  <Ionicons name="close-circle" size={20} color={AppTheme.danger} />
-                </TouchableOpacity>
-              </View>
-            ))}
-            {options.length === 0 && (
-              <Text style={styles.presetEmptyText}>至少新增一個選項</Text>
-            )}
-          </ScrollView>
-
-          <View style={styles.presetAddRow}>
-            <TextInput
-              style={[styles.presetModalInput, { flex: 1 }]}
-              value={optionInput}
-              onChangeText={setOptionInput}
-              placeholder="新增選項，例如：現場澆置"
-              placeholderTextColor={AppTheme.textMuted}
-            />
-            <TouchableOpacity
-              style={styles.presetAddButton}
-              onPress={() => {
-                if (optionInput.trim()) {
-                  setOptions((prev) => [...prev, optionInput.trim()]);
-                  setOptionInput('');
-                }
-              }}
-            >
-              <Ionicons name="add" size={20} color={AppTheme.white} />
-            </TouchableOpacity>
-          </View>
-
-          <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
-            <TouchableOpacity
-              style={[styles.presetModalDoneButton, { flex: 1, backgroundColor: AppTheme.border }]}
-              onPress={() => {
-                reset();
-                onClose();
-              }}
-            >
-              <Text style={styles.presetModalDoneButtonText}>取消</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.presetModalDoneButton, { flex: 1 }]}
-              onPress={() => {
-                if (!title.trim()) {
-                  Alert.alert('請輸入類別標題', '例如：施工方法');
-                  return;
-                }
-                if (options.length === 0) {
-                  Alert.alert('請至少新增一個選項', '沒有選項的類別無法選擇任何東西');
-                  return;
-                }
-                onCreate(title.trim(), options);
-                reset();
-              }}
-            >
-              <Text style={styles.presetModalDoneButtonText}>建立</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </View>
-    </Modal>
-  );
-};
-
-const DefaultSettingsModal = ({
-  visible,
-  onClose,
-  settings,
-  floorPresets,
-  customGroups,
-  onSave,
-  onSaveFloorPresets,
-  onDeleteGroup,
-  onOpenCreateGroup,
-  onAddGroupOption,
-  onRemoveGroupOption,
-  onReorderGroupOptions,
-}: {
-  visible: boolean;
-  onClose: () => void;
-  settings: DefaultSettings;
-  floorPresets: string[];
-  customGroups: CustomPresetGroup[];
-  onSave: (settings: DefaultSettings) => void;
-  onSaveFloorPresets: (presets: string[]) => void;
-  onDeleteGroup: (id: string) => void;
-  onOpenCreateGroup: () => void;
-  onAddGroupOption: (groupId: string, value: string) => void;
-  onRemoveGroupOption: (groupId: string, index: number) => void;
-  onReorderGroupOptions: (groupId: string, options: string[]) => void;
-}) => {
-  const [tempSettings, setTempSettings] = useState<DefaultSettings>(settings);
-  const [tempFloorPresets, setTempFloorPresets] = useState<string[]>(floorPresets);
-  const [tempHiddenGroupIds, setTempHiddenGroupIds] = useState<string[]>(
-    () => settings.hiddenGroupIds || []
-  );
-  const [tempFormOrder, setTempFormOrder] = useState<FormSectionId[]>(() =>
-    buildFormSectionOrder(settings.formSectionOrder, customGroups, settings.hiddenGroupIds)
-  );
-  const [newFloorPreset, setNewFloorPreset] = useState('');
-  const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
-  const [newOptionText, setNewOptionText] = useState('');
-  const [listDragging, setListDragging] = useState(false);
-
-  const toggleExpandGroup = (groupId: string) => {
-    setExpandedGroupId((prev) => (prev === groupId ? null : groupId));
-    setNewOptionText('');
-  };
-
-  useEffect(() => {
-    if (!visible) return;
-    setTempSettings(settings);
-    setTempFloorPresets(floorPresets || []);
-    setTempHiddenGroupIds(settings.hiddenGroupIds || []);
-    setTempFormOrder(
-      buildFormSectionOrder(settings.formSectionOrder, customGroups, settings.hiddenGroupIds)
-    );
-    setListDragging(false);
-  }, [settings, floorPresets, customGroups, visible]);
-
-  // 隱藏狀態變更時，同步刷新表單區塊順序（去掉已隱藏類別）
-  useEffect(() => {
-    if (!visible) return;
-    setTempFormOrder((prev) => buildFormSectionOrder(prev, customGroups, tempHiddenGroupIds));
-  }, [tempHiddenGroupIds, customGroups, visible]);
-
-  const handleSave = () => {
-    onSave({
-      ...tempSettings,
-      hiddenGroupIds: [...tempHiddenGroupIds],
-      formSectionOrder: buildFormSectionOrder(tempFormOrder, customGroups, tempHiddenGroupIds),
-    });
-    if (onSaveFloorPresets) onSaveFloorPresets(tempFloorPresets);
-    onClose();
-  };
-
-  const addFloorPreset = () => {
-    const trimmed = newFloorPreset.trim().toUpperCase();
-    if (trimmed && !tempFloorPresets.includes(trimmed)) {
-      setTempFloorPresets([...tempFloorPresets, trimmed]);
-      setNewFloorPreset('');
-    }
-  };
-
-  const removeFloorPreset = (index: number) => {
-    setTempFloorPresets(tempFloorPresets.filter((_, i) => i !== index));
-  };
-
-  const toggleHiddenGroup = (groupId: string) => {
-    setTempHiddenGroupIds((prev) =>
-      prev.includes(groupId) ? prev.filter((id) => id !== groupId) : [...prev, groupId]
-    );
-  };
-
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <GestureHandlerRootView style={{ flex: 1 }}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>預設值設定</Text>
-              <TouchableOpacity onPress={onClose} style={styles.modalCloseButton}>
-                <Ionicons name="close" size={24} color={AppTheme.textSecondary} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              style={styles.modalBody}
-              scrollEnabled={!listDragging}
-              keyboardShouldPersistTaps="handled"
-              nestedScrollEnabled
-            >
-              <Text style={styles.modalSectionLabel}>新增表單排版順序</Text>
-              <Text style={styles.orderHint}>
-                長按左側 ≡ 拖拉調整「新增選項」各區塊順序（內容輸入固定在底部）
-              </Text>
-              <View style={styles.reorderList}>
-                {tempFormOrder.map((secId, index) => (
-                  <ReorderableRow
-                    key={secId}
-                    index={index}
-                    count={tempFormOrder.length}
-                    onDragActiveChange={setListDragging}
-                    onMove={(from, to) => setTempFormOrder((prev) => reorderArray(prev, from, to))}
-                  >
-                    <Text style={styles.orderIndex}>{index + 1}</Text>
-                    <Text style={styles.orderLabel} numberOfLines={1}>
-                      {formSectionLabel(secId, customGroups)}
-                    </Text>
-                  </ReorderableRow>
-                ))}
-              </View>
-
-              <Text style={styles.modalSectionLabel}>預設優先度</Text>
-              <View style={styles.chipRow}>
-                {(Object.keys(PRIORITY_CONFIG) as Priority[]).map((p) => {
-                  const active = tempSettings.priority === p;
-                  const cfg = PRIORITY_CONFIG[p];
-                  return (
-                    <TouchableOpacity
-                      key={p}
-                      onPress={() => setTempSettings({ ...tempSettings, priority: p })}
-                      style={[
-                        styles.priorityChip,
-                        { borderColor: cfg.color },
-                        active && { backgroundColor: cfg.color },
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.priorityDot,
-                          { backgroundColor: active ? AppTheme.white : cfg.color },
-                        ]}
-                      />
-                      <Text style={[styles.priorityChipText, active && { color: AppTheme.white }]}>
-                        {cfg.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              <Text style={styles.modalSectionLabel}>預設類別</Text>
-              <View style={styles.chipRow}>
-                {(Object.keys(CATEGORY_CONFIG) as CategoryKey[]).map((key) => {
-                  const cfg = CATEGORY_CONFIG[key];
-                  const active = tempSettings.category === key;
-                  return (
-                    <TouchableOpacity
-                      key={key}
-                      onPress={() => setTempSettings({ ...tempSettings, category: key })}
-                      style={[
-                        styles.categoryChip,
-                        active && { backgroundColor: cfg.color, borderColor: cfg.color },
-                      ]}
-                    >
-                      <Ionicons
-                        name={cfg.icon}
-                        size={14}
-                        color={active ? AppTheme.white : cfg.color}
-                      />
-                      <Text style={[styles.categoryChipText, active && { color: AppTheme.white }]}>
-                        {cfg.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              <Text style={styles.modalSectionLabel}>樓層預設選項</Text>
-              <Text style={styles.orderHint}>長按 ≡ 拖拉調整順序；右側可刪除</Text>
-              <View style={styles.reorderList}>
-                {tempFloorPresets.map((floor, index) => (
-                  <ReorderableRow
-                    key={`${floor}_${index}`}
-                    index={index}
-                    count={tempFloorPresets.length}
-                    onDragActiveChange={setListDragging}
-                    onMove={(from, to) =>
-                      setTempFloorPresets((prev) => reorderArray(prev, from, to))
-                    }
-                    trailing={
-                      <TouchableOpacity
-                        onPress={() => removeFloorPreset(index)}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      >
-                        <Ionicons name="close-circle" size={20} color={AppTheme.danger} />
-                      </TouchableOpacity>
-                    }
-                  >
-                    <Text style={styles.presetListText}>{floor}</Text>
-                  </ReorderableRow>
-                ))}
-              </View>
-              {tempFloorPresets.length === 0 && (
-                <Text style={styles.presetEmptyText}>尚未設定樓層預設</Text>
-              )}
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-                <TextInput
-                  style={[styles.floorPresetInput, { flex: 1 }]}
-                  placeholder="新增樓層預設 (例: 3F, B1)"
-                  placeholderTextColor={AppTheme.textMuted}
-                  value={newFloorPreset}
-                  onChangeText={setNewFloorPreset}
-                  autoCapitalize="characters"
-                />
-                <TouchableOpacity style={styles.floorPresetAddButton} onPress={addFloorPreset}>
-                  <Text style={styles.floorPresetAddButtonText}>新增</Text>
-                </TouchableOpacity>
-              </View>
-
-              <Text style={[styles.modalSectionLabel, { marginTop: 20 }]}>自訂類別（子標題）</Text>
-              <Text style={styles.orderHint}>
-                點眼睛可隱藏不常用的類別；展開後長按 ≡ 拖拉調整子項目順序
-              </Text>
-              {customGroups.map((group) => {
-                const isExpanded = expandedGroupId === group.id;
-                const isHidden = tempHiddenGroupIds.includes(group.id);
-                return (
-                  <View
-                    key={group.id}
-                    style={[styles.customGroupBlock, isHidden && styles.customGroupHidden]}
-                  >
-                    <View style={styles.presetListRow}>
-                      <TouchableOpacity
-                        style={styles.customGroupTitleHit}
-                        onPress={() => toggleExpandGroup(group.id)}
-                      >
-                        <View style={[styles.tagDot, { backgroundColor: group.color, marginRight: 8 }]} />
-                        <View style={{ flex: 1 }}>
-                          <Text
-                            style={[styles.presetListText, isHidden && styles.hiddenGroupTitle]}
-                            numberOfLines={1}
-                          >
-                            {group.title}（{group.options.length}）
-                          </Text>
-                          {isHidden ? (
-                            <Text style={styles.hiddenBadgeText}>已隱藏 · 新增表單不顯示</Text>
-                          ) : null}
-                        </View>
-                        <Ionicons
-                          name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                          size={18}
-                          color={AppTheme.textMuted}
-                        />
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.groupActionBtn}
-                        onPress={() => toggleHiddenGroup(group.id)}
-                        accessibilityLabel={isHidden ? '顯示類別' : '隱藏類別'}
-                      >
-                        <Ionicons
-                          name={isHidden ? 'eye-off-outline' : 'eye-outline'}
-                          size={20}
-                          color={isHidden ? AppTheme.textMuted : AppTheme.accentSoft}
-                        />
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.groupActionBtn}
-                        onPress={() => onDeleteGroup(group.id)}
-                        accessibilityLabel="刪除類別"
-                      >
-                        <Ionicons name="trash-outline" size={18} color={AppTheme.danger} />
-                      </TouchableOpacity>
-                    </View>
-
-                    {isExpanded && (
-                      <View style={styles.customGroupExpanded}>
-                        {group.options.length > 0 ? (
-                          <View style={styles.reorderList}>
-                            {group.options.map((opt, idx) => (
-                              <ReorderableRow
-                                key={`${group.id}_${opt}_${idx}`}
-                                index={idx}
-                                count={group.options.length}
-                                onDragActiveChange={setListDragging}
-                                onMove={(from, to) => {
-                                  onReorderGroupOptions(
-                                    group.id,
-                                    reorderArray(group.options, from, to)
-                                  );
-                                }}
-                                trailing={
-                                  <TouchableOpacity
-                                    onPress={() => onRemoveGroupOption(group.id, idx)}
-                                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                  >
-                                    <Ionicons name="close-circle" size={18} color={AppTheme.danger} />
-                                  </TouchableOpacity>
-                                }
-                              >
-                                <Text style={styles.presetListText} numberOfLines={1}>
-                                  {opt}
-                                </Text>
-                              </ReorderableRow>
-                            ))}
-                          </View>
-                        ) : (
-                          <Text style={styles.presetEmptyText}>還沒有選項</Text>
-                        )}
-                        <View style={styles.presetAddRow}>
-                          <TextInput
-                            style={[styles.presetModalInput, { flex: 1 }]}
-                            value={newOptionText}
-                            onChangeText={setNewOptionText}
-                            placeholder={`新增${group.title}選項`}
-                            placeholderTextColor={AppTheme.textMuted}
-                          />
-                          <TouchableOpacity
-                            style={styles.presetAddButton}
-                            onPress={() => {
-                              if (newOptionText.trim()) {
-                                onAddGroupOption(group.id, newOptionText.trim());
-                                setNewOptionText('');
-                              }
-                            }}
-                          >
-                            <Ionicons name="add" size={20} color={AppTheme.white} />
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    )}
-                  </View>
-                );
-              })}
-              {customGroups.length === 0 && (
-                <Text style={styles.presetEmptyText}>還沒有任何自訂類別</Text>
-              )}
-              <TouchableOpacity style={styles.createGroupButton} onPress={onOpenCreateGroup}>
-                <Ionicons name="add-circle-outline" size={18} color={AppTheme.accentSoft} />
-                <Text style={styles.createGroupButtonText}>新增自訂類別</Text>
-              </TouchableOpacity>
-            </ScrollView>
-
-            <View style={styles.modalFooter}>
-              <TouchableOpacity style={styles.modalCancelButton} onPress={onClose}>
-                <Text style={styles.modalCancelButtonText}>取消</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.modalSaveButton} onPress={handleSave}>
-                <Text style={styles.modalSaveButtonText}>儲存</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </GestureHandlerRootView>
-    </Modal>
-  );
-};
-
-// --- 主畫面 ---
 export default function TodoScreen() {
   const { selectedModel, userVocabulary } = useGlobalContext();
+  const router = useRouter();
   const bottomInset = useIosBottomInset(8);
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(audioRecorder);
   const aiAbortControllerRef = useRef<AbortController | null>(null);
+  const createSheetRef = useRef<EntryComposerHandle>(null);
+  const mainScrollRef = useRef<ScrollView>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [todos, setTodos] = useState<Todo[]>([]);
+  const pendingTodoMediaCleanupRef = useRef<Set<string>>(new Set());
+  const [expandedTodoIds, setExpandedTodoIds] = useState<Set<string>>(() => new Set());
   const [loaded, setLoaded] = useState(false);
 
   const [newText, setNewText] = useState('');
+  const [source, setSource] = useState<TodoDraftSource | null>(null);
+  const [incomingSource, setIncomingSource] = useState<TodoDraftSource | null>(null);
+  const [sourceMessage, setSourceMessage] = useState('');
+  const [isApplyingSource, setIsApplyingSource] = useState(false);
+  const applyingSourceRef = useRef(false);
+  const [creationMode, setCreationMode] = useState<EntryCreationMode>('ai');
+  const [aiDraftReady, setAiDraftReady] = useState(false);
   const [newNote, setNewNote] = useState('');
   const [newPriority, setNewPriority] = useState<Priority>('medium');
-  const [newCategory, setNewCategory] = useState<CategoryKey>('other');
+  const [newTags, setNewTags] = useState<string[]>([]);
   const [newFloor, setNewFloor] = useState('');
+  const [availableTags, setAvailableTags] = useState<string[]>(DEFAULT_TODO_TAGS);
+  const [tagColorMap, setTagColorMap] = useState<Record<string, string>>(DEFAULT_TODO_TAG_COLOR_MAP);
+  const [showTagManager, setShowTagManager] = useState(false);
+  const [newTagName, setNewTagName] = useState('');
+  const [newTagColor, setNewTagColor] = useState<string>(AppTheme.tagPalette[0]);
+
   const [showCompleted, setShowCompleted] = useState(false);
-  const [showCreateOptions, setShowCreateOptions] = useState(false);
   const [aiProcessingLabel, setAiProcessingLabel] = useState<string | null>(null);
   const [aiResultMessage, setAiResultMessage] = useState('');
+  const [pendingFocusTodoId, setPendingFocusTodoId] = useState<string | null>(null);
+  const [highlightedTodoId, setHighlightedTodoId] = useState<string | null>(null);
   const [showFastInputModal, setShowFastInputModal] = useState(false);
   const [fastInputTarget, setFastInputTarget] = useState<TodoFastInputTarget>('todo');
   const [fastInputHistory, setFastInputHistory] = useState<string[]>([]);
@@ -1697,14 +779,20 @@ export default function TodoScreen() {
 
   // ====== 新增：接收 AI 總機傳來的參數 ======
   const params = useLocalSearchParams();
+  const requestedSourceMemoId = typeof params.fromMemoId === 'string' ? params.fromMemoId : undefined;
+  const requestedSourceImageId = typeof params.fromImageId === 'string' ? params.fromImageId : undefined;
+  const focusedTodoId = typeof params.todoId === 'string' && !requestedSourceMemoId && !requestedSourceImageId && !params.aiAutoFill
+    ? params.todoId : undefined;
 
   useEffect(() => {
     if (params.aiAutoFill) {
       try {
         const autoFillData = JSON.parse(params.aiAutoFill as string);
-        
+
         if (autoFillData.todoText) {
           setNewText(autoFillData.todoText);
+          setAiDraftReady(true);
+          setSource(null);
         }
         if (autoFillData.floor) {
           setNewFloor(String(autoFillData.floor));
@@ -1712,9 +800,11 @@ export default function TodoScreen() {
         if (autoFillData.priority) {
           setNewPriority(autoFillData.priority);
         }
-        if (autoFillData.category) {
-          setNewCategory(autoFillData.category);
+        if (autoFillData.tags || autoFillData.category) {
+          setNewTags(normalizeTodoTags(autoFillData.tags ?? autoFillData.category));
         }
+
+        createSheetRef.current?.open();
 
         Alert.alert(
           '💡 AI 總機幫您填寫好了！',
@@ -1727,34 +817,33 @@ export default function TodoScreen() {
   }, [params.aiAutoFill]);
   // =====================================
 
-  // 頂部週曆：直接設定「接下來新增的待辦事項」要用的期限，不再用來篩選清單
-  const baseMonday = useMemo(() => getMondayOfWeek(new Date()), []);
-  const [currentMonday, setCurrentMonday] = useState<Date>(baseMonday);
-  const [newDueDate, setNewDueDate] = useState<string | null>(null);
-  const weekPages = [-3, -2, -1, 0, 1, 2, 3];
-  const initialPageIndex = 3;
-
-  const [showDueDateCalendar, setShowDueDateCalendar] = useState(false);
-  const [calendarYear, setCalendarYear] = useState(new Date().getFullYear());
-  const [calendarMonth, setCalendarMonth] = useState(new Date().getMonth());
+  const localToday = useLocalToday();
+  const [newDueDate, setNewDueDate] = useState<string | null>(localToday);
+  const defaultDueDate = useRef(localToday);
+  useEffect(() => {
+    const previousToday = defaultDueDate.current;
+    defaultDueDate.current = localToday;
+    setNewDueDate((current) => current === previousToday ? localToday : current);
+  }, [localToday]);
 
   const [defaultSettings, setDefaultSettings] = useState<DefaultSettings>({
     priority: 'medium',
-    category: 'other',
+    tags: [],
     formSectionOrder: DEFAULT_FORM_SECTION_ORDER,
   });
-  const [floorPresets, setFloorPresets] = useState<string[]>(FLOOR_PRESETS);
+  const [floorPresets, setFloorPresets] = useState<string[]>(ENTRY_FLOORS);
 
   // 自訂類別（例如：區域／常用材料／常用工項類型，或任何使用者自己建立的類別）
   const [customGroups, setCustomGroups] = useState<CustomPresetGroup[]>(DEFAULT_CUSTOM_GROUPS);
-  const [newCustomValues, setNewCustomValues] = useState<{ [groupId: string]: string }>({});
   const [newPhotoUris, setNewPhotoUris] = useState<string[]>([]);
-  const [previewPhotoUri, setPreviewPhotoUri] = useState<string | null>(null);
-  const [, setShowCreateGroupModal] = useState(false);
-  const [, setEditingGroupId] = useState<string | null>(null);
+  const [previewPhotoTarget, setPreviewPhotoTarget] = useState<TodoPhotoPreviewTarget | null>(null);
+  const [photoEditorTarget, setPhotoEditorTarget] = useState<{ todoId: string; uri: string } | null>(null);
   const [editingTodo, setEditingTodo] = useState<Todo | null>(null);
 
-  const hiddenGroupIds = defaultSettings.hiddenGroupIds || [];
+  const hiddenGroupIds = useMemo(
+    () => defaultSettings.hiddenGroupIds ?? [],
+    [defaultSettings.hiddenGroupIds],
+  );
 
   const formSectionOrder = useMemo(
     () =>
@@ -1767,58 +856,182 @@ export default function TodoScreen() {
   );
 
   const createFormSectionOrder = useMemo(
-    () => formSectionOrder.filter((sectionId) => sectionId === 'photos' || sectionId === 'note'),
+    () => formSectionOrder.filter((sectionId) => ['note', 'floor', 'priority', 'category'].includes(sectionId)),
     [formSectionOrder]
   );
 
-  const visibleCustomGroups = useMemo(
-    () => customGroups.filter((g) => !hiddenGroupIds.includes(g.id)),
-    [customGroups, hiddenGroupIds]
-  );
+  useFocusEffect(useCallback(() => {
+    if (!loaded || (!requestedSourceMemoId && !requestedSourceImageId)) return;
+    let active = true;
+    const receive = async () => {
+      try {
+        if (requestedSourceImageId) {
+          const photo = await findSiteImage(requestedSourceImageId);
+          if (!active) return;
+          setIncomingSource(photo ? { kind: 'image', photo } : null);
+          setSourceMessage(photo ? '' : '找不到來源照片，仍可直接建立待辦。');
+        } else if (requestedSourceMemoId) {
+          const memo = await findVoiceMemo(requestedSourceMemoId);
+          if (!active) return;
+          const valid = memo && [memo.summaryText, memo.polishedText, memo.originalText].some((text) => text?.trim());
+          setIncomingSource(valid ? { kind: 'memo', memo } : null);
+          setSourceMessage(valid ? '' : '這筆備忘錄沒有可帶入的內容，仍可直接建立待辦。');
+        }
+      } catch {
+        if (active) setSourceMessage('暫時無法讀取來源，請回原紀錄再試。');
+      } finally {
+        if (active) {
+          router.setParams({ fromMemoId: undefined, fromImageId: undefined });
+          createSheetRef.current?.open();
+        }
+      }
+    };
+    void receive();
+    return () => { active = false; };
+  }, [loaded, requestedSourceMemoId, requestedSourceImageId, router]));
+
+  const applyDraftSource = useCallback(async (next: TodoDraftSource, discardedPhotos: string[] = []) => {
+    if (applyingSourceRef.current) return;
+    applyingSourceRef.current = true;
+    setIsApplyingSource(true);
+    let uri: string | null = null;
+    try {
+      const memo = next.kind === 'memo' ? next.memo : null;
+      const photo = next.kind === 'image' ? next.photo : null;
+      const body = memo?.polishedText?.trim() || memo?.originalText?.trim() || '';
+      const title = photo?.name || memo?.summaryText?.trim() || body.split(/\r?\n/, 1)[0] || '';
+      const note = photo ? [photo.date && '照片日期 ' + photo.date, photo.tags && '照片標籤 ' + photo.tags]
+        .filter(Boolean).join('\n') : body !== title ? body : '';
+      const tags = normalizeTodoTags(photo ? photo.tags.split(/[\s,，、]+/) : memo?.tags)
+        .filter((tag) => availableTags.includes(tag));
+      let attachments: string[] = [];
+      if (photo) {
+        uri = await getImageAsset(photo.id, false);
+        if (!uri) throw new Error('找不到來源照片，原草稿仍可繼續編輯。');
+        attachments = [await makeImageAttachment(uri, 'todo')];
+      }
+      setNewPhotoUris(attachments);
+      setNewText(title.slice(0, 1200));
+      setNewNote(note.slice(0, 1000));
+      setNewPriority(memo?.priority === '高' ? 'high' : memo?.priority === '中' ? 'medium' : memo?.priority === '低' ? 'low' : defaultSettings.priority);
+      setNewTags(tags.length ? tags : defaultSettings.tags);
+      setNewDueDate(null);
+      setNewFloor(photo?.location || '');
+      setCreationMode('direct');
+      setAiDraftReady(false);
+      setAiResultMessage('');
+      setSource(next);
+      setSourceMessage('');
+      void cleanupUnreferencedManagedMediaFiles(discardedPhotos).catch((error) => console.log('清理待辦草稿照片失敗', error));
+    } catch (error) {
+      setSourceMessage(error instanceof Error ? error.message : '無法附上來源照片。');
+    } finally {
+      if (uri) releaseImageAsset(uri);
+      setIncomingSource(null);
+      applyingSourceRef.current = false;
+      setIsApplyingSource(false);
+    }
+  }, [availableTags, defaultSettings]);
+
+  const hasDraft = Boolean(source || newText.trim() || newNote.trim() || newFloor.trim() || newPhotoUris.length ||
+    newDueDate !== localToday || newPriority !== defaultSettings.priority ||
+    newTags.length !== defaultSettings.tags.length || newTags.some((tag) => !defaultSettings.tags.includes(tag)));
+  useEffect(() => {
+    if (incomingSource && !hasDraft && !aiProcessingLabel && !recorderState.isRecording) {
+      void applyDraftSource(incomingSource);
+    }
+  }, [incomingSource, hasDraft, applyDraftSource, aiProcessingLabel, recorderState.isRecording]);
 
   useEffect(() => {
     const load = async () => {
       try {
-        const [savedTodos, savedSettings, savedFloorPresets, siteCats] = await Promise.all([
+        const [
+          savedTodos,
+          savedSettings,
+          savedFloorPresets,
+          savedCategoryColors,
+          savedTags,
+          savedTagColors,
+          siteCats,
+        ] = await Promise.all([
           AsyncStorage.getItem(TODO_STORAGE_KEY),
           AsyncStorage.getItem(DEFAULT_SETTINGS_KEY),
           AsyncStorage.getItem(FLOOR_PRESETS_KEY),
+          AsyncStorage.getItem(CATEGORY_COLORS_KEY),
+          AsyncStorage.getItem(TODO_TAGS_STORAGE_KEY),
+          AsyncStorage.getItem(TODO_TAG_COLORS_STORAGE_KEY),
           loadSitePresets(),
         ]);
         if (savedTodos) {
           const parsed = JSON.parse(savedTodos) as Todo[];
-          setTodos(
-            parsed.map((t) => ({
-              ...t,
-              photoUris: Array.isArray(t.photoUris) ? t.photoUris : [],
-              note: typeof t.note === 'string' ? t.note : '',
-              customValues: t.customValues || {},
-            }))
+          let photosMigrated = false;
+          const normalizedTodos = await Promise.all(
+            parsed.map(async (todo) => {
+              const repairedPhotos = await repairStoredPhotoReferences(
+                todo.photoUris,
+                todo.photoEditorStates,
+                'todoPhotos',
+                'todo',
+              );
+              photosMigrated = photosMigrated || repairedPhotos.changed;
+              if (repairedPhotos.missingUris.length > 0) {
+                console.log('待辦事項有照片檔案無法復原', repairedPhotos.missingUris.length);
+              }
+              return {
+                ...todo,
+                tags: normalizeTodoTags(
+                  todo.tags ?? (todo as Todo & { category?: string | string[] }).category
+                ),
+                photoUris: repairedPhotos.photoUris,
+                photoEditorStates: repairedPhotos.photoEditorStates,
+                note: typeof todo.note === 'string' ? todo.note : '',
+                customValues: todo.customValues || {},
+              };
+            })
           );
+          setTodos(normalizedTodos);
+          if (photosMigrated) {
+            await AsyncStorage.setItem(TODO_STORAGE_KEY, JSON.stringify(normalizedTodos));
+          }
         }
         if (savedSettings) {
           const settings = JSON.parse(savedSettings) as DefaultSettings;
+          const savedDefaultTags = normalizeTodoTags(settings.tags ?? settings.category);
           setDefaultSettings({
             priority: settings.priority || 'medium',
-            category: settings.category || 'other',
+            tags: savedDefaultTags,
             formSectionOrder: settings.formSectionOrder || DEFAULT_FORM_SECTION_ORDER,
             hiddenGroupIds: Array.isArray(settings.hiddenGroupIds)
               ? settings.hiddenGroupIds.map(String)
               : [],
           });
           setNewPriority(settings.priority || 'medium');
-          setNewCategory(settings.category || 'other');
+          setNewTags(savedDefaultTags);
         }
         if (savedFloorPresets) {
           setFloorPresets(JSON.parse(savedFloorPresets));
         }
+        if (savedTags) {
+          const parsedTags = normalizeTodoTags(JSON.parse(savedTags));
+          if (parsedTags.length > 0) setAvailableTags(parsedTags);
+        }
+        const storedColors = savedTagColors ?? savedCategoryColors;
+        if (storedColors) {
+          const parsedColors = JSON.parse(storedColors) as Record<string, unknown>;
+          const validColors = Object.fromEntries(
+            Object.entries(parsedColors).filter(
+              ([, color]) => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)
+            ).map(([key, color]) => [key, restoreTagColor(color, AppTheme.accent)])
+          );
+          setTagColorMap({ ...DEFAULT_TODO_TAG_COLOR_MAP, ...validColors });
+        }
         const groups = siteCatsToTodoGroups(siteCats);
         setFastInputCategories(siteCats);
         setCustomGroups(groups.length > 0 ? groups : DEFAULT_CUSTOM_GROUPS);
+        setLoaded(true);
       } catch (e) {
         console.log('載入資料失敗', e);
-      } finally {
-        setLoaded(true);
+        Alert.alert('待辦資料讀取失敗', '已暫停自動儲存，請重新開啟頁面。');
       }
     };
     load();
@@ -1840,9 +1053,26 @@ export default function TodoScreen() {
 
   useEffect(() => {
     if (!loaded) return;
-    AsyncStorage.setItem(TODO_STORAGE_KEY, JSON.stringify(todos)).catch((e) =>
-      console.log('儲存待辦事項失敗', e)
-    );
+    const cleanupCandidates = Array.from(pendingTodoMediaCleanupRef.current);
+    pendingTodoMediaCleanupRef.current.clear();
+
+    AsyncStorage.setItem(TODO_STORAGE_KEY, JSON.stringify(todos))
+      .then(() => {
+        if (cleanupCandidates.length === 0) return;
+
+        const cleanupRemovedPhotos = () => {
+          void cleanupUnreferencedManagedMediaFiles(cleanupCandidates).catch((error) => {
+            console.log('清理待辦已移除照片失敗', error);
+          });
+        };
+
+        if (typeof globalThis.requestIdleCallback === 'function') {
+          globalThis.requestIdleCallback(cleanupRemovedPhotos, { timeout: 1500 });
+        } else {
+          setTimeout(cleanupRemovedPhotos, 0);
+        }
+      })
+      .catch((e) => console.log('儲存待辦事項失敗', e));
   }, [todos, loaded]);
 
   useEffect(() => {
@@ -1850,15 +1080,98 @@ export default function TodoScreen() {
     syncTodoGroupsToSite(customGroups).catch((e) => console.log('同步詞庫到全站失敗', e));
   }, [customGroups, loaded]);
 
-  useEffect(() => () => {
+  useEffect(() => {
+    if (!loaded) return;
+    Promise.all([
+      AsyncStorage.setItem(CATEGORY_COLORS_KEY, JSON.stringify(tagColorMap)),
+      AsyncStorage.setItem(TODO_TAG_COLORS_STORAGE_KEY, JSON.stringify(tagColorMap)),
+    ]).catch((e) => console.log('儲存待辦標籤顏色失敗', e));
+  }, [tagColorMap, loaded]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    AsyncStorage.setItem(TODO_TAGS_STORAGE_KEY, JSON.stringify(availableTags)).catch((e) =>
+      console.log('儲存待辦標籤清單失敗', e)
+    );
+  }, [availableTags, loaded]);
+
+  const addTodoTag = () => {
+    const tag = newTagName.trim();
+    if (!tag || availableTags.includes(tag)) return;
+    if (tag.length > 10) {
+      Alert.alert('名稱過長', '標籤名稱請控制在 10 個字以內。');
+      return;
+    }
+    setAvailableTags((current) => [...current, tag]);
+    setTagColorMap((current) => ({ ...current, [tag]: newTagColor }));
+    setNewTagName('');
+    const usedColors = new Set([...Object.values(tagColorMap), newTagColor]);
+    setNewTagColor(
+      AppTheme.tagPalette.find((color) => !usedColors.has(color))
+        ?? AppTheme.tagPalette[(availableTags.length + 1) % AppTheme.tagPalette.length]
+    );
+  };
+
+  const confirmDeleteTodoTag = (tag: string) => {
+    if (availableTags.length <= 1) {
+      Alert.alert('至少保留一個標籤', '請先新增其他標籤後再刪除。');
+      return;
+    }
+    Alert.alert('刪除標籤', `確定刪除「${tag}」嗎？已套用在待辦上的這個標籤也會移除。`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '刪除',
+        style: 'destructive',
+        onPress: () => {
+          setAvailableTags((current) => current.filter((item) => item !== tag));
+          setNewTags((current) => current.filter((item) => item !== tag));
+          setTodos((current) => current.map((todo) => ({
+            ...todo,
+            tags: normalizeTodoTags(todo.tags).filter((item) => item !== tag),
+          })));
+          setTagColorMap((current) => {
+            const next = { ...current };
+            delete next[tag];
+            return next;
+          });
+        },
+      },
+    ]);
+  };
+
+  useFocusEffect(useCallback(() => () => {
     aiAbortControllerRef.current?.abort();
+    aiAbortControllerRef.current = null;
+    setAiProcessingLabel(null);
+    void audioRecorder.stop().catch(() => {});
+    void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+  }, [audioRecorder]));
+
+  useFocusEffect(useCallback(() => () => {
+    setExpandedTodoIds(new Set());
+    setShowCompleted(false);
+    setPendingFocusTodoId(null);
+    setHighlightedTodoId(null);
+  }, []));
+  useFocusEffect(useCallback(() => {
+    if (focusedTodoId) {
+      setExpandedTodoIds((current) => new Set(current).add(focusedTodoId));
+      mainScrollRef.current?.scrollTo({ y: 0, animated: false });
+    }
+  }, [focusedTodoId]));
+
+  useEffect(() => () => {
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
   }, []);
 
   const fastInputValue = fastInputTarget === 'todo' ? newText : newNote;
 
   const setFastInputValue = (value: string) => {
-    if (fastInputTarget === 'todo') setNewText(value);
-    else setNewNote(value);
+    if (fastInputTarget === 'todo') {
+      setNewText(value);
+    } else {
+      setNewNote(value);
+    }
   };
 
   const openFastInput = (target: TodoFastInputTarget) => {
@@ -1906,37 +1219,46 @@ export default function TodoScreen() {
 
   const applyAiDraft = (draft: AiTodoDraft) => {
     const validPriorities: Priority[] = ['high', 'medium', 'low'];
-    const validCategories: CategoryKey[] = ['progress', 'safety', 'material', 'manpower', 'other'];
+    const suggestedTags = normalizeTodoTags(draft.tags ?? draft.category)
+      .filter((tag) => availableTags.includes(tag));
     setNewText(draft.text.trim());
     setNewNote((draft.note || '').trim());
-    setNewPriority(validPriorities.includes(draft.priority as Priority) ? draft.priority as Priority : defaultSettings.priority);
-    setNewCategory(validCategories.includes(draft.category as CategoryKey) ? draft.category as CategoryKey : defaultSettings.category);
+    setNewPriority(
+      validPriorities.includes(draft.priority as Priority)
+        ? draft.priority as Priority
+        : defaultSettings.priority
+    );
+    setNewTags(suggestedTags.length > 0 ? suggestedTags : defaultSettings.tags);
     setNewFloor((draft.floor || '').trim());
-    if (draft.dueDate === null || /^\d{4}-\d{2}-\d{2}$/.test(draft.dueDate || '')) {
-      setNewDueDate(draft.dueDate || null);
+    if (draft.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(draft.dueDate)) {
+      setNewDueDate(draft.dueDate);
     }
-    if (draft.note || draft.floor || draft.dueDate) setShowCreateOptions(true);
+    setAiDraftReady(true);
     setAiResultMessage('AI 已整理完成，您可以直接修改上方內容，確認後再新增。');
   };
 
   const requestAiTodoDraft = async (sourceText: string, signal: AbortSignal) => {
     const vocabulary = (userVocabulary || '').trim().slice(0, 3500);
-    const response = await fetchAiChat({
-        model: selectedModel === 'gpt-4o' ? 'gpt-4o' : 'gpt-4o-mini',
-        temperature: 0.2,
-        messages: [
-          {
-            role: 'system',
-            content: `你是台灣營造工地的待辦助理。今天日期是 ${getLocalDateString(new Date())}。
+    const requestBody: Record<string, unknown> = {
+      model: selectedModel,
+      messages: [
+        {
+          role: 'system',
+          content: `你是台灣營造工地的待辦助理。今天日期是 ${getLocalDateString(new Date())}。
 請把使用者的描述整理成一筆清楚、可執行的待辦事項，並只回傳一個 JSON 物件，不要 Markdown。
-格式：{"text":"待辦主旨","note":"補充細節","priority":"high|medium|low","category":"progress|safety|material|manpower|other","floor":"樓層或空字串","dueDate":"YYYY-MM-DD 或 null"}
+格式：{"text":"待辦主旨","note":"補充細節","priority":"high|medium|low","tags":["標籤"],"floor":"樓層或空字串","dueDate":"YYYY-MM-DD 或 null"}
+tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空陣列：${availableTags.join('、') || '目前沒有標籤'}。
 不得捏造姓名、數量、日期、樓層或施工事實。若未提及期限請填 null。
 【首頁專有名詞設定】${vocabulary || '目前未設定'}
 辨識與整理時必須優先採用上述專有名詞的原始寫法，不可擅自改成近義詞或一般用語。`,
-          },
-          { role: 'user', content: sourceText.trim() },
-        ],
-      }, { signal });
+        },
+        { role: 'user', content: sourceText.trim() },
+      ],
+    };
+    if (!selectedModel.includes('luna') && !selectedModel.includes('o1')) {
+      requestBody.temperature = 0.2;
+    }
+    const response = await fetchAiChat(requestBody, { signal });
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
       throw new Error(body?.error?.message || `AI 分析失敗（${response.status}）`);
@@ -1946,23 +1268,13 @@ export default function TodoScreen() {
   };
 
   const transcribeAiTodoAudio = async (uri: string, signal: AbortSignal) => {
-    const formData = new FormData();
-    formData.append('file', { uri, name: 'todo-input.m4a', type: 'audio/m4a' } as any);
-    formData.append('model', 'whisper-1');
-    formData.append('language', 'zh');
-    formData.append(
-      'prompt',
-      `${WHISPER_PROMPT_VOCABULARY} 首頁專有名詞設定：${userVocabulary || '目前未設定'}`.slice(0, 1000)
-    );
-    const response = await fetchAiTranscription(formData, { signal });
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
-      throw new Error(body?.error?.message || `語音辨識失敗（${response.status}）`);
-    }
-    const data = await response.json();
-    const transcript = String(data?.text || '').trim();
-    if (!transcript) throw new Error('沒有辨識到語音內容，請重新錄音。');
-    return transcript;
+    return transcribeAiAudioFile({
+      uri,
+      uploadName: 'todo-input.m4a',
+      language: 'zh',
+      prompt: `${WHISPER_PROMPT_VOCABULARY} 首頁專有名詞設定：${userVocabulary || '目前未設定'}`,
+      signal,
+    });
   };
 
   const runAiAnalysis = async (sourceText: string) => {
@@ -2005,6 +1317,7 @@ export default function TodoScreen() {
       audioRecorder.record();
       await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     } catch (error) {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       Alert.alert('無法開始錄音', (error as Error).message || '請稍後再試。');
     }
   };
@@ -2022,17 +1335,33 @@ export default function TodoScreen() {
       setAiResultMessage('');
       const transcript = await transcribeAiTodoAudio(uri, controller.signal);
       setNewText(transcript);
-      setAiProcessingLabel('AI 正在整理待辦…');
-      const draft = await requestAiTodoDraft(transcript, controller.signal);
-      applyAiDraft(draft);
+      if (creationMode === 'ai') {
+        setAiProcessingLabel('AI 正在整理待辦…');
+        const draft = await requestAiTodoDraft(transcript, controller.signal);
+        applyAiDraft(draft);
+      } else {
+        setAiDraftReady(false);
+        setAiResultMessage('語音已轉成文字；確認內容後可直接建立，不會再經過 AI 整理。');
+      }
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (error) {
       if ((error as Error).name !== 'AbortError') {
         Alert.alert('語音建立失敗', (error as Error).message || '請確認網路後再試一次。');
       }
     } finally {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       aiAbortControllerRef.current = null;
       setAiProcessingLabel(null);
+    }
+  };
+
+  const cancelTodoRecording = async () => {
+    try {
+      await audioRecorder.stop();
+    } catch (error) {
+      console.log('取消待辦錄音失敗', error);
+    } finally {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
     }
   };
 
@@ -2051,27 +1380,41 @@ export default function TodoScreen() {
       id: `${Date.now()}_${Math.floor(Math.random() * 100000)}`,
       text,
       priority: newPriority,
-      category: newCategory,
+      tags: newTags,
       dueDate: newDueDate,
       floor: newFloor.trim(),
-      customValues: newCustomValues,
+      customValues: {},
       photoUris: [...newPhotoUris],
       note: newNote.trim(),
+      sourceMemoId: source?.kind === 'memo' ? source.memo.id : undefined,
+      sourceImageId: source?.kind === 'image' ? source.photo.id : undefined,
       completed: false,
       createdAt: Date.now(),
     };
     setTodos((prev) => [newTodo, ...prev]);
+    if (focusedTodoId) router.setParams({ todoId: '' });
+    setPendingFocusTodoId(newTodo.id);
+    setHighlightedTodoId(newTodo.id);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedTodoId((current) => current === newTodo.id ? null : current);
+      highlightTimerRef.current = null;
+    }, 2200);
     setNewText('');
     setNewNote('');
     setNewFloor('');
-    setNewCustomValues({});
     setNewPhotoUris([]);
     setNewPriority(defaultSettings.priority);
-    setNewCategory(defaultSettings.category);
+    setNewTags(defaultSettings.tags || []);
+    setAiDraftReady(false);
     setAiResultMessage('');
-    setShowCreateOptions(false);
+    setSource(null);
+    setIncomingSource(null);
+    setSourceMessage('');
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    // 注意：newDueDate 故意不重設，方便你連續新增好幾筆同一天期限的待辦
+    Keyboard.dismiss();
+    createSheetRef.current?.close();
+    setNewDueDate(getLocalDateString(new Date()));
   };
 
   const pickTodoPhotos = () => {
@@ -2088,23 +1431,120 @@ export default function TodoScreen() {
     setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t)));
   };
 
+  const toggleTodoExpanded = (id: string) => {
+    setExpandedTodoIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const expandAllTodos = () => {
+    setExpandedTodoIds(new Set(todos.map((todo) => todo.id)));
+    void Haptics.selectionAsync();
+  };
+
+  const collapseAllTodos = () => {
+    setExpandedTodoIds(new Set());
+    void Haptics.selectionAsync();
+  };
+
   const handleDelete = (id: string) => {
     Alert.alert('刪除確認', '確定要刪除這筆待辦事項嗎？此動作無法復原。', [
       { text: '取消', style: 'cancel' },
       {
         text: '刪除',
         style: 'destructive',
-        onPress: () => {
-          setTodos((prev) => prev.filter((t) => t.id !== id));
+        onPress: async () => {
+          const removed = todos.find((todo) => todo.id === id);
+          const nextTodos = todos.filter((todo) => todo.id !== id);
+          setTodos(nextTodos);
+          setExpandedTodoIds((current) => {
+            const next = new Set(current);
+            next.delete(id);
+            return next;
+          });
           setEditingTodo((cur) => (cur?.id === id ? null : cur));
+          try {
+            await AsyncStorage.setItem(TODO_STORAGE_KEY, JSON.stringify(nextTodos));
+            const removedEditorBaseUris = Object.values(removed?.photoEditorStates ?? {})
+              .map((state) => state.baseUri);
+            await cleanupUnreferencedManagedMediaFiles([
+              ...(removed?.photoUris ?? []),
+              ...removedEditorBaseUris,
+            ]);
+          } catch (error) {
+            console.log('刪除待辦後清理照片失敗', error);
+          }
         },
       },
     ]);
   };
 
   const handleUpdateTodo = (updated: Todo) => {
-    setTodos((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+    const retainedPhotoUris = new Set(updated.photoUris ?? []);
+    const previous = todos.find((todo) => todo.id === updated.id);
+    const photoEditorStates = Object.fromEntries(
+      Object.entries(updated.photoEditorStates ?? {})
+        .filter(([uri]) => retainedPhotoUris.has(uri)),
+    );
+    const normalizedUpdated: Todo = {
+      ...updated,
+      photoEditorStates: Object.keys(photoEditorStates).length > 0 ? photoEditorStates : undefined,
+    };
+    const nextTodos = todos.map((todo) => todo.id === updated.id ? normalizedUpdated : todo);
+    const removedPhotoCandidates = (previous?.photoUris ?? [])
+      .filter((uri) => !retainedPhotoUris.has(uri))
+      .flatMap((uri) => [uri, previous?.photoEditorStates?.[uri]?.baseUri])
+      .filter(Boolean) as string[];
+
+    removedPhotoCandidates.forEach((uri) => pendingTodoMediaCleanupRef.current.add(uri));
+    Keyboard.dismiss();
     setEditingTodo(null);
+    setTodos(nextTodos);
+  };
+
+  const openTodoPhotoEditor = () => {
+    if (!previewPhotoTarget?.todoId) return;
+    setPhotoEditorTarget({
+      todoId: previewPhotoTarget.todoId,
+      uri: previewPhotoTarget.uri,
+    });
+    setPreviewPhotoTarget(null);
+  };
+
+  const handleTodoPhotoEditorSave = async (result: PhotoEditorResult) => {
+    const target = photoEditorTarget;
+    if (!target) return;
+    try {
+      const persisted = await persistPhotoEditorResult(result, 'todoPhotos', 'todo');
+      const nextTodos = todos.map((todo) => {
+        if (todo.id !== target.todoId) return todo;
+        return {
+          ...todo,
+          photoUris: (todo.photoUris ?? []).map((uri) => uri === target.uri ? persisted.uri : uri),
+          photoEditorStates: replacePhotoEditorState(
+            todo.photoEditorStates,
+            target.uri,
+            persisted.uri,
+            persisted.editorState,
+          ),
+        };
+      });
+      await AsyncStorage.setItem(TODO_STORAGE_KEY, JSON.stringify(nextTodos));
+      setTodos(nextTodos);
+      setEditingTodo((current) => current?.id === target.todoId
+        ? nextTodos.find((todo) => todo.id === target.todoId) ?? null
+        : current);
+      setPhotoEditorTarget(null);
+      await cleanupUnreferencedManagedMediaFiles([target.uri]).catch((error) => {
+        console.log('清理待辦舊照片失敗', error);
+      });
+    } catch (error) {
+      console.log('儲存待辦照片編輯失敗', error);
+      throw error;
+    }
   };
 
   const handleCopyTodo = async (todo: Todo) => {
@@ -2130,388 +1570,10 @@ export default function TodoScreen() {
     Alert.alert('已複製全部待辦', '已轉成適合貼到 LINE 或其他 App 的文字格式。');
   };
 
-  // 建立新的自訂類別，顏色依序輪流從調色盤裡選
-  const handleCreateCustomGroup = (title: string, options: string[]) => {
-    const color = CUSTOM_GROUP_COLOR_PALETTE[customGroups.length % CUSTOM_GROUP_COLOR_PALETTE.length];
-    const group: CustomPresetGroup = {
-      id: `${Date.now()}_${Math.floor(Math.random() * 100000)}`,
-      title,
-      color,
-      options,
-    };
-    setCustomGroups((prev) => [...prev, group]);
-    setShowCreateGroupModal(false);
-  };
-
-  const handleDeleteCustomGroup = (id: string) => {
-    Alert.alert('刪除類別確認', '確定要刪除這個自訂類別嗎？已經標記在待辦事項上的標籤也會一併消失。', [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '刪除',
-        style: 'destructive',
-        onPress: () => {
-          setCustomGroups((prev) => prev.filter((g) => g.id !== id));
-          setNewCustomValues((prev) => {
-            const next = { ...prev };
-            delete next[id];
-            return next;
-          });
-          setDefaultSettings((prev) => {
-            const next: DefaultSettings = {
-              ...prev,
-              hiddenGroupIds: (prev.hiddenGroupIds || []).filter((hid) => hid !== id),
-              formSectionOrder: buildFormSectionOrder(
-                prev.formSectionOrder,
-                customGroups.filter((g) => g.id !== id),
-                (prev.hiddenGroupIds || []).filter((hid) => hid !== id)
-              ),
-            };
-            AsyncStorage.setItem(DEFAULT_SETTINGS_KEY, JSON.stringify(next)).catch(() => {});
-            return next;
-          });
-        },
-      },
-    ]);
-  };
-
-  const handleAddGroupOption = (groupId: string, value: string) => {
-    setCustomGroups((prev) => prev.map((g) => (g.id === groupId ? { ...g, options: [...g.options, value] } : g)));
-  };
-
-  const handleRemoveGroupOption = (groupId: string, index: number) => {
-    setCustomGroups((prev) =>
-      prev.map((g) => {
-        if (g.id !== groupId) return g;
-        const removed = g.options[index];
-        if (newCustomValues[groupId] === removed) {
-          setNewCustomValues((v) => ({ ...v, [groupId]: '' }));
-        }
-        return { ...g, options: g.options.filter((_, i) => i !== index) };
-      })
-    );
-  };
-
-  const handleReorderGroupOptions = (groupId: string, options: string[]) => {
-    setCustomGroups((prev) =>
-      prev.map((g) => (g.id === groupId ? { ...g, options: [...options] } : g))
-    );
-  };
-
-  const handleSaveDefaultSettings = async (settings: DefaultSettings) => {
-    const next: DefaultSettings = {
-      priority: settings.priority,
-      category: settings.category,
-      hiddenGroupIds: settings.hiddenGroupIds || [],
-      formSectionOrder: buildFormSectionOrder(
-        settings.formSectionOrder,
-        customGroups,
-        settings.hiddenGroupIds
-      ),
-    };
-    setDefaultSettings(next);
-    setNewPriority(next.priority);
-    setNewCategory(next.category);
-    await AsyncStorage.setItem(DEFAULT_SETTINGS_KEY, JSON.stringify(next));
-  };
-
-  /** 依設定順序渲染新增表單各區塊（不含待辦文字，文字在底部輸入列） */
-  const renderFormSection = (sectionId: FormSectionId) => {
-    if (sectionId === 'text') {
-      return null;
-    }
-
-    if (sectionId === 'note') {
-      return (
-        <View key="note">
-          <Text style={styles.addSectionLabel}>備註</Text>
-          <View style={styles.inputWithFastButton}>
-            <TextInput
-              style={[styles.fieldInput, styles.noteTextArea, styles.fastInputField]}
-              placeholder="補充聯絡人、數量、注意事項或回報內容…"
-              placeholderTextColor={AppTheme.textMuted}
-              value={newNote}
-              onChangeText={setNewNote}
-              multiline
-              maxLength={1000}
-            />
-            <TouchableOpacity
-              style={styles.fieldFastInputButton}
-              onPress={() => openFastInput('note')}
-              accessibilityLabel="快速輸入備註"
-            >
-              <Ionicons name="flash" size={18} color={AppTheme.accentSoft} />
-            </TouchableOpacity>
-          </View>
-        </View>
-      );
-    }
-
-    if (sectionId === 'photos') {
-      return (
-        <View key="photos">
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.addSectionLabel}>
-              照片說明（{newPhotoUris.length}/{MAX_TODO_PHOTOS}）
-            </Text>
-            <TouchableOpacity onPress={pickTodoPhotos} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Text style={styles.manageLabel}>新增照片</Text>
-            </TouchableOpacity>
-          </View>
-          {newPhotoUris.length === 0 ? (
-            <TouchableOpacity style={styles.photoAddDashed} onPress={pickTodoPhotos}>
-              <Ionicons name="camera-outline" size={22} color={AppTheme.accentSoft} />
-              <Text style={styles.photoAddDashedText}>相機／相簿加入輔助說明照片</Text>
-            </TouchableOpacity>
-          ) : (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.todoPhotoRow}
-            >
-              {newPhotoUris.map((uri) => (
-                <View key={uri} style={styles.photoThumbWrap}>
-                  <TouchableOpacity onPress={() => setPreviewPhotoUri(uri)}>
-                    <Image source={{ uri }} style={styles.todoPhotoThumb} />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.photoRemoveBtn}
-                    onPress={() => removeNewPhoto(uri)}
-                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                  >
-                    <Ionicons name="close-circle" size={20} color={AppTheme.danger} />
-                  </TouchableOpacity>
-                </View>
-              ))}
-              {newPhotoUris.length < MAX_TODO_PHOTOS && (
-                <TouchableOpacity style={styles.photoAddMore} onPress={pickTodoPhotos}>
-                  <Ionicons name="add" size={22} color={AppTheme.accentSoft} />
-                </TouchableOpacity>
-              )}
-            </ScrollView>
-          )}
-        </View>
-      );
-    }
-
-    if (sectionId === 'floor') {
-      return (
-        <View key="floor">
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.addSectionLabel}>樓層</Text>
-          </View>
-          <View style={styles.floorInputRow}>
-            <TextInput
-              style={[styles.fieldInput, styles.floorInputFlex]}
-              placeholder="樓層（數字或名稱）"
-              placeholderTextColor={AppTheme.textMuted}
-              value={newFloor}
-              onChangeText={setNewFloor}
-            />
-            <TouchableOpacity
-              style={styles.stepBtn}
-              onPress={() => {
-                const num = parseInt(newFloor) || 0;
-                if (num > 1) setNewFloor(String(num - 1));
-              }}
-            >
-              <Text style={styles.stepBtnText}>−1</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.stepBtn}
-              onPress={() => {
-                const num = parseInt(newFloor) || 0;
-                if (num < 100) setNewFloor(String(num + 1));
-              }}
-            >
-              <Text style={styles.stepBtnText}>+1</Text>
-            </TouchableOpacity>
-          </View>
-          <Slider
-            style={styles.floorSlider}
-            minimumValue={1}
-            maximumValue={50}
-            step={1}
-            value={parseInt(newFloor) || 1}
-            onValueChange={(value) => setNewFloor(String(Math.round(value)))}
-            minimumTrackTintColor={AppTheme.accentDeep}
-            maximumTrackTintColor={AppTheme.border}
-            thumbTintColor={AppTheme.accentDeep}
-          />
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.chipScroll}
-          >
-            {floorPresets.map((floor) => {
-              const active = newFloor === floor;
-              return (
-                <TouchableOpacity
-                  key={floor}
-                  style={[styles.choiceChip, active && styles.choiceChipActive]}
-                  onPress={() => setNewFloor(floor)}
-                >
-                  <Text style={[styles.choiceChipText, active && styles.choiceChipTextActive]}>
-                    {floor}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        </View>
-      );
-    }
-
-    if (sectionId === 'priority') {
-      return (
-        <View key="priority">
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.addSectionLabel}>優先度</Text>
-          </View>
-          <View style={styles.chipRow}>
-            {(Object.keys(PRIORITY_CONFIG) as Priority[]).map((p) => {
-              const active = newPriority === p;
-              const cfg = PRIORITY_CONFIG[p];
-              return (
-                <TouchableOpacity
-                  key={p}
-                  onPress={() => setNewPriority(p)}
-                  style={[
-                    styles.choiceChip,
-                    { borderColor: cfg.color },
-                    active && { backgroundColor: cfg.color, borderColor: cfg.color },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.priorityDot,
-                      { backgroundColor: active ? AppTheme.white : cfg.color },
-                    ]}
-                  />
-                  <Text style={[styles.choiceChipText, active && styles.choiceChipTextActive]}>
-                    {cfg.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-      );
-    }
-
-    if (sectionId === 'category') {
-      return (
-        <View key="category">
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.addSectionLabel}>類別</Text>
-          </View>
-          <View style={styles.chipRow}>
-            {(Object.keys(CATEGORY_CONFIG) as CategoryKey[]).map((key) => {
-              const cfg = CATEGORY_CONFIG[key];
-              const active = newCategory === key;
-              return (
-                <TouchableOpacity
-                  key={key}
-                  onPress={() => setNewCategory(key)}
-                  style={[
-                    styles.choiceChip,
-                    active && { backgroundColor: cfg.color, borderColor: cfg.color },
-                  ]}
-                >
-                  <Ionicons
-                    name={cfg.icon}
-                    size={15}
-                    color={active ? AppTheme.white : cfg.color}
-                  />
-                  <Text style={[styles.choiceChipText, active && styles.choiceChipTextActive]}>
-                    {cfg.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-      );
-    }
-
-    if (sectionId.startsWith('cg:')) {
-      const groupId = sectionId.slice(3);
-      if (hiddenGroupIds.includes(groupId)) return null;
-      const group = customGroups.find((g) => g.id === groupId);
-      if (!group) return null;
-      return (
-        <View key={sectionId}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.addSectionLabel}>{group.title}</Text>
-            <TouchableOpacity
-              onPress={() => setEditingGroupId(group.id)}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <Text style={styles.manageLabel}>管理</Text>
-            </TouchableOpacity>
-          </View>
-          <View style={styles.chipRow}>
-            {group.options.map((opt) => {
-              const active = newCustomValues[group.id] === opt;
-              return (
-                <TouchableOpacity
-                  key={opt}
-                  onPress={() =>
-                    setNewCustomValues((prev) => ({
-                      ...prev,
-                      [group.id]: active ? '' : opt,
-                    }))
-                  }
-                  style={[
-                    styles.choiceChip,
-                    active && { backgroundColor: group.color, borderColor: group.color },
-                  ]}
-                >
-                  <Text style={[styles.choiceChipText, active && styles.choiceChipTextActive]}>
-                    {opt}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-            {group.options.length === 0 && (
-              <Text style={styles.presetEmptyText}>還沒有項目，點「管理」新增</Text>
-            )}
-          </View>
-        </View>
-      );
-    }
-
-    return null;
-  };
-
-  const handleSaveFloorPresets = async (newPresets: string[]) => {
-    setFloorPresets(newPresets);
-    await AsyncStorage.setItem(FLOOR_PRESETS_KEY, JSON.stringify(newPresets));
-  };
-
-  const changeMonth = (delta: number) => {
-    let newMonth = calendarMonth + delta;
-    let newYear = calendarYear;
-    if (newMonth < 0) {
-      newMonth = 11;
-      newYear -= 1;
-    } else if (newMonth > 11) {
-      newMonth = 0;
-      newYear += 1;
-    }
-    setCalendarMonth(newMonth);
-    setCalendarYear(newYear);
-  };
-
-  const onWeekScrollEnd = (e: any) => {
-    const positionIndex = Math.round(e.nativeEvent.contentOffset.x / SCREEN_W);
-    const weekOffset = weekPages[positionIndex] ?? (positionIndex - initialPageIndex);
-    const newMonday = addDays(baseMonday, weekOffset * 7);
-    setCurrentMonday(newMonday);
-  };
-
   const todayStr = getLocalDateString(new Date());
 
-  const pendingTodos = todos.filter((t) => !t.completed).sort((a, b) => {
+  const visibleTodos = focusedTodoId ? todos.filter(todo => todo.id === focusedTodoId) : todos;
+  const pendingTodos = visibleTodos.filter((t) => !t.completed).sort((a, b) => {
     const aOverdue = !!a.dueDate && a.dueDate < todayStr;
     const bOverdue = !!b.dueDate && b.dueDate < todayStr;
     if (aOverdue !== bOverdue) return aOverdue ? -1 : 1;
@@ -2526,379 +1588,302 @@ export default function TodoScreen() {
     return b.createdAt - a.createdAt;
   });
 
-  const completedTodos = todos.filter((t) => t.completed).sort((a, b) => b.createdAt - a.createdAt);
+  const completedTodos = visibleTodos.filter((t) => t.completed).sort((a, b) => b.createdAt - a.createdAt);
+  const allTodoCardsExpanded = todos.length > 0 && todos.every((todo) => expandedTodoIds.has(todo.id));
+  const allTodoCardsCollapsed = todos.every((todo) => !expandedTodoIds.has(todo.id));
+
+  const selectCreationMode = (mode: EntryCreationMode) => {
+    if (mode === creationMode) return;
+    setCreationMode(mode);
+    setAiDraftReady(false);
+    setAiResultMessage('');
+    void Haptics.selectionAsync();
+  };
+
+  const handleTodoCardLayout = useCallback((todoId: string, y: number) => {
+    if (todoId !== pendingFocusTodoId) return;
+    requestAnimationFrame(() => {
+      mainScrollRef.current?.scrollTo({ y: Math.max(0, y + 42), animated: true });
+    });
+    setPendingFocusTodoId(null);
+  }, [pendingFocusTodoId]);
+
+  const handleCreateSubmit = () => {
+    if (!newText.trim() || incomingSource || applyingSourceRef.current) return;
+    if (creationMode === 'ai' && !aiDraftReady) {
+      void runAiAnalysis(newText);
+      return;
+    }
+    handleAdd();
+  };
+
+  const openOriginalMemo = (memoId: string) => {
+    router.navigate({ pathname: '/voice_log', params: { memoId, fromCalendar: '' } });
+  };
+  const openLibraryPhoto = (photoId: string) => router.navigate({ pathname: '/image_library', params: { photoId } });
+
+  const activeTodoPhotoEditorState = photoEditorTarget
+    ? todos.find((todo) => todo.id === photoEditorTarget.todoId)
+      ?.photoEditorStates?.[photoEditorTarget.uri]
+    : undefined;
 
   return (
     <IosScreen>
-    <KeyboardAvoidingView
-      style={{ flex: 1 }}
-      // iOS：padding 頂起底部輸入列；Android：app.json 已設 softwareKeyboardLayoutMode=resize
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={0}
-    >
-      
-      <View style={styles.dateSelectorContainer}>
+      <View style={styles.screenBody}>
         <IosNavBar
           title="AI 待辦事項"
-          subtitle={newDueDate ? `新待辦期限：${formatShortDate(newDueDate)}` : '新待辦尚未設定期限'}
-          showBorder={false}
-        />
-
-        <View style={styles.dateHeaderRow}>
-          <Text style={styles.dateRangeLabel}>{formatWeekRange(currentMonday)}</Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-            {newDueDate && (
-              <TouchableOpacity onPress={() => setNewDueDate(null)}>
-                <Text style={styles.clearDateLabel}>清除期限</Text>
-              </TouchableOpacity>
-            )}
-            <TouchableOpacity
-              onPress={() => {
-                const t = new Date();
-                setCalendarYear(t.getFullYear());
-                setCalendarMonth(t.getMonth());
-                setShowDueDateCalendar(true);
-              }}
+          subtitle={focusedTodoId ? undefined : pendingTodos.length > 0 ? `${pendingTodos.length} 項待辦等待處理` : '目前沒有未完成待辦'}
+          right={(
+            <IosNavIconButton
+              onPress={() => setShowTagManager(true)}
+              accessibilityLabel="管理待辦標籤顏色"
             >
-              <Text style={styles.calendarButtonText}>📅</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        <FlatList
-          data={weekPages}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          initialScrollIndex={initialPageIndex}
-          getItemLayout={(_, i) => ({ length: SCREEN_W, offset: SCREEN_W * i, index: i })}
-          onMomentumScrollEnd={onWeekScrollEnd}
-          keyExtractor={(item) => String(item)}
-          renderItem={({ item }) => {
-            const weekStart = addDays(baseMonday, item * 7);
-            const days = getWeekDays(weekStart);
-            return (
-              <View style={[styles.weekPage, { width: SCREEN_W }]}>
-                {days.map((d) => {
-                  const dateStr = getLocalDateString(d);
-                  const isSelected = dateStr === newDueDate;
-                  const isToday = dateStr === todayStr;
-                  return (
-                    <TouchableOpacity
-                      key={dateStr}
-                      style={styles.dateItem}
-                      onPress={() => setNewDueDate((prev) => (prev === dateStr ? null : dateStr))}
-                    >
-                      <Text style={styles.dayOfWeekText}>{getDayOfWeekStr(d)}</Text>
-                      <View style={[styles.dayCircle, isSelected && styles.dayCircleSelected]}>
-                        <Text
-                          style={[
-                            styles.dayNumberText,
-                            isSelected && styles.dayNumberTextSelected,
-                            (!isSelected && isToday) && { color: AppTheme.accentStrong },
-                          ]}
-                        >
-                          {d.getDate()}
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            );
-          }}
+              <Ionicons name="color-palette-outline" size={22} color={AppTheme.accent} />
+            </IosNavIconButton>
+          )}
         />
-      </View>
+        {!!focusedTodoId && <View style={styles.calendarFocusBar}>
+          <Text style={styles.sectionTitle}>從日曆開啟</Text>
+          <TouchableOpacity accessibilityRole="button" onPress={() => router.setParams({ todoId: '' })}
+            style={styles.calendarFocusAction}>
+            <Text style={styles.memoSourceLinkText}>顯示全部待辦</Text>
+          </TouchableOpacity>
+        </View>}
 
       <ScrollView
+        ref={mainScrollRef}
         style={styles.mainScroll}
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomInset + 20 }]}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: ENTRY_COMPOSER_DOCK_HEIGHT + bottomInset + 20 },
+        ]}
         keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         keyboardDismissMode="interactive"
       >
-        {/* 建立待辦：AI 輸入置頂，詳細欄位按需展開 */}
-        <View style={styles.addCard}>
-          <View style={styles.addCardHeader}>
-            <View style={styles.aiTitleRow}>
-              <View style={styles.aiIconBadge}>
-                <Ionicons name="sparkles" size={16} color={AppTheme.white} />
-              </View>
-              <View>
-                <Text style={styles.cardSectionTitle}>AI 建立待辦</Text>
-                <Text style={styles.aiSubtitle}>同一個輸入框可直接新增，也能交給 AI 整理</Text>
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.todoInputLabelRow}>
-            <Text style={styles.todoInputLabel}>待辦內容</Text>
-            <Text style={styles.todoInputMeta}>必填</Text>
-          </View>
-          <View style={styles.inputWithFastButton}>
-            <TextInput
-              style={[styles.todoInput, styles.fastInputField]}
-              placeholder="直接輸入待辦，或描述整件事情後按「AI 整理」"
-              placeholderTextColor={AppTheme.textMuted}
-              value={newText}
-              onChangeText={(text) => {
-                setNewText(text);
-                if (aiResultMessage) setAiResultMessage('');
-              }}
-              multiline
-              maxLength={1200}
-            />
-            <TouchableOpacity
-              style={styles.fieldFastInputButton}
-              onPress={() => openFastInput('todo')}
-              accessibilityLabel="快速輸入待辦內容"
-            >
-              <Ionicons name="flash" size={18} color={AppTheme.accentSoft} />
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.aiActionRow}>
-            <TouchableOpacity
-              style={[styles.aiVoiceButton, recorderState.isRecording && styles.aiVoiceButtonRecording]}
-              onPress={recorderState.isRecording ? stopAiRecording : startAiRecording}
-              disabled={!!aiProcessingLabel}
-              accessibilityLabel={recorderState.isRecording ? '結束語音輸入' : '開始語音輸入'}
-            >
-              <Ionicons name={recorderState.isRecording ? 'stop' : 'mic'} size={19} color={recorderState.isRecording ? AppTheme.white : AppTheme.accentSoft} />
-              <Text style={[styles.aiVoiceButtonText, recorderState.isRecording && { color: AppTheme.white }]}>
-                {recorderState.isRecording ? '結束並分析' : '語音輸入'}
-              </Text>
-            </TouchableOpacity>
-
-            {aiProcessingLabel ? (
-              <TouchableOpacity style={styles.aiCancelButton} onPress={cancelAiProcessing} accessibilityLabel="取消 AI 分析">
-                <ActivityIndicator size="small" color={AppTheme.textSecondary} />
-                <Text style={styles.aiCancelButtonText}>取消</Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                style={[styles.aiAnalyzeButton, !newText.trim() && styles.aiAnalyzeButtonDisabled]}
-                onPress={() => runAiAnalysis(newText)}
-                disabled={!newText.trim() || recorderState.isRecording}
-                accessibilityLabel="讓 AI 整理待辦"
-              >
-                <Ionicons name="sparkles" size={17} color={AppTheme.white} />
-                <Text style={styles.aiAnalyzeButtonText}>AI 整理</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {recorderState.isRecording && (
-            <View style={styles.recordingStatusRow}>
-              <View style={styles.recordingDot} />
-              <Text style={styles.recordingStatusText}>正在錄音，完成後按「結束並分析」</Text>
-            </View>
-          )}
-          {!!aiProcessingLabel && <Text selectable style={styles.aiStatusText}>{aiProcessingLabel}</Text>}
-          {!!aiResultMessage && <Text selectable style={styles.aiResultText}>{aiResultMessage}</Text>}
-
-          <TouchableOpacity
-            style={styles.createOptionsToggle}
-            onPress={() => setShowCreateOptions((visible) => !visible)}
-            accessibilityLabel={showCreateOptions ? '收合照片與備註' : '展開照片與備註'}
-          >
-            <View style={styles.createOptionsToggleLeft}>
-              <Ionicons name="options-outline" size={18} color={AppTheme.textSecondary} />
-              <View>
-                <Text style={styles.createOptionsToggleTitle}>照片與備註</Text>
-                <Text style={styles.createOptionsToggleMeta}>
-                  {newPhotoUris.length > 0 ? `${newPhotoUris.length} 張照片` : '尚未加入照片'}
-                  {newNote.trim() ? ' · 已填備註' : ''}
-                </Text>
-              </View>
-            </View>
-            <Ionicons name={showCreateOptions ? 'chevron-up' : 'chevron-down'} size={18} color={AppTheme.textMuted} />
-          </TouchableOpacity>
-
-          {showCreateOptions && (
-            <View style={styles.createOptionsBody}>
-              {createFormSectionOrder.map((secId) => renderFormSection(secId))}
-            </View>
-          )}
-
-          <TouchableOpacity
-            style={[styles.addTodoButton, !newText.trim() && styles.addTodoButtonDisabled]}
-            disabled={!newText.trim() || !!aiProcessingLabel || recorderState.isRecording}
-            onPress={handleAdd}
-            accessibilityLabel="新增到待辦清單"
-          >
-            <Ionicons name="add-circle" size={21} color={AppTheme.white} />
-            <Text style={styles.addTodoButtonText}>新增到待辦清單</Text>
-          </TouchableOpacity>
-        </View>
-
         {/* 待辦清單 */}
-        <View style={styles.listSection}>
+        {(!focusedTodoId || completedTodos.length === 0) && <View style={styles.listSection}>
           <View style={styles.listHeaderRow}>
             <Text style={styles.sectionTitle}>待辦事項（{pendingTodos.length}）</Text>
-            <TouchableOpacity style={styles.copyAllButton} onPress={handleCopyAllTodos} accessibilityLabel="複製全部待辦事項">
-              <Ionicons name="copy-outline" size={16} color={AppTheme.accentSoft} />
-              <Text style={styles.copyAllButtonText}>複製全部</Text>
-            </TouchableOpacity>
+            {!focusedTodoId && <ListBulkActions
+              itemCount={todos.length}
+              allExpanded={allTodoCardsExpanded}
+              allCollapsed={allTodoCardsCollapsed}
+              onExpandAll={expandAllTodos}
+              onCollapseAll={collapseAllTodos}
+              onCopyAll={handleCopyAllTodos}
+            />}
           </View>
           {pendingTodos.length === 0 ? (
-            <View style={styles.emptyState}>
-              <Ionicons name="checkmark-done-circle-outline" size={40} color={AppTheme.border} />
-              <Text style={styles.emptyStateText}>目前沒有待辦事項{'\n'}使用上方輸入框建立第一筆吧</Text>
-            </View>
+            <AppEmptyState
+              icon="checkmark-done-circle-outline"
+              title={focusedTodoId ? loaded ? '找不到這筆待辦' : '正在讀取待辦…' : '目前沒有待辦事項'}
+              message={focusedTodoId ? undefined : '點下方「新增待辦」建立第一筆'}
+            />
           ) : (
             pendingTodos.map((todo) => (
               <TodoCard
                 key={todo.id}
                 todo={todo}
                 customGroups={customGroups}
+                tagColorMap={tagColorMap}
+                priorityColorMap={tagColorMap}
+                expanded={expandedTodoIds.has(todo.id)}
+                highlighted={highlightedTodoId === todo.id}
+                onToggleExpanded={toggleTodoExpanded}
                 onToggle={handleToggle}
                 onEdit={setEditingTodo}
                 onDelete={handleDelete}
                 onCopy={handleCopyTodo}
-                onOpenPhoto={setPreviewPhotoUri}
+                onOpenMemo={openOriginalMemo}
+                onOpenLibraryPhoto={openLibraryPhoto}
+                onOpenPhoto={(todoId, uri) => setPreviewPhotoTarget({ todoId, uri })}
+                onLayout={handleTodoCardLayout}
               />
             ))
           )}
-        </View>
+        </View>}
 
         {/* 已完成 */}
         {completedTodos.length > 0 && (
           <View style={styles.listSection}>
-            <TouchableOpacity style={styles.collapseHeader} onPress={() => setShowCompleted((v) => !v)}>
+            {!focusedTodoId && <TouchableOpacity style={styles.collapseHeader} onPress={() => setShowCompleted((v) => !v)}>
               <Text style={styles.sectionTitle}>已完成（{completedTodos.length}）</Text>
               <Ionicons name={showCompleted ? 'chevron-up' : 'chevron-down'} size={18} color={AppTheme.textMuted} />
-            </TouchableOpacity>
-            {showCompleted &&
+            </TouchableOpacity>}
+            {(showCompleted || !!focusedTodoId) &&
               completedTodos.map((todo) => (
                 <TodoCard
                   key={todo.id}
                   todo={todo}
                   customGroups={customGroups}
+                  tagColorMap={tagColorMap}
+                  priorityColorMap={tagColorMap}
+                  expanded={expandedTodoIds.has(todo.id)}
+                  highlighted={highlightedTodoId === todo.id}
+                  onToggleExpanded={toggleTodoExpanded}
                   onToggle={handleToggle}
                   onEdit={setEditingTodo}
                   onDelete={handleDelete}
                   onCopy={handleCopyTodo}
-                  onOpenPhoto={setPreviewPhotoUri}
+                  onOpenMemo={openOriginalMemo}
+                  onOpenLibraryPhoto={openLibraryPhoto}
+                  onOpenPhoto={(todoId, uri) => setPreviewPhotoTarget({ todoId, uri })}
+                  onLayout={handleTodoCardLayout}
                 />
               ))}
           </View>
         )}
       </ScrollView>
 
-      <EditTodoModal
-        visible={!!editingTodo}
-        todo={editingTodo}
-        customGroups={visibleCustomGroups}
-        floorPresets={floorPresets}
-        onSave={handleUpdateTodo}
-        onClose={() => setEditingTodo(null)}
-        onPreviewPhoto={setPreviewPhotoUri}
-      />
-
-      {/* 照片全螢幕預覽 */}
-      <Modal
-        visible={!!previewPhotoUri}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setPreviewPhotoUri(null)}
-      >
-        <View style={styles.photoPreviewOverlay}>
-          <TouchableOpacity
-            style={styles.photoPreviewClose}
-            onPress={() => setPreviewPhotoUri(null)}
-          >
-            <Ionicons name="close" size={28} color={AppTheme.white} />
-          </TouchableOpacity>
-          {previewPhotoUri ? (
-            <Image source={{ uri: previewPhotoUri }} style={styles.photoPreviewImage} contentFit="contain" />
-          ) : null}
-        </View>
-      </Modal>
-
-      <Modal
-        visible={showFastInputModal}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setShowFastInputModal(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.fastInputModalOverlay}
-        >
-          <View style={[styles.fastInputModalContent, { paddingBottom: Math.max(bottomInset, 20) }]}>
-            <View style={styles.fastInputModalHeader}>
-              <TouchableOpacity
-                style={styles.fastInputUndoButton}
-                onPress={undoFastInput}
-                disabled={fastInputHistory.length === 0}
-                accessibilityLabel="復原快速輸入"
-              >
-                <Ionicons
-                  name="arrow-undo"
-                  size={21}
-                  color={fastInputHistory.length > 0 ? AppTheme.accentSoft : AppTheme.textMuted}
-                />
+      <EntryComposerSheet
+        ref={createSheetRef}
+        title="新增待辦"
+        inputLabel="待辦內容"
+        placeholder="輸入需要處理的工作…"
+        submitLabel="新增到待辦清單"
+        submitBlocked={!!incomingSource}
+        value={newText}
+        maxLength={1200}
+        bottomInset={bottomInset}
+        mode={creationMode}
+        aiReady={aiDraftReady}
+        aiHint="整理主旨、備註、標籤與期限，確認後再新增。"
+        recording={recorderState.isRecording}
+        busyMessage={aiProcessingLabel || (isApplyingSource ? '正在帶入來源資料…' : null)}
+        resultMessage={aiResultMessage}
+        photos={newPhotoUris}
+        photoLimit={MAX_TODO_PHOTOS}
+        context={incomingSource && hasDraft ? (
+          <View style={styles.memoDraftNotice}>
+            <Text style={styles.memoSourceLinkText}>目前已有待辦草稿</Text>
+            <Text style={styles.memoDraftNoticeText}>請選擇要帶入{incomingSource.kind === 'memo' ? '這筆備忘錄' : '這張照片'}，或繼續原本的草稿。</Text>
+            <View style={styles.chipRow}>
+              <TouchableOpacity style={styles.choiceChip} accessibilityRole="button" disabled={isApplyingSource}
+                onPress={() => setIncomingSource(null)}>
+                <Text style={styles.choiceChipText}>保留目前草稿</Text>
               </TouchableOpacity>
-              <Text style={styles.fastInputModalTitle}>
-                {fastInputTarget === 'todo' ? '⚡ 快速輸入待辦內容' : '⚡ 快速輸入備註'}
-              </Text>
-              <TouchableOpacity
-                style={styles.fastInputCloseButton}
-                onPress={() => setShowFastInputModal(false)}
-                accessibilityLabel="關閉快速輸入"
-              >
-                <Ionicons name="close" size={22} color={AppTheme.text} />
+              <TouchableOpacity style={styles.choiceChip} accessibilityRole="button"
+                disabled={!!aiProcessingLabel || recorderState.isRecording || isApplyingSource}
+                onPress={() => void applyDraftSource(incomingSource, newPhotoUris)}>
+                <Text style={styles.memoSourceLinkText}>帶入並取代草稿</Text>
               </TouchableOpacity>
-            </View>
-
-            <View style={styles.fastInputPreviewArea}>
-              <ClearableTextInput
-                style={styles.fastInputPreviewInput}
-                value={fastInputValue}
-                onChangeText={updateFastInputValue}
-                multiline
-                placeholder="點選下方標籤快速輸入…"
-                placeholderTextColor={AppTheme.textMuted}
-              />
-            </View>
-
-            <View style={styles.fastInputPanelBody}>
-              <FastInputPanel
-                siteCategories={fastInputCategories}
-                onAppend={appendFastInputText}
-                onToggleCategory={toggleFastInputCategory}
-                onUpdateCategories={updateFastInputCategories}
-                currentText={fastInputValue}
-                reportDate={newDueDate || getLocalDateString(new Date())}
-                onSelectDate={setNewDueDate}
-                projectName=""
-                onSelectProject={() => {}}
-                defaultFloor={newFloor || '12'}
-                rememberLastFloor
-              />
             </View>
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        ) : source || sourceMessage ? (
+          <View style={styles.memoDraftNotice}>
+            {source && <Text style={styles.memoSourceLinkText}>{source.kind === 'memo' ? '來源備忘錄已帶入' : '資料庫照片已附上'}</Text>}
+            <Text accessibilityLiveRegion="polite" style={styles.memoDraftNoticeText}>
+              {sourceMessage || (source?.kind === 'memo' && source.memo.photoUris?.length
+                ? '儲存後可從待辦查看原備忘錄及其照片。'
+                : '可改寫主旨，並在下方選擇期限。')}
+            </Text>
+          </View>
+        ) : undefined}
+        onChangeText={(text) => { setNewText(text); if (aiResultMessage) setAiResultMessage(''); }}
+        onModeChange={selectCreationMode}
+        onFastInput={() => openFastInput('todo')}
+        onRecord={() => { if (recorderState.isRecording) void stopAiRecording(); else void startAiRecording(); }}
+        onCancelRecording={() => void cancelTodoRecording()}
+        onCancelProcessing={cancelAiProcessing}
+        onAddPhoto={pickTodoPhotos}
+        onRemovePhoto={removeNewPhoto}
+        onPreviewPhoto={(uri) => { Keyboard.dismiss(); setPreviewPhotoTarget({ uri }); }}
+        onSubmit={handleCreateSubmit}
+      >
+        <EntryCreateFields order={createFormSectionOrder}
+          due={newDueDate} setDue={setNewDueDate} note={newNote} setNote={setNewNote}
+          quickNote={() => openFastInput('note')} floor={newFloor} setFloor={setNewFloor} floorPresets={floorPresets}
+          onManage={() => setShowTagManager(true)}
+          tags={availableTags.map(tag => ({
+            key: tag, label: tag, color: getTagColor(tag, tagColorMap), selected: newTags.includes(tag),
+            onPress: () => setNewTags(prev => prev.includes(tag) ? prev.filter(item => item !== tag) : [...prev, tag]),
+          }))}
+          priorities={Object.entries(PRIORITY_CONFIG).map(([key, { label }]) => ({
+            key, label: label + '優先', color: getTodoPriorityColor(key as Priority, tagColorMap),
+            selected: newPriority === key, onPress: () => setNewPriority(key as Priority),
+          }))} />
+      </EntryComposerSheet>
 
-      <CalendarModal
-        visible={showDueDateCalendar}
-        year={calendarYear}
-        month={calendarMonth}
-        selectedDate={newDueDate || todayStr}
-        onSelect={(dateStr: string) => {
-          setNewDueDate(dateStr);
-          setShowDueDateCalendar(false);
-          const [y, m, d] = dateStr.split('-').map(Number);
-          setCurrentMonday(getMondayOfWeek(new Date(y, m - 1, d)));
-        }}
-        onClose={() => setShowDueDateCalendar(false)}
-        onChangeMonth={changeMonth}
+      {editingTodo && <EditTodoModal
+        key={editingTodo.id}
+        todo={editingTodo}
+        availableTags={availableTags}
+        tagColorMap={tagColorMap}
+        onSave={handleUpdateTodo}
+        onClose={() => setEditingTodo(null)}
+      />}
+
+      <EditablePhotoPreviewModal
+        uri={previewPhotoTarget?.uri}
+        photoUris={previewPhotoTarget?.todoId
+          ? todos.find((todo) => todo.id === previewPhotoTarget.todoId)?.photoUris
+          : newPhotoUris}
+        onClose={() => setPreviewPhotoTarget(null)}
+        onEdit={previewPhotoTarget?.todoId ? openTodoPhotoEditor : undefined}
       />
 
-    </KeyboardAvoidingView>
+      <PhotoEditorModal
+        visible={!!photoEditorTarget}
+        uri={activeTodoPhotoEditorState?.baseUri || photoEditorTarget?.uri || ''}
+        width={activeTodoPhotoEditorState?.width || 1600}
+        height={activeTodoPhotoEditorState?.height || 1200}
+        initialAnnotations={activeTodoPhotoEditorState?.annotations}
+        onCancel={() => setPhotoEditorTarget(null)}
+        onSave={handleTodoPhotoEditorSave}
+      />
+
+
+      <TagManagerModal
+        visible={showTagManager}
+        subtitle="新增、刪除或調整顏色，既有待辦會同步更新"
+        tags={availableTags}
+        priorities={(Object.keys(PRIORITY_CONFIG) as Priority[]).map((priority) => ({
+          key: TODO_PRIORITY_COLOR_KEYS[priority],
+          label: `${PRIORITY_CONFIG[priority].label}優先度`,
+          color: getTodoPriorityColor(priority, tagColorMap),
+        }))}
+        newTagName={newTagName}
+        newTagColor={newTagColor}
+        getTagColor={(tag) => getTagColor(tag, tagColorMap)}
+        onClose={() => setShowTagManager(false)}
+        onNewTagNameChange={setNewTagName}
+        onNewTagColorChange={setNewTagColor}
+        onAddTag={addTodoTag}
+        onDeleteTag={confirmDeleteTodoTag}
+        onColorChange={(key, color) => {
+          setTagColorMap((current) => ({ ...current, [key]: color }));
+        }}
+      />
+
+
+      <EntryFastInputModal
+        visible={showFastInputModal}
+        title={fastInputTarget === 'todo' ? '快速輸入待辦內容' : '快速輸入備註'}
+        bottomInset={bottomInset}
+        value={fastInputValue}
+        canUndo={fastInputHistory.length > 0}
+        onChange={updateFastInputValue}
+        onUndo={undoFastInput}
+        onClose={() => setShowFastInputModal(false)}
+      >
+        <FastInputPanel
+          siteCategories={fastInputCategories}
+          onAppend={appendFastInputText}
+          onToggleCategory={toggleFastInputCategory}
+          onUpdateCategories={updateFastInputCategories}
+          currentText={fastInputValue}
+          reportDate={newDueDate || getLocalDateString(new Date())}
+          onSelectDate={setNewDueDate}
+          projectName=""
+          onSelectProject={() => {}}
+          defaultFloor={newFloor || '12'}
+          rememberLastFloor
+        />
+      </EntryFastInputModal>
+
+      </View>
     </IosScreen>
   );
 }
@@ -2911,9 +1896,25 @@ const CARD_RADIUS = 14;
 const CTRL_RADIUS = 12;
 
 const styles = StyleSheet.create({
+  calendarFocusBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    backgroundColor: AppTheme.surface, paddingHorizontal: 16 },
+  calendarFocusAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  screenBody: {
+    flex: 1,
+  },
   mainScroll: {
     flex: 1,
   },
+  memoSourceLink: {
+    alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingHorizontal: 9, minHeight: 42, borderRadius: 9, backgroundColor: AppTheme.accentMuted,
+  },
+  memoSourceLinkText: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '700' },
+  memoDraftNotice: {
+    padding: 10, gap: 5, borderRadius: 10, backgroundColor: AppTheme.card,
+    borderWidth: 1, borderColor: AppTheme.borderMuted,
+  },
+  memoDraftNoticeText: { color: AppTheme.textSecondary, fontSize: 13, lineHeight: 18 },
   scrollContent: {
     paddingBottom: 20,
     paddingTop: 4,
@@ -2961,8 +1962,8 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   groupActionBtn: {
-    minWidth: 36,
-    minHeight: 36,
+    minWidth: 44,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2979,30 +1980,42 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     marginTop: 2,
   },
-  addCardHint: {
-    fontSize: 12,
-    color: AppTheme.textMuted,
-    fontWeight: '500',
-    marginBottom: 4,
-    lineHeight: 17,
-  },
   dateSelectorContainer: {
     backgroundColor: AppTheme.bg,
-    paddingBottom: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: AppTheme.borderMuted,
+    paddingTop: 7,
+    paddingBottom: 3,
+    borderRadius: CTRL_RADIUS,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.borderMuted,
+    overflow: 'hidden',
+  },
+  dateHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  calendarButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: AppTheme.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.border,
+    borderCurve: 'continuous',
   },
   dateHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: PAGE_PAD,
-    marginBottom: 6,
-    minHeight: 32,
+    paddingHorizontal: 10,
+    marginBottom: 3,
+    minHeight: 25,
   },
   dateRangeLabel: { fontSize: 14, fontWeight: '600', color: AppTheme.textSecondary },
   clearDateLabel: { fontSize: 13, color: AppTheme.danger, fontWeight: '600' },
-  calendarButtonText: { fontSize: 20, paddingHorizontal: 4, paddingVertical: 2 },
   weekPage: {
     flexDirection: 'row',
     justifyContent: 'space-around',
@@ -3015,6 +2028,7 @@ const styles = StyleSheet.create({
     color: AppTheme.textMuted,
     fontWeight: '600',
     marginBottom: 4,
+    textAlign: 'center',
   },
   dayCircle: {
     width: 36,
@@ -3024,7 +2038,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   dayCircleSelected: { backgroundColor: AppTheme.accentStrong },
-  dayNumberText: { fontSize: 15, fontWeight: '600', color: AppTheme.textSecondary },
+  dayNumberText: { fontSize: 15, fontWeight: '600', color: AppTheme.textSecondary, textAlign: 'center' },
   dayNumberTextSelected: { color: AppTheme.textOnAccent },
 
   // —— 卡片通用 ——
@@ -3043,7 +2057,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   summaryPercentRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-  summaryPercent: { fontSize: 32, fontWeight: '800', color: AppTheme.accentStrong },
+  summaryPercent: { fontSize: 32, fontWeight: '800', color: AppTheme.accent },
   summarySubtext: { fontSize: 14, color: AppTheme.textSecondary, fontWeight: '600' },
   settingsLinkBtn: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   progressTrack: {
@@ -3053,40 +2067,9 @@ const styles = StyleSheet.create({
     marginTop: 12,
     overflow: 'hidden',
   },
-  progressFill: { height: 8, backgroundColor: AppTheme.accentStrong, borderRadius: 4 },
+  progressFill: { height: 8, backgroundColor: AppTheme.primaryFill, borderRadius: 4 },
   summaryDetail: { fontSize: 13, color: AppTheme.textMuted, marginTop: 10 },
 
-  addCard: {
-    backgroundColor: AppTheme.card,
-    marginHorizontal: PAGE_PAD,
-    marginTop: 12,
-    padding: 16,
-    borderRadius: CARD_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: AppTheme.borderMuted,
-    borderCurve: 'continuous',
-  },
-  aiTitleRow: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  aiIconBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: AppTheme.accentDeep,
-    borderCurve: 'continuous',
-  },
-  aiSubtitle: {
-    color: AppTheme.textMuted,
-    fontSize: 11,
-    lineHeight: 16,
-    paddingTop: 1,
-  },
   todoInputLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3104,7 +2087,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   todoInput: {
-    minHeight: 92,
+    minHeight: 72,
     maxHeight: 160,
     borderRadius: 14,
     borderWidth: 1,
@@ -3137,163 +2120,6 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.border,
     borderCurve: 'continuous',
   },
-  aiActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingTop: 10,
-  },
-  aiVoiceButton: {
-    flex: 1,
-    minHeight: CTRL_H,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-    backgroundColor: AppTheme.bg,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    borderCurve: 'continuous',
-  },
-  aiVoiceButtonRecording: {
-    backgroundColor: AppTheme.danger,
-    borderColor: AppTheme.danger,
-  },
-  aiVoiceButtonText: {
-    color: AppTheme.accentSoft,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  aiAnalyzeButton: {
-    flex: 1,
-    minHeight: CTRL_H,
-    borderRadius: 12,
-    backgroundColor: AppTheme.accentDeep,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    borderCurve: 'continuous',
-  },
-  aiAnalyzeButtonDisabled: {
-    opacity: 0.4,
-  },
-  aiAnalyzeButtonText: {
-    color: AppTheme.white,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  aiCancelButton: {
-    flex: 1,
-    minHeight: CTRL_H,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-    backgroundColor: AppTheme.bg,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-  },
-  aiCancelButtonText: {
-    color: AppTheme.textSecondary,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  recordingStatusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingTop: 9,
-  },
-  recordingDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: AppTheme.danger,
-  },
-  recordingStatusText: {
-    color: AppTheme.textSecondary,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  aiStatusText: {
-    color: AppTheme.textSecondary,
-    fontSize: 12,
-    lineHeight: 18,
-    paddingTop: 8,
-  },
-  aiResultText: {
-    color: AppTheme.success,
-    fontSize: 12,
-    lineHeight: 18,
-    fontWeight: '700',
-    paddingTop: 8,
-  },
-  createOptionsToggle: {
-    minHeight: 54,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginTop: 12,
-    borderRadius: 12,
-    backgroundColor: AppTheme.bg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: AppTheme.border,
-    borderCurve: 'continuous',
-  },
-  createOptionsToggleLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-  },
-  createOptionsToggleTitle: {
-    color: AppTheme.textSecondary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  createOptionsToggleMeta: {
-    color: AppTheme.textMuted,
-    fontSize: 11,
-    paddingTop: 2,
-  },
-  createOptionsBody: {
-    paddingTop: 2,
-  },
-  addTodoButton: {
-    minHeight: 50,
-    marginTop: 14,
-    borderRadius: 13,
-    backgroundColor: AppTheme.accentDeep,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    borderCurve: 'continuous',
-  },
-  addTodoButtonDisabled: {
-    backgroundColor: AppTheme.border,
-    opacity: 0.65,
-  },
-  addTodoButtonText: {
-    color: AppTheme.white,
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  cardSectionTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: AppTheme.accentSoft,
-  },
-  addCardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
   orderHint: {
     fontSize: 12,
     color: AppTheme.textMuted,
@@ -3324,8 +2150,8 @@ const styles = StyleSheet.create({
     color: AppTheme.text,
   },
   orderBtn: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: 10,
     backgroundColor: AppTheme.bg,
     borderWidth: 1,
@@ -3413,27 +2239,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 0,
   },
-  /** ± 按鈕與輸入框同高 */
-  stepBtn: {
-    backgroundColor: AppTheme.accentDeep,
-    minWidth: CTRL_H,
-    height: CTRL_H,
-    borderRadius: CTRL_RADIUS,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-  },
-  stepBtnText: {
-    color: AppTheme.textOnAccent,
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  floorSlider: {
-    width: '100%',
-    height: 36,
-    marginTop: 4,
-  },
-
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -3583,23 +2388,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  copyAllButton: {
-    minHeight: 44,
-    paddingHorizontal: 11,
-    borderRadius: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    backgroundColor: AppTheme.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: AppTheme.border,
-  },
-  copyAllButtonText: {
-    color: AppTheme.accentSoft,
-    fontSize: 12,
-    fontWeight: '700',
-  },
   collapseHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -3615,37 +2403,104 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
 
+  todoSwipeRow: {
+    marginTop: 8,
+    borderRadius: CARD_RADIUS,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+  },
+  todoSwipeContainer: {
+    borderRadius: CARD_RADIUS,
+    overflow: 'hidden',
+  },
+  swipeDeleteAction: {
+    width: 88,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    backgroundColor: AppTheme.dangerStrong,
+  },
+  swipeDeleteText: {
+    color: AppTheme.white,
+    fontSize: 12,
+    fontWeight: '800',
+  },
   todoCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
     backgroundColor: AppTheme.card,
     borderRadius: CARD_RADIUS,
-    padding: 14,
-    marginTop: 10,
+    borderCurve: 'continuous',
+    paddingHorizontal: 8,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderMuted,
+    overflow: 'hidden',
+  },
+  todoHighlightOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: CARD_RADIUS,
+    borderCurve: 'continuous',
+    borderWidth: 2,
+    borderColor: AppTheme.accent,
+    backgroundColor: colorWithAlpha(AppTheme.accent, 0.16),
   },
   todoCardCompleted: { opacity: 0.55 },
-  checkbox: { paddingTop: 2 },
-  checkboxEmpty: { width: 24, height: 24, borderRadius: 12, borderWidth: 2 },
+  todoCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  checkbox: {
+    width: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxEmpty: { width: 20, height: 20, borderRadius: 5, borderWidth: 1.5, borderColor: AppTheme.textMuted },
   checkboxFilled: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: AppTheme.success,
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    backgroundColor: AppTheme.successStrong,
     justifyContent: 'center',
     alignItems: 'center',
   },
+  todoSummary: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
+    paddingRight: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  rowPriority: { minWidth: 26, justifyContent: 'center', flexShrink: 0 },
+  rowPhoto: { width: 19, alignItems: 'center' },
+  rowText: { flex: 1, minWidth: 0 },
   todoText: { fontSize: 15, color: AppTheme.text, fontWeight: '600', lineHeight: 22 },
   todoTextCompleted: { textDecorationLine: 'line-through', color: AppTheme.textMuted },
-  todoTagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
-  todoEditHint: {
-    marginTop: 6,
-    fontSize: 11,
-    color: AppTheme.textDim,
-    fontWeight: '500',
+  createdDateMeta: {
+    minHeight: 23,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingRight: 4,
   },
+  createdDateMetaText: {
+    color: AppTheme.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  todoExpandedContent: {
+    marginLeft: 8,
+    paddingTop: 8,
+    paddingBottom: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: AppTheme.borderSoft,
+  },
+  todoTagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
   todoNoteBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -3672,105 +2527,59 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   tagPillText: { fontSize: 11, fontWeight: '700' },
-  tagDot: { width: 6, height: 6, borderRadius: 3 },
-  todoCardActions: {
+  todoExpandedFooter: {
+    minHeight: 44,
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingTop: 0,
+    justifyContent: 'space-between',
+    gap: 6,
+    paddingTop: 8,
   },
-  cardIconButton: {
+  todoExpandedActions: {
+    flexDirection: 'row',
+    gap: 6,
+    flexShrink: 1,
+  },
+  todoExpandedActionButton: {
+    minHeight: 36,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    borderCurve: 'continuous',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: AppTheme.bg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.border,
+  },
+  todoExpandedActionText: {
+    color: AppTheme.textSecondary,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  deleteIconButton: {
     minWidth: 44,
     minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  deleteIconButton: {
-    minWidth: 36,
-    minHeight: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   editModalRoot: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: AppTheme.overlay,
     justifyContent: 'flex-end',
   },
   editModalSheet: {
     backgroundColor: AppTheme.card,
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     maxHeight: '92%',
     paddingBottom: Platform.OS === 'ios' ? 8 : 4,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderMuted,
   },
-  fastInputModalOverlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0,0,0,0.58)',
-  },
-  fastInputModalContent: {
-    minHeight: '70%',
-    maxHeight: '92%',
-    backgroundColor: AppTheme.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    borderCurve: 'continuous',
-    overflow: 'hidden',
-  },
-  fastInputModalHeader: {
-    minHeight: 54,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: AppTheme.border,
-    paddingHorizontal: 10,
-  },
-  fastInputModalTitle: {
-    color: AppTheme.text,
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  fastInputUndoButton: {
-    position: 'absolute',
-    left: 10,
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  fastInputCloseButton: {
-    position: 'absolute',
-    right: 10,
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  fastInputPreviewArea: {
-    padding: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: AppTheme.border,
-  },
-  fastInputPreviewInput: {
-    minHeight: 76,
-    maxHeight: 130,
-    textAlignVertical: 'top',
-    backgroundColor: AppTheme.bg,
-    color: AppTheme.text,
-    borderColor: AppTheme.border,
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 15,
-    lineHeight: 21,
-  },
-  fastInputPanelBody: {
-    flex: 1,
-  },
   editTextArea: {
-    minHeight: 88,
+    minHeight: 72,
     textAlignVertical: 'top',
     paddingTop: 12,
     paddingBottom: 12,
@@ -3784,16 +2593,134 @@ const styles = StyleSheet.create({
 
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
+    backgroundColor: AppTheme.overlay,
     justifyContent: 'center',
     alignItems: 'center',
   },
   modalContent: {
     backgroundColor: AppTheme.card,
-    borderRadius: 16,
+    borderRadius: 24,
     width: '88%',
     maxHeight: '82%',
     paddingBottom: 16,
+  },
+  tagManagerOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: AppTheme.overlay,
+  },
+  tagManagerCard: {
+    backgroundColor: AppTheme.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderCurve: 'continuous',
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.borderMuted,
+  },
+  tagManagerHeader: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  tagManagerHeaderText: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: 8,
+  },
+  tagManagerTitle: {
+    color: AppTheme.text,
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  tagManagerSubtitle: {
+    color: AppTheme.textMuted,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 3,
+  },
+  tagManagerCloseBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: AppTheme.card,
+  },
+  tagManagerList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  categoryColorTab: {
+    minHeight: 38,
+    paddingHorizontal: 12,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    borderColor: AppTheme.border,
+    backgroundColor: AppTheme.card,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  categoryColorTabText: {
+    color: AppTheme.textSecondary,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  categoryColorTabTextSelected: {
+    color: AppTheme.white,
+  },
+  existingTagColorPanel: {
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: AppTheme.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.borderSoft,
+    gap: 12,
+  },
+  categoryColorPreviewRow: {
+    minHeight: 30,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  categoryColorPreviewLabel: {
+    color: AppTheme.textSecondary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  categoryColorPreviewPill: {
+    minHeight: 30,
+    paddingHorizontal: 11,
+    borderRadius: AppTheme.radius.pill,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  categoryColorPreviewText: {
+    color: AppTheme.white,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  categoryColorDoneButton: {
+    minHeight: 50,
+    marginTop: 14,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: AppTheme.accentDeep,
+  },
+  categoryColorDoneText: {
+    color: AppTheme.white,
+    fontSize: 16,
+    fontWeight: '700',
   },
 
   modalHeader: {
@@ -3809,18 +2736,46 @@ const styles = StyleSheet.create({
   },
   modalTitle: { fontSize: 17, fontWeight: '700', color: AppTheme.text, textAlign: 'center' },
   modalCloseButton: {
-    minWidth: 36,
-    minHeight: 36,
+    minWidth: 44,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
   modalBody: { padding: 16 },
-  modalSectionLabel: {
-    fontSize: 13,
+  editDateHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  editDateClearButton: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 4,
+    marginTop: 6,
+  },
+  editDateClearText: {
     color: AppTheme.textMuted,
-    marginTop: 14,
-    marginBottom: 8,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  editDateStripWrap: {
+    overflow: 'hidden',
+    borderRadius: 14,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.borderSoft,
+    backgroundColor: AppTheme.bg,
+    paddingTop: 10,
+  },
+  editDateStatusText: {
+    color: AppTheme.textMuted,
+    fontSize: 12,
+    lineHeight: 17,
+    paddingTop: 6,
+    paddingHorizontal: 2,
   },
   modalFooter: {
     flexDirection: 'row',
@@ -3900,14 +2855,14 @@ const styles = StyleSheet.create({
   },
   calendarGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12 },
   calendarDay: {
-    width: '14.28%',
+    width: '14.285%',
     aspectRatio: 1,
     justifyContent: 'center',
     alignItems: 'center',
     borderRadius: 8,
   },
   calendarDaySelected: { backgroundColor: AppTheme.accentStrong },
-  calendarDayText: { color: AppTheme.text, fontSize: 15, fontWeight: '500' },
+  calendarDayText: { color: AppTheme.text, fontSize: 15, fontWeight: '500', textAlign: 'center' },
   modalCloseButtonText: { color: AppTheme.textOnAccent, fontSize: 16, fontWeight: '700' },
 
   presetListRow: {
@@ -3976,4 +2931,147 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   createGroupButtonText: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '700' },
+
+  tagManagerListContent: {
+    gap: 7,
+  },
+  priorityColorSection: {
+    gap: 7,
+    paddingBottom: 10,
+    marginBottom: 3,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: AppTheme.border,
+  },
+  priorityColorSectionHeader: {
+    paddingHorizontal: 4,
+    paddingBottom: 2,
+  },
+  priorityColorSectionTitle: {
+    color: AppTheme.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  priorityColorSectionHint: {
+    color: AppTheme.textMuted,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  tagManagerItem: {
+    overflow: 'hidden',
+    borderRadius: 12,
+    backgroundColor: AppTheme.card,
+  },
+  tagManagerItemEditing: {
+    borderColor: AppTheme.accentSoft,
+    borderWidth: 1,
+  },
+  tagManagerItemMain: {
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingRight: 4,
+  },
+  tagColorButton: {
+    width: 44,
+    height: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  tagColorDot: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.28)',
+  },
+  tagManagerItemText: {
+    flex: 1,
+    color: AppTheme.text,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  tagColorEditButton: {
+    minWidth: 58,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+  },
+  tagColorEditText: {
+    color: AppTheme.accentSoft,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  deleteTagBtn: {
+    width: 44,
+    height: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  addTagRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
+    marginBottom: 12,
+    gap: 8,
+  },
+  addTagInput: {
+    flex: 1,
+    minHeight: 44,
+    backgroundColor: AppTheme.card,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    color: AppTheme.text,
+    fontSize: 15,
+  },
+  addTagBtn: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: AppTheme.accentStrong,
+    gap: 4,
+  },
+  addTagBtnText: {
+    color: AppTheme.white,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  newTagColorPanel: {
+    backgroundColor: AppTheme.card,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+    gap: 10,
+  },
+  newTagPreviewRow: {
+    minHeight: 28,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  newTagPreviewLabel: {
+    color: AppTheme.textSecondary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  tagPreviewPill: {
+    minHeight: 28,
+    maxWidth: '58%',
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tagPreviewText: {
+    color: AppTheme.white,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+
 });
