@@ -16,6 +16,7 @@
       "environment": "preview"
     },
     "production": {
+      "channel": "production",
       "autoIncrement": true,
       "environment": "production"
     }

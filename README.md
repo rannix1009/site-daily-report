@@ -35,7 +35,8 @@
 
 - App 內：設定 › 資料與隱私 › 隱私權政策（`app/privacy.tsx`）。
 - 公開網頁（填入 App Store Connect）：`https://<子網域>.expo.app/privacy-policy`。
-- 兩者共用 `constants/privacy-policy.ts` 的文字。送審前請填入 `PRIVACY_CONTACT_EMAIL`。
+- 兩者共用 `constants/privacy-policy.ts` 的文字。聯絡信箱是 `PRIVACY_CONTACT_EMAIL`。
+- 支援網址（App Store Connect 必填）：`https://<子網域>.expo.app/support`，內容在 `constants/support.ts`。
 - 第一次使用 AI 功能前，App 會先跳出資料傳送說明並請使用者同意（`lib/aiConsent.ts`）；使用者可在設定中撤回。
 
 目前提供的端點：
@@ -44,6 +45,7 @@
 - `POST /api/ai/transcribe`：音訊轉文字。
 - `GET /api/ai/health`：Proxy 健康檢查。
 - `GET /privacy-policy`：隱私權政策網頁。
+- `GET /support`：支援與常見問題網頁。
 
 This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
 

@@ -3,7 +3,7 @@
     "name": "工地管理",
     "slug": "site-daily-report",
     "scheme": "sitedailyreport",
-    "version": "1.0.15",
+    "version": "1.0.16",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -14,7 +14,8 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "ios": {
-      "supportsTablet": true,
+      "bundleIdentifier": "com.curtainwall.sitedailyreport2026",
+      "supportsTablet": false,
       "infoPlist": {
         "NSPhotoLibraryAddUsageDescription": "將選取的工地照片存入你的相簿。",
         "LSApplicationQueriesSchemes": [
@@ -22,7 +23,35 @@
         ],
         "ITSAppUsesNonExemptEncryption": false
       },
-      "bundleIdentifier": "com.curtainwall.sitedailyreport2026"
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "CA92.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "C617.1",
+              "3B52.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategorySystemBootTime",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "35F9.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryDiskSpace",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "E174.1"
+            ]
+          }
+        ]
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -54,6 +83,15 @@
           "locationWhenInUsePermission": "允許工地管理在使用期間取得位置，以顯示當地天氣和指南針。天氣服務會收到約一公里精度的位置。",
           "locationAlwaysAndWhenInUsePermission": false,
           "locationAlwaysPermission": false
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#0f172a",
+          "image": "./assets/icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain"
         }
       ],
       "expo-asset",

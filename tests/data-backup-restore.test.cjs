@@ -97,8 +97,8 @@ const fakes = {
   'expo-document-picker': { getDocumentAsync: async () => ({ canceled: false, assets: [{ uri: pickedUri }] }) },
   'expo-file-system': { File: FakeFile, Directory: FakeDirectory, Paths },
   'expo-sharing': { isAvailableAsync: async () => true, shareAsync: async () => {} },
-  'expo-updates': { reloadAsync: async () => {} },
-  'react-native': { Platform: { OS: 'ios' }, DevSettings: { reload() {} } },
+  'react-native': { Platform: { OS: 'ios' } },
+  '../appReload': { reloadApp: async () => {} },
 };
 
 function compile(filename, resolve) {

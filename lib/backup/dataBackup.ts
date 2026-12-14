@@ -3,8 +3,9 @@ import Constants from 'expo-constants';
 import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import * as Updates from 'expo-updates';
-import { DevSettings, Platform } from 'react-native';
+import { Platform } from 'react-native';
+
+import { reloadApp } from '../appReload';
 
 import {
   BACKUP_FORMAT,
@@ -308,10 +309,4 @@ export async function restoreBackup(backup: OpenedBackup, onProgress: ProgressCa
 }
 
 /** Restarts the app so every screen reloads the restored data. */
-export async function reloadApp() {
-  try {
-    await Updates.reloadAsync();
-  } catch {
-    DevSettings.reload();
-  }
-}
+export { reloadApp };

@@ -18,6 +18,9 @@ export const unstable_settings = {
   anchor: '(tabs)',
 };
 
+// A screen that throws while rendering shows a retry screen instead of closing the app.
+export { ErrorBoundary } from '@/components/app-error-boundary';
+
 export default function RootLayout() {
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);

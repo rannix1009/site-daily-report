@@ -5,15 +5,10 @@ import { siteOptionBorder, siteOptionGroup, siteOptionControl } from '@/componen
  * 底部改為拼湊文字 + 複製／傳 LINE（無拍照）
  */
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import Slider from '@react-native-community/slider';
-import * as Clipboard from 'expo-clipboard';
-import { useFocusEffect } from '@react-navigation/native';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
-  Keyboard,
-  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -22,26 +17,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import {
-  IosNavBar,
-  IosNavIconButton,
-  IosScreen,
-  useIosBottomInset,
-} from '@/components/ios/IosNavBar';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
-import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsModal';
 import { formatRocDate, getLocalDateString } from '@/lib/dateUtils';
 import { AppTheme, AppThemeHex, colorWithAlpha } from '@/constants/app-theme';
-import {
-  BUILDING_LAST_KEY,
-  DEFAULT_FLOOR_KEY,
-  FLOOR_LAST_KEY,
-  PROJECT_NAME_KEY,
-  REMEMBER_FLOOR_KEY,
-  loadLastFloor,
-  loadSiteInputPrefs,
-  type SiteInputPrefs,
-} from '@/lib/siteInputPrefs';
 import {
   addEmbedTypeCode,
   categoryIsShown,
@@ -196,8 +174,6 @@ export function FastInputPanel({
   rememberLastFloor = true,
   currentText,
 }: FastInputPanelProps) {
-  const bottomInset = useIosBottomInset(8);
-  
   const lastActionRef = useRef<'date' | 'other'>('other');
   const lastDateYearRef = useRef<string | null>(null);
 
@@ -229,8 +205,6 @@ export function FastInputPanel({
   const [unitDir, setUnitDir] = useState<UnitDir>('N');
   const [unitStart, setUnitStart] = useState(1);
   const [unitEnd, setUnitEnd] = useState(1);
-      const hydratedRef = useRef(false);
-  const lastPresetLoadRef = useRef(0);
     /** 含已隱藏分類的選項（標題永遠顯示，只收合下方項目） */
   const projectPresets = useMemo(() => getProjectItemsAll(siteCategories), [siteCategories]);
   const buildingPresets = useMemo(() => getBuildingItemsAll(siteCategories), [siteCategories]);
@@ -301,25 +275,15 @@ export function FastInputPanel({
     onSelectProject(name);
   };
 
-  /** 自由拼湊：直接附加文字，不強制棟別前綴（減少多餘字串處理、避免誤改內容） */
-  const appendPhraseAlways = useCallback(
-    (phrase: string) => {
-      const p = phrase.trim();
-      if (!p) return;
-      wrappedOnAppend(p);
-    },
-    [onAppend]
-  );
-
   const appendToText = (value: string) => {
     wrappedOnAppend(value);
   };
 
+  /** 自由拼湊：直接附加文字，不強制棟別前綴（減少多餘字串處理、避免誤改內容） */
   const appendPhrase = (phrase: string) => {
     const p = phrase.trim();
     if (!p) return;
-    wrappedOnAppend(p); return;
-    appendPhraseAlways(p);
+    wrappedOnAppend(p);
   };
 
   /** 樓層寫入字串：單號 12F；區間 12F~24F */
