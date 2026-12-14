@@ -25,11 +25,13 @@ const contactMethods = ['iPhone 電話', 'LINE', '微信', 'WhatsApp'] as const;
 const durations = [15, '無上限'] as const;
 const deliveryModes = ['App 內橫幅', 'iPhone 通知'] as const;
 type ContactMethod = (typeof contactMethods)[number];
+// Original tones synthesized by scripts/generate-social-break-tones.js. Do not
+// ship ringtones recorded from other apps or phones: they belong to their makers.
 const reminderTones: Record<ContactMethod, { asset: number; durationMs: number }> = {
-  'iPhone 電話': { asset: require('../../assets/audio/social-break-iphone.m4a'), durationMs: 5224 },
-  LINE: { asset: require('../../assets/audio/social-break-line.m4a'), durationMs: 29024 },
-  微信: { asset: require('../../assets/audio/social-break-wechat.m4a'), durationMs: 29024 },
-  WhatsApp: { asset: require('../../assets/audio/social-break-whatsapp.m4a'), durationMs: 27754 },
+  'iPhone 電話': { asset: require('../../assets/audio/social-break-phone.wav'), durationMs: 6000 },
+  LINE: { asset: require('../../assets/audio/social-break-chime-a.wav'), durationMs: 7200 },
+  微信: { asset: require('../../assets/audio/social-break-chime-b.wav'), durationMs: 7000 },
+  WhatsApp: { asset: require('../../assets/audio/social-break-chime-c.wav'), durationMs: 7000 },
 };
 const keepAwake = Platform.OS === 'ios' ? requireOptionalNativeModule<{
   activate: (tag: string) => Promise<boolean>; deactivate: (tag: string) => Promise<boolean>;
