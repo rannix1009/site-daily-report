@@ -16,12 +16,13 @@ import {
   View,
 } from 'react-native';
 
-import { useGlobalContext } from '@/app/context/GlobalContext';
+import { useGlobalContext } from '@/context/GlobalContext';
 import { useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppTheme } from '@/constants/app-theme';
 import { AppButton } from '@/components/ui/app-button';
 import { AI_CHAT_MODEL_LABEL } from '@/constants/ai-model';
 import { AiPrivacySettings } from '@/components/ai-privacy-settings';
+import { DataBackupSettings } from '@/components/data-backup-settings';
 
 type VocabularyItem = {
   id: string;
@@ -228,6 +229,10 @@ function SettingsForm() {
                 </Text>
               </View>
             )}
+
+            <View style={styles.divider} />
+
+            <DataBackupSettings />
 
             <View style={styles.divider} />
 

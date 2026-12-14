@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ENTRY_COMPOSER_DOCK_HEIGHT, EntryComposerSheet, type EntryComposerHandle, type EntryCreationMode } from '@/components/site/EntryComposerSheet';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
-import { useGlobalContext } from '@/app/context/GlobalContext';
+import { useGlobalContext } from '@/context/GlobalContext';
 import { FastInputPanel } from '@/components/FastInputPanel';
 import { ENTRY_FIELD_ORDER, ENTRY_FLOORS, EntryCreateFields } from '@/components/site/EntryCreateFields';
 import { AppEmptyState } from '@/components/ui/app-empty-state';
@@ -19,6 +19,7 @@ import { AlbumPhotoActions } from '@/components/photo/album-photo-actions';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
 import { fetchAiChat } from '@/lib/aiProxy';
 import { transcribeAiAudioFile } from '@/lib/aiTranscription';
+import { askAiConsent } from '@/lib/aiConsent';
 import { findVoiceMemo, type VoiceLogRecord } from '@/lib/voiceLogStorage';
 import { TODO_STORAGE_KEY } from '@/lib/todoStorage';
 import { getImageAsset, makeImageAttachment, releaseImageAsset } from '@/lib/siteImageAssets';
@@ -1306,6 +1307,8 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
 
   const startAiRecording = async () => {
     try {
+      // Recordings are always sent to AI transcription: ask before recording.
+      if (!(await askAiConsent())) return;
       const permission = await AudioModule.requestRecordingPermissionsAsync();
       if (!permission.granted) {
         Alert.alert('需要麥克風權限', '請允許使用麥克風，才能用語音建立待辦事項。');

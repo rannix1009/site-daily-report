@@ -8,6 +8,8 @@
 !/components/**
 !/constants
 !/constants/**
+!/context
+!/context/**
 !/hooks
 !/hooks/**
 !/lib

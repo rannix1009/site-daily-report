@@ -17,10 +17,11 @@ import {
   useAudioRecorder,
   type RecordingOptions,
 } from 'expo-audio';
-import { useGlobalContext } from '@/app/context/GlobalContext';
+import { useGlobalContext } from '@/context/GlobalContext';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
 import { fetchAiChat } from '@/lib/aiProxy';
 import { transcribeAiAudioFile } from '@/lib/aiTranscription';
+import { askAiConsent } from '@/lib/aiConsent';
 import { persistMediaFile } from '@/lib/persistentFiles';
 import { loadSitePresets } from '@/lib/sitePresets';
 import { useRouter } from 'expo-router';
@@ -316,6 +317,8 @@ export default function HomeScreen() {
 
   const startRecording = async () => {
     try {
+      // Recordings are always sent to AI transcription: ask before recording.
+      if (!(await askAiConsent())) return;
       // 請求麥克風權限
       const permission = await AudioModule.requestRecordingPermissionsAsync();
       if (!permission.granted) {

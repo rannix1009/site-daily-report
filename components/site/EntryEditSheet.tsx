@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useGlobalContext } from '@/app/context/GlobalContext';
+import { useGlobalContext } from '@/context/GlobalContext';
 import { EntryChoiceGroup } from '@/components/site/EntryComposerSheet';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { AppButton } from '@/components/ui/app-button';

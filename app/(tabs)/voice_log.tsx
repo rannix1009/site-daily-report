@@ -20,10 +20,11 @@ import { useFocusEffect } from '@react-navigation/native';
 import { FastInputPanel } from '@/components/FastInputPanel';
 import { formatYearMonthDay, getLocalDateString, replaceTimestampDate } from '@/lib/dateUtils';
 import { type SitePresetCategory, loadSitePresets, saveSitePresets } from '@/lib/sitePresets';
-import { useGlobalContext } from '@/app/context/GlobalContext';
+import { useGlobalContext } from '@/context/GlobalContext';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
 import { fetchAiChat } from '@/lib/aiProxy';
 import { transcribeAiAudioFile } from '@/lib/aiTranscription';
+import { askAiConsent } from '@/lib/aiConsent';
 import {
   Alert,
   FlatList,
@@ -630,6 +631,8 @@ export default function VoiceLogScreen() {
 
   const startRecording = async () => {
     try {
+      // Recordings are always sent to AI transcription: ask before recording.
+      if (!(await askAiConsent())) return;
       const permission = await AudioModule.requestRecordingPermissionsAsync();
       if (!permission.granted) {
         Alert.alert('需要權限', '請允許麥克風權限以使用語音紀錄。');

@@ -1,4 +1,4 @@
-import { GlobalProvider } from '@/app/context/GlobalContext';
+import { GlobalProvider } from '@/context/GlobalContext';
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';
 import { Stack } from 'expo-router';
 import { useEffect, useState } from 'react';

@@ -52,9 +52,10 @@ import { loadSitePresets, type SitePresetCategory } from '@/lib/sitePresets';
 import { WEBVIEW_KEYBOARD_AWARE_JS } from '@/lib/webViewKeyboard';
 import { AppTheme, AppThemeHex, colorWithAlpha } from '@/constants/app-theme';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
-import { useGlobalContext } from '@/app/context/GlobalContext';
+import { useGlobalContext } from '@/context/GlobalContext';
 import { fetchAiChat } from '@/lib/aiProxy';
 import { transcribeAiAudioFile } from '@/lib/aiTranscription';
+import { askAiConsent } from '@/lib/aiConsent';
 import { persistGeneratedPdf } from '@/lib/generatedExports';
 import { currentMediaUri, isManagedMediaUri } from '@/lib/persistentFiles';
 
@@ -2464,6 +2465,8 @@ export default function FormsScreen() {
     }
 
     try {
+      // Recordings are always sent to AI transcription: ask before recording.
+      if (!(await askAiConsent())) return;
       const permission = await AudioModule.requestRecordingPermissionsAsync();
       if (!permission.granted) {
         Alert.alert('需要麥克風權限', '請允許麥克風權限後再使用 AI 語音輸入。');

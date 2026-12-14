@@ -111,3 +111,18 @@ export async function ensureAiConsent(): Promise<void> {
   if (!granted) throw new AiConsentDeclinedError();
   if (!(await hasAiConsent())) await setAiConsent(true);
 }
+
+/**
+ * For voice input that is always sent to AI transcription: ask before the
+ * recording starts, so nobody records only to be asked afterwards.
+ * Returns false when the user declines; the caller should then not record.
+ */
+export async function askAiConsent(): Promise<boolean> {
+  try {
+    await ensureAiConsent();
+    return true;
+  } catch (error) {
+    if (isAiConsentDeclinedError(error)) return false;
+    throw error;
+  }
+}
