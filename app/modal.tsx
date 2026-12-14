@@ -21,6 +21,7 @@ import { useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppTheme } from '@/constants/app-theme';
 import { AppButton } from '@/components/ui/app-button';
 import { AI_CHAT_MODEL_LABEL } from '@/constants/ai-model';
+import { AiPrivacySettings } from '@/components/ai-privacy-settings';
 
 type VocabularyItem = {
   id: string;
@@ -230,7 +231,11 @@ function SettingsForm() {
 
             <View style={styles.divider} />
 
-            <Text style={styles.description}>AI 模型　<Text style={styles.modelName}>{AI_CHAT_MODEL_LABEL}</Text></Text>
+            <AiPrivacySettings onOpenPolicy={() => router.push('/privacy')} />
+
+            <View style={styles.divider} />
+
+            <Text style={styles.description}>AI 模型<Text style={styles.modelName}>{AI_CHAT_MODEL_LABEL}</Text></Text>
 
             <View style={styles.saveButtonWrap}>
               <AppButton

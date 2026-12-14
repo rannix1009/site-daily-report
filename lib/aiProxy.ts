@@ -1,4 +1,7 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+
+import { ensureAiConsent } from './aiConsent';
 
 const configuredBaseUrl = process.env.EXPO_PUBLIC_AI_PROXY_URL?.trim().replace(/\/+$/, '');
 const configuredAccessToken = process.env.EXPO_PUBLIC_AI_PROXY_TOKEN?.trim();
@@ -23,12 +26,53 @@ function buildAuthorizationHeaders(): Record<string, string> {
     : {};
 }
 
+// A random ID kept on this device so the server can apply per-device usage
+// limits. It identifies nothing about the person and is never shown.
+const DEVICE_ID_KEY = 'site-daily-report.ai-device-id.v1';
+const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+let deviceIdPromise: Promise<string | null> | null = null;
+
+function createRandomId(): string {
+  const bytes = new Uint8Array(16);
+  const cryptoApi = (globalThis as { crypto?: { getRandomValues?: (array: Uint8Array) => Uint8Array } }).crypto;
+  if (cryptoApi?.getRandomValues) cryptoApi.getRandomValues(bytes);
+  else for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function getDeviceId(): Promise<string | null> {
+  if (!deviceIdPromise) {
+    deviceIdPromise = (async () => {
+      try {
+        const existing = await AsyncStorage.getItem(DEVICE_ID_KEY);
+        if (existing && DEVICE_ID_PATTERN.test(existing)) return existing;
+        const created = createRandomId();
+        await AsyncStorage.setItem(DEVICE_ID_KEY, created);
+        return created;
+      } catch {
+        deviceIdPromise = null;
+        return null;
+      }
+    })();
+  }
+  return deviceIdPromise;
+}
+
 async function proxyFetch(
   path: string,
   init: RequestInit,
   signal: AbortSignal | undefined,
   timeoutMs: number,
 ) {
+  // Nothing leaves the phone until the user has agreed to send it to OpenAI.
+  await ensureAiConsent();
+  if (signal?.aborted) {
+    const aborted = new Error('Aborted');
+    aborted.name = 'AbortError';
+    throw aborted;
+  }
+  const deviceId = await getDeviceId();
+
   const controller = new AbortController();
   const abortFromParent = () => controller.abort();
   if (signal?.aborted) controller.abort();
@@ -40,6 +84,7 @@ async function proxyFetch(
       ...init,
       headers: {
         ...buildAuthorizationHeaders(),
+        ...(deviceId ? { 'X-Device-Id': deviceId } : {}),
         ...init.headers,
       },
       signal: controller.signal,

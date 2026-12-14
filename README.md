@@ -15,16 +15,35 @@
 
 ### 正式環境
 
-1. 在 EAS 專案環境變數中設定伺服器端 `OPENAI_API_KEY`；不要加上 `EXPO_PUBLIC_` 前綴。
-2. 執行 `npm run server:export` 驗證 server bundle。
-3. 以 `npx eas-cli@latest deploy --prod` 部署至 EAS Hosting。
-4. 將原生 App 建置環境的 `EXPO_PUBLIC_AI_PROXY_URL` 設為部署後的 HTTPS 網址，再重新建置或發布 App 更新。
+1. 在 EAS 的 production 環境設定伺服器端 `OPENAI_API_KEY`（會提示你貼上金鑰；EAS Hosting 不支援 `secret`，請用 `sensitive`）：
+   `eas env:set production --name OPENAI_API_KEY --visibility sensitive`
+2. 匯出網頁與 server bundle：`npx expo export --platform web`
+3. 部署：`eas deploy --prod --environment production`。第一次會請你選子網域，正式網址會是 `https://<子網域>.expo.app`。
+4. 把該網址設為原生 App 的 AI 服務網址，之後再建置 App：
+   `eas env:set production --name EXPO_PUBLIC_AI_PROXY_URL --value https://<子網域>.expo.app --visibility plaintext`
+5. `eas.json` 的每個 build profile 都指定了同名的 EAS 環境，`eas build --profile production` 會自動帶入上面的變數。
+
+伺服器端變數是在部署時一起上傳的，修改後要重新執行步驟 2、3。
+
+### 用量限制與費用上限
+
+- 轉送伺服器預設每台裝置每分鐘 20 次、每天 300 次；每個 IP 每分鐘 60 次、每天 1500 次。可用 `.env.example` 列出的 `AI_LIMIT_*` 變數調整，設為 0 代表關閉。
+- 沒有設定 Upstash 時，計數只存在單一伺服器實例的記憶體，只能擋掉短時間大量請求。要讓限制在所有實例生效，並使用全站每日上限 `AI_LIMIT_GLOBAL_PER_DAY`，請建立免費的 Upstash Redis，並設定 `UPSTASH_REDIS_REST_URL` 與 `UPSTASH_REDIS_REST_TOKEN`。
+- 真正的費用上限要在 OpenAI 後台設定：使用預付額度並關閉自動加值，並為這個專案設定預算提醒。
+
+### 隱私權政策
+
+- App 內：設定 › 資料與隱私 › 隱私權政策（`app/privacy.tsx`）。
+- 公開網頁（填入 App Store Connect）：`https://<子網域>.expo.app/privacy-policy`。
+- 兩者共用 `constants/privacy-policy.ts` 的文字。送審前請填入 `PRIVACY_CONTACT_EMAIL`。
+- 第一次使用 AI 功能前，App 會先跳出資料傳送說明並請使用者同意（`lib/aiConsent.ts`）；使用者可在設定中撤回。
 
 目前提供的端點：
 
 - `POST /api/ai/chat`：文字、結構化資料與圖片分析。
 - `POST /api/ai/transcribe`：音訊轉文字。
 - `GET /api/ai/health`：Proxy 健康檢查。
+- `GET /privacy-policy`：隱私權政策網頁。
 
 This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
 

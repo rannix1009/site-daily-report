@@ -1,7 +1,8 @@
 import {
   ALLOWED_CHAT_MODELS,
-  checkProxyAuthorization,
   forwardOpenAiRequest,
+  getMaxCompletionTokens,
+  guardProxyRequest,
   isAllowedChatMessage,
   jsonError,
   MAX_CHAT_BODY_BYTES,
@@ -21,8 +22,8 @@ export function OPTIONS() {
 }
 
 export async function POST(request: Request) {
-  const authorizationError = checkProxyAuthorization(request);
-  if (authorizationError) return authorizationError;
+  const guardError = await guardProxyRequest(request);
+  if (guardError) return guardError;
 
   const contentLength = parseContentLength(request);
   if (contentLength !== null && contentLength > MAX_CHAT_BODY_BYTES) {
@@ -58,6 +59,7 @@ export async function POST(request: Request) {
   const upstreamBody: Record<string, unknown> = {
     model,
     messages: body.messages,
+    max_completion_tokens: getMaxCompletionTokens(),
   };
 
   if (body.temperature !== undefined) {

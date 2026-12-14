@@ -80,6 +80,13 @@ export default function RootLayout() {
                   }}
                 />
                 <Stack.Screen
+                  name="privacy"
+                  options={{
+                    presentation: 'modal',
+                    title: '隱私權政策',
+                  }}
+                />
+                <Stack.Screen
                   name="guide"
                   options={{
                     presentation: 'fullScreenModal',

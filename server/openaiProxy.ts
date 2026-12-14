@@ -1,17 +1,30 @@
+import { consumeRateLimit } from './rateLimit';
+
 const OPENAI_API_BASE_URL = 'https://api.openai.com/v1';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-  'Access-Control-Max-Age': '86400',
-};
+/**
+ * The native app and the web app served from this same origin need no CORS
+ * headers. Other websites get them only when AI_PROXY_ALLOWED_ORIGIN names
+ * their origin, so random pages cannot call the proxy from a browser.
+ */
+function corsHeaders(): Record<string, string> {
+  const allowedOrigin = process.env.AI_PROXY_ALLOWED_ORIGIN?.trim();
+  if (!allowedOrigin) return {};
+  return {
+    'Access-Control-Allow-Origin': allowedOrigin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Device-Id',
+    'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
+  };
+}
 
 type ProxyErrorCode =
   | 'BAD_REQUEST'
   | 'BODY_TOO_LARGE'
   | 'PROXY_NOT_CONFIGURED'
   | 'PROXY_TIMEOUT'
+  | 'RATE_LIMITED'
   | 'UNAUTHORIZED'
   | 'UPSTREAM_ERROR';
 
@@ -30,25 +43,46 @@ export const ALLOWED_TRANSCRIPTION_MODELS = new Set([
 export const MAX_CHAT_BODY_BYTES = 20 * 1024 * 1024;
 export const MAX_AUDIO_FILE_BYTES = 25 * 1024 * 1024;
 
+/** Upper bound on generated tokens per chat request, so one call cannot run up a large bill. */
+export function getMaxCompletionTokens(): number {
+  const parsed = Number(process.env.AI_MAX_COMPLETION_TOKENS?.trim());
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 16_384;
+}
+
 export function optionsResponse() {
   return new Response(null, {
     status: 204,
-    headers: CORS_HEADERS,
+    headers: corsHeaders(),
   });
 }
 
-export function jsonResponse(value: unknown, status = 200) {
+export function jsonResponse(value: unknown, status = 200, extraHeaders: Record<string, string> = {}) {
   return Response.json(value, {
     status,
     headers: {
-      ...CORS_HEADERS,
+      ...corsHeaders(),
       'Cache-Control': 'no-store',
+      ...extraHeaders,
     },
   });
 }
 
-export function jsonError(message: string, status: number, code: ProxyErrorCode) {
-  return jsonResponse({ error: { message, code } }, status);
+export function jsonError(
+  message: string,
+  status: number,
+  code: ProxyErrorCode,
+  extraHeaders: Record<string, string> = {},
+) {
+  return jsonResponse({ error: { message, code } }, status, extraHeaders);
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  let difference = a.length ^ b.length;
+  const length = Math.max(a.length, b.length);
+  for (let index = 0; index < length; index += 1) {
+    difference |= (a.charCodeAt(index) || 0) ^ (b.charCodeAt(index) || 0);
+  }
+  return difference === 0;
 }
 
 export function checkProxyAuthorization(request: Request): Response | null {
@@ -60,8 +94,22 @@ export function checkProxyAuthorization(request: Request): Response | null {
     ? authorization.slice('Bearer '.length).trim()
     : '';
 
-  if (actualToken !== expectedToken) {
+  if (!constantTimeEqual(actualToken, expectedToken)) {
     return jsonError('AI proxy authorization failed.', 401, 'UNAUTHORIZED');
+  }
+  return null;
+}
+
+/** Runs the access-token check and the rate limits; returns an error response or null. */
+export async function guardProxyRequest(request: Request): Promise<Response | null> {
+  const authorizationError = checkProxyAuthorization(request);
+  if (authorizationError) return authorizationError;
+
+  const rejection = await consumeRateLimit(request);
+  if (rejection) {
+    return jsonError(rejection.message, 429, 'RATE_LIMITED', {
+      'Retry-After': String(rejection.retryAfterSeconds),
+    });
   }
   return null;
 }
@@ -112,7 +160,7 @@ export async function forwardOpenAiRequest(
     const responseBody = await upstream.text();
     const requestId = upstream.headers.get('x-request-id');
     const responseHeaders: Record<string, string> = {
-      ...CORS_HEADERS,
+      ...corsHeaders(),
       'Cache-Control': 'no-store',
       'Content-Type': upstream.headers.get('content-type') || 'application/json',
     };

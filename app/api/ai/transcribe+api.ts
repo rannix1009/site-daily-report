@@ -1,7 +1,7 @@
 import {
   ALLOWED_TRANSCRIPTION_MODELS,
-  checkProxyAuthorization,
   forwardOpenAiRequest,
+  guardProxyRequest,
   jsonError,
   MAX_AUDIO_FILE_BYTES,
   optionsResponse,
@@ -17,8 +17,8 @@ export function OPTIONS() {
 }
 
 export async function POST(request: Request) {
-  const authorizationError = checkProxyAuthorization(request);
-  if (authorizationError) return authorizationError;
+  const guardError = await guardProxyRequest(request);
+  if (guardError) return guardError;
 
   const contentLength = parseContentLength(request);
   if (contentLength !== null && contentLength > MAX_AUDIO_FILE_BYTES + 1024 * 1024) {
