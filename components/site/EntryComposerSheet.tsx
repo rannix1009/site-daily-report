@@ -13,6 +13,7 @@ import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, u
 import {
   ActivityIndicator, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppTheme, contrastingTextOn } from '@/constants/app-theme';
 import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 
@@ -94,6 +95,7 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
     pointerEvents: progress.value > 0.12 ? 'auto' : 'none',
   }));
   const [expanded, setExpanded] = useState(false);
+  const { top: topInset } = useSafeAreaInsets();
   const bottomPadding = useInputBottomPadding(Math.max(props.bottomInset, 12));
   const snapPoints = useMemo(() => [ENTRY_COMPOSER_DOCK_HEIGHT + props.bottomInset, '84%'], [props.bottomInset]);
   const busy = Boolean(props.busyMessage);
@@ -288,8 +290,16 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
       </>
     );
   }
+  // Only the handle drags the sheet. When the content could drag it too, a
+  // swipe up with the keyboard open first closed the keyboard, and while the
+  // sheet settled the library locked the list and jumped it back to the top,
+  // so the fields below the input could not be reached. With content panning
+  // off, the list scrolls like any other. The header button and the backdrop
+  // still collapse the sheet. topInset keeps the sheet below the status bar
+  // when the keyboard pushes it up.
   return (
     <BottomSheet ref={sheet} index={0} snapPoints={snapPoints} enableDynamicSizing={false} enableOverDrag={false}
+      enableContentPanningGesture={false} topInset={topInset}
       animatedIndex={progress} animationConfigs={timing}
       enablePanDownToClose={false} animateOnMount={false} enableBlurKeyboardOnGesture
       keyboardBehavior="interactive" keyboardBlurBehavior="restore" android_keyboardInputMode="adjustResize"
