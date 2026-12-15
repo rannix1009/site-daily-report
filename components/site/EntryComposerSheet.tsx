@@ -2,7 +2,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
+  ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
+  type TextInputProps,
 } from 'react-native';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -13,6 +14,34 @@ import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 export const ENTRY_COMPOSER_DOCK_HEIGHT = 86;
 // The panel is built from ordinary views, so plain text inputs work in it.
 export const EntrySheetTextInput = TextInput;
+// Content and note boxes are one line tall while empty. On iPhone a multiline
+// input without a fixed height grows with its text; past six lines it stops
+// growing and scrolls inside. 44 = one 22px line + 10px padding top and bottom
+// + a 1px border.
+export const ENTRY_GROWING_INPUT = {
+  minHeight: 44, maxHeight: 154, paddingVertical: 10, fontSize: 16, lineHeight: 22,
+} as const;
+
+// A multiline input that follows ENTRY_GROWING_INPUT. On iPhone the box sizes
+// itself from its text. A web textarea does not: it starts two rows tall and
+// keeps its height, so on the web it starts at one row and takes the height of
+// its content, returning to one line when emptied.
+export function EntryGrowingTextInput({ ref, style, onContentSizeChange, ...props }: TextInputProps & {
+  ref?: React.Ref<TextInput>;
+}) {
+  const [webHeight, setWebHeight] = useState<number | null>(null);
+  if (Platform.OS !== 'web') {
+    return <TextInput ref={ref} multiline {...props} style={style} onContentSizeChange={onContentSizeChange} />;
+  }
+  const { minHeight, maxHeight } = ENTRY_GROWING_INPUT;
+  // scrollHeight leaves out the border, so add room for it.
+  const height = !props.value || webHeight == null ? minHeight : Math.min(maxHeight, Math.max(minHeight, webHeight + 2));
+  return <TextInput ref={ref} multiline {...({ rows: 1 } as object)} {...props} style={[style, { height }]}
+    onContentSizeChange={(event) => {
+      setWebHeight(event.nativeEvent.contentSize.height);
+      onContentSizeChange?.(event);
+    }} />;
+}
 const OPEN_DURATION = 220;
 const CLOSE_DURATION = 180;
 export type EntryCreationMode = 'direct' | 'ai';
@@ -156,7 +185,7 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
       {props.context}
       <View style={styles.inputSection}>
         <Text style={styles.sectionTitle}>{props.inputLabel}</Text>
-        <EntrySheetTextInput
+        <EntryGrowingTextInput
           accessibilityLabel={props.inputLabel}
           ref={input}
           style={styles.input}
@@ -352,8 +381,8 @@ const styles = StyleSheet.create({
   inputSection: { gap: 7 },
   sectionTitle: { color: AppTheme.text, fontSize: 14, fontWeight: '700' },
   input: {
-    minHeight: 78, height: 82, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, borderWidth: 1,
-    borderColor: AppTheme.border, backgroundColor: AppTheme.bg, color: AppTheme.text, fontSize: 16, lineHeight: 22,
+    ...ENTRY_GROWING_INPUT, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1,
+    borderColor: AppTheme.border, backgroundColor: AppTheme.bg, color: AppTheme.text,
   },
   toolRow: { flexDirection: 'row', gap: 6 },
   tool: {

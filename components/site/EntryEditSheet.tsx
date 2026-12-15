@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from
 import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useGlobalContext } from '@/context/GlobalContext';
-import { EntryChoiceGroup } from '@/components/site/EntryComposerSheet';
+import { ENTRY_GROWING_INPUT, EntryChoiceGroup, EntryGrowingTextInput } from '@/components/site/EntryComposerSheet';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { AppButton } from '@/components/ui/app-button';
 import { AI_CHAT_MODEL } from '@/constants/ai-model';
@@ -48,10 +48,11 @@ function EditField({ children }: { children: ReactNode }) {
 function EntryEditText({ title, value, onChangeText, maxLength, placeholder, short }: {
   title: string; value: string; onChangeText: (text: string) => void; maxLength?: number; placeholder?: string; short?: boolean;
 }) {
+  const Input = short ? TextInput : EntryGrowingTextInput;
   return <EditField>
     <Text style={styles.label}>{title}</Text>
-    <TextInput accessibilityLabel={title} value={value} onChangeText={onChangeText} multiline={!short} maxLength={maxLength}
-      placeholder={placeholder} placeholderTextColor={c.textMuted} style={[styles.textInput, short && styles.shortInput]} />
+    <Input accessibilityLabel={title} value={value} onChangeText={onChangeText} multiline={!short} maxLength={maxLength}
+      placeholder={placeholder} placeholderTextColor={c.textMuted} style={[styles.textInput, short ? styles.shortInput : styles.growingInput]} />
   </EditField>;
 }
 
@@ -173,6 +174,7 @@ const styles = StyleSheet.create({
   textInput: { minHeight: 82, borderRadius: 10, padding: 10, backgroundColor: c.inset, color: c.text,
     fontSize: 16, textAlignVertical: 'top', borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
   shortInput: { minHeight: 44, textAlignVertical: 'center' },
+  growingInput: { ...ENTRY_GROWING_INPUT },
   link: { color: c.accentSoft, fontSize: 14, fontWeight: '700' },
   dateClear: { alignSelf: 'flex-end' },
   aiActions: { flexDirection: 'row', gap: 8 },

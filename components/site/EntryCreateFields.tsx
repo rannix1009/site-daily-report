@@ -3,7 +3,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AppTheme as c } from '@/constants/app-theme';
-import { EntryChoiceGroup, EntrySheetTextInput } from './EntryComposerSheet';
+import { ENTRY_GROWING_INPUT, EntryChoiceGroup, EntryGrowingTextInput, EntrySheetTextInput } from './EntryComposerSheet';
 import { ReportDateStrip } from './ReportDateStrip';
 
 export const ENTRY_FLOORS = ['B3', 'B2', 'B1', '1F', '2F', '3F', '4F', '5F', '6F', '7F', '8F', '9F', '10F', 'RF'];
@@ -48,7 +48,7 @@ export function EntryCreateFields({
           <Ionicons name="flash" size={15} color={c.accentSoft} /><Text style={styles.link}>快速輸入</Text>
         </Pressable>
       </View>
-      <EntrySheetTextInput accessibilityLabel="備註" style={[styles.input, styles.notes]} multiline
+      <EntryGrowingTextInput accessibilityLabel="備註" style={[styles.input, styles.notes]} multiline
         textAlignVertical="top" maxLength={1000} placeholder="補充聯絡人、數量或注意事項…"
         placeholderTextColor={c.textDim} value={note} onChangeText={setNote} />
     </>,
@@ -84,7 +84,7 @@ const styles = StyleSheet.create({
   quick: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 },
   link: { color: c.accentSoft, fontSize: 14, fontWeight: '600' },
   input: { backgroundColor: c.inset, fontSize: 16, color: c.text, borderRadius: 10, padding: 10, minHeight: 44 },
-  notes: { height: 72, lineHeight: 22 },
+  notes: { ...ENTRY_GROWING_INPUT },
   floors: { gap: 6 },
   floor: { paddingHorizontal: 12, minHeight: 38, backgroundColor: c.bg, borderRadius: 9, borderWidth: 1,
     borderColor: c.borderSoft, justifyContent: 'center' },
