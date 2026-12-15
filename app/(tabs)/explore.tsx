@@ -38,6 +38,7 @@ import {
   IosScreen,
   useIosBottomInset,
 } from '@/components/ios/IosNavBar';
+import { EntryGrowingTextInput } from '@/components/site/EntryComposerSheet';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsModal';
 import {
@@ -478,9 +479,6 @@ export default function DailyReportScreen() {
   const [importProgress, setImportProgress] = useState('');
   const [isArchivingLibrary, setIsArchivingLibrary] = useState(false);
   const [libraryMessage, setLibraryMessage] = useState('');
-  /** 是否已從草稿還原（顯示橫幅） */
-  const [draftBanner, setDraftBanner] = useState<{ updatedAt: number } | null>(null);
-  const [draftSaving, setDraftSaving] = useState(false);
 
   const [photoItems, setPhotoItems] = useState<PhotoItem[]>([]);
   const [watermarkJobs, setWatermarkJobs] = useState<WatermarkJob[]>([]);
@@ -932,7 +930,6 @@ export default function DailyReportScreen() {
               generation: 1,
             }));
           setPhotoItems(restoredPhotos);
-          setDraftBanner({ updatedAt: draft.updatedAt });
         } else {
           const lastBuilding = savedLastBuilding?.trim() || '';
           if (lastBuilding) setCurrentBuilding(lastBuilding);
@@ -1005,7 +1002,7 @@ export default function DailyReportScreen() {
   /** 避免內容沒變仍反覆寫 AsyncStorage／setState 造成閒置發熱 */
   const lastDraftFingerprintRef = useRef<string>('');
 
-  const persistDraftNow = useCallback(async (opts?: { silent?: boolean }) => {
+  const persistDraftNow = useCallback(async () => {
     if (!draftHydratedRef.current || isBusyRef.current) return;
     if (skipNextDraftSaveRef.current) {
       skipNextDraftSaveRef.current = false;
@@ -1044,7 +1041,6 @@ export default function DailyReportScreen() {
       try {
         await clearCameraReportDraft();
       } catch {}
-      setDraftBanner(null);
       return;
     }
 
@@ -1061,17 +1057,11 @@ export default function DailyReportScreen() {
     });
 
     try {
-      // 自動存不閃「儲存中」，減少重繪
-      if (!opts?.silent) setDraftSaving(true);
+      // 草稿在背景自動儲存，不另外顯示提示
       await saveCameraReportDraft(payload);
       lastDraftFingerprintRef.current = fingerprint;
-      setDraftBanner((prev) =>
-        prev && prev.updatedAt === payload.updatedAt ? prev : { updatedAt: payload.updatedAt }
-      );
     } catch (e) {
       console.log('儲存草稿失敗', e);
-    } finally {
-      if (!opts?.silent) setDraftSaving(false);
     }
   }, []);
 
@@ -1080,7 +1070,7 @@ export default function DailyReportScreen() {
     if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
     // 拉長防抖：拖曳／連點時不要狂寫檔
     draftSaveTimerRef.current = setTimeout(() => {
-      persistDraftNow({ silent: true });
+      persistDraftNow();
     }, 2000);
   }, [persistDraftNow]);
 
@@ -1103,7 +1093,7 @@ export default function DailyReportScreen() {
       const sub = AppState.addEventListener('change', (state) => {
         if (state === 'background' || state === 'inactive') {
           if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
-          persistDraftNow({ silent: true });
+          persistDraftNow();
         }
       });
       return () => {
@@ -1113,40 +1103,6 @@ export default function DailyReportScreen() {
       };
     }, [persistDraftNow])
   );
-
-  const discardDraft = () => {
-    Alert.alert('捨棄草稿', '將清除未送出的工項說明與照片，此動作無法復原。', [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '捨棄',
-        style: 'destructive',
-        onPress: async () => {
-          const discardedUris = photoItemsRef.current.flatMap((photo) => [photo.rawUri, photo.uri]);
-          skipNextDraftSaveRef.current = true;
-          setWatermarkJobs([]);
-          setPhotoItems([]);
-          setDraftBanner(null);
-          // 保留專案／棟別／樓層偏好，僅重建精簡工項前綴
-          setFloorWorkItem(() => {
-            const floorText = floorNumber ? `${parseInt(floorNumber, 10)}F` : '';
-            if (currentBuilding) {
-              return floorText ? `${currentBuilding}-${floorText}` : `${currentBuilding}-`;
-            }
-            return floorText;
-          });
-          try {
-            await clearCameraReportDraft();
-            await cleanupUnreferencedManagedMediaFiles(discardedUris);
-          } catch (e) {
-            console.log('清除草稿失敗', e);
-          }
-          setTimeout(() => {
-            skipNextDraftSaveRef.current = false;
-          }, 300);
-        },
-      },
-    ]);
-  };
 
   useEffect(() => {
     const captionTimers = captionDebounceRef.current;
@@ -1212,7 +1168,7 @@ export default function DailyReportScreen() {
             : p
         )
       );
-      if (still.libraryPhotoId) requestAnimationFrame(() => void persistDraftNow({ silent: true }));
+      if (still.libraryPhotoId) requestAnimationFrame(() => void persistDraftNow());
 
       if (job.saveToAlbum && Platform.OS !== 'web') {
         try {
@@ -1735,7 +1691,6 @@ export default function DailyReportScreen() {
       } catch (cleanupError) {
         console.log('submit media cleanup failed', cleanupError);
       }
-      setDraftBanner(null);
       undoStackRef.current = [];
       setCanUndo(false);
       setPhotoItems([]);
@@ -1874,13 +1829,13 @@ export default function DailyReportScreen() {
                   </Text>
                 </TouchableOpacity>
 
-                <TextInput
+                <EntryGrowingTextInput
                   style={styles.photoCaptionInput}
                   placeholder="照片說明..."
                   placeholderTextColor={AppTheme.textMuted}
                   value={p.text}
                   onChangeText={(text) => updatePhotoCaption(p.id, text)}
-                  multiline
+                  accessibilityLabel={`第 ${index + 1} 張照片說明`}
                 />
               </View>
             ))}
@@ -2720,22 +2675,10 @@ export default function DailyReportScreen() {
           defaultFloor,
         }}
         initialAutoSaveCompositedPhotos={autoSaveCompositedPhotos}
-        extraSettings={(onDragActiveChange) => <>
-          {draftBanner && (
-            <View style={styles.draftBanner}>
-              <Ionicons name="document-text-outline" size={21} color={AppTheme.accentSoft} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.draftBannerTitle}>{draftSaving ? '正在儲存草稿…' : '未送出草稿'}</Text>
-                <Text style={styles.draftBannerSub}>最後更新 {new Date(draftBanner.updatedAt).toLocaleString('zh-TW')}</Text>
-              </View>
-              <TouchableOpacity style={styles.draftDiscardBtn} onPress={discardDraft}>
-                <Text style={styles.draftDiscardText}>捨棄</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-          {showSettingsModal && <PhotoStampLayoutSettings layout={draftStampLayout}
-            appearance={stampAppearance} change={setDraftStampLayout} onDragActiveChange={onDragActiveChange} />}
-        </>}
+        extraSettings={(onDragActiveChange) => (
+          <PhotoStampLayoutSettings layout={draftStampLayout}
+            appearance={stampAppearance} change={setDraftStampLayout} onDragActiveChange={onDragActiveChange} />
+        )}
         onSave={async ({ categories, prefs, autoSaveCompositedPhotos: nextAutoSave }) => {
           const applied = categories.map((c) => ({
             ...c,
@@ -2799,10 +2742,16 @@ export default function DailyReportScreen() {
         onStampDefaultChanged={(kind, appearance) => { if (kind === 'report') setStampAppearance(appearance); }}
         initialReportText={
           editingPhoto
-            ? [
-                `${editingPhoto.reportDate || reportDate} ${editingPhoto.projectName || projectName}`.trim(),
-                editingPhoto.text.trim(),
-              ].filter(Boolean).join('\n')
+            ? (() => {
+                // 與合成浮水印同一套排列，隱藏的欄位也不會出現
+                const { found, rest } = extractBuildingPrefix(editingPhoto.text);
+                return buildStampText(stampLayout, {
+                  date: editingPhoto.reportDate || reportDate,
+                  project: editingPhoto.projectName || projectName,
+                  building: found || '',
+                  caption: rest,
+                });
+              })()
             : ''
         }
         onCancel={() => setEditingPhotoId(null)}
@@ -2827,40 +2776,6 @@ const styles = StyleSheet.create({
   fullDateDisplay: { fontSize: 15, fontWeight: '500', color: AppTheme.textSecondary, paddingHorizontal: 16, marginTop: 12 },
   
   content: { flex: 1, paddingHorizontal: AppTheme.layout.screenPadding, paddingTop: 4 },
-  draftBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: colorWithAlpha(AppTheme.accent, 0.14),
-    borderRadius: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colorWithAlpha(AppTheme.accent, 0.35),
-  },
-  draftBannerTitle: {
-    color: AppTheme.accentSoft,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  draftBannerSub: {
-    color: AppTheme.textSecondary,
-    fontSize: 12,
-    marginTop: 3,
-  },
-  draftDiscardBtn: {
-    ...siteOptionBorder,
-    borderColor: AppTheme.danger,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: colorWithAlpha(AppTheme.danger, 0.2),
-  },
-  draftDiscardText: {
-    color: AppTheme.danger,
-    fontSize: 13,
-    fontWeight: '700',
-  },
   flowBlock: {
     paddingTop: 4,
   },
@@ -3185,8 +3100,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   photoEditBtn: {
-    marginTop: 8,
-    minHeight: 44,
+    marginTop: 6,
+    minHeight: 40,
     borderRadius: 10,
     ...AppStyles.secondaryButton,
     flexDirection: 'row',
@@ -3215,14 +3130,18 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   albumBadgeText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
+  // 沒輸入時只有一行高（36），打字時跟著變高，最多約四行
   photoCaptionInput: {
     backgroundColor: AppTheme.card,
     color: AppTheme.text,
     borderRadius: 8,
-    padding: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
     fontSize: 14,
-    marginTop: 8,
-    minHeight: 56,
+    lineHeight: 20,
+    marginTop: 6,
+    minHeight: 36,
+    maxHeight: 96,
     textAlignVertical: 'top',
     borderWidth: 1,
     borderColor: AppTheme.border,

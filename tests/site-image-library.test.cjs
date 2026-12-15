@@ -321,6 +321,49 @@ test('stamp position snaps into six regions and legacy pairs migrate to independ
     '雙星\nC1 棟　12/01\n安裝\n已查驗');
 });
 
+test('stamp cards move between lines, start new lines and hide fields without losing their place', async () => {
+  const storage = new Map();
+  const stamps = load('photoStampPrefs', {
+    '@react-native-async-storage/async-storage': {
+      getItem: async (key) => storage.get(key),
+      setItem: async (key, value) => { storage.set(key, value); },
+    },
+  });
+  const fields = { date: '12/01', project: '雙星', building: 'C1 棟', caption: '安裝' };
+  const layout = { position: 'bottom-left', order: ['date', 'project', 'building', 'caption'], lineBreaks: [false, true, false] };
+  const lines = stamps.getStampLines(layout);
+  assert.deepEqual(plain(lines), [['date', 'project'], ['building', 'caption']]);
+
+  // 把「棟別」拖到第一行最後面
+  const joined = stamps.moveStampField(lines, 'building', { line: 0, index: 2 });
+  assert.deepEqual(plain(joined), [['date', 'project', 'building'], ['caption']]);
+  const joinedLayout = stamps.stampLayoutFromLines(layout, joined);
+  assert.deepEqual(plain(joinedLayout.order), ['date', 'project', 'building', 'caption']);
+  assert.equal(stamps.buildStampText(joinedLayout, fields), '12/01　雙星　C1 棟\n安裝');
+
+  // 把「日期」拖到最上面另起一行，空掉的行會自動消失
+  const topLine = stamps.moveStampField(joined, 'date', { newLine: 0 });
+  assert.deepEqual(plain(topLine), [['date'], ['project', 'building'], ['caption']]);
+  // 同一行裡往後移：index 以其他卡片計算
+  assert.deepEqual(plain(stamps.moveStampField(lines, 'date', { line: 0, index: 1 })), [['project', 'date'], ['building', 'caption']]);
+  // 單獨一行的卡片移到最後一行
+  assert.deepEqual(plain(stamps.moveStampField(topLine, 'date', { newLine: 3 })), [['project', 'building'], ['caption'], ['date']]);
+
+  // 隱藏「專案名稱」：照片上不印，但卡片仍在原位置
+  const hidden = stamps.toggleStampField(joinedLayout, 'project');
+  assert.deepEqual(plain(hidden.hidden), ['project']);
+  assert.equal(stamps.buildStampText(hidden, fields), '12/01　C1 棟\n安裝');
+  assert.deepEqual(plain(stamps.getStampLines(hidden)), [['date', 'project', 'building'], ['caption']]);
+  await stamps.saveStampLayout(hidden);
+  const saved = await stamps.loadStampLayout();
+  assert.deepEqual(plain(saved.hidden), ['project']);
+  assert.equal(stamps.buildStampText(saved, fields), '12/01　C1 棟\n安裝');
+  assert.deepEqual(plain(stamps.toggleStampField(saved, 'project').hidden), []);
+  // 全部隱藏時沒有浮水印文字
+  const none = ['date', 'project', 'building', 'caption'].reduce((value, field) => stamps.toggleStampField(value, field), layout);
+  assert.equal(stamps.buildStampText(none, fields), '');
+});
+
 test('preset item types retain defaults on reload and format number and quantity variants', async () => {
   const storage = new Map();
   const items = load('sitePresetItem', {});

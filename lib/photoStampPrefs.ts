@@ -26,7 +26,11 @@ export type StampLayout = {
   order: StampField[];
   lineBreaks?: [boolean, boolean, boolean];
   inlinePairs?: [boolean, boolean];
+  /** 不印在照片上的欄位（卡片仍保留在原位置，可隨時再打開） */
+  hidden?: StampField[];
 };
+/** 拖曳卡片的放置位置：放進某一行的第 index 個位置，或在第 newLine 行之前另起一行 */
+export type StampDropTarget = { line: number; index: number } | { newLine: number };
 export const stampPositionList = Object.keys(stampPositions) as StampPosition[];
 
 export function stampPositionAt(x: number, y: number): StampPosition {
@@ -85,11 +89,54 @@ export async function loadStampLayout(): Promise<StampLayout> {
   const position = Object.hasOwn(stampPositions, parsed?.position) ? parsed.position as StampPosition : defaultStampLayout.position;
   const order: StampField[] = Array.isArray(parsed?.order)
     ? [...new Set<StampField>(parsed.order.filter((key: string) => Object.hasOwn(stampFields, key)))] : [];
+  const hidden: StampField[] = Array.isArray(parsed?.hidden)
+    ? [...new Set<StampField>(parsed.hidden.filter((key: string) => Object.hasOwn(stampFields, key)))] : [];
   return {
     position,
     order: [...order, ...defaultStampLayout.order.filter(key => !order.includes(key))],
     lineBreaks: getStampLineBreaks(parsed ?? {}),
+    ...(hidden.length ? { hidden } : {}),
   };
+}
+
+/** 依換行設定把欄位分成一行一行，例如 [[日期, 專案], [棟別, 工項]] */
+export function getStampLines(layout: Pick<StampLayout, 'order' | 'lineBreaks' | 'inlinePairs'>): StampField[][] {
+  const breaks = getStampLineBreaks(layout);
+  const lines: StampField[][] = [[]];
+  layout.order.forEach((field, index) => {
+    lines[lines.length - 1].push(field);
+    if (index < layout.order.length - 1 && breaks[index] !== false) lines.push([]);
+  });
+  return lines.filter((line) => line.length > 0);
+}
+
+/** 把「一行一行」的排列存回原本的欄位順序＋換行設定 */
+export function stampLayoutFromLines(layout: StampLayout, lines: StampField[][]): StampLayout {
+  const rows = lines.filter((line) => line.length > 0);
+  const order = rows.flat();
+  const lineEnds = new Set(rows.map((line) => line[line.length - 1]));
+  const lineBreaks = [0, 1, 2].map((index) => lineEnds.has(order[index])) as [boolean, boolean, boolean];
+  const { inlinePairs: _legacy, ...rest } = layout;
+  return { ...rest, order, lineBreaks };
+}
+
+/** 把一張卡片拖到新位置；index 以「目標行裡其他卡片」計算，newLine 以原本的行號計算 */
+export function moveStampField(lines: StampField[][], field: StampField, target: StampDropTarget): StampField[][] {
+  const rows = lines.map((line) => line.filter((item) => item !== field));
+  if ('newLine' in target) {
+    rows.splice(Math.max(0, Math.min(rows.length, target.newLine)), 0, [field]);
+  } else {
+    const row = rows[target.line];
+    if (!row) return lines;
+    row.splice(Math.max(0, Math.min(row.length, target.index)), 0, field);
+  }
+  return rows.filter((line) => line.length > 0);
+}
+
+export function toggleStampField(layout: StampLayout, field: StampField): StampLayout {
+  const hidden = layout.hidden ?? [];
+  const next = hidden.includes(field) ? hidden.filter((item) => item !== field) : [...hidden, field];
+  return { ...layout, hidden: next };
 }
 export const saveStampLayout = (layout: StampLayout) => AsyncStorage.setItem(layoutKey, JSON.stringify(layout));
 
@@ -156,10 +203,11 @@ export const deleteStampPreset = (kind: StampKind, id: string) =>
 
 export function buildStampText(layout: StampLayout, fields: Record<StampField, string>) {
   const breaks = getStampLineBreaks(layout);
+  const hidden = layout.hidden ?? [];
   const lines: string[] = [];
   let line = '';
   layout.order.forEach((field, index) => {
-    const value = fields[field].trim();
+    const value = hidden.includes(field) ? '' : fields[field].trim();
     if (value) line = line ? line + '　' + value : value;
     if (breaks[index] !== false && line) {
       lines.push(line);

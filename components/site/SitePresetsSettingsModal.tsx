@@ -44,7 +44,6 @@ import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import {
   createCustomCategory,
-  getBuildingItems,
   normalizeEmbedTypeCode,
   sortCategories,
   supportsPresetItemSystems,
@@ -55,8 +54,8 @@ type SettingsScrollRef = ReturnType<typeof useAnimatedRef<Animated.ScrollView>>;
 type EditableCategory = SitePresetCategory & { itemKeys: string[] };
 type DropIndicator = { index: number; after: boolean } | null;
 
-const CATEGORY_ROW_ESTIMATED_HEIGHT = 72;
-const PRESET_ITEM_ROW_HEIGHT = 56;
+const CATEGORY_ROW_ESTIMATED_HEIGHT = 52;
+const PRESET_ITEM_ROW_HEIGHT = 42;
 const rowTransition = LinearTransition.duration(155).easing(Easing.out(Easing.cubic));
 const rowSettle = { duration: 120, easing: Easing.out(Easing.cubic) };
 
@@ -389,6 +388,9 @@ export function SitePresetsSettingsModal({
   const [newItemSystems, setNewItemSystems] = useState<Record<string, PresetItemSystem | null>>({});
   const [editingItemKey, setEditingItemKey] = useState<string | null>(null);
   const [newCatTitle, setNewCatTitle] = useState('');
+  const [newBuilding, setNewBuilding] = useState('');
+  /** 工地詞庫區塊是否展開（每次打開設定都先展開） */
+  const [libraryOpen, setLibraryOpen] = useState(true);
   const [listDragging, setListDragging] = useState(false);
   const settingsScrollRef = useAnimatedRef<Animated.ScrollView>();
   const settingsScrollOffset = useSharedValue(0);
@@ -439,6 +441,8 @@ export function SitePresetsSettingsModal({
     setNewItemSystems({});
     setEditingItemKey(null);
     setNewCatTitle('');
+    setNewBuilding('');
+    setLibraryOpen(true);
     setListDragging(false);
     settingsScrollOffset.value = 0;
     settingsContentHeight.value = 0;
@@ -449,9 +453,68 @@ export function SitePresetsSettingsModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  const buildingItems = getBuildingItems(localCats);
+  // 專案名稱、棟別的常用清單就是詞庫裡「專案名稱」「棟別」這兩個分類
+  const projectCat = localCats.find((c) => c.role === 'project');
+  const buildingCat = localCats.find((c) => c.role === 'building');
+  const projectItems = projectCat?.items.filter((item) => item.trim()) ?? [];
+  const buildingItems = buildingCat?.items.filter((item) => item.trim()) ?? [];
 
-  const updateCat = (id: string, patch: Partial<SitePresetCategory>) => {
+  /** 在「專案名稱」或「棟別」分類最後面加一個選項 */
+  const appendRoleItem = (role: 'project' | 'building', text: string) => {
+    const key = String(nextItemKey.current++);
+    setLocalCats((prev) => prev.map((c) => {
+      if (c.role !== role || c.items.includes(text)) return c;
+      return {
+        ...c, items: [...c.items, text], itemKeys: [...c.itemKeys, key],
+        itemSystems: c.itemSystems ? [...c.items.map((_, i) => c.itemSystems?.[i] ?? null), null] : undefined,
+      };
+    }));
+  };
+
+  const addProjectPreset = () => {
+    const name = prefs.projectName.trim();
+    if (!name) {
+      Alert.alert('請先輸入專案名稱', '在左邊的框框輸入名稱，再按「加入常用」。');
+      return;
+    }
+    if (projectItems.includes(name)) {
+      Alert.alert('已經在常用清單', `「${name}」已經是常用專案了。`);
+      return;
+    }
+    Keyboard.dismiss();
+    appendRoleItem('project', name);
+  };
+
+  const addBuilding = () => {
+    const name = newBuilding.trim();
+    if (!name) {
+      Alert.alert('請先輸入棟別名稱', '例如：A1、C2 棟');
+      return;
+    }
+    if (!buildingItems.includes(name)) appendRoleItem('building', name);
+    setPrefs((p) => ({ ...p, preferredBuilding: name }));
+    setNewBuilding('');
+    Keyboard.dismiss();
+  };
+
+  /** 長按常用專案／棟別：確認後從清單刪除（按「取消」關閉設定仍可還原） */
+  const confirmRemoveRoleItem = (role: 'project' | 'building', item: string) => {
+    const cat = role === 'project' ? projectCat : buildingCat;
+    if (!cat) return;
+    Alert.alert(role === 'project' ? '刪除常用專案' : '刪除棟別', `確定從清單刪除「${item}」？`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '刪除',
+        style: 'destructive',
+        onPress: () => {
+          const index = cat.items.indexOf(item);
+          if (index >= 0) removeItem(cat.id, index);
+        },
+      },
+    ]);
+  };
+
+  const updateCat =(id: string, patch: Partial<SitePresetCategory>) => {
     setLocalCats((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   };
 
@@ -698,19 +761,61 @@ export function SitePresetsSettingsModal({
             >
               {extraSettings?.(handleDragActiveChange)}
               <Text style={styles.settingsSectionLabel}>常用偏好</Text>
-              <Text style={styles.settingsSectionHint}>開頁時帶入（有未完成草稿時仍以草稿為準）</Text>
+              <Text style={styles.settingsSectionHint}>開頁時自動帶入</Text>
 
               <View style={styles.settingsGroupBlock}>
                 <Text style={styles.settingsFieldLabel}>預設專案名稱</Text>
-                <TextInput
-                  style={styles.settingsInput}
-                  value={prefs.projectName}
-                  onChangeText={(v) => setPrefs((p) => ({ ...p, projectName: v }))}
-                  placeholder="例如：雙星"
-                  placeholderTextColor={AppTheme.textMuted}
-                  returnKeyType="done"
-                  onFocus={scrollInputIntoView}
-                />
+                <View style={styles.settingsInlineRow}>
+                  <View style={styles.settingsInputBox}>
+                    <Ionicons name="create-outline" size={17} color={AppTheme.textMuted} />
+                    <TextInput
+                      style={styles.settingsInputField}
+                      value={prefs.projectName}
+                      onChangeText={(v) => setPrefs((p) => ({ ...p, projectName: v }))}
+                      placeholder="輸入專案名稱"
+                      placeholderTextColor={AppTheme.textMuted}
+                      returnKeyType="done"
+                      onFocus={scrollInputIntoView}
+                      accessibilityLabel="預設專案名稱"
+                    />
+                  </View>
+                  {projectCat && (
+                    <TouchableOpacity
+                      style={styles.settingsTextAddBtn}
+                      onPress={addProjectPreset}
+                      accessibilityRole="button"
+                      accessibilityLabel="把輸入的專案名稱加入常用清單"
+                    >
+                      <Ionicons name="add" size={18} color={AppTheme.accent} />
+                      <Text style={styles.settingsTextAddText}>加入常用</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+                {projectItems.length > 0 && (
+                  <View style={[styles.settingsChipRow, { marginTop: 8 }]}>
+                    {projectItems.map((name) => {
+                      const active = prefs.projectName.trim() === name;
+                      return (
+                        <TouchableOpacity
+                          key={name}
+                          style={[styles.settingsChip, active && styles.settingsChipActive]}
+                          onPress={() => setPrefs((p) => ({ ...p, projectName: name }))}
+                          onLongPress={() => confirmRemoveRoleItem('project', name)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          accessibilityHint="點一下設為預設，長按可刪除"
+                        >
+                          <Text style={[styles.settingsChipText, active && styles.settingsChipTextActive]}>{name}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                )}
+                <Text style={styles.settingsFieldHint}>
+                  {projectItems.length > 0
+                    ? '點常用專案就能切換；長按可刪除。'
+                    : '輸入後按「加入常用」，之後點一下就能切換專案。'}
+                </Text>
               </View>
 
               <View style={styles.settingsGroupBlock}>
@@ -719,6 +824,8 @@ export function SitePresetsSettingsModal({
                   <TouchableOpacity
                     style={[styles.settingsChip, !prefs.preferredBuilding && styles.settingsChipActive]}
                     onPress={() => setPrefs((p) => ({ ...p, preferredBuilding: '' }))}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: !prefs.preferredBuilding }}
                   >
                     <Text
                       style={[
@@ -736,6 +843,10 @@ export function SitePresetsSettingsModal({
                         key={b}
                         style={[styles.settingsChip, active && styles.settingsChipActive]}
                         onPress={() => setPrefs((p) => ({ ...p, preferredBuilding: b }))}
+                        onLongPress={() => confirmRemoveRoleItem('building', b)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        accessibilityHint="點一下設為預設，長按可刪除"
                       >
                         <Text style={[styles.settingsChipText, active && styles.settingsChipTextActive]}>
                           {b}
@@ -744,45 +855,71 @@ export function SitePresetsSettingsModal({
                     );
                   })}
                 </View>
-                {buildingItems.length === 0 && (
-                  <Text style={styles.settingsEmptyHint}>請先在下方「棟別」詞庫新增選項</Text>
-                )}
-              </View>
-
-              <View style={styles.settingsGroupBlock}>
-                <Text style={styles.settingsFieldLabel}>樓層偏好</Text>
-                <View style={styles.settingsToggleRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.settingsToggleTitle}>記住上次樓層</Text>
-                    <Text style={styles.settingsToggleSub}>關閉後改用下方固定預設樓層</Text>
+                {buildingCat && (
+                  <View style={[styles.settingsInlineRow, { marginTop: 8 }]}>
+                    <View style={styles.settingsInputBox}>
+                      <Ionicons name="create-outline" size={17} color={AppTheme.textMuted} />
+                      <TextInput
+                        style={styles.settingsInputField}
+                        value={newBuilding}
+                        onChangeText={setNewBuilding}
+                        placeholder="輸入新的棟別，例如 A1"
+                        placeholderTextColor={AppTheme.textMuted}
+                        returnKeyType="done"
+                        onSubmitEditing={addBuilding}
+                        onFocus={scrollInputIntoView}
+                        accessibilityLabel="新的棟別名稱"
+                      />
+                    </View>
+                    <TouchableOpacity
+                      style={styles.settingsTextAddBtn}
+                      onPress={addBuilding}
+                      accessibilityRole="button"
+                      accessibilityLabel="新增棟別並設為預設"
+                    >
+                      <Ionicons name="add" size={18} color={AppTheme.accent} />
+                      <Text style={styles.settingsTextAddText}>新增</Text>
+                    </TouchableOpacity>
                   </View>
-                  <AppSwitch
-                    accessibilityLabel="記住上次樓層"
-                    value={prefs.rememberLastFloor}
-                    onValueChange={(value) =>
-                      setPrefs((current) => ({ ...current, rememberLastFloor: value }))
-                    }
-                  />
-                </View>
-
-                {!prefs.rememberLastFloor && (
-                  <>
-                    <Text style={styles.settingsFieldLabel}>固定預設樓層（1–50）</Text>
-                    <TextInput
-                      style={styles.settingsInput}
-                      value={prefs.defaultFloor}
-                      onChangeText={(v) =>
-                        setPrefs((p) => ({ ...p, defaultFloor: v.replace(/\D/g, '') }))
-                      }
-                      placeholder="例如：12"
-                      placeholderTextColor={AppTheme.textMuted}
-                      keyboardType="number-pad"
-                      returnKeyType="done"
-                      onFocus={scrollInputIntoView}
-                    />
-                  </>
                 )}
+                <Text style={styles.settingsFieldHint}>新增後會自動設為預設；長按棟別可刪除。</Text>
               </View>
+
+              <View style={styles.settingsToggleRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.settingsToggleTitle}>記住上次樓層</Text>
+                  <Text style={styles.settingsToggleSub}>
+                    {prefs.rememberLastFloor ? '開頁時帶入上次選的樓層' : '開頁時固定帶入下面的樓層'}
+                  </Text>
+                </View>
+                <AppSwitch
+                  accessibilityLabel="記住上次樓層"
+                  value={prefs.rememberLastFloor}
+                  onValueChange={(value) =>
+                    setPrefs((current) => ({ ...current, rememberLastFloor: value }))
+                  }
+                />
+              </View>
+              {!prefs.rememberLastFloor && (
+                <View style={styles.settingsToggleRow}>
+                  <Text style={[styles.settingsToggleTitle, { flex: 1 }]}>固定預設樓層</Text>
+                  <TextInput
+                    style={[styles.settingsInput, styles.settingsFloorInput]}
+                    value={prefs.defaultFloor}
+                    onChangeText={(v) =>
+                      setPrefs((p) => ({ ...p, defaultFloor: v.replace(/\D/g, '') }))
+                    }
+                    placeholder="12"
+                    placeholderTextColor={AppTheme.textMuted}
+                    keyboardType="number-pad"
+                    returnKeyType="done"
+                    maxLength={2}
+                    onFocus={scrollInputIntoView}
+                    accessibilityLabel="固定預設樓層，1 到 50"
+                  />
+                  <Text style={styles.settingsToggleTitle}>F</Text>
+                </View>
+              )}
 
               {savePhotos !== undefined && (
                 <View style={styles.settingsToggleRow}>
@@ -791,7 +928,22 @@ export function SitePresetsSettingsModal({
                 </View>
               )}
 
-              <Text style={[styles.settingsSectionLabel, { marginTop: 22 }]}>工地詞庫（全站共用）</Text>
+              <TouchableOpacity
+                style={styles.settingsSectionHeader}
+                onPress={() => {
+                  categoryPositions.value = [];
+                  itemPositions.value = [];
+                  setLibraryOpen((open) => !open);
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: libraryOpen }}
+                accessibilityLabel={(libraryOpen ? '收起' : '展開') + '工地詞庫'}
+              >
+                <Text style={[styles.settingsSectionLabel, styles.settingsSectionHeaderText]}>工地詞庫（全站共用）</Text>
+                <Text style={styles.settingsCollapseText}>{libraryOpen ? '收起' : '展開'}</Text>
+                <Ionicons name={libraryOpen ? 'chevron-up' : 'chevron-down'} size={18} color={AppTheme.accentSoft} />
+              </TouchableOpacity>
+              {libraryOpen && <>
               <Text style={styles.settingsSectionHint}>
                 長按左側把手，再上下拖曳。展開分類後，也能排列其中的選項。
               </Text>
@@ -812,8 +964,9 @@ export function SitePresetsSettingsModal({
                       onMove={handleMove}
                       onDragActiveChange={handleDragActiveChange}
                       moveLabel={`分類 ${cat.title}`}
-                      containerStyle={styles.settingsGroupBlock}
+                      containerStyle={styles.categoryBlock}
                       rowStyle={styles.settingsGroupRow}
+                      handleStyle={styles.categoryDragHandle}
                     >
                       <View style={{ flex: 1 }}>
                         <TextInput
@@ -824,8 +977,8 @@ export function SitePresetsSettingsModal({
                           placeholderTextColor={AppTheme.textMuted}
                           onFocus={scrollInputIntoView}
                         />
-                        <Text style={styles.settingsGroupCount}>
-                          {cat.kind === 'floor' ? '樓層控件' : '材料編號控件'} · 系統 · 顯示／隱藏請在標題列操作
+                        <Text style={styles.settingsGroupCount} numberOfLines={1}>
+                          {cat.kind === 'floor' ? '樓層控件' : '材料編號控件'} · 系統
                         </Text>
                       </View>
                     </DraggableSettingsRow>
@@ -848,8 +1001,9 @@ export function SitePresetsSettingsModal({
                     onMove={handleMove}
                     onDragActiveChange={handleDragActiveChange}
                     moveLabel={`分類 ${cat.title}`}
-                    containerStyle={styles.settingsGroupBlock}
+                    containerStyle={styles.categoryBlock}
                     rowStyle={styles.settingsGroupRow}
+                    handleStyle={styles.categoryDragHandle}
                     below={
                       isExpanded ? (
                         <View style={styles.settingsGroupBody}>
@@ -973,7 +1127,7 @@ export function SitePresetsSettingsModal({
                             scrollInputIntoView();
                           }}
                         />
-                        <Text style={styles.settingsGroupCount}>
+                        <Text style={styles.settingsGroupCount} numberOfLines={1}>
                           {cat.items.length} 個選項
                           {cat.system ? ' · 系統' : ' · 自訂'}
                           {cat.visible === false ? ' · 主畫面已收合' : ''}
@@ -1016,11 +1170,13 @@ export function SitePresetsSettingsModal({
                     onSubmitEditing={handleAddCustom}
                     onFocus={scrollInputIntoView}
                   />
-                  <TouchableOpacity style={styles.settingsAddBtn} onPress={handleAddCustom}>
+                  <TouchableOpacity style={styles.settingsAddBtn} onPress={handleAddCustom}
+                    accessibilityRole="button" accessibilityLabel="新增自訂分類">
                     <Ionicons name="add" size={22} color={AppTheme.accent} />
                   </TouchableOpacity>
                 </View>
               </View>
+              </>}
             </Animated.ScrollView>
 
             <View style={styles.settingsModalFooter}>
@@ -1126,15 +1282,46 @@ const styles = StyleSheet.create({
     marginTop: 2,
     marginBottom: 6,
   },
+  // 輸入框用較深的底色加外框，一眼就看得出可以輸入
   settingsInput: {
-    backgroundColor: AppTheme.card,
+    backgroundColor: AppTheme.inset,
     color: AppTheme.text,
     borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: AppTheme.borderMuted,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     fontSize: 15,
-    marginBottom: 4,
   },
+  settingsFloorInput: { width: 64, paddingVertical: 6, textAlign: 'center' },
+  settingsInlineRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  settingsInputBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 42,
+    paddingLeft: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: AppTheme.borderMuted,
+    backgroundColor: AppTheme.inset,
+  },
+  settingsInputField: { flex: 1, minWidth: 0, color: AppTheme.text, fontSize: 15, paddingVertical: 9, paddingRight: 10 },
+  settingsTextAddBtn: {
+    ...AppStyles.secondaryButton,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    minHeight: 42,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+  },
+  settingsTextAddText: { ...AppStyles.secondaryButtonText, fontSize: 14, fontWeight: '700' },
+  settingsFieldHint: { color: AppTheme.textMuted, fontSize: 12, lineHeight: 17, marginTop: 6 },
+  settingsSectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 40, marginTop: 14 },
+  settingsSectionHeaderText: { flex: 1, marginTop: 0, marginBottom: 0 },
+  settingsCollapseText: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '600' },
   settingsChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   settingsChip: {
     paddingHorizontal: 12,
@@ -1148,21 +1335,24 @@ const styles = StyleSheet.create({
   settingsToggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
     backgroundColor: AppTheme.card,
     borderRadius: 12,
-    padding: 12,
-    marginBottom: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 8,
   },
   settingsToggleTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '600' },
-  settingsToggleSub: { color: AppTheme.textMuted, fontSize: 12, marginTop: 3 },
-  settingsGroupBlock: { backgroundColor: AppTheme.card, padding: 8, borderRadius: 12, marginBottom: 8 },
+  settingsToggleSub: { color: AppTheme.textMuted, fontSize: 12, marginTop: 1 },
+  settingsGroupBlock: { backgroundColor: AppTheme.card, padding: 10, borderRadius: 12, marginBottom: 8 },
+  // 工地詞庫的分類列：縮小上下留白，一列約 46 高
+  categoryBlock: { backgroundColor: AppTheme.card, paddingHorizontal: 6, paddingVertical: 4, borderRadius: 10, marginBottom: 6 },
+  categoryDragHandle: { width: 32, minHeight: 36, marginRight: 4 },
   settingsGroupRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 14,
   },
-  settingsGroupCount: { color: AppTheme.textMuted, fontSize: 12, marginTop: 2 },
+  settingsGroupCount: { color: AppTheme.textMuted, fontSize: 12, paddingHorizontal: 6 },
   settingsDragHandle: {
     width: 38,
     minHeight: 44,
@@ -1180,14 +1370,14 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     paddingHorizontal: 6,
   },
-  settingsIconBtn: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 5 },
+  settingsIconBtn: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 5 },
   settingsAddCatBox: {
-    marginTop: 16,
-    padding: 12,
+    marginTop: 10,
+    padding: 10,
     borderRadius: 12,
-    backgroundColor: AppTheme.bg,
+    backgroundColor: AppTheme.card,
   },
-  settingsGroupBody: { paddingBottom: 14, paddingLeft: 2 },
+  settingsGroupBody: { paddingTop: 2, paddingBottom: 6, paddingLeft: 2 },
   settingsDragHint: {
     color: AppTheme.textMuted,
     fontSize: 12,
@@ -1200,11 +1390,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    marginBottom: 5,
+    marginBottom: 4,
   },
   settingsItemDragHandle: {
-    width: 32,
-    minHeight: 38,
+    width: 30,
+    minHeight: 32,
     marginRight: 2,
     backgroundColor: AppTheme.accentMuted,
   },
@@ -1213,7 +1403,7 @@ const styles = StyleSheet.create({
     color: AppTheme.text,
     fontSize: 14,
     fontWeight: '500',
-    paddingVertical: 6,
+    paddingVertical: 4,
     paddingHorizontal: 10,
     marginRight: 4,
     borderRadius: 8,
@@ -1221,11 +1411,11 @@ const styles = StyleSheet.create({
   settingsEmptyHint: { color: AppTheme.textMuted, fontSize: 13, paddingVertical: 8 },
   itemSystemFields: { gap: 6, paddingHorizontal: 5, paddingVertical: 6 },
   itemKindLabel: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
-  settingsAddRow: { flexDirection: 'row', alignItems: 'center', marginTop: 12, gap: 8 },
+  settingsAddRow: { flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 8 },
   settingsAddBtn: {
     ...AppStyles.secondaryButton,
-    width: 44,
-    height: 44,
+    width: 42,
+    height: 42,
     borderRadius: 10,
     justifyContent: 'center',
     alignItems: 'center',
