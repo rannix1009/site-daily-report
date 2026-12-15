@@ -1,11 +1,10 @@
-import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useRef, useState } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { IosNavBar } from '@/components/ios/IosNavBar';
+import { IosNavBar, IosNavTextButton } from '@/components/ios/IosNavBar';
 import { AlbumPhotoActions } from '@/components/photo/album-photo-actions';
 import { AppTheme } from '@/constants/app-theme';
 import { currentMediaUri } from '@/lib/persistentFiles';
@@ -88,21 +87,6 @@ function ZoomablePhoto({ uri }: { uri: string }) {
   );
 }
 
-function ToolbarButton({ label, icon, disabled, onPress }: {
-  label: string;
-  icon: 'close' | 'create-outline';
-  disabled: boolean;
-  onPress(): void;
-}) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled}
-      onPress={onPress} style={({ pressed }) => [styles.toolbarButton, (pressed || disabled) && styles.dimmed]}>
-      <Ionicons name={icon} size={19} color={AppTheme.accentSoft} />
-      <Text style={styles.toolbarLabel}>{label}</Text>
-    </Pressable>
-  );
-}
-
 export function EditablePhotoPreviewModal({ uri, photoUris, onClose, onEdit }: Props) {
   const savingRef = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -131,8 +115,8 @@ export function EditablePhotoPreviewModal({ uri, photoUris, onClose, onEdit }: P
         <GestureHandlerRootView style={styles.root} key={uri}>
           <SafeAreaView style={styles.root} edges={['left', 'right', 'bottom']} pointerEvents={closingForEdit ? 'none' : 'auto'}>
             <IosNavBar title="照片預覽" showHome={false}
-              leftExtra={<ToolbarButton label="關閉" icon="close" disabled={saving} onPress={close} />}
-              right={onEdit && <ToolbarButton label="編輯" icon="create-outline" disabled={saving} onPress={edit} />} />
+              leftExtra={<IosNavTextButton label="關閉" disabled={saving} onPress={close} />}
+              right={onEdit && <IosNavTextButton label="編輯" disabled={saving} onPress={edit} />} />
             <ZoomablePhoto uri={currentMediaUri(uri)} />
             <View style={styles.footer}>
               <Text style={styles.hint}>雙指縮放 · 放大後可拖移</Text>
@@ -148,12 +132,6 @@ export function EditablePhotoPreviewModal({ uri, photoUris, onClose, onEdit }: P
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: AppTheme.surface },
-  toolbarButton: {
-    minHeight: AppTheme.control.minimumHitSize, paddingHorizontal: AppTheme.spacing.xs,
-    flexDirection: 'row', alignItems: 'center', gap: AppTheme.spacing.xxs,
-  },
-  toolbarLabel: { ...AppTheme.typography.subheadline, color: AppTheme.accentSoft, fontWeight: '600' },
-  dimmed: { opacity: 0.5 },
   viewport: { flex: 1, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: AppTheme.black },
   footer: {
     borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: AppTheme.border,

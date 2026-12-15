@@ -19,7 +19,8 @@ import {
 } from 'react-native';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { formatRocDate, getLocalDateString } from '@/lib/dateUtils';
-import { AppTheme, AppThemeHex, colorWithAlpha } from '@/constants/app-theme';
+import { AppStyles } from '@/constants/app-styles';
+import { AppTheme, AppThemeHex } from '@/constants/app-theme';
 import {
   addEmbedTypeCode,
   categoryIsShown,
@@ -1005,7 +1006,7 @@ export function FastInputPanel({
 }
 
 const styles = StyleSheet.create({
-  content: { flex: 1, paddingHorizontal: 14, paddingTop: 4 },
+  content: { flex: 1, paddingHorizontal: AppTheme.layout.screenPadding, paddingTop: 4 },
   flowBlock: { paddingTop: 4 },
   flowDivider: {
     height: StyleSheet.hairlineWidth,
@@ -1013,9 +1014,9 @@ const styles = StyleSheet.create({
     marginVertical: 12,
   },
   fieldLabel: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
-    color: AppTheme.accentSoft,
+    color: AppTheme.text,
     marginTop: 8,
     marginBottom: 4,
   },
@@ -1029,9 +1030,9 @@ const styles = StyleSheet.create({
     minHeight: 28,
   },
   fieldLabelInline: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
-    color: AppTheme.accentSoft,
+    color: AppTheme.text,
     flex: 1,
   },
   titleRightActions: {
@@ -1047,14 +1048,15 @@ const styles = StyleSheet.create({
   },
   /** 標題列右側寫入：尺寸對齊 -10 小按鈕 */
   titleWriteBtn: {
-    backgroundColor: AppTheme.accentDeep,
+    // 次要按鈕（寫入／加入）：深灰底＋灰框＋黃字
+    backgroundColor: AppTheme.card,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 12,
     ...siteOptionBorder,
   },
   titleWriteBtnDisabled: { opacity: 0.45 },
-  titleWriteBtnText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
+  titleWriteBtnText: { color: AppTheme.accent, fontSize: 12, fontWeight: '700' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 2 },
   /** 與 codeStepBtn（-10）同尺寸，一屏可看更多項目 */
   presetButton: {
@@ -1064,10 +1066,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.card,
     ...siteOptionBorder,
   },
-  presetButtonActive: {
-    backgroundColor: colorWithAlpha(AppTheme.accent, 0.35),
-    borderColor: AppTheme.accentSoft,
-  },
+  presetButtonActive: AppStyles.chipSelected,
   presetButtonText: { color: AppTheme.text, fontSize: 12, fontWeight: '700' },
   presetButtonTextActive: { color: AppTheme.accentSoft },
   floorInputRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 2 },
@@ -1102,7 +1101,7 @@ const styles = StyleSheet.create({
   },
   floorAdjustButtonText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
   floorSlider: { width: '100%', height: 28, marginBottom: 2 },
-  floorHint: { color: AppTheme.textMuted, fontSize: 11, marginTop: 2, marginBottom: 2 },
+  floorHint: { color: AppTheme.textMuted, fontSize: 12, marginTop: 2, marginBottom: 2 },
   codeKindRow: { flexDirection: 'row', gap: 6, marginBottom: 6 },
   codeKindChip: {
     flex: 1,
@@ -1113,10 +1112,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     ...siteOptionBorder,
   },
-  codeKindChipActive: {
-    backgroundColor: colorWithAlpha(AppTheme.accent, 0.3),
-    borderColor: AppTheme.accentSoft,
-  },
+  codeKindChipActive: AppStyles.chipSelected,
   codeKindChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
   codeKindChipTextActive: { color: AppTheme.accentSoft },
   codeModeRow: { flexDirection: 'row', gap: 6, marginBottom: 6 },
@@ -1127,10 +1123,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.card,
     ...siteOptionBorder,
   },
-  codeModeChipActive: {
-    backgroundColor: colorWithAlpha(AppTheme.accent, 0.3),
-    borderColor: AppTheme.accentSoft,
-  },
+  codeModeChipActive: AppStyles.chipSelected,
   codeModeChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
   codeModeChipTextActive: { color: AppTheme.accentSoft },
   embedCustomRow: {
@@ -1143,7 +1136,7 @@ const styles = StyleSheet.create({
   embedPrefixBadge: {
     color: AppTheme.accentSoft,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
     minWidth: 36,
   },
   embedCustomInput: {
@@ -1159,7 +1152,8 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   embedAddBtn: {
-    backgroundColor: AppTheme.accentStrong,
+    // 次要按鈕（寫入／加入）：深灰底＋灰框＋黃字
+    backgroundColor: AppTheme.card,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 12,
@@ -1193,10 +1187,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.card,
     ...siteOptionBorder,
   },
-  unitDirChipActive: {
-    backgroundColor: colorWithAlpha(AppTheme.accent, 0.3),
-    borderColor: AppTheme.accentSoft,
-  },
+  unitDirChipActive: AppStyles.chipSelected,
   unitDirChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
   unitDirChipTextActive: { color: AppTheme.accentSoft },
   tagCategoryBlock: { ...siteOptionGroup },

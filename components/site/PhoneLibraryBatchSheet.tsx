@@ -4,7 +4,7 @@ import {
   AppState, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, Pressable,
   StyleSheet, Text, TextInput, View,
 } from 'react-native';
-import { IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
+import { IosNavBackButton, IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { DateStripCalendarModal } from '@/components/site/ReportDateStrip';
 import { AppButton } from '@/components/ui/app-button';
 import { AppTheme } from '@/constants/app-theme';
@@ -149,7 +149,7 @@ export function PhoneLibraryBatchSheet({ linkedCount, onClose, onCommit, onClear
     <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={close}>
       <IosScreen>
         <IosNavBar title="圖庫批次加入" showHome={false}
-          leftExtra={<AppButton title="返回" size="compact" variant="plain" onPress={close} disabled={saving} />} />
+          leftExtra={<IosNavBackButton onPress={close} disabled={saving} />} />
         <KeyboardAvoidingView behavior="padding" style={styles.fill}>
           <FlatList data={candidates ?? []} numColumns={3} extraData={excluded}
             keyExtractor={(photo) => photo.id} keyboardShouldPersistTaps="handled"
@@ -214,7 +214,7 @@ export function PhoneLibraryBatchSheet({ linkedCount, onClose, onCommit, onClear
                 style={[styles.tile, { width: tileSize, height: tileSize }, !checked && styles.unchecked]}>
                 <Image source={{ uri: item.phone.uri }} resizeMode="cover" style={StyleSheet.absoluteFill} />
                 <View style={[styles.badge, checked && styles.badgeOn]}>
-                  {checked && <Ionicons name="checkmark" color={AppTheme.white} size={17} />}
+                  {checked && <Ionicons name="checkmark" color={AppTheme.textOnPrimary} size={17} />}
                 </View>
               </Pressable>;
             }}
@@ -247,20 +247,20 @@ const styles = StyleSheet.create({
   modeSelected: { borderColor: AppTheme.accent, backgroundColor: AppTheme.accentMuted },
   dateField: { flex: 1, gap: 4, minWidth: 130 },
   dateInput: {
-    flexDirection: 'row', alignItems: 'center', borderRadius: 9, borderWidth: 1,
+    flexDirection: 'row', alignItems: 'center', borderRadius: 10, borderWidth: 1,
     borderColor: AppTheme.border, backgroundColor: AppTheme.card, paddingLeft: 9,
   },
   dateText: { flex: 1, minHeight: 44, color: AppTheme.text, fontSize: 14 },
   calendarButton: { width: 42, height: 44, justifyContent: 'center', alignItems: 'center' },
   tile: {
-    overflow: 'hidden', borderRadius: 9, backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.border,
+    overflow: 'hidden', borderRadius: 10, backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.border,
   },
   unchecked: { opacity: 0.54 },
   badge: {
     position: 'absolute', top: 6, right: 6, width: 24, height: 24, borderRadius: 12, borderWidth: 1,
     borderColor: AppTheme.white, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0008',
   },
-  badgeOn: { backgroundColor: AppTheme.accentStrong },
+  badgeOn: { backgroundColor: AppTheme.primaryFill, borderColor: AppTheme.primaryFill },
   footer: {
     paddingHorizontal: 16, paddingTop: 8, borderTopWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.surface,
   },

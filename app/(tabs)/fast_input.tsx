@@ -30,6 +30,7 @@ import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsM
 import { FastInputPanel } from '@/components/FastInputPanel';
 import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { useLocalToday } from '@/hooks/use-local-today';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import {
   PROJECT_NAME_KEY,
@@ -298,7 +299,7 @@ export default function FastInputScreen() {
             <Text style={[styles.undoDockBtnText, !canUndo && { color: AppTheme.textDim }]}>復原</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.sendButton} onPress={handleCopyToLine} accessibilityLabel="複製並跳轉 LINE">
-            <Ionicons name="paper-plane" size={22} color={AppTheme.textOnPrimary} style={{ marginLeft: 3 }} />
+            <Ionicons name="send" size={19} color={AppTheme.textOnPrimary} style={{ marginLeft: 2 }} />
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
@@ -325,7 +326,7 @@ const styles = StyleSheet.create({
   bottomDockedContainer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    paddingHorizontal: 12,
+    paddingHorizontal: AppTheme.layout.screenPadding,
     paddingTop: 10,
     gap: 8,
     backgroundColor: AppTheme.bg,
@@ -338,12 +339,12 @@ const styles = StyleSheet.create({
     minWidth: 48,
     height: 44,
     borderRadius: 12,
-    backgroundColor: AppTheme.accentDeep,
+    backgroundColor: AppTheme.card,
     paddingHorizontal: 6,
     ...siteOptionBorder,
   },
   newlineDockBtnText: {
-    color: AppTheme.white,
+    color: AppTheme.accentSoft,
     fontSize: 12,
     fontWeight: '700',
     marginTop: 1,
@@ -354,7 +355,7 @@ const styles = StyleSheet.create({
     minWidth: 48,
     height: 44,
     borderRadius: 12,
-    backgroundColor: AppTheme.accentDeep,
+    backgroundColor: AppTheme.card,
     paddingHorizontal: 6,
     ...siteOptionBorder,
   },
@@ -362,7 +363,7 @@ const styles = StyleSheet.create({
     opacity: 0.55,
   },
   undoDockBtnText: {
-    color: AppTheme.white,
+    color: AppTheme.accentSoft,
     fontSize: 12,
     fontWeight: '700',
     marginTop: 1,
@@ -387,13 +388,9 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'ios' ? 12 : 10,
   },
   sendButton: {
-    backgroundColor: AppTheme.primaryFill,
+    ...AppStyles.roundAction,
     width: 44,
     height: 44,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-    ...siteOptionBorder,
-    borderColor: AppTheme.primaryFill,
+    borderRadius: 22,
   },
 });

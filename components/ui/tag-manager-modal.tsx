@@ -2,6 +2,7 @@ import { useKeyboardState } from 'react-native-keyboard-controller';
 import { Ionicons } from '@expo/vector-icons';
 import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme, contrastingTextOn } from '@/constants/app-theme';
 import { AppButton } from './app-button';
 import { TAG_COLOR_OPTIONS } from '@/constants/tag-colors';
@@ -38,8 +39,8 @@ export function TagManagerModal(p: Props) {
     <SafeAreaView edges={keyboardVisible ? ['top', 'left', 'right'] : undefined} style={styles.screen} onAccessibilityEscape={close}>
       <View style={styles.header}>
         <Text accessibilityRole="header" style={styles.title}>標籤管理</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="關閉標籤管理" onPress={close} style={styles.close}>
-          <Ionicons name="close" size={24} color={AppTheme.text} />
+        <Pressable accessibilityRole="button" accessibilityLabel="關閉標籤管理" onPress={close} style={styles.close} hitSlop={8}>
+          <Ionicons name="close" size={20} color={AppTheme.textSecondary} />
         </Pressable>
       </View>
       <KeyboardAvoidingView style={styles.body} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -92,12 +93,12 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 18, minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: AppTheme.border },
   title: { color: AppTheme.text, fontSize: 20, fontWeight: '700' },
-  close: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  close: AppStyles.sheetCloseButton,
   list: { padding: 18, gap: 12 },
-  entry: { borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.card, borderRadius: 11, padding: 10, gap: 6 },
+  entry: { borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.card, borderRadius: 12, padding: 10, gap: 6 },
   entryHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   entryName: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 8 },
-  entryDot: { width: 13, height: 13, borderRadius: 7 },
+  entryDot: { width: 13, height: 13, borderRadius: 8 },
   entryLabel: { color: AppTheme.text, fontSize: 15, fontWeight: '700', flexShrink: 1 },
   input: { padding: 10, minHeight: 44, color: AppTheme.text, backgroundColor: AppTheme.inset, borderRadius: 8, fontSize: 16 },
   footer: { paddingHorizontal: 18, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderColor: AppTheme.border },

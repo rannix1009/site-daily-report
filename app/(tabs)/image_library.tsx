@@ -12,12 +12,13 @@ import {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { FadeIn, FadeOut, LinearTransition, runOnJS, useAnimatedStyle, useReducedMotion,
   useSharedValue, withTiming } from 'react-native-reanimated';
-import { IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
+import { IosNavBar, IosNavTextButton, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { PhoneLibraryBatchSheet } from '@/components/site/PhoneLibraryBatchSheet';
 import { SiteImageCrop } from '@/components/site/SiteImageCrop';
 import PhotoEditorModal from '@/components/photo/PhotoEditorModal';
 import type { PhotoEditorResult, PhotoEditorState } from '@/lib/photoEditorTypes';
 import { AppEmptyState } from '@/components/ui/app-empty-state';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import { useAppWindowDimensions } from '@/hooks/use-app-window-dimensions';
 import { getLocalDateString } from '@/lib/dateUtils';
@@ -734,10 +735,11 @@ export default function SiteImageLibraryScreen() {
     <IosScreen>
       <IosNavBar title={selection ? `已選取 ${selectedPhotos.length} 張` : '工地影像資料庫'}
         showHome={!selection}
-        right={<View style={styles.navRight}><Action label={selection ? '完成' : '選取'} disabled={!!busy || (!selection && !photos.length)} onPress={() => {
-          Keyboard.dismiss();
-          setSelection(selection ? null : new Set());
-        }} /></View>} />
+        right={<IosNavTextButton label={selection ? '完成' : '選取'} bold={!!selection}
+          disabled={!!busy || (!selection && !photos.length)} onPress={() => {
+            Keyboard.dismiss();
+            setSelection(selection ? null : new Set());
+          }} />} />
       <View style={[styles.densityBar, { maxWidth: galleryWidth }]}>
         <Text style={styles.hint}>每排張數</Text>
         <View style={styles.densityOptions}>
@@ -784,7 +786,7 @@ export default function SiteImageLibraryScreen() {
         </View> : (
           <View style={styles.header}>
             <View style={styles.row}>
-              <Action label="以圖搜圖" icon="scan-outline" primary
+              <Action label="以圖搜圖" icon="scan-outline"
                 disabled={!imageSearchAvailable || !eligiblePhotos.length || !!busy} onPress={() => pickPhotos('search')} />
               <Action label="加入照片" icon="images-outline" disabled={!ready || !!busy} onPress={() => pickPhotos('import')} />
               {Platform.OS !== 'web' && (
@@ -870,7 +872,7 @@ export default function SiteImageLibraryScreen() {
             <View style={[styles.tilePhoto, { height: tileHeight }]}>
               <GalleryPhoto key={item.phone?.revision} photo={item} thumbnail />
               {selection && <View style={[styles.selectBadge, columns >= 4 && styles.selectBadgeCompact, checked && styles.selectBadgeOn]}>
-                {checked && <Ionicons name="checkmark" size={columns >= 4 ? 14 : 19} color={AppTheme.white} />}
+                {checked && <Ionicons name="checkmark" size={columns >= 4 ? 14 : 19} color={AppTheme.textOnPrimary} />}
               </View>}
             </View>
           </Pressable>;
@@ -1131,11 +1133,9 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 7 },
   action: {
     minHeight: 43, borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.card,
-    borderRadius: 9, paddingHorizontal: 9, justifyContent: 'center', alignItems: 'center', flexDirection: 'row', gap: 5,
+    borderRadius: 10, paddingHorizontal: 9, justifyContent: 'center', alignItems: 'center', flexDirection: 'row', gap: 5,
   },
   primary: { backgroundColor: AppTheme.primaryFill, borderColor: AppTheme.primaryFill },
-  // 導覽列右上的框線按鈕不要貼齊螢幕邊緣
-  navRight: { marginRight: 8 },
   actionText: { fontSize: 13, fontWeight: '700' },
   pressed: { opacity: .74 },
   disabled: { opacity: .43 },
@@ -1149,10 +1149,10 @@ const styles = StyleSheet.create({
   albumChips: { alignItems: 'center', gap: 6 },
   chip: {
     maxWidth: 175, minHeight: 39, paddingHorizontal: 10, justifyContent: 'center',
-    borderRadius: 9, borderWidth: 1, borderColor: AppTheme.borderMuted, backgroundColor: AppTheme.surface,
+    borderRadius: 10, borderWidth: 1, borderColor: AppTheme.borderMuted, backgroundColor: AppTheme.surface,
     flexDirection: 'row', alignItems: 'center', gap: 4,
   },
-  chipActive: { backgroundColor: AppTheme.accentMuted, borderColor: AppTheme.accent },
+  chipActive: AppStyles.chipSelected,
   chipText: { color: AppTheme.text, fontSize: 13, fontWeight: '600' },
   densityBar: { width: '100%', alignSelf: 'center', flexDirection: 'row', flexWrap: 'wrap',
     alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 4, gap: 4 },
@@ -1160,7 +1160,7 @@ const styles = StyleSheet.create({
   densityOption: { minWidth: 41, minHeight: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 8,
     borderWidth: 1, borderColor: 'transparent' },
   densityPreview: { position: 'absolute', bottom: 14, alignSelf: 'center', gap: 7, padding: 10,
-    borderRadius: 13, borderWidth: 1, borderColor: AppTheme.borderMuted, backgroundColor: AppTheme.surface },
+    borderRadius: 12, borderWidth: 1, borderColor: AppTheme.borderMuted, backgroundColor: AppTheme.surface },
   densityPreviewText: { textAlign: 'center', color: AppTheme.text, fontSize: 13, fontWeight: '700' },
   densityPreviewRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 4 },
   densityPreviewTile: { borderRadius: 5, overflow: 'hidden', backgroundColor: AppTheme.card },
@@ -1171,7 +1171,7 @@ const styles = StyleSheet.create({
     borderWidth: 1.5, borderColor: AppTheme.white, backgroundColor: AppTheme.overlay,
     alignItems: 'center', justifyContent: 'center',
   },
-  selectBadgeOn: { backgroundColor: AppTheme.accentStrong, borderColor: AppTheme.accentSoft },
+  selectBadgeOn: { backgroundColor: AppTheme.primaryFill, borderColor: AppTheme.primaryFill },
   selectBadgeCompact: { top: 3, right: 3, width: 21, height: 21 },
   selectionBar: {
     flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, paddingTop: 8, paddingHorizontal: 12,
@@ -1193,15 +1193,15 @@ const styles = StyleSheet.create({
   field: { gap: 5 },
   input: {
     minHeight: 44, paddingHorizontal: 10, fontSize: 16, color: AppTheme.text,
-    backgroundColor: AppTheme.bg, borderRadius: 9, borderWidth: 1, borderColor: AppTheme.border,
+    backgroundColor: AppTheme.bg, borderRadius: 10, borderWidth: 1, borderColor: AppTheme.border,
   },
-  title: { color: AppTheme.text, fontSize: 18, fontWeight: '800' },
+  title: { color: AppTheme.text, fontSize: 18, fontWeight: '700' },
   label: { color: AppTheme.text, fontSize: 14, fontWeight: '700' },
   hint: { color: AppTheme.textMuted, fontSize: 13, lineHeight: 18 },
   preview: { height: 260, borderRadius: 10, overflow: 'hidden', backgroundColor: AppTheme.bg },
   resultBar: {
     flexDirection: 'row', alignItems: 'center', gap: 6, padding: 7,
-    borderRadius: 9, borderWidth: 1, borderColor: AppTheme.borderMuted, backgroundColor: AppTheme.surface,
+    borderRadius: 10, borderWidth: 1, borderColor: AppTheme.borderMuted, backgroundColor: AppTheme.surface,
   },
   resultText: { flex: 1, gap: 2 },
   albumOption: { minHeight: 48, paddingHorizontal: 10 },

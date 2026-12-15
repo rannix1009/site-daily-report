@@ -1,10 +1,11 @@
-import { AppTheme, colorWithAlpha } from '@/constants/app-theme';
+import { AppTheme } from '@/constants/app-theme';
 
-export const siteOptionBorder = { borderWidth: 1, borderColor: colorWithAlpha(AppTheme.accent, 0.35) };
+// 卡片與按鈕的外框：和其他頁一樣用灰色（黃框只留給「已選取」）
+export const siteOptionBorder = { borderWidth: 1, borderColor: AppTheme.border };
 
 export const siteOptionGroup = {
   ...siteOptionBorder,
-  backgroundColor: AppTheme.surface,
+  backgroundColor: AppTheme.card,
   borderRadius: 12,
   padding: 8,
   marginBottom: 8,

@@ -67,9 +67,9 @@ const styles = StyleSheet.create({
   compactSheet: { height: '58%' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, minHeight: 52 },
   undo: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  title: { flex: 1, color: AppTheme.text, fontSize: 16, fontWeight: '800' },
+  title: { flex: 1, color: AppTheme.text, fontSize: 16, fontWeight: '700' },
   done: { minWidth: 52, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
-  doneText: { color: AppTheme.accentSoft, fontSize: 15, fontWeight: '800' },
+  doneText: { color: AppTheme.accentSoft, fontSize: 15, fontWeight: '700' },
   disabled: { color: AppTheme.textDim },
   input: {
     marginHorizontal: 12, marginBottom: 8, height: 64, paddingHorizontal: 10, paddingVertical: 8, textAlignVertical: 'top',

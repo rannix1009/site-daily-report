@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import { Asset } from 'expo-asset';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
@@ -8,7 +7,7 @@ import * as Sharing from 'expo-sharing';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import WebView from 'react-native-webview';
-import { IosNavBar, IosNavIconButton, IosScreen } from '@/components/ios/IosNavBar';
+import { IosNavBackButton, IosNavBar, IosScreen } from '@/components/ios/IosNavBar';
 import { AppTheme } from '@/constants/app-theme';
 import { persistGeneratedPdf } from '@/lib/generatedExports';
 import { recognizePdfFields } from '@/lib/pdfFieldRecognition';
@@ -187,11 +186,8 @@ export default function PdfTemplateWorkspace({ onBack, selection }: {
   }, [onPart]);
 
   return <IosScreen>
-    <IosNavBar title="表單範本" showHome={false} leftExtra={
-      <IosNavIconButton accessibilityLabel="返回自訂表單" onPress={onBack}>
-        <Ionicons name="chevron-back" size={26} color={AppTheme.accentSoft} />
-      </IosNavIconButton>
-    } />
+    <IosNavBar title="表單範本" showHome={false}
+      leftExtra={<IosNavBackButton accessibilityLabel="返回自訂表單" onPress={onBack} />} />
     {error ? <View style={styles.center}>
       <Text style={styles.text}>{error}</Text>
       <Text accessibilityRole="button" style={styles.retry} onPress={() => setRetry(n => n + 1)}>重新載入</Text>

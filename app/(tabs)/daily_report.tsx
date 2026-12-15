@@ -20,7 +20,7 @@ import {
 } from '@/components/daily-report/simple-template-editor';
 import { FieldSettings, SectionSettings } from '@/components/daily-report/template-editor';
 import {
-  ConfirmationDialog, Heading, Hint, IconAction, MenuRow, Panel, ReportPage, styles, type Confirmation,
+  ConfirmationDialog, Heading, Hint, IconAction, MenuRow, Panel, ReportPage, SectionTitle, styles, type Confirmation,
 } from '@/components/daily-report/ui';
 import { AppTheme as c } from '@/constants/app-theme';
 import {
@@ -427,7 +427,7 @@ export default function DailyReportScreen() {
       return <ReportPage key="home" title="施工日報" notice={notice}
         footer={<AppButton title="＋ 新增今日施工日報" disabled={busy || !templates.length}
           onPress={() => push({ kind: 'choose' })} />}>
-        <Heading>模板管理</Heading>
+        <SectionTitle>模板管理</SectionTitle>
         <View style={homeStyles.creationRow}>
           <TemplateCreationCard title="內建模板" detail="套用現成格式" icon="layers-outline"
             onPress={() => push({ kind: 'presets' })} />
@@ -436,7 +436,7 @@ export default function DailyReportScreen() {
           <TemplateCreationCard title="簡易模板" detail="貼日報、插欄位" icon="create-outline"
             onPress={() => openTemplate(createSimpleTemplate())} />
         </View>
-        <Heading>我的模板</Heading>
+        <SectionTitle>我的模板</SectionTitle>
         {templates.length ? <Panel>{templates.map(item => {
           const expanded = templateActionsId === item.id;
           return <View key={item.id}>
@@ -453,7 +453,7 @@ export default function DailyReportScreen() {
           </View>;
         })}</Panel> : <Hint>從上方選擇一種方式建立模板，即可開始填報。</Hint>}
         <Panel><MenuRow title="歷史日報" detail={history.length + ' 份正式日報'} press={() => push({ kind: 'history' })} /></Panel>
-        <Heading>草稿</Heading>
+        <SectionTitle>草稿</SectionTitle>
         {drafts.length ? <Panel>{drafts.map(item => item.draft && <MenuRow key={item.id}
           title={item.draft.report.template.name} detail={showDate(item.draft.report) + (item.snapshot ? ' · 更新草稿' : '')}
           press={() => { if (item.draft) openDraft(item.draft); }}
@@ -472,13 +472,13 @@ export default function DailyReportScreen() {
       });
       return <ReportPage key={page.kind} title={choosing ? '選擇填報模板' : '從內建模板建立'} back={back} notice={notice}>
         {!!reusable.length && <>
-          <Heading>沿用上一份</Heading>
+          <SectionTitle>沿用上一份</SectionTitle>
           <Hint>複製上一份日報的內容，日期改成今天，只要修改有變的地方。</Hint>
           <Panel>{reusable.map(({ item, previous }) => <MenuRow key={'reuse-' + item.id} title={item.name}
             detail={'沿用 ' + showDate(previous) + ' 的內容'}
             accessibilityLabel={'沿用上一份 ' + item.name}
             press={() => chooseTemplate(item, previous)} />)}</Panel>
-          <Heading>空白日報</Heading>
+          <SectionTitle>空白日報</SectionTitle>
         </>}
         <Panel>{source.map(item => <MenuRow key={item.id} title={item.name}
           detail={item.simple ? '簡易模板' : item.sections.length + ' 個區塊'}

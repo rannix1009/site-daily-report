@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { ComponentProps, ReactNode } from 'react';
 import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme as c } from '@/constants/app-theme';
 import { ENTRY_GROWING_INPUT, EntryChoiceGroup, EntryGrowingTextInput, EntrySheetTextInput } from './EntryComposerSheet';
 import { ReportDateStrip } from './ReportDateStrip';
@@ -77,7 +78,7 @@ export function EntryCreateFields({
 
 const styles = StyleSheet.create({
   sections: { gap: 9 },
-  section: { borderRadius: 13, padding: 10, borderColor: c.border, borderWidth: 1, backgroundColor: c.card, gap: 7 },
+  section: { borderRadius: 12, padding: 10, borderColor: c.border, borderWidth: 1, backgroundColor: c.card, gap: 7 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   label: { color: c.text, fontSize: 14, fontWeight: '700' },
   clear: { alignSelf: 'flex-end', paddingVertical: 4 },
@@ -86,7 +87,7 @@ const styles = StyleSheet.create({
   input: { backgroundColor: c.inset, fontSize: 16, color: c.text, borderRadius: 10, padding: 10, minHeight: 44 },
   notes: { ...ENTRY_GROWING_INPUT },
   floors: { gap: 6 },
-  floor: { paddingHorizontal: 12, minHeight: 38, backgroundColor: c.bg, borderRadius: 9, borderWidth: 1,
+  floor: { paddingHorizontal: 12, minHeight: 38, backgroundColor: c.bg, borderRadius: 8, borderWidth: 1,
     borderColor: c.borderSoft, justifyContent: 'center' },
-  selected: { borderColor: c.accent, backgroundColor: c.accentMuted },
+  selected: AppStyles.chipSelected,
 });

@@ -115,7 +115,7 @@ export function FormTemplateLibrary({ bottomInset, onImport, onOpen, onEdit }: P
 
   return (
     <IosScreen>
-      <IosNavBar mode="large" title="自訂表單" subtitle="自訂固定常用表單，輸出PDF或印出" />
+      <IosNavBar title="自訂表單" subtitle="自訂常用表單，輸出 PDF 或列印" />
       <Animated.ScrollView ref={scrollRef} scrollEnabled={!dragging} scrollEventThrottle={16}
         onContentSizeChange={(_, height) => { contentHeight.value = height; }}
         contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.page, { paddingBottom: bottomInset }]}>
@@ -269,9 +269,9 @@ const styles = StyleSheet.create({
   error: { color: c.dangerBright, fontSize: 14, fontWeight: '600' },
   pressed: { opacity: 0.6 },
   overlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 22, backgroundColor: c.overlay },
-  dialog: { gap: 12, width: '100%', maxWidth: 430, padding: 16, borderRadius: 14, backgroundColor: c.card, borderWidth: 1, borderColor: c.border },
-  input: { color: c.text, padding: 11, minHeight: 44, fontSize: 16, borderRadius: 9, borderWidth: 1, borderColor: c.border, backgroundColor: c.inset },
+  dialog: { gap: 12, width: '100%', maxWidth: 430, padding: 16, borderRadius: 12, backgroundColor: c.card, borderWidth: 1, borderColor: c.border },
+  input: { color: c.text, padding: 11, minHeight: 44, fontSize: 16, borderRadius: 10, borderWidth: 1, borderColor: c.border, backgroundColor: c.inset },
   dialogActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
-  button: { minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', alignItems: 'center', borderRadius: 9, borderWidth: 1, borderColor: c.border },
+  button: { minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', alignItems: 'center', borderRadius: 10, borderWidth: 1, borderColor: c.border },
   primary: { backgroundColor: c.elevated, borderColor: c.accentSoft },
 });

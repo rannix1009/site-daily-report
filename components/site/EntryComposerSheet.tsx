@@ -8,7 +8,8 @@ import {
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppTheme, contrastingTextOn } from '@/constants/app-theme';
+import { AppStyles } from '@/constants/app-styles';
+import { AppTheme, colorWithAlpha } from '@/constants/app-theme';
 import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 
 export const ENTRY_COMPOSER_DOCK_HEIGHT = 86;
@@ -179,7 +180,9 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
       <Text accessibilityRole="header" style={styles.title}>{props.title}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel={`收合${props.title}`} onPress={close}
         style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}>
-        <Ionicons name="chevron-down" size={22} color={AppTheme.textSecondary} />
+        <View style={AppStyles.sheetCloseButton}>
+          <Ionicons name="chevron-down" size={20} color={AppTheme.textSecondary} />
+        </View>
       </Pressable>
     </View>
   );
@@ -336,11 +339,12 @@ export function EntryChoiceGroup({ title, choices, single = false, onManage }: {
       </View>
       <View style={styles.choices} accessibilityRole={single ? 'radiogroup' : undefined}>
         {choices.map(({ key, label, color, selected, onPress }) => {
-          const textColor = selected ? contrastingTextOn(color) : AppTheme.text;
+          // 選取時：淡色底＋同色框＋同色字（和全 App 的選取樣式一致）
+          const textColor = selected ? color : AppTheme.text;
           return (
             <Pressable key={key} onPress={onPress} accessibilityRole={single ? 'radio' : 'checkbox'} accessibilityLabel={label}
               aria-checked={selected}
-              style={({ pressed }) => [styles.choice, selected && { borderColor: color, backgroundColor: color },
+              style={({ pressed }) => [styles.choice, selected && { borderColor: color, backgroundColor: colorWithAlpha(color, 0.16) },
                 pressed && styles.pressed]}>
               <Ionicons name={selected ? 'checkmark' : 'ellipse'} size={selected ? 15 : 9} color={selected ? textColor : color} />
               <Text style={[styles.choiceText, { color: textColor }]}>{label}</Text>
@@ -374,10 +378,11 @@ const styles = StyleSheet.create({
   },
   draftText: { flex: 1, color: AppTheme.text, fontSize: 16, fontWeight: '700' },
   filledDraft: { color: AppTheme.accentSoft },
-  dockMic: { width: 52, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: AppTheme.accent },
+  // 麥克風：和全 App 一樣是亮黃圓形＋深色圖示
+  dockMic: { ...AppStyles.roundAction, width: 52, height: 52, borderRadius: 26 },
   recordingMic: { backgroundColor: AppTheme.dangerStrong },
   heading: { paddingHorizontal: 16, paddingTop: 6, minHeight: 55, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  title: { fontSize: 20, fontWeight: '800', color: AppTheme.text },
+  title: { fontSize: 20, fontWeight: '700', color: AppTheme.text },
   closeButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   scroller: { flex: 1 },
   content: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 14, gap: 12 },
@@ -404,13 +409,13 @@ const styles = StyleSheet.create({
   removePhoto: { position: 'absolute', top: 3, right: 3, backgroundColor: AppTheme.overlay, borderRadius: 12, padding: 3 },
   settings: { gap: 7 },
   modeRow: { flexDirection: 'row', padding: 3, gap: 4, borderRadius: 12, backgroundColor: AppTheme.bg },
-  mode: { flex: 1, minHeight: 40, borderRadius: 9, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center' },
-  modeSelected: { backgroundColor: AppTheme.accentMuted, borderWidth: 1, borderColor: AppTheme.accentPressed },
+  mode: { flex: 1, minHeight: 40, borderRadius: 10, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center' },
+  modeSelected: AppStyles.chipSelected,
   modeText: { color: AppTheme.textSecondary, fontWeight: '700', fontSize: 14 },
   hint: { color: AppTheme.textMuted, fontSize: 12, lineHeight: 17 },
   footer: { paddingTop: 8, paddingHorizontal: 16, backgroundColor: AppTheme.surface, borderTopWidth: 1, borderColor: AppTheme.borderMuted },
   submit: { minHeight: 47, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: AppTheme.primaryFill },
-  submitText: { color: AppTheme.textOnPrimary, fontSize: 15, fontWeight: '800' },
+  submitText: { color: AppTheme.textOnPrimary, fontSize: 15, fontWeight: '700' },
   choiceGroup: { gap: 6 },
   choiceHeading: { minHeight: 23, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },

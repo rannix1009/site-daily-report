@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/app-button';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import {
   type BackupProgress,
@@ -132,9 +133,9 @@ export function DataBackupSettings() {
 
 const styles = StyleSheet.create({
   wrap: { marginTop: 4 },
-  sectionTitle: { color: AppTheme.textMuted, fontSize: 13, fontWeight: '600', marginBottom: 8, marginLeft: 4 },
+  sectionTitle: { ...AppStyles.sectionTitle, marginBottom: 8, marginLeft: 4 },
   card: {
-    borderRadius: 14,
+    borderRadius: 12,
     backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border,

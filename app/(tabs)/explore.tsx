@@ -49,6 +49,7 @@ import {
   type CameraReportDraftPhoto,
 } from '@/lib/cameraReportDraft';
 import { getLocalDateString } from '@/lib/dateUtils';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme, AppThemeHex, colorWithAlpha } from '@/constants/app-theme';
 import PhotoEditorModal, {
   type PhotoEditorAnnotation,
@@ -1861,7 +1862,7 @@ export default function DailyReportScreen() {
                   <Ionicons
                     name="create-outline"
                     size={16}
-                    color={p.status === 'processing' ? AppTheme.textDim : AppTheme.white}
+                    color={p.status === 'processing' ? AppTheme.textDim : AppTheme.accent}
                   />
                   <Text
                     style={[
@@ -2594,12 +2595,12 @@ export default function DailyReportScreen() {
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.dockedActionBtn, { backgroundColor: AppTheme.accentMuted, borderColor: AppTheme.accentSoft }]}
+              style={[styles.dockedActionBtn, AppStyles.primaryButton]}
               onPress={handleSubmit}
               disabled={isSubmitting || isImportingPhotos}
             >
-              <Ionicons name="paper-plane-outline" size={16} color={AppTheme.accentSoft} style={{ marginRight: 4 }} />
-              <Text style={[styles.dockedActionBtnText, { color: AppTheme.accentSoft }]} numberOfLines={1}>
+              <Ionicons name="paper-plane" size={16} color={AppTheme.textOnPrimary} style={{ marginRight: 4 }} />
+              <Text style={[styles.dockedActionBtnText, AppStyles.primaryButtonText, { fontWeight: '700' }]} numberOfLines={1}>
                 {isSubmitting ? (submitProgress || '處理中…') : '提出回報'}
               </Text>
             </TouchableOpacity>
@@ -2660,7 +2661,7 @@ export default function DailyReportScreen() {
               disabled={isSubmitting || isSavingAlbum || isImportingPhotos}
               accessibilityLabel="相機拍照"
             >
-              <Ionicons name="camera" size={24} color={AppTheme.white} style={{ marginLeft: 1 }} />
+              <Ionicons name="camera" size={24} color={AppTheme.accentSoft} style={{ marginLeft: 1 }} />
             </TouchableOpacity>
           </View>
 
@@ -2825,7 +2826,7 @@ const styles = StyleSheet.create({
   dayNumberTextSelected: { color: AppTheme.white },
   fullDateDisplay: { fontSize: 15, fontWeight: '500', color: AppTheme.textSecondary, paddingHorizontal: 16, marginTop: 12 },
   
-  content: { flex: 1, paddingHorizontal: 14, paddingTop: 4 },
+  content: { flex: 1, paddingHorizontal: AppTheme.layout.screenPadding, paddingTop: 4 },
   draftBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2865,13 +2866,13 @@ const styles = StyleSheet.create({
   },
   tagCategoryBlock: { ...siteOptionGroup },
   fieldLabel: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
-    color: AppTheme.accentSoft,
+    color: AppTheme.text,
     marginBottom: 4,
     marginTop: 8,
   },
-  floorHint: { color: AppTheme.textMuted, fontSize: 11, marginTop: 2, marginBottom: 2 },
+  floorHint: { color: AppTheme.textMuted, fontSize: 12, marginTop: 2, marginBottom: 2 },
   floorInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2882,7 +2883,7 @@ const styles = StyleSheet.create({
     width: 48,
     backgroundColor: AppTheme.inset,
     color: AppTheme.text,
-    borderRadius: 7,
+    borderRadius: 8,
     paddingHorizontal: 4,
     paddingVertical: 5,
     fontSize: 14,
@@ -2915,10 +2916,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     ...siteOptionBorder,
   },
-  codeKindChipActive: {
-    backgroundColor: colorWithAlpha(AppTheme.accent, 0.3),
-    borderColor: AppTheme.accentSoft,
-  },
+  codeKindChipActive: AppStyles.chipSelected,
   codeKindChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
   codeKindChipTextActive: { color: AppTheme.accentSoft },
   codeModeRow: {
@@ -2933,10 +2931,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.card,
     ...siteOptionBorder,
   },
-  codeModeChipActive: {
-    backgroundColor: colorWithAlpha(AppTheme.accent, 0.3),
-    borderColor: AppTheme.accentSoft,
-  },
+  codeModeChipActive: AppStyles.chipSelected,
   codeModeChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
   codeModeChipTextActive: { color: AppTheme.accentSoft },
   embedCustomRow: {
@@ -2949,7 +2944,7 @@ const styles = StyleSheet.create({
   embedPrefixBadge: {
     color: AppTheme.accentSoft,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
     minWidth: 36,
   },
   embedCustomInput: {
@@ -2965,7 +2960,8 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   embedAddBtn: {
-    backgroundColor: AppTheme.accentStrong,
+    // 次要按鈕（寫入／加入）：深灰底＋灰框＋黃字
+    backgroundColor: AppTheme.card,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 12,
@@ -2981,10 +2977,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.card,
     ...siteOptionBorder,
   },
-  unitDirChipActive: {
-    backgroundColor: colorWithAlpha(AppTheme.accent, 0.3),
-    borderColor: AppTheme.accentSoft,
-  },
+  unitDirChipActive: AppStyles.chipSelected,
   unitDirChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
   unitDirChipTextActive: { color: AppTheme.accentSoft },
   codeRangeRow: {
@@ -2995,7 +2988,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   codeMiniLabel: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '600', width: 24 },
-  codeHint: { color: AppTheme.textMuted, fontSize: 11, marginLeft: 2 },
+  codeHint: { color: AppTheme.textMuted, fontSize: 12, marginLeft: 2 },
   codeStepperBlock: { ...siteOptionControl, marginBottom: 5 },
   codeStepperTop: {
     flexDirection: 'row',
@@ -3041,14 +3034,15 @@ const styles = StyleSheet.create({
   codeWriteBtnText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
   /** 標題列右側寫入：尺寸對齊 -10 小按鈕 */
   titleWriteBtn: {
-    backgroundColor: AppTheme.accentDeep,
+    // 次要按鈕（寫入／加入）：深灰底＋灰框＋黃字
+    backgroundColor: AppTheme.card,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 12,
     ...siteOptionBorder,
   },
   titleWriteBtnDisabled: { opacity: 0.45 },
-  titleWriteBtnText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
+  titleWriteBtnText: { color: AppTheme.accent, fontSize: 12, fontWeight: '700' },
   chipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -3087,10 +3081,10 @@ const styles = StyleSheet.create({
 
   photoGallerySection: { gap: 6, paddingTop: 3, paddingBottom: 7 },
   photoGalleryHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
-  photoGalleryLabel: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '700' },
+  photoGalleryLabel: { color: AppTheme.textSecondary, fontSize: 13, fontWeight: '700' },
   archiveLibraryButton: {
     alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44,
-    paddingHorizontal: 10, borderRadius: 9, backgroundColor: AppTheme.accentMuted,
+    paddingHorizontal: 10, borderRadius: 10, backgroundColor: AppTheme.accentMuted,
     ...siteOptionBorder,
   },
   archiveLibraryText: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '700' },
@@ -3170,7 +3164,7 @@ const styles = StyleSheet.create({
   photoIndexBadgeText: {
     color: AppTheme.white,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   photoRetryBtn: {
     marginTop: 8,
@@ -3188,15 +3182,13 @@ const styles = StyleSheet.create({
   photoRetryBtnText: {
     color: AppTheme.accentSoft,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   photoEditBtn: {
     marginTop: 8,
     minHeight: 44,
     borderRadius: 10,
-    backgroundColor: AppTheme.accentStrong,
-    borderWidth: 1,
-    borderColor: AppTheme.accentSoft,
+    ...AppStyles.secondaryButton,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -3208,9 +3200,9 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.border,
   },
   photoEditBtnText: {
-    color: AppTheme.white,
+    color: AppTheme.accent,
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
     letterSpacing: 0.2,
   },
   albumBadge: {
@@ -3222,7 +3214,7 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 8,
   },
-  albumBadgeText: { color: AppTheme.white, fontSize: 11, fontWeight: '700' },
+  albumBadgeText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
   photoCaptionInput: {
     backgroundColor: AppTheme.card,
     color: AppTheme.text,
@@ -3310,10 +3302,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     ...siteOptionBorder,
   },
-  presetButtonActive: {
-    backgroundColor: colorWithAlpha(AppTheme.accent, 0.35),
-    borderColor: AppTheme.accentSoft,
-  },
+  presetButtonActive: AppStyles.chipSelected,
   presetButtonText: { color: AppTheme.text, fontSize: 12, fontWeight: '700' },
   presetButtonTextActive: { color: AppTheme.accentSoft },
   
@@ -3321,7 +3310,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: AppTheme.border,
     height: 44,
-    borderRadius: 7,
+    borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',
     minWidth: 44,
@@ -3333,7 +3322,7 @@ const styles = StyleSheet.create({
   },
   bottomDockedContainer: {
     flexDirection: 'column',
-    paddingHorizontal: 12,
+    paddingHorizontal: AppTheme.layout.screenPadding,
     paddingTop: 7,
     gap: 6,
     backgroundColor: AppTheme.bg,
@@ -3399,7 +3388,7 @@ const styles = StyleSheet.create({
     minWidth: 44,
     height: 44,
     borderRadius: 12,
-    backgroundColor: AppTheme.accentDeep,
+    backgroundColor: AppTheme.card,
     paddingHorizontal: 6,
     ...siteOptionBorder,
   },
@@ -3416,7 +3405,7 @@ const styles = StyleSheet.create({
     minWidth: 44,
     height: 44,
     borderRadius: 12,
-    backgroundColor: AppTheme.accentDeep,
+    backgroundColor: AppTheme.card,
     paddingHorizontal: 6,
     ...siteOptionBorder,
   },
@@ -3431,7 +3420,7 @@ const styles = StyleSheet.create({
   },
   dockedCameraBtn: {
     flex: 1,
-    backgroundColor: AppTheme.accentDeep,
+    backgroundColor: AppTheme.card,
     minWidth: 44,
     height: 44,
     borderRadius: 12,
@@ -3537,9 +3526,9 @@ const styles = StyleSheet.create({
     minHeight: 28,
   },
   fieldLabelInline: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
-    color: AppTheme.accentSoft,
+    color: AppTheme.text,
     flex: 1,
   },
   titleRightActions: {

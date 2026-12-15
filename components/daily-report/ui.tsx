@@ -3,11 +3,12 @@ import type { ComponentProps, ReactNode } from 'react';
 import { useState } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
-import { IosNavBar, IosNavIconButton, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
+import { IosNavBackButton, IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppKeyboardAwareScrollView } from '@/components/keyboard/app-keyboard-aware-scroll-view';
 import { DateStripCalendarModal } from '@/components/site/ReportDateStrip';
 import { AppButton } from '@/components/ui/app-button';
 import { AppSwitch } from '@/components/ui/app-switch';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme as c } from '@/constants/app-theme';
 import { dateParts, isTime } from '@/lib/daily-report/model';
 import { SortableScrollView } from './sortable-scroll';
@@ -24,9 +25,7 @@ export function ReportPage({ title, subtitle, back, children, footer, notice, ri
   return (
     <IosScreen>
       <IosNavBar title={title} subtitle={subtitle} showHome={!back}
-        leftExtra={back && <IosNavIconButton accessibilityLabel="返回" onPress={back}>
-          <Ionicons name="chevron-back" size={24} color={c.accent} />
-        </IosNavIconButton>}
+        leftExtra={back && <IosNavBackButton onPress={back} />}
         right={rightAction && <Pressable accessibilityRole="button" accessibilityLabel={rightAction.title}
           accessibilityState={{ disabled: !!rightAction.disabled }} disabled={rightAction.disabled}
           onPress={rightAction.onPress} style={({ pressed }) => [styles.navAction, (pressed || rightAction.disabled) && styles.dim]}>
@@ -52,6 +51,11 @@ export function Panel({ children }: { children: ReactNode }) {
 
 export function Heading({ children }: { children: ReactNode }) {
   return <Text accessibilityRole="header" style={styles.heading}>{children}</Text>;
+}
+
+/** 一組卡片上方的區塊標題（全 App 同一種樣子） */
+export function SectionTitle({ children }: { children: ReactNode }) {
+  return <Text accessibilityRole="header" style={styles.sectionTitle}>{children}</Text>;
 }
 
 export function Hint({ children }: { children: ReactNode }) {
@@ -122,7 +126,7 @@ export function Choices<T extends string>({ label, items, active, select, multi 
         return <Pressable key={item.id} accessibilityRole={multi ? 'checkbox' : 'radio'} aria-checked={checked}
           accessibilityLabel={item.icon ? item.label : undefined}
           onPress={() => select(item.id)} style={[styles.choice, checked && styles.selectedChoice]}>
-          {icon && <Ionicons name={icon} size={item.icon ? 19 : 15} color={checked ? c.textOnPrimary : c.accent} />}
+          {icon && <Ionicons name={icon} size={item.icon ? 19 : 15} color={checked ? c.selectedText : c.accent} />}
           <Text style={[styles.choiceLabel, checked && styles.selectedChoiceLabel]}>{item.label}</Text>
         </Pressable>;
       })}
@@ -192,12 +196,13 @@ export const styles = StyleSheet.create({
   },
   navActionLabel: { ...c.typography.footnote, fontWeight: '600', color: c.accent, flexShrink: 1 },
   scroll: { flex: 1 },
-  content: { padding: c.spacing.sm, gap: c.spacing.sm },
-  footer: { paddingHorizontal: c.spacing.sm, paddingTop: c.spacing.xs, gap: c.spacing.xs,
+  content: { paddingHorizontal: c.layout.screenPadding, paddingVertical: c.spacing.sm, gap: c.spacing.sm },
+  footer: { paddingHorizontal: c.layout.screenPadding, paddingTop: c.spacing.xs, gap: c.spacing.xs,
     backgroundColor: c.surface, borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border },
   panel: { gap: c.spacing.xs, padding: c.spacing.sm, borderRadius: c.radius.lg,
     backgroundColor: c.card, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
   heading: { ...c.typography.headline, color: c.text },
+  sectionTitle: { ...AppStyles.sectionTitle, marginTop: c.spacing.xxs },
   label: { ...c.typography.subheadline, fontWeight: '600', color: c.text },
   required: { color: c.warning },
   hint: { ...c.typography.footnote, color: c.textMuted },
@@ -216,8 +221,8 @@ export const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth, borderColor: c.border,
     flexDirection: 'row', alignItems: 'center', gap: c.spacing.xxs },
   choiceLabel: { color: c.text, fontWeight: '600' },
-  selectedChoice: { backgroundColor: c.primaryFill, borderColor: c.primaryFill },
-  selectedChoiceLabel: { color: c.textOnPrimary },
+  selectedChoice: AppStyles.chipSelected,
+  selectedChoiceLabel: AppStyles.chipSelectedText,
   icon: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   dim: { opacity: 0.38 },
   menuRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.borderSoft },

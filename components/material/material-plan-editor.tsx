@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Slider from '@react-native-community/slider';
 import { DraggablePin, pinMetrics, type StudioUnit } from '@/components/material/MapMarkingStudio';
 import { AppButton } from '@/components/ui/app-button';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import { pointOnMaterialPlan, type PlanLegendItem, type PlanPoint } from '@/lib/materialPlan';
 import { exportMaterialPlan } from '@/lib/materialPlanExport';
@@ -222,8 +223,8 @@ const styles = StyleSheet.create({
   hint: { color: AppTheme.textSecondary, fontSize: 13, lineHeight: 19 },
   actions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
   instructions: { gap: 4 },
-  chip: { minHeight: 36, paddingHorizontal: 10, backgroundColor: AppTheme.surface, borderWidth: 1, borderColor: AppTheme.border, borderRadius: 9, justifyContent: 'center' },
-  chipSelected: { backgroundColor: AppTheme.accentDeep, borderColor: AppTheme.accentSoft },
+  chip: { minHeight: 36, paddingHorizontal: 10, backgroundColor: AppTheme.surface, borderWidth: 1, borderColor: AppTheme.border, borderRadius: 10, justifyContent: 'center' },
+  chipSelected: AppStyles.chipSelected,
   chipText: { color: AppTheme.text, fontSize: 13, fontWeight: '600' },
   frame: { overflow: 'hidden', borderRadius: 10, backgroundColor: AppTheme.panelDeep },
   viewport: { flex: 1, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme as c } from '@/constants/app-theme';
 import { formatOutputExample, type FormatExampleGroup } from '@/lib/daily-report/format-example';
 import type { OutputSettings } from '@/lib/daily-report/model';
@@ -82,10 +83,11 @@ export function OutputEditor({ value, change }: { value: OutputSettings; change:
 const local = StyleSheet.create({
   top: { padding: c.spacing.sm, gap: c.spacing.xs, backgroundColor: c.surface, borderBottomWidth: 1, borderColor: c.borderSoft },
   tabs: { flexDirection: 'row', gap: c.spacing.xxs },
-  tab: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: c.radius.sm, backgroundColor: c.card },
-  activeTab: { backgroundColor: c.primaryFill },
+  tab: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: c.radius.sm, backgroundColor: c.card,
+    borderWidth: 1, borderColor: 'transparent' },
+  activeTab: AppStyles.chipSelected,
   tabLabel: { ...c.typography.footnote, fontWeight: '600', color: c.text },
-  activeTabLabel: { color: c.textOnPrimary },
+  activeTabLabel: AppStyles.chipSelectedText,
   exampleScroll: { flexGrow: 0, maxHeight: 124 },
   example: { ...c.typography.footnote, lineHeight: 18, color: c.text, fontVariant: ['tabular-nums'] },
 });

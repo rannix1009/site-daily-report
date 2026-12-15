@@ -205,15 +205,6 @@ function ReportDateStripInner({
           </TouchableOpacity>
 
           <TouchableOpacity
-            onPress={() => setShowCalendar(true)}
-            style={styles.collapsedSideBtn}
-            accessibilityLabel="開啟月曆"
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          >
-            <Ionicons name="calendar-outline" size={20} color={accentColor} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
             onPress={toggleCollapsed}
             style={[styles.collapseToggleBtn, { borderColor: accentColor }]}
             accessibilityLabel="展開日期選擇"
@@ -414,7 +405,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   collapsedCaption: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     color: AppTheme.textMuted,
     marginBottom: 2,
@@ -422,9 +413,6 @@ const styles = StyleSheet.create({
   collapsedDateText: {
     fontSize: 15,
     fontWeight: '700',
-  },
-  collapsedSideBtn: {
-    padding: 6,
   },
 
   weekRow: {

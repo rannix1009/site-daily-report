@@ -191,7 +191,7 @@ export default function SummaryReportScreen() {
         </View>
         <Text style={styles.hint}>AI 會讀取這段期間的正式日報、語音備忘錄和待辦，整理成可以直接貼到 LINE 的{range.kind}。草稿不會列入。</Text>
         <AppButton title={generating ? '整理中…' : '產生' + range.kind} loading={generating} onPress={() => { void generate(); }}
-          icon={<Ionicons name="sparkles-outline" size={18} color={c.textOnAccent} />} fullWidth />
+          icon={<Ionicons name="sparkles-outline" size={18} color={c.textOnPrimary} />} fullWidth />
         {generating && <AppButton title="停止" variant="secondary" onPress={() => abortRef.current?.abort()} fullWidth />}
         {!!status && <Text accessibilityLiveRegion="polite" style={styles.status}>{status}</Text>}
       </AppCard>

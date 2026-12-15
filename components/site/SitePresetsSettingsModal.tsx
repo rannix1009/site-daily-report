@@ -40,6 +40,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import type { SiteInputPrefs } from '@/lib/siteInputPrefs';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import {
   createCustomCategory,
@@ -674,8 +675,8 @@ export function SitePresetsSettingsModal({
             <View style={styles.sheetGrabber} />
             <View style={styles.settingsModalHeader}>
               <Text style={styles.modalTitle}>預設值設定</Text>
-              <TouchableOpacity onPress={onClose} style={{ padding: 4 }} accessibilityLabel="關閉">
-                <Ionicons name="close" size={24} color={AppTheme.textSecondary} />
+              <TouchableOpacity onPress={onClose} style={AppStyles.sheetCloseButton} hitSlop={8} accessibilityLabel="關閉">
+                <Ionicons name="close" size={20} color={AppTheme.textSecondary} />
               </TouchableOpacity>
             </View>
 
@@ -953,7 +954,7 @@ export function SitePresetsSettingsModal({
                               accessibilityRole="button" accessibilityLabel={`新增${cat.title}項目`}
                               onPress={() => addItem(cat.id)}
                             >
-                              <Ionicons name="add" size={22} color={AppTheme.white} />
+                              <Ionicons name="add" size={22} color={AppTheme.accent} />
                             </TouchableOpacity>
                           </View>
                         </View>
@@ -1016,7 +1017,7 @@ export function SitePresetsSettingsModal({
                     onFocus={scrollInputIntoView}
                   />
                   <TouchableOpacity style={styles.settingsAddBtn} onPress={handleAddCustom}>
-                    <Ionicons name="add" size={22} color={AppTheme.white} />
+                    <Ionicons name="add" size={22} color={AppTheme.accent} />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -1108,12 +1109,9 @@ const styles = StyleSheet.create({
     borderTopColor: AppTheme.border,
   },
   settingsSectionLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: AppTheme.accentSoft,
+    ...AppStyles.sectionTitle,
     marginTop: 14,
     marginBottom: 4,
-    letterSpacing: 0.2,
   },
   settingsSectionHint: {
     fontSize: 12,
@@ -1142,13 +1140,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 999,
-    backgroundColor: AppTheme.bg,
+    ...AppStyles.chip,
   },
-  settingsChipActive: {
-    backgroundColor: AppTheme.accentStrong,
-  },
+  settingsChipActive: AppStyles.chipSelected,
   settingsChipText: { color: AppTheme.textSecondary, fontSize: 14, fontWeight: '600' },
-  settingsChipTextActive: { color: AppTheme.white },
+  settingsChipTextActive: AppStyles.chipSelectedText,
   settingsToggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1194,7 +1190,7 @@ const styles = StyleSheet.create({
   settingsGroupBody: { paddingBottom: 14, paddingLeft: 2 },
   settingsDragHint: {
     color: AppTheme.textMuted,
-    fontSize: 11,
+    fontSize: 12,
     paddingTop: 2,
     paddingBottom: 4,
     paddingLeft: 4,
@@ -1227,7 +1223,7 @@ const styles = StyleSheet.create({
   itemKindLabel: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
   settingsAddRow: { flexDirection: 'row', alignItems: 'center', marginTop: 12, gap: 8 },
   settingsAddBtn: {
-    backgroundColor: AppTheme.accentStrong,
+    ...AppStyles.secondaryButton,
     width: 44,
     height: 44,
     borderRadius: 10,
@@ -1237,18 +1233,18 @@ const styles = StyleSheet.create({
 
   modalCancelBtn: {
     flex: 1,
-    backgroundColor: AppTheme.border,
+    ...AppStyles.cancelButton,
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
   },
-  modalCancelBtnText: { color: AppTheme.textSecondary, fontSize: 16, fontWeight: '700' },
+  modalCancelBtnText: { ...AppStyles.cancelButtonText, fontSize: 16, fontWeight: '700' },
   modalSaveBtn: {
     flex: 1,
-    backgroundColor: AppTheme.accentStrong,
+    ...AppStyles.primaryButton,
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
   },
-  modalSaveBtnText: { color: AppTheme.white, fontSize: 16, fontWeight: '700' },
+  modalSaveBtnText: { ...AppStyles.primaryButtonText, fontSize: 16, fontWeight: '700' },
 });

@@ -6,6 +6,7 @@ import { HomeWeatherCard } from '@/components/home/home-weather-card';
 import { HomeCalendarCard } from '@/components/home/home-calendar-card';
 import { IosNavBar, IosNavIconButton, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppFeatureCard } from '@/components/ui/app-feature-card';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -677,8 +678,8 @@ ${JSON.stringify(inputToUse)}
                 </TouchableOpacity>
               </Animated.View>
               {!recording && (
-                <TouchableOpacity onPress={() => handleAiCommand()} style={{ padding: 4 }} accessibilityLabel="送出">
-                  <Ionicons name="send" size={20} color={AppTheme.accentSoft} />
+                <TouchableOpacity onPress={() => handleAiCommand()} style={styles.aiSendButton} accessibilityLabel="送出">
+                  <Ionicons name="send" size={17} color={AppTheme.textOnPrimary} />
                 </TouchableOpacity>
               )}
             </View>
@@ -734,7 +735,7 @@ const styles = StyleSheet.create({
     borderRadius: AppTheme.radius.pill,
   },
   scrollContent: {
-    paddingHorizontal: 16,
+    paddingHorizontal: AppTheme.layout.screenPadding,
     paddingTop: 12,
     paddingBottom: 24,
     maxWidth: 760,
@@ -753,9 +754,14 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   menuGroupTitle: {
-    ...AppTheme.typography.footnote,
-    color: AppTheme.textMuted,
-    fontWeight: '600',
+    ...AppStyles.sectionTitle,
     paddingHorizontal: 4,
+  },
+  // 送出：和其他頁一樣是亮黃圓形＋深色圖示（輸入框內用小一號）
+  aiSendButton: {
+    ...AppStyles.roundAction,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
   },
 });

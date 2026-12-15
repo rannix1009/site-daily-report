@@ -5,7 +5,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { measureDragView, ReportDragGrip, type DragView, type ReportDrag } from '@/components/daily-report/drag-target';
 import { SortableScrollGesture } from '@/components/daily-report/sortable-scroll';
-import { IosNavBar, IosNavIconButton, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
+import { IosNavBackButton, IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { DraggableSettingsRow } from '@/components/site/SitePresetsSettingsModal';
 import { AppButton } from '@/components/ui/app-button';
 import { AppTheme as c, colorWithAlpha } from '@/constants/app-theme';
@@ -260,10 +260,8 @@ export function MaterialCodeGenerator({ category, floor, existingCodes, onAdd }:
     <Modal visible={visible} animationType="slide" onRequestClose={close}>
       <GestureHandlerRootView style={styles.flex}>
         <IosScreen>
-          <IosNavBar title="批次生成編號" subtitle={`${category} · ${floor}`} showHome={false} leftExtra={
-            <IosNavIconButton accessibilityLabel="返回樓層" onPress={close}>
-              <Ionicons name="chevron-back" size={25} color={c.accentSoft} />
-            </IosNavIconButton>}
+          <IosNavBar title="批次生成編號" subtitle={`${category} · ${floor}`} showHome={false}
+            leftExtra={<IosNavBackButton accessibilityLabel="返回樓層" onPress={close} />}
           />
           <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
             <View ref={viewport} style={styles.flex} collapsable={false}>
@@ -452,7 +450,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   content: { padding: 14, paddingBottom: 20, gap: 12 },
   modeRow: { flexDirection: 'row', gap: 6 },
-  mode: { flex: 1, borderRadius: 9, minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface,
+  mode: { flex: 1, borderRadius: 10, minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface,
     borderWidth: 1, borderColor: c.border },
   modeText: { color: c.textSecondary, fontSize: 14, fontWeight: '700' },
   selected: { backgroundColor: c.accentMuted, borderColor: c.accentSoft },
@@ -465,7 +463,7 @@ const styles = StyleSheet.create({
     backgroundColor: c.inset, color: c.text, fontSize: 16 },
   multiline: { minHeight: 144, textAlignVertical: 'top' },
   chips: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', alignItems: 'center' },
-  chip: { color: c.accentSoft, padding: 7, backgroundColor: c.accentMuted, borderRadius: 7 },
+  chip: { color: c.accentSoft, padding: 7, backgroundColor: c.accentMuted, borderRadius: 8 },
   palette: { gap: 5 },
   dropArea: { borderWidth: 1, borderColor: c.border, borderRadius: 10, backgroundColor: c.inset, padding: 7, gap: 3 },
   dropAreaActive: { borderColor: c.accentSoft },
@@ -474,17 +472,17 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed', borderColor: c.controlBorder, backgroundColor: c.surface },
   highlightSlot: { backgroundColor: c.accentPressed, borderColor: c.accentSoft, borderWidth: 1, borderStyle: 'solid' },
   segmentRow: { flexDirection: 'row', alignItems: 'center', gap: 3, borderWidth: 1, borderColor: c.border,
-    borderRadius: 9, minHeight: 50, backgroundColor: c.card },
+    borderRadius: 10, minHeight: 50, backgroundColor: c.card },
   handle: { minWidth: 44, marginRight: 1, backgroundColor: 'transparent' },
   segmentMain: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 5 },
   remove: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   headingRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  heading: { color: c.text, fontSize: 15, fontWeight: '800' },
+  heading: { color: c.text, fontSize: 15, fontWeight: '700' },
   typeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   typeButton: { flexBasis: '47%', flexGrow: 1, minHeight: 51, flexDirection: 'row', gap: 6, alignItems: 'center',
     paddingHorizontal: 8, backgroundColor: c.card, borderWidth: 1, borderColor: c.border, borderRadius: 8 },
-  cardSymbol: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderRadius: 7 },
-  cardDetail: { color: c.textSecondary, fontSize: 11 },
+  cardSymbol: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
+  cardDetail: { color: c.textSecondary, fontSize: 12 },
   disabledCard: { opacity: .55 },
   pressedCard: { opacity: .72 },
   floatingCard: { position: 'absolute', top: 0, left: 0, width: floatingCardWidth, zIndex: 7,

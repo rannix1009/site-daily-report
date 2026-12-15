@@ -47,7 +47,8 @@ import {
   IosNavIconButton,
   IosScreen,
 } from '@/components/ios/IosNavBar';
-import { AppTheme, colorWithAlpha, contrastingTextOn } from '@/constants/app-theme';
+import { AppStyles } from '@/constants/app-styles';
+import { AppTheme, colorWithAlpha } from '@/constants/app-theme';
 import { VoiceCalendar } from '@/components/ui/VoiceCalendar';
 import { AppEmptyState } from '@/components/ui/app-empty-state';
 import { ListBulkActions } from '@/components/ui/list-bulk-actions';
@@ -1370,21 +1371,22 @@ export default function VoiceLogScreen() {
                 onPress={() => setShowCalendar(!showCalendar)}
                 accessibilityLabel={showCalendar ? '收合日曆' : '顯示日曆'}
               >
-                <Ionicons name="calendar" size={16} color={showCalendar ? AppTheme.white : AppTheme.textSecondary} />
+                <Ionicons name="calendar" size={16} color={showCalendar ? AppTheme.selectedText : AppTheme.textSecondary} />
               </TouchableOpacity>
               {['全部', ...availableTags].map((tag) => {
                 const active = filterTag === tag;
-                const color = tag === '全部' ? AppTheme.primaryFill : getTagColor(tag, tagColorMap);
+                // 選取時統一用「淡色底＋同色框＋同色字」：「全部」用黃色，其他標籤用自己的顏色
+                const color = tag === '全部' ? AppTheme.selectedText : getTagColor(tag, tagColorMap);
                 return (
                   <TouchableOpacity
                     key={tag}
-                    style={[styles.filterChip, active && { backgroundColor: color, borderColor: color }]}
+                    style={[styles.filterChip, active && { backgroundColor: colorWithAlpha(color, 0.16), borderColor: color, borderWidth: 1 }]}
                     onPress={() => setFilterTag(tag)}
                     accessibilityRole="button"
                     accessibilityState={{ selected: active }}
                   >
                     {!active && tag !== '全部' && <View style={[styles.filterChipDot, { backgroundColor: color }]} />}
-                    <Text style={[styles.filterChipText, active && { color: contrastingTextOn(color), fontWeight: '700' }]}>{tag}</Text>
+                    <Text style={[styles.filterChipText, active && { color, fontWeight: '700' }]}>{tag}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -1598,7 +1600,7 @@ export default function VoiceLogScreen() {
 const styles = StyleSheet.create({
   createLinkedTodo: {
     alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingHorizontal: 9, minHeight: 42, borderRadius: 9, backgroundColor: AppTheme.accentMuted,
+    paddingHorizontal: 9, minHeight: 42, borderRadius: 10, backgroundColor: AppTheme.accentMuted,
   },
   createLinkedTodoText: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '700' },
   sourceMemoBar: {
@@ -1609,7 +1611,7 @@ const styles = StyleSheet.create({
   sourceMemoTitle: { flex: 1, color: AppTheme.text, fontSize: 14, fontWeight: '700' },
   sourceMemoButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 7 },
   pendingCard: {
-    marginHorizontal: 12, marginBottom: 8, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 4, gap: 4,
+    marginHorizontal: AppTheme.layout.screenPadding, marginBottom: 8, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 4, gap: 4,
     borderRadius: 12, borderCurve: 'continuous', backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth, borderColor: colorWithAlpha(AppTheme.warning, 0.5),
   },
@@ -1626,7 +1628,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   filterArea: {
-    paddingHorizontal: 12,
+    paddingHorizontal: AppTheme.layout.screenPadding,
     paddingTop: 6,
     paddingBottom: 8,
     gap: 8,
@@ -1716,10 +1718,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border,
   },
-  calendarToggleBtnActive: {
-    backgroundColor: AppTheme.accentStrong,
-    borderColor: AppTheme.accent,
-  },
+  calendarToggleBtnActive: AppStyles.chipSelected,
   emptyContainer: {
     flex: 1,
     justifyContent: 'center',
@@ -1734,26 +1733,23 @@ const styles = StyleSheet.create({
     lineHeight: 24,
   },
   listContent: {
-    padding: 12,
+    paddingHorizontal: AppTheme.layout.screenPadding,
+    paddingVertical: 12,
     paddingBottom: 24,
     gap: 8,
   },
   listHeaderRow: {
     minHeight: AppTheme.control.minimumHitSize,
-    paddingHorizontal: AppTheme.spacing.sm,
+    paddingHorizontal: AppTheme.layout.screenPadding,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: AppTheme.bg,
   },
-  listHeaderTitle: {
-    color: AppTheme.accentSoft,
-    fontSize: 15,
-    fontWeight: '700',
-  },
+  listHeaderTitle: AppStyles.sectionTitle,
   logCard: {
     backgroundColor: AppTheme.card,
-    borderRadius: 14,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
@@ -1774,7 +1770,7 @@ const styles = StyleSheet.create({
   },
   rowPhoto: { width: 19, alignItems: 'center', flexShrink: 0 },
   logTime: {
-    fontSize: 11,
+    fontSize: 12,
     color: AppTheme.textSecondary,
     fontWeight: '600',
     flexShrink: 0,
@@ -1797,7 +1793,7 @@ const styles = StyleSheet.create({
   moreTagsText: {
     color: AppTheme.textMuted,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '700',
     flexShrink: 0,
   },
   summaryExpanded: {
@@ -1844,14 +1840,14 @@ const styles = StyleSheet.create({
   },
   reportPhotosCount: {
     color: AppTheme.textMuted,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   addLogPhotoButton: {
     minHeight: 44,
     paddingHorizontal: 9,
-    borderRadius: 9,
+    borderRadius: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1863,7 +1859,7 @@ const styles = StyleSheet.create({
   },
   addLogPhotoButtonText: {
     color: AppTheme.accentSoft,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
   addLogPhotoButtonDisabled: {
@@ -1989,7 +1985,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   originalLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
     color: AppTheme.textSecondary,
     marginBottom: 2,
@@ -2169,7 +2165,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: 12,
     backgroundColor: AppTheme.bg,
-    borderRadius: 14,
+    borderRadius: 12,
     borderCurve: 'continuous',
   },
   processingText: {
@@ -2214,7 +2210,7 @@ const styles = StyleSheet.create({
   tagManagerTitle: {
     color: AppTheme.text,
     fontSize: 18,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   tagManagerSubtitle: {
     color: AppTheme.textMuted,
@@ -2238,7 +2234,7 @@ const styles = StyleSheet.create({
   newTagColorPanel: {
     padding: 12,
     marginBottom: 12,
-    borderRadius: 14,
+    borderRadius: 12,
     backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderSoft,

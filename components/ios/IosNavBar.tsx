@@ -64,16 +64,7 @@ export function IosNavBar({
   };
 
   const backButton = showHome ? (
-    <Pressable
-      onPress={handleBack}
-      style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-      accessibilityLabel="返回首頁"
-      accessibilityRole="button"
-      hitSlop={4}
-    >
-      <Ionicons name="chevron-back" size={24} color={tint} />
-      <Text style={[styles.backLabel, { color: tint }]} numberOfLines={1}>首頁</Text>
-    </Pressable>
+    <IosNavBackButton label="首頁" accessibilityLabel="返回首頁" onPress={handleBack} tint={tint} />
   ) : null;
 
   return (
@@ -152,20 +143,87 @@ export function IosNavIconButton({
   onPress,
   children,
   accessibilityLabel,
+  disabled = false,
 }: {
   onPress: () => void;
   children: ReactNode;
   accessibilityLabel?: string;
+  disabled?: boolean;
 }) {
   return (
     <Pressable
       onPress={onPress}
-      style={({ pressed }) => [styles.hit, pressed && styles.pressed]}
+      disabled={disabled}
+      style={({ pressed }) => [styles.hit, (pressed || disabled) && styles.pressed]}
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
+      accessibilityState={{ disabled }}
       hitSlop={4}
     >
       {children}
+    </Pressable>
+  );
+}
+
+/** 標題列左上的返回鍵：「‹ 首頁」或「‹ 返回」，全 App 同一種樣子 */
+export function IosNavBackButton({
+  label = '返回',
+  onPress,
+  accessibilityLabel,
+  tint = AppTheme.accent,
+  disabled = false,
+}: {
+  label?: string;
+  onPress: () => void;
+  accessibilityLabel?: string;
+  tint?: ColorValue;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={({ pressed }) => [styles.backButton, (pressed || disabled) && styles.pressed]}
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      hitSlop={4}
+    >
+      <Ionicons name="chevron-back" size={24} color={tint} />
+      <Text style={[styles.backLabel, { color: tint }]} numberOfLines={1}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** 標題列上的文字按鈕（選取、完成、標籤、關閉等）：無底色黃字 */
+export function IosNavTextButton({
+  label,
+  onPress,
+  accessibilityLabel,
+  disabled = false,
+  bold = false,
+  tint = AppTheme.accent,
+}: {
+  label: string;
+  onPress: () => void;
+  accessibilityLabel?: string;
+  disabled?: boolean;
+  bold?: boolean;
+  tint?: ColorValue;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={({ pressed }) => [styles.textButton, (pressed || disabled) && styles.pressed]}
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      hitSlop={4}
+    >
+      <Text style={[styles.textButtonLabel, bold && styles.textButtonLabelBold, { color: tint }]} numberOfLines={1}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -242,6 +300,19 @@ const styles = StyleSheet.create({
   backLabel: {
     ...AppTheme.typography.body,
     marginLeft: -3,
+  },
+  textButton: {
+    minWidth: IOS_HIT,
+    height: IOS_HIT,
+    paddingHorizontal: AppTheme.spacing.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  textButtonLabel: {
+    ...AppTheme.typography.body,
+  },
+  textButtonLabelBold: {
+    fontWeight: '600',
   },
   pressed: { opacity: 0.45 },
 });

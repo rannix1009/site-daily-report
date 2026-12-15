@@ -232,7 +232,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   dayCellSelected: {
-    backgroundColor: AppTheme.accentStrong,
+    backgroundColor: AppTheme.primaryFill,
   },
   dayCellToday: {
     backgroundColor: AppTheme.bg,
@@ -246,7 +246,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   dayTextSelected: {
-    color: AppTheme.white,
+    color: AppTheme.textOnPrimary,
     fontWeight: '700',
   },
   dayTextToday: {

@@ -27,5 +27,5 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colorWithAlpha(AppTheme.white, 0.32),
   },
-  label: { flexShrink: 1, fontSize: 11, fontWeight: '800' },
+  label: { flexShrink: 1, fontSize: 12, fontWeight: '700' },
 });

@@ -1,6 +1,7 @@
 import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 import { IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { forceSpeakerOutputAsync } from '@/modules/site-daily-report-audio-route';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -740,7 +741,7 @@ ${vocabPrompt}
 
   return (
     <IosScreen>
-      <IosNavBar title="現場翻譯對講機" showBorder={false} />
+      <IosNavBar title="現場翻譯" showBorder={false} />
       
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
@@ -758,7 +759,7 @@ ${vocabPrompt}
                   <Ionicons
                     name="language-outline"
                     size={17}
-                    color={activeView === 'translator' ? AppTheme.textOnAccent : AppTheme.textMuted}
+                    color={activeView === 'translator' ? AppTheme.selectedText : AppTheme.textMuted}
                   />
                   <Text style={[styles.viewTabText, activeView === 'translator' && styles.viewTabTextActive]}>
                     現場翻譯
@@ -774,7 +775,7 @@ ${vocabPrompt}
                   <Ionicons
                     name="time-outline"
                     size={17}
-                    color={activeView === 'history' ? AppTheme.textOnAccent : AppTheme.textMuted}
+                    color={activeView === 'history' ? AppTheme.selectedText : AppTheme.textMuted}
                   />
                   <Text style={[styles.viewTabText, activeView === 'history' && styles.viewTabTextActive]}>
                     歷史翻譯
@@ -879,7 +880,7 @@ ${vocabPrompt}
                   onPress={() => setActiveSpeaker('worker')}
                   disabled={isVoiceInputBusy}
                 >
-                  <Text style={[styles.speakerTabText, activeSpeaker === 'worker' && { color: AppTheme.white }]}>{langConfig.flag} {langConfig.label}</Text>
+                  <Text style={[styles.speakerTabText, activeSpeaker === 'worker' && { color: AppTheme.textOnPrimary }]}>{langConfig.flag} {langConfig.label}</Text>
                 </TouchableOpacity>
               </View>
 
@@ -914,7 +915,7 @@ ${vocabPrompt}
                     onPress={() => startRecording(activeSpeaker)}
                     disabled={isVoiceInputBusy}
                   >
-                    <Ionicons name="mic" size={24} color={AppTheme.white} />
+                    <Ionicons name="mic" size={24} color={activeSpeaker === 'engineer' ? AppTheme.white : AppTheme.textOnPrimary} />
                   </TouchableOpacity>
                 )}
                 <TouchableOpacity 
@@ -922,7 +923,7 @@ ${vocabPrompt}
                   onPress={() => handleTextTranslation(activeSpeaker)}
                   disabled={isVoiceInputBusy || !(activeSpeaker === 'engineer' ? engineerInput : workerInput).trim()}
                 >
-                  <Ionicons name="arrow-forward" size={20} color={AppTheme.white} />
+                  <Ionicons name="send" size={19} color={AppTheme.textOnPrimary} style={{ marginLeft: 2 }} />
                 </TouchableOpacity>
               </View>
             </View>
@@ -1091,19 +1092,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: AppTheme.radius.md,
+    borderWidth: 1,
+    borderColor: 'transparent',
     gap: 6,
   },
-  viewTabActive: {
-    backgroundColor: AppTheme.accentStrong,
-  },
+  viewTabActive: AppStyles.chipSelected,
   viewTabText: {
     ...AppTheme.typography.subheadline,
     color: AppTheme.textMuted,
     fontWeight: '600',
   },
-  viewTabTextActive: {
-    color: AppTheme.textOnAccent,
-  },
+  viewTabTextActive: AppStyles.chipSelectedText,
   historyCount: {
     minWidth: 20,
     height: 20,
@@ -1114,7 +1113,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.elevated,
   },
   historyCountActive: {
-    backgroundColor: AppTheme.textOnAccent,
+    backgroundColor: AppTheme.selectedText,
   },
   historyCountText: {
     ...AppTheme.typography.caption,
@@ -1122,7 +1121,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   historyCountTextActive: {
-    color: AppTheme.accentStrong,
+    color: AppTheme.textOnPrimary,
   },
   historyScroll: {
     flex: 1,
@@ -1200,12 +1199,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: AppTheme.spacing.lg,
     borderRadius: AppTheme.radius.pill,
-    backgroundColor: AppTheme.accentStrong,
+    ...AppStyles.primaryButton,
     marginTop: AppTheme.spacing.lg,
   },
   emptyActionText: {
     ...AppTheme.typography.subheadline,
-    color: AppTheme.textOnAccent,
+    ...AppStyles.primaryButtonText,
     fontWeight: '700',
   },
   historyCard: {
@@ -1309,7 +1308,7 @@ const styles = StyleSheet.create({
   langSwitcher: {
     flexDirection: 'row',
     backgroundColor: AppTheme.surface,
-    paddingHorizontal: 12,
+    paddingHorizontal: AppTheme.layout.screenPadding,
     paddingVertical: 8,
     gap: 8,
   },
@@ -1327,10 +1326,7 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
     gap: 2,
   },
-  langTabActive: {
-    borderColor: AppTheme.accentSoft,
-    backgroundColor: AppTheme.accentMuted,
-  },
+  langTabActive: AppStyles.chipSelected,
   langTabFlag: {
     fontSize: 17,
   },
@@ -1339,10 +1335,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: AppTheme.textMuted,
   },
-  langTabTextActive: {
-    color: AppTheme.accentSoft,
-    fontWeight: '700',
-  },
+  langTabTextActive: AppStyles.chipSelectedText,
 
   // --- 發話切換器 ---
   speakerSwitcher: {
@@ -1362,16 +1355,16 @@ const styles = StyleSheet.create({
     borderRadius: 26,
   },
   speakerTabEngActive: {
-    backgroundColor: AppTheme.dangerStrong,
-    shadowColor: AppTheme.danger,
+    backgroundColor: AppTheme.infoStrong,
+    shadowColor: AppTheme.info,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.4,
     shadowRadius: 8,
     elevation: 4,
   },
   speakerTabWorkerActive: {
-    backgroundColor: AppTheme.accentStrong,
-    shadowColor: AppTheme.accentStrong,
+    backgroundColor: AppTheme.primaryFill,
+    shadowColor: AppTheme.primaryFill,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.4,
     shadowRadius: 8,
@@ -1414,27 +1407,27 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.borderSoft,
   },
   micButtonEng: {
-    backgroundColor: AppTheme.dangerStrong,
+    backgroundColor: AppTheme.infoStrong,
     width: 46,
     height: 46,
     borderRadius: 23,
     justifyContent: 'center',
     alignItems: 'center',
     elevation: 4,
-    shadowColor: AppTheme.danger,
+    shadowColor: AppTheme.info,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.4,
     shadowRadius: 4,
   },
   micButtonWorker: {
-    backgroundColor: AppTheme.accentStrong,
+    backgroundColor: AppTheme.primaryFill,
     width: 46,
     height: 46,
     borderRadius: 23,
     justifyContent: 'center',
     alignItems: 'center',
     elevation: 4,
-    shadowColor: AppTheme.accentStrong,
+    shadowColor: AppTheme.primaryFill,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.4,
     shadowRadius: 4,
@@ -1450,12 +1443,10 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.white,
   },
   sendButton: {
-    backgroundColor: AppTheme.accentStrong,
+    ...AppStyles.roundAction,
     width: 46,
     height: 46,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
+    borderRadius: 23,
   },
   resultBoxFull: {
     width: '100%',
@@ -1489,7 +1480,7 @@ const styles = StyleSheet.create({
   foreignResultText: {
     color: AppTheme.text,
     fontSize: 28,
-    fontWeight: 'bold',
+    fontWeight: '700',
     textAlign: 'center',
     marginBottom: 16,
   },
@@ -1537,7 +1528,7 @@ const styles = StyleSheet.create({
   chineseResultText: {
     color: AppTheme.text,
     fontSize: 28,
-    fontWeight: 'bold',
+    fontWeight: '700',
     textAlign: 'center',
     lineHeight: 38,
     marginBottom: 12,

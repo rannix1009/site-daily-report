@@ -3,7 +3,7 @@ import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
  * 材料管控
  * 預埋件的樓層、編號、進度標籤、缺失與圖面打點。
  */
-import { IosNavBar, IosNavIconButton, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
+import { IosNavBackButton, IosNavBar, IosNavTextButton, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppKeyboardAwareScrollView } from '@/components/keyboard/app-keyboard-aware-scroll-view';
 import { PIN_SIZE_DEFAULT } from '@/components/material/MapMarkingStudio';
 import { MaterialPlanEditor, type MaterialPlanPin } from '@/components/material/material-plan-editor';
@@ -56,6 +56,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme, AppThemeHex, colorWithAlpha, contrastingTextOn } from '@/constants/app-theme';
 import { restoreTagColor } from '@/constants/tag-colors';
 import { AppEmptyState } from '@/components/ui/app-empty-state';
@@ -232,7 +233,7 @@ function BlankA3Plan({
             textAlign: 'center',
             color: AppTheme.textDim,
             fontSize: Math.max(11, width * 0.035),
-            fontWeight: '800',
+            fontWeight: '700',
           }}
         >
           {planTitle || `${floorTitle} 帷幕單元平面圖`}
@@ -256,7 +257,7 @@ function BlankA3Plan({
             textAlign: 'center',
             color: AppTheme.accentStrong,
             fontSize: Math.max(10, width * 0.028),
-            fontWeight: '800',
+            fontWeight: '700',
           }}
         >
           {l.t}
@@ -270,7 +271,7 @@ function BlankA3Plan({
           top: height * 0.48,
           color: AppTheme.accentStrong,
           fontSize: Math.max(10, width * 0.028),
-          fontWeight: '800',
+          fontWeight: '700',
         }}
       >
         E{'\n'}東
@@ -283,7 +284,7 @@ function BlankA3Plan({
           top: height * 0.48,
           color: AppTheme.accentStrong,
           fontSize: Math.max(10, width * 0.028),
-          fontWeight: '800',
+          fontWeight: '700',
         }}
       >
         W{'\n'}西
@@ -3703,7 +3704,7 @@ export default function MaterialScreen() {
             )}
           </View>
           <TouchableOpacity style={styles.generateBtn} onPress={handleGenerateUnits}>
-            <Ionicons name="flash-outline" size={16} color={AppTheme.white} />
+            <Ionicons name="flash-outline" size={16} color={AppTheme.textOnPrimary} />
             <Text style={styles.generateBtnText}>
               {detailFloor && isBaseUnitFloor(detailFloor)
                 ? '生成該方向起底單元（+U）'
@@ -4011,7 +4012,7 @@ export default function MaterialScreen() {
               <>
                 <View style={styles.materialManagerHeader}>
                   <TouchableOpacity
-                    style={styles.materialManagerClose}
+                    style={styles.materialManagerClose} hitSlop={8}
                     onPress={closeFloorPositionPicker}
                     accessibilityRole="button"
                     accessibilityLabel="返回管理樓層"
@@ -4027,12 +4028,12 @@ export default function MaterialScreen() {
                     </Text>
                   </View>
                   <TouchableOpacity
-                    style={styles.materialManagerClose}
+                    style={styles.materialManagerClose} hitSlop={8}
                     onPress={closeFloorManager}
                     accessibilityRole="button"
                     accessibilityLabel="關閉樓層管理"
                   >
-                    <Ionicons name="close" size={22} color={AppTheme.textSecondary} />
+                    <Ionicons name="close" size={20} color={AppTheme.textSecondary} />
                   </TouchableOpacity>
                 </View>
 
@@ -4120,9 +4121,9 @@ export default function MaterialScreen() {
               <>
                 <View style={styles.materialManagerHeader}>
                   <Text style={[styles.materialManagerTitle, styles.flexLabel]}>篩選與排序</Text>
-                  <TouchableOpacity style={styles.materialManagerClose} onPress={closeFloorOptions}
+                  <TouchableOpacity style={styles.materialManagerClose} hitSlop={8} onPress={closeFloorOptions}
                     accessibilityRole="button" accessibilityLabel="關閉樓層篩選與排序">
-                    <Ionicons name="close" size={22} color={AppTheme.textSecondary} />
+                    <Ionicons name="close" size={20} color={AppTheme.textSecondary} />
                   </TouchableOpacity>
                 </View>
                 <ScrollView style={styles.settingsScroller} contentContainerStyle={styles.floorOptions}>
@@ -4158,12 +4159,12 @@ export default function MaterialScreen() {
                 setFloorOptionsOrigin('manager');
               }} />}
               <TouchableOpacity
-                style={styles.materialManagerClose}
+                style={styles.materialManagerClose} hitSlop={8}
                 onPress={closeFloorManager}
                 accessibilityRole="button"
                 accessibilityLabel="關閉樓層管理"
               >
-                <Ionicons name="close" size={22} color={AppTheme.textSecondary} />
+                <Ionicons name="close" size={20} color={AppTheme.textSecondary} />
               </TouchableOpacity>
             </View>
 
@@ -4211,7 +4212,7 @@ export default function MaterialScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={floorAddMode === 'special' ? '新增特殊樓層' : '新增樓層'}
                 >
-                  <Ionicons name="add" size={20} color={AppTheme.white} />
+                  <Ionicons name="add" size={20} color={AppTheme.accent} />
                   <Text style={styles.addMaterialButtonText}>新增</Text>
                 </TouchableOpacity>
               </View>
@@ -4252,7 +4253,7 @@ export default function MaterialScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="快速新增樓層區間"
                 >
-                  <Ionicons name="flash" size={18} color={AppTheme.white} />
+                  <Ionicons name="flash" size={18} color={AppTheme.accent} />
                   <Text style={styles.floorRangeAddButtonText}>建立</Text>
                 </TouchableOpacity>
               </View>
@@ -4431,21 +4432,19 @@ export default function MaterialScreen() {
         subtitle={detailFloor && !issuePageOpen ? activeMaterialCategory?.label : undefined}
         showHome={!activeMaterialCategory}
         leftExtra={activeMaterialCategory ? (
-          <IosNavIconButton
+          <IosNavBackButton
             accessibilityLabel={detailFloor || issuePageOpen ? '返回樓層清單' : '返回材料清單'}
             onPress={() => {
               if (issuePageOpen) setIssuePageOpen(false);
               else if (detailFloor) backToFloorList();
               else setMaterialTab('');
             }}
-          >
-            <Ionicons name="chevron-back" size={24} color={AppTheme.accentSoft} />
-          </IosNavIconButton>
+          />
         ) : undefined}
         right={
           activeMaterialCategory && !issuePageOpen ? (
-            <AppButton title="標籤" accessibilityLabel={`管理 ${activeMaterialCategory.label} 的進度標籤`}
-              variant="plain" size="compact" onPress={openMaterialSettings} />
+            <IosNavTextButton label="標籤" accessibilityLabel={`管理 ${activeMaterialCategory.label} 的進度標籤`}
+              onPress={openMaterialSettings} />
           ) : undefined
         }
       />
@@ -4509,7 +4508,7 @@ export default function MaterialScreen() {
               }} />
             {materialFloors.length > 1 && <AppButton title="調整順序" variant="plain" size="compact"
               icon={<Ionicons name="reorder-three-outline" size={19} color={AppTheme.accent} />} onPress={openFloorReordering} />}
-            <AppButton title="管理樓層" variant="secondary" size="compact"
+            <AppButton title="管理樓層" variant="plain" size="compact"
               icon={<Ionicons name="layers-outline" size={16} color={AppTheme.accent} />} onPress={() => setFloorManagerVisible(true)} />
           </View>
         </View>
@@ -4532,7 +4531,7 @@ export default function MaterialScreen() {
                 }}
                 style={[styles.viewModeBtn, selected && styles.viewModeBtnActive]}>
                 <Ionicons name={mode === 'grid' ? 'grid-outline' : 'map-outline'} size={17}
-                  color={selected ? AppTheme.white : AppTheme.textSecondary} />
+                  color={selected ? AppTheme.selectedText : AppTheme.textSecondary} />
                 <Text style={[styles.viewModeBtnText, selected && styles.modeSelectedText]}>{label}</Text>
               </Pressable>
             );
@@ -4670,9 +4669,9 @@ export default function MaterialScreen() {
           <View accessibilityViewIsModal style={[styles.materialManagerSheet, { paddingBottom: managerPadding }]}>
             <View style={styles.materialManagerHeader}>
               <Text style={[styles.materialManagerTitle, styles.flexLabel]}>新增材料</Text>
-              <TouchableOpacity style={styles.materialManagerClose} accessibilityRole="button" accessibilityLabel="關閉新增材料"
+              <TouchableOpacity style={styles.materialManagerClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="關閉新增材料"
                 disabled={addingMaterial} onPress={() => { Keyboard.dismiss(); setNewMaterialVisible(false); }}>
-                <Ionicons name="close" size={22} color={AppTheme.textSecondary} />
+                <Ionicons name="close" size={20} color={AppTheme.textSecondary} />
               </TouchableOpacity>
             </View>
             <View style={styles.newMaterialForm}>
@@ -4748,9 +4747,11 @@ export default function MaterialScreen() {
                       setIssuePhotoPreviewUri(null);
                       setIssueModal(null);
                     }}
+                    style={AppStyles.sheetCloseButton}
                     hitSlop={8}
+                    accessibilityLabel="關閉缺失紀錄"
                   >
-                    <Ionicons name="close" size={24} color={AppTheme.textSecondary} />
+                    <Ionicons name="close" size={20} color={AppTheme.textSecondary} />
                   </TouchableOpacity>
                 </View>
                 {issueModal && (
@@ -4991,13 +4992,14 @@ const styles = StyleSheet.create({
   materialFooter: { paddingHorizontal: 16, paddingTop: 10, backgroundColor: AppTheme.surface,
     borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: AppTheme.border },
   materialScopeActions: {
-    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6,
+    gap: 2,
     paddingVertical: 8, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: AppTheme.border,
   },
-  materialScopeButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, maxWidth: '100%' },
+  // 工具按鈕放在「樓層」標題下一行；按鈕本身左右有留白，往左拉齊標題，三顆可排成一行
+  materialScopeButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: 0, marginLeft: -12 },
   sheetGestureRoot: { flex: 1 },
   materialModeRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 5 },
-  modeSelectedText: { color: AppTheme.white },
+  modeSelectedText: AppStyles.chipSelectedText,
   settingsScroller: { flexGrow: 0, flexShrink: 1 },
   settingsContent: { gap: 9, paddingBottom: 4 },
   settingsFeedback: { color: AppTheme.dangerBright, fontSize: 13, lineHeight: 19 },
@@ -5007,8 +5009,8 @@ const styles = StyleSheet.create({
   floorOptionChips: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5 },
   floorOption: { minHeight: 40, paddingHorizontal: 10, justifyContent: 'center', borderRadius: 10,
     borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.card },
-  specialFloorMark: { color: AppTheme.accentSoft, fontSize: 11, fontWeight: '700' },
-  floorIssueMark: { color: AppTheme.dangerBright, fontSize: 11, fontWeight: '700' },
+  specialFloorMark: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
+  floorIssueMark: { color: AppTheme.dangerBright, fontSize: 12, fontWeight: '700' },
   labelEditor: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
 
 
@@ -5035,16 +5037,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
-  materialManagerTitle: { color: AppTheme.text, fontSize: 20, fontWeight: '800' },
+  materialManagerTitle: { color: AppTheme.text, fontSize: 20, fontWeight: '700' },
   materialManagerSubtitle: { color: AppTheme.textMuted, fontSize: 12, marginTop: 3 },
-  materialManagerClose: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 22,
-    backgroundColor: AppTheme.card,
-  },
+  materialManagerClose: AppStyles.sheetCloseButton,
   addMaterialRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginVertical: 10 },
   addMaterialInput: {
     flex: 1,
@@ -5064,12 +5059,12 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 14,
     borderRadius: 12,
-    backgroundColor: AppTheme.accentStrong,
+    ...AppStyles.secondaryButton,
   },
-  addMaterialButtonText: { color: AppTheme.white, fontSize: 14, fontWeight: '800' },
-  settingsSectionTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '800' },
-  settingsSectionSubtitle: { color: AppTheme.textMuted, fontSize: 11, marginTop: 2 },
-  statusManagerDot: { width: 13, height: 13, borderRadius: 7 },
+  addMaterialButtonText: { ...AppStyles.secondaryButtonText, fontSize: 14, fontWeight: '700' },
+  settingsSectionTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '700' },
+  settingsSectionSubtitle: { color: AppTheme.textMuted, fontSize: 12, marginTop: 2 },
+  statusManagerDot: { width: 13, height: 13, borderRadius: 8 },
   statusRows: { gap: 7 },
   statusHandle: { backgroundColor: 'transparent', marginRight: 0 },
   statusPalette: { flexDirection: 'row', flexWrap: 'wrap', padding: 4, marginTop: 4, borderRadius: 10,
@@ -5114,11 +5109,13 @@ const styles = StyleSheet.create({
     minHeight: 38,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 9,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'transparent',
   },
-  floorModeButtonActive: { backgroundColor: AppTheme.accentStrong },
+  floorModeButtonActive: AppStyles.chipSelected,
   floorModeButtonText: { color: AppTheme.textMuted, fontSize: 14, fontWeight: '700' },
-  floorModeButtonTextActive: { color: AppTheme.white },
+  floorModeButtonTextActive: AppStyles.chipSelectedText,
   floorRangeAddRow: {
     minHeight: 68,
     flexDirection: 'row',
@@ -5127,7 +5124,7 @@ const styles = StyleSheet.create({
     marginVertical: 10,
   },
   floorRangeField: { flex: 1, gap: 5 },
-  floorRangeLabel: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '700' },
+  floorRangeLabel: { color: AppTheme.textMuted, fontSize: 12, fontWeight: '700' },
   floorRangeInputWrap: {
     minHeight: 46,
     flexDirection: 'row',
@@ -5142,7 +5139,7 @@ const styles = StyleSheet.create({
     flex: 1,
     color: AppTheme.text,
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
     textAlign: 'center',
     fontVariant: ['tabular-nums'],
   },
@@ -5156,9 +5153,9 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: 11,
     borderRadius: 12,
-    backgroundColor: AppTheme.accentStrong,
+    ...AppStyles.secondaryButton,
   },
-  floorRangeAddButtonText: { color: AppTheme.white, fontSize: 14, fontWeight: '800' },
+  floorRangeAddButtonText: { ...AppStyles.secondaryButtonText, fontSize: 14, fontWeight: '700' },
   floorPlacementSelector: {
     minHeight: 58,
     flexDirection: 'row',
@@ -5166,7 +5163,7 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 12,
     marginBottom: 10,
-    borderRadius: 13,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: AppTheme.accentPressed,
     backgroundColor: AppTheme.accentMuted,
@@ -5179,13 +5176,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: AppTheme.card,
   },
-  floorPlacementLabel: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '700' },
-  floorPlacementValue: { color: AppTheme.text, fontSize: 14, fontWeight: '800', marginTop: 2 },
+  floorPlacementLabel: { color: AppTheme.textMuted, fontSize: 12, fontWeight: '700' },
+  floorPlacementValue: { color: AppTheme.text, fontSize: 14, fontWeight: '700', marginTop: 2 },
   floorEditContent: { flex: 1, gap: 8 },
   floorEditInput: {
     minHeight: 44,
     paddingHorizontal: 12,
-    borderRadius: 11,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: AppTheme.accentSoft,
     backgroundColor: AppTheme.inset,
@@ -5211,16 +5208,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 10,
-    backgroundColor: AppTheme.accentStrong,
+    ...AppStyles.primaryButton,
   },
-  floorEditSaveText: { color: AppTheme.white, fontSize: 14, fontWeight: '800' },
+  floorEditSaveText: { ...AppStyles.primaryButtonText, fontSize: 14, fontWeight: '700' },
   floorDragHandle: {
     width: 44,
     height: 44,
     marginRight: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 9,
+    borderRadius: 10,
     backgroundColor: AppTheme.accentMuted,
   },
   inactiveFloorDragHandle: { opacity: 0.38 },
@@ -5242,7 +5239,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: AppTheme.accentMuted,
   },
-  floorRenameButtonText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '800' },
+  floorRenameButtonText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
   floorDeleteButton: {
     width: 40,
     height: 40,
@@ -5253,7 +5250,7 @@ const styles = StyleSheet.create({
   },
   floorManagerFootnote: {
     color: AppTheme.textMuted,
-    fontSize: 11,
+    fontSize: 12,
     lineHeight: 17,
     paddingHorizontal: 4,
     paddingTop: 5,
@@ -5292,30 +5289,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 5,
-    borderRadius: 9,
+    borderRadius: 10,
     backgroundColor: AppTheme.inset,
   },
   floorPositionOrderBadgeText: {
     color: AppTheme.textMuted,
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
 
-  genericPageContent: { paddingTop: 12, paddingHorizontal: 14, gap: 12 },
+  genericPageContent: { paddingTop: 12, paddingHorizontal: AppTheme.layout.screenPadding, gap: 12 },
   genericStatsCard: {
     minHeight: 78,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 8,
-    borderRadius: 14,
+    borderRadius: 12,
     backgroundColor: AppTheme.card,
     borderWidth: 1,
     borderColor: AppTheme.borderSoft,
   },
   genericStatItem: { minWidth: 76, alignItems: 'center' },
-  genericStatValue: { color: AppTheme.text, fontSize: 21, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  genericStatLabel: { color: AppTheme.textMuted, fontSize: 11, marginTop: 3, fontWeight: '600' },
+  genericStatValue: { color: AppTheme.text, fontSize: 21, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  genericStatLabel: { color: AppTheme.textMuted, fontSize: 12, marginTop: 3, fontWeight: '600' },
   genericStatDivider: { width: StyleSheet.hairlineWidth, height: 34, backgroundColor: AppTheme.border },
   curtainStatsScrollContent: { paddingHorizontal: 16 },
   curtainProgressSummary: {
@@ -5329,7 +5326,7 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.borderSoft,
   },
   genericListHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 2 },
-  genericListTitle: { color: AppTheme.text, fontSize: 17, fontWeight: '800' },
+  genericListTitle: { color: AppTheme.text, fontSize: 17, fontWeight: '700' },
   genericListCount: { color: AppTheme.textMuted, fontSize: 12, fontWeight: '700' },
   curtainGridHeader: {
     flexDirection: 'row',
@@ -5351,7 +5348,7 @@ const styles = StyleSheet.create({
     backgroundColor: colorWithAlpha(AppTheme.danger, 0.1),
   },
   clearAllCodesButtonDisabled: { opacity: 0.5, borderColor: AppTheme.borderSoft, backgroundColor: AppTheme.inset },
-  clearAllCodesText: { color: AppTheme.danger, fontSize: 12, fontWeight: '800' },
+  clearAllCodesText: { color: AppTheme.danger, fontSize: 12, fontWeight: '700' },
   genericGridContainer: { width: '100%', paddingHorizontal: 0 },
   genericUnitBox: { paddingHorizontal: 3, paddingVertical: 4 },
   genericUnitBoxCode: {
@@ -5359,13 +5356,13 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     fontSize: 10,
     lineHeight: 11,
-    fontWeight: '900',
+    fontWeight: '700',
     textAlign: 'center',
     includeFontPadding: false,
   },
   genericRecordCard: {
     padding: 12,
-    borderRadius: 14,
+    borderRadius: 12,
     backgroundColor: AppTheme.card,
     borderWidth: 1,
     borderColor: AppTheme.borderSoft,
@@ -5376,7 +5373,7 @@ const styles = StyleSheet.create({
     height: 40,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 9,
+    borderRadius: 10,
     backgroundColor: AppTheme.accentMuted,
   },
   genericRecordIcon: {
@@ -5384,19 +5381,19 @@ const styles = StyleSheet.create({
     height: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 9,
+    borderRadius: 10,
     backgroundColor: AppTheme.accentMuted,
   },
-  genericRecordCode: { flex: 1, color: AppTheme.text, fontSize: 16, fontWeight: '800' },
+  genericRecordCode: { flex: 1, color: AppTheme.text, fontSize: 16, fontWeight: '700' },
   genericRecordStampTarget: { flex: 1, minHeight: 44, justifyContent: 'center' },
-  genericRecordCurrentStatus: { fontSize: 10, fontWeight: '800', marginTop: 2 },
+  genericRecordCurrentStatus: { fontSize: 10, fontWeight: '700', marginTop: 2 },
   genericMoveActions: { flexDirection: 'row', gap: 2 },
   genericMoveButton: {
     width: 34,
     height: 36,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 9,
+    borderRadius: 10,
     backgroundColor: AppTheme.inset,
   },
   genericMoveButtonDisabled: { opacity: 0.4 },
@@ -5413,7 +5410,7 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.border,
     backgroundColor: AppTheme.inset,
   },
-  genericStatusText: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '700' },
+  genericStatusText: { color: AppTheme.textMuted, fontSize: 12, fontWeight: '700' },
 
   listIntro: {
     color: AppTheme.textMuted,
@@ -5426,7 +5423,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 12,
+    paddingHorizontal: AppTheme.layout.screenPadding,
     marginBottom: 4,
   },
   floorListIntroText: { flex: 1, color: AppTheme.textMuted, fontSize: 12, lineHeight: 17 },
@@ -5437,16 +5434,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 5,
     paddingHorizontal: 11,
-    borderRadius: 11,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: AppTheme.accentPressed,
     backgroundColor: AppTheme.accentMuted,
   },
-  manageFloorButtonText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '800' },
+  manageFloorButtonText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
   listSectionLabel: {
     color: AppTheme.accentSoft,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
     paddingHorizontal: 16,
     marginBottom: 8,
     marginTop: 4,
@@ -5456,7 +5453,7 @@ const styles = StyleSheet.create({
     flex: 1,
     color: AppTheme.accentSoft,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
     letterSpacing: 0.3,
   },
   groupHeaderRow: {
@@ -5488,7 +5485,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 12,
     marginBottom: 14,
     paddingBottom: 8,
-    borderRadius: 14,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colorWithAlpha(AppTheme.danger, 0.4),
     backgroundColor: colorWithAlpha(AppTheme.danger, 0.08),
@@ -5496,11 +5493,11 @@ const styles = StyleSheet.create({
   issueSectionTitle: {
     color: AppTheme.dangerBright,
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   issueSectionSub: {
     color: AppTheme.textMuted,
-    fontSize: 11,
+    fontSize: 12,
     marginTop: 2,
     fontWeight: '600',
   },
@@ -5523,15 +5520,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colorWithAlpha(AppTheme.danger, 0.35),
   },
-  issueCardTitle: { color: AppTheme.text, fontSize: 13, fontWeight: '800' },
-  issueCardMeta: { color: AppTheme.textSecondary, fontSize: 11, marginTop: 3, fontWeight: '600' },
+  issueCardTitle: { color: AppTheme.text, fontSize: 13, fontWeight: '700' },
+  issueCardMeta: { color: AppTheme.textSecondary, fontSize: 12, marginTop: 3, fontWeight: '600' },
   issueCardNote: { color: AppTheme.textMuted, fontSize: 12, marginTop: 4, lineHeight: 17 },
-  issueCardPhotos: { color: AppTheme.accentSoft, fontSize: 11, marginTop: 4, fontWeight: '700' },
+  issueCardPhotos: { color: AppTheme.accentSoft, fontSize: 12, marginTop: 4, fontWeight: '700' },
   issuePageEntry: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginHorizontal: 10,
+    marginHorizontal: AppTheme.layout.screenPadding,
     marginBottom: 7,
     paddingHorizontal: 12,
     paddingVertical: 12,
@@ -5548,8 +5545,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colorWithAlpha(AppTheme.danger, 0.16),
   },
-  issuePageEntryTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '800' },
-  issuePageEntrySubtitle: { color: AppTheme.textMuted, fontSize: 11, lineHeight: 16, marginTop: 2 },
+  issuePageEntryTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '700' },
+  issuePageEntrySubtitle: { color: AppTheme.textMuted, fontSize: 12, lineHeight: 16, marginTop: 2 },
   issuePageCountBadge: {
     minWidth: 24,
     height: 24,
@@ -5559,8 +5556,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: AppTheme.dangerStrong,
   },
-  issuePageCountText: { color: AppTheme.white, fontSize: 11, fontWeight: '800' },
-  issuePageContent: { paddingHorizontal: 12, paddingTop: 10, gap: 8 },
+  issuePageCountText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
+  issuePageContent: { paddingHorizontal: AppTheme.layout.screenPadding, paddingTop: 10, gap: 8 },
   issuePageHeaderCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -5572,8 +5569,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
-  issuePageHeaderTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '800' },
-  issuePageHeaderSubtitle: { color: AppTheme.textMuted, fontSize: 11, lineHeight: 16, marginTop: 2 },
+  issuePageHeaderTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '700' },
+  issuePageHeaderSubtitle: { color: AppTheme.textMuted, fontSize: 12, lineHeight: 16, marginTop: 2 },
   issuePageCard: {
     padding: 13,
     borderRadius: 12,
@@ -5582,13 +5579,13 @@ const styles = StyleSheet.create({
     borderColor: colorWithAlpha(AppTheme.danger, 0.36),
   },
   issuePageCardTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  issuePageCardCode: { color: AppTheme.text, fontSize: 14, fontWeight: '800' },
-  issuePageCardMeta: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '600', marginTop: 3 },
+  issuePageCardCode: { color: AppTheme.text, fontSize: 14, fontWeight: '700' },
+  issuePageCardMeta: { color: AppTheme.textMuted, fontSize: 12, fontWeight: '600', marginTop: 3 },
   issuePageCardNote: { color: AppTheme.textSecondary, fontSize: 12, lineHeight: 18, marginTop: 8 },
-  issuePageCardPhotos: { color: AppTheme.accentSoft, fontSize: 11, fontWeight: '700', marginTop: 8 },
+  issuePageCardPhotos: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700', marginTop: 8 },
   floorSwipeContainer: {
     overflow: 'hidden',
-    marginHorizontal: 10,
+    marginHorizontal: AppTheme.layout.screenPadding,
     marginBottom: 3,
     borderRadius: 10,
   },
@@ -5600,7 +5597,7 @@ const styles = StyleSheet.create({
     gap: 3,
     backgroundColor: AppTheme.dangerStrong,
   },
-  floorSwipeDeleteText: { color: AppTheme.white, fontSize: 12, fontWeight: '800' },
+  floorSwipeDeleteText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
   floorListRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -5627,7 +5624,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.surface,
   },
   floorListLeft: { flex: 1 },
-  floorListTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '800' },
+  floorListTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '700' },
   floorListTitleBase: { fontSize: 13, color: AppTheme.accentSoft },
   floorListMeta: { color: AppTheme.textMuted, fontSize: 12, marginTop: 2, fontWeight: '600' },
   floorListBadges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
@@ -5639,7 +5636,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colorWithAlpha(AppTheme.success, 0.5),
   },
-  badgeHasText: { color: AppTheme.success, fontSize: 10, fontWeight: '800' },
+  badgeHasText: { color: AppTheme.success, fontSize: 10, fontWeight: '700' },
   badgeMap: {
     width: 22,
     height: 22,
@@ -5681,11 +5678,11 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.card,
     margin: 16,
     padding: 16,
-    borderRadius: 14,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
-  cardSectionTitle: { fontSize: 15, fontWeight: '700', color: AppTheme.accent, marginBottom: 14 },
+  cardSectionTitle: { ...AppStyles.cardTitle, marginBottom: 14 },
   rowLabelContainer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -5694,7 +5691,7 @@ const styles = StyleSheet.create({
   inputLabel: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '600', marginBottom: 6 },
   baseUnitIdHint: {
     color: AppTheme.accentSoft,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     marginTop: 6,
   },
@@ -5717,9 +5714,9 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 8,
   },
-  genDirBtnActive: { backgroundColor: AppTheme.accentStrong, borderColor: AppTheme.accent },
+  genDirBtnActive: AppStyles.chipSelected,
   genDirBtnText: { color: AppTheme.textSecondary, fontWeight: '600', fontSize: 13 },
-  genDirBtnTextActive: { color: AppTheme.white },
+  genDirBtnTextActive: AppStyles.chipSelectedText,
   rangeControls: { marginTop: 14, gap: 14 },
   rangeControlBlock: {
     backgroundColor: AppTheme.bg,
@@ -5736,7 +5733,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 4,
   },
-  rangeBoundHint: { color: AppTheme.textDim, fontSize: 11, fontWeight: '600' },
+  rangeBoundHint: { color: AppTheme.textDim, fontSize: 12, fontWeight: '600' },
   rangePreviewCount: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
   rangeStepperRow: {
     flexDirection: 'row',
@@ -5760,7 +5757,7 @@ const styles = StyleSheet.create({
   rangeStepBtnText: {
     color: AppTheme.text,
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   rangeNumInput: {
     flex: 1,
@@ -5772,7 +5769,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 8,
     fontSize: 20,
-    fontWeight: '800',
+    fontWeight: '700',
     textAlign: 'center',
   },
   rangeSlider: {
@@ -5781,12 +5778,12 @@ const styles = StyleSheet.create({
   },
   rangeIdPreview: {
     color: AppTheme.textMuted,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     textAlign: 'center',
   },
   generateBtn: {
-    backgroundColor: AppTheme.accentStrong,
+    ...AppStyles.primaryButton,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
@@ -5795,7 +5792,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     marginTop: 16,
   },
-  generateBtnText: { color: AppTheme.white, fontSize: 14, fontWeight: '700' },
+  generateBtnText: { ...AppStyles.primaryButtonText, fontSize: 14, fontWeight: '700' },
 
   emptyContainer: { alignItems: 'center', paddingVertical: 48, paddingHorizontal: 32 },
   emptyText: { color: AppTheme.textSecondary, fontSize: 15, fontWeight: '600', marginTop: 12 },
@@ -5811,7 +5808,7 @@ const styles = StyleSheet.create({
   progressFill: { height: '100%', backgroundColor: AppTheme.status.installed, borderRadius: 3 },
 
   quickActionContainer: { paddingHorizontal: 16, marginTop: 16, marginBottom: 4 },
-  sectionTitle: { color: AppTheme.textSecondary, fontSize: 11, fontWeight: '600', marginBottom: 8 },
+  sectionTitle: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '600', marginBottom: 8 },
   actionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -5844,7 +5841,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.card,
   },
   stampHistoryButtonDisabled: { opacity: 0.45 },
-  stampHistoryText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '800' },
+  stampHistoryText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
   stampHistoryTextDisabled: { color: AppTheme.textDim },
   viewModeBtn: {
     flex: 1,
@@ -5858,7 +5855,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
-  viewModeBtnActive: { backgroundColor: AppTheme.accentStrong, borderColor: AppTheme.accentStrong },
+  viewModeBtnActive: AppStyles.chipSelected,
   viewModeBtnText: { color: AppTheme.textSecondary, fontSize: 14, fontWeight: '700' },
 
   directionTabs: {
@@ -5877,9 +5874,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
-  dirTabActive: { backgroundColor: AppTheme.accentStrong, borderColor: AppTheme.accent },
+  dirTabActive: AppStyles.chipSelected,
   dirTabText: { color: AppTheme.textSecondary, fontWeight: '600', fontSize: 12 },
-  dirTabTextActive: { color: AppTheme.white },
+  dirTabTextActive: AppStyles.chipSelectedText,
 
   gridContainer: {
     flexDirection: 'row',
@@ -5908,7 +5905,7 @@ const styles = StyleSheet.create({
   },
   stampPaintHint: {
     color: AppTheme.accentSoft,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
     marginTop: 6,
     marginBottom: 2,
@@ -5923,7 +5920,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
     paddingVertical: 1,
   },
-  unitIssueBadgeText: { color: AppTheme.white, fontSize: 8, fontWeight: '900' },
+  unitIssueBadgeText: { color: AppTheme.white, fontSize: 8, fontWeight: '700' },
   unitBoxInner: {
     width: '100%',
     height: '100%',
@@ -5979,7 +5976,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 8,
   },
-  issueModalTitle: { color: AppTheme.text, fontSize: 17, fontWeight: '800' },
+  issueModalTitle: { color: AppTheme.text, fontSize: 17, fontWeight: '700' },
   issueModalUnit: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '700', marginBottom: 8 },
   issueCopyBtn: {
     alignSelf: 'flex-start',
@@ -5995,7 +5992,7 @@ const styles = StyleSheet.create({
   issueCopyBtnText: {
     color: AppTheme.inset,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   issueModalLabel: {
     color: AppTheme.textSecondary,
@@ -6007,7 +6004,7 @@ const styles = StyleSheet.create({
   issueTagChip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 14,
+    borderRadius: 12,
     backgroundColor: AppTheme.bg,
     borderWidth: 1,
     borderColor: AppTheme.border,
@@ -6017,7 +6014,7 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.danger,
   },
   issueTagText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '600' },
-  issueTagTextOn: { color: AppTheme.dangerBright, fontWeight: '800' },
+  issueTagTextOn: { color: AppTheme.dangerBright, fontWeight: '700' },
   issueNoteInput: {
     backgroundColor: AppTheme.bg,
     borderRadius: 10,
@@ -6106,7 +6103,7 @@ const styles = StyleSheet.create({
   issuePhotoActionBtnText: {
     color: AppTheme.accentSoft,
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   issuePhotoAdd: {
     width: 88,
@@ -6158,7 +6155,7 @@ const styles = StyleSheet.create({
   issuePhotoPreviewDlBtnText: {
     color: AppTheme.inset,
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   issuePhotoPreviewBody: {
     flex: 1,
@@ -6189,7 +6186,7 @@ const styles = StyleSheet.create({
   issuePhotoPreviewTrashText: {
     color: AppTheme.dangerBright,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   issuePhotoPreviewHint: {
     textAlign: 'center',
@@ -6207,25 +6204,25 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.danger,
     alignItems: 'center',
   },
-  issueClearBtnText: { color: AppTheme.danger, fontWeight: '800', fontSize: 14 },
+  issueClearBtnText: { color: AppTheme.danger, fontWeight: '700', fontSize: 14 },
   issueSaveBtn: {
     flex: 1.4,
     paddingVertical: 12,
     borderRadius: 10,
-    backgroundColor: AppTheme.accentStrong,
+    ...AppStyles.primaryButton,
     alignItems: 'center',
   },
-  issueSaveBtnText: { color: AppTheme.white, fontWeight: '800', fontSize: 14 },
+  issueSaveBtnText: { ...AppStyles.primaryButtonText, fontWeight: '700', fontSize: 14 },
   unitBoxDir: {
     fontSize: 8,
-    fontWeight: '800',
+    fontWeight: '700',
     textAlign: 'center',
     width: '100%',
     includeFontPadding: false,
   },
   unitBoxText: {
-    fontWeight: '800',
-    fontSize: 11,
+    fontWeight: '700',
+    fontSize: 12,
     marginTop: 1,
     textAlign: 'center',
     width: '100%',

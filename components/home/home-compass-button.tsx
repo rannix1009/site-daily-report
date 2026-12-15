@@ -55,7 +55,8 @@ export function HomeCompassButton() {
   </>;
 }
 const s = StyleSheet.create({
-  button:{height:42,width:42,borderRadius:21,backgroundColor:theme.elevated,alignItems:'center',justifyContent:'center'},
+  // 和旁邊的設定齒輪一樣：44×44、無底色
+  button:{height:44,width:44,borderRadius:22,alignItems:'center',justifyContent:'center'},
   dial:{borderWidth:1,borderColor:theme.accentSoft,backgroundColor:theme.bg,justifyContent:'center',alignItems:'center'},
   needle:{width:3,borderRadius:2}, overlay:{flex:1,backgroundColor:theme.overlay,alignItems:'center',justifyContent:'center'},
   panel:{backgroundColor:theme.card,borderRadius:20,padding:25,alignItems:'center',gap:16},title:{color:theme.text,fontSize:20,fontWeight:'600'},

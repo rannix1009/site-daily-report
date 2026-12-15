@@ -7,6 +7,7 @@ import { ENTRY_GROWING_INPUT, EntryChoiceGroup, EntryGrowingTextInput } from '@/
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { AppButton } from '@/components/ui/app-button';
 import { AI_CHAT_MODEL } from '@/constants/ai-model';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme as c } from '@/constants/app-theme';
 import { fetchAiChat } from '@/lib/aiProxy';
 
@@ -21,8 +22,8 @@ export function EntryEditSheet({ title, visible, blocked, saving, onClose, onSav
       <View style={styles.sheet} accessibilityViewIsModal>
         <View style={styles.header}>
           <Text accessibilityRole="header" style={styles.title}>{title}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="關閉" onPress={close} disabled={saving} style={styles.close}>
-            <Ionicons name="close" size={22} color={c.textSecondary} />
+          <Pressable accessibilityRole="button" accessibilityLabel="關閉" onPress={close} disabled={saving} style={styles.close} hitSlop={8}>
+            <Ionicons name="close" size={20} color={c.textSecondary} />
           </Pressable>
         </View>
         <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
@@ -165,11 +166,11 @@ const styles = StyleSheet.create({
   sheet: { width: '100%', maxWidth: 580, maxHeight: '92%', flexShrink: 1, backgroundColor: c.surface,
     borderTopLeftRadius: 22, borderTopRightRadius: 22 },
   header: { minHeight: 54, paddingLeft: 16, paddingRight: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  title: { color: c.text, fontSize: 19, fontWeight: '800' },
-  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  title: { color: c.text, fontSize: 19, fontWeight: '700' },
+  close: AppStyles.sheetCloseButton,
   scroller: { flexGrow: 0, flexShrink: 1 },
   content: { paddingHorizontal: 14, paddingBottom: 12, gap: 8 },
-  field: { gap: 6, borderWidth: 1, borderColor: c.border, borderRadius: 11, backgroundColor: c.card, padding: 9 },
+  field: { gap: 6, borderWidth: 1, borderColor: c.border, borderRadius: 12, backgroundColor: c.card, padding: 9 },
   label: { color: c.text, fontSize: 14, fontWeight: '700' },
   textInput: { minHeight: 82, borderRadius: 10, padding: 10, backgroundColor: c.inset, color: c.text,
     fontSize: 16, textAlignVertical: 'top', borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },

@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
-import { IosNavBar, IosNavIconButton, useIosBottomInset } from '@/components/ios/IosNavBar';
+import { IosNavBackButton, IosNavBar, IosNavIconButton, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import React, { useCallback, useRef, useState } from 'react';
 import { Alert, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, View, type TextInputProps } from 'react-native';
@@ -24,11 +24,8 @@ export function ReportAction({ title, onPress, primary, disabled, label, selecte
 export function ReportBackBar({ title, subtitle, back, backLabel = '返回', right, disabled, showHome = false }: {
   title: string; subtitle?: string; back: () => void; backLabel?: string; right?: React.ReactNode; disabled?: boolean; showHome?: boolean;
 }) {
-  return <IosNavBar title={title} subtitle={subtitle} right={right} showHome={showHome} leftExtra={
-    <Pressable accessibilityRole="button" accessibilityLabel={backLabel} disabled={disabled} onPress={back} style={styles.back}>
-      <Ionicons name="chevron-back" size={24} color={c.accentSoft} /><Text style={styles.actionText}>返回</Text>
-    </Pressable>
-  } />;
+  return <IosNavBar title={title} subtitle={subtitle} right={right} showHome={showHome}
+    leftExtra={<IosNavBackButton accessibilityLabel={backLabel} disabled={disabled} onPress={back} />} />;
 }
 
 export function ReportOptions({ choose, edit, fill }: { choose: () => void; edit: () => void; fill: () => void }) {
@@ -324,7 +321,7 @@ export function GuidedProgressReport(p: Props) {
   const choose = () => { finishEntry(); p.choose(); };
   const options = <ReportOptions fill={() => { finishEntry(); p.autofill(); }} choose={choose}
     edit={() => { finishEntry(); setReturnPage(page); setPage('settings'); }} />;
-  const bar = <ReportBackBar title="進度回報" subtitle={p.template.name} back={choose} backLabel="返回選擇範本" right={options} showHome />;
+  const bar = <ReportBackBar title="進度回報" subtitle={p.template.name} back={choose} backLabel="返回選擇範本" right={options} />;
   if (page === 'settings') return <TemplateEditor {...p} close={() => setPage(returnPage)} />;
   if (page === 'preview') return <>{bar}<ReportPreview title={p.template.name} text={p.preview} back={() => setPage('form')} copy={p.copy} /></>;
   return <>{bar}
@@ -358,7 +355,7 @@ const styles = StyleSheet.create({
   footerRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   page: { paddingHorizontal: 12, paddingVertical: 12, gap: 11 }, row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 },
   back: { minHeight: 44, flexDirection: 'row', alignItems: 'center' },
-  title: { fontSize: 24, fontWeight: '800', color: c.text }, heading: { fontSize: 19, fontWeight: '700', color: c.text },
+  title: { fontSize: 24, fontWeight: '700', color: c.text }, heading: { fontSize: 19, fontWeight: '700', color: c.text },
   card: { backgroundColor: c.card, borderRadius: 12, paddingHorizontal: 11, paddingVertical: 13, borderWidth: 1, borderColor: c.border, gap: 9 },
   field: { gap: 5 }, fieldLabel: { color: c.text, fontSize: 15, fontWeight: '700' }, label: { color: c.textSecondary, fontSize: 15 }, half: { flex: 1, minWidth: 90 },
   sectionList: { gap: 8 },
@@ -368,7 +365,7 @@ const styles = StyleSheet.create({
   toggleStatus: { color: c.textMuted, fontSize: 13, marginTop: 2 },
   deleteSection: { alignSelf: 'flex-start', minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5 },
   deleteText: { color: c.dangerBright, fontWeight: '600' },
-  input: { color: c.text, fontSize: 16, borderRadius: 9, backgroundColor: c.inset, padding: 10, borderWidth: 1, borderColor: c.border, minHeight: 44 },
+  input: { color: c.text, fontSize: 16, borderRadius: 10, backgroundColor: c.inset, padding: 10, borderWidth: 1, borderColor: c.border, minHeight: 44 },
   multiline: { minHeight: 58, textAlignVertical: 'top' },
   action: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, alignItems: 'center', backgroundColor: c.elevated },
   menuOverlay: { flex: 1, backgroundColor: c.overlay },

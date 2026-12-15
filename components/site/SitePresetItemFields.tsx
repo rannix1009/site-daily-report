@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme as c } from '@/constants/app-theme';
 import {
   formatPresetItem, presetItemKindLabels, quantityModeLabels,
@@ -119,10 +120,10 @@ export function SitePresetItemChoices({ category, onAppend }: {
 
 const styles = StyleSheet.create({
   choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
-  choice: { minHeight: 38, paddingHorizontal: 9, justifyContent: 'center', backgroundColor: c.inset, borderRadius: 8 },
-  choiceActive: { backgroundColor: c.accentMuted },
+  choice: { minHeight: 38, paddingHorizontal: 9, justifyContent: 'center', borderRadius: 8, ...AppStyles.chip },
+  choiceActive: AppStyles.chipSelected,
   choiceText: { color: c.textSecondary, fontSize: 13, fontWeight: '700' },
-  choiceTextActive: { color: c.accentSoft },
+  choiceTextActive: AppStyles.chipSelectedText,
   fields: { gap: 7 },
   fieldRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   field: { flexGrow: 1, flexBasis: '43%', gap: 3 },
@@ -133,7 +134,7 @@ const styles = StyleSheet.create({
     paddingVertical: 5, borderRadius: 8, backgroundColor: c.card },
   panel: { gap: 7, padding: 8, borderRadius: 8, backgroundColor: c.elevated },
   title: { color: c.text, fontSize: 14, fontWeight: '700' },
-  apply: { alignSelf: 'flex-end', minHeight: 40, borderRadius: 8, backgroundColor: c.accentDeep, justifyContent: 'center', paddingHorizontal: 12 },
-  applyText: { color: c.white, fontSize: 13, fontWeight: '700' },
+  apply: { alignSelf: 'flex-end', minHeight: 40, borderRadius: 8, ...AppStyles.secondaryButton, justifyContent: 'center', paddingHorizontal: 12 },
+  applyText: { ...AppStyles.secondaryButtonText, fontSize: 13, fontWeight: '700' },
   disabled: { opacity: 0.45 },
 });

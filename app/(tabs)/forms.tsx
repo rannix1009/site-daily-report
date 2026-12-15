@@ -36,8 +36,9 @@ import Slider from '@react-native-community/slider';
 import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { FastInputPanel } from '@/components/FastInputPanel';
 import {
+  IosNavBackButton,
   IosNavBar,
-  IosNavIconButton,
+  IosNavTextButton,
   IosScreen,
   useIosBottomInset,
 } from '@/components/ios/IosNavBar';
@@ -50,6 +51,7 @@ import {
 } from '@/lib/dateUtils';
 import { loadSitePresets, type SitePresetCategory } from '@/lib/sitePresets';
 import { WEBVIEW_KEYBOARD_AWARE_JS } from '@/lib/webViewKeyboard';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme, AppThemeHex, colorWithAlpha } from '@/constants/app-theme';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
 import { useGlobalContext } from '@/context/GlobalContext';
@@ -1706,7 +1708,7 @@ const TimePickerModal = ({
           <Text style={styles.modalTitle}>{title}</Text>
           <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginVertical: 20 }}>
             <WheelPicker data={hours} value={tempHour} onChange={setTempHour} />
-            <Text style={{ fontSize: 24, color: AppTheme.white, marginHorizontal: 10, fontWeight: 'bold' }}>:</Text>
+            <Text style={{ fontSize: 24, color: AppTheme.white, marginHorizontal: 10, fontWeight: '700' }}>:</Text>
             <WheelPicker data={minutes} value={tempMinute} onChange={setTempMinute} />
           </View>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 }}>
@@ -1714,7 +1716,7 @@ const TimePickerModal = ({
               <Text style={{ color: AppTheme.white, fontSize: 16 }}>取消</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={() => { onSelect(`${tempHour}:${tempMinute}`); onClose(); }} style={{ flex: 1, padding: 12, alignItems: 'center', borderRadius: 8, backgroundColor: AppTheme.accentStrong, marginLeft: 8 }}>
-              <Text style={{ color: AppTheme.white, fontSize: 16, fontWeight: 'bold' }}>確定</Text>
+              <Text style={{ color: AppTheme.white, fontSize: 16, fontWeight: '700' }}>確定</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1786,7 +1788,7 @@ const QuantitySlider = ({ value, onChange }: { value: string, onChange: (v: stri
       <Text style={styles.label}>數量</Text>
       <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: AppTheme.card, borderRadius: 8, padding: 12, marginTop: 8 }}>
         <TouchableOpacity onPress={() => updateValue(numValue - 1)} style={{ backgroundColor: AppTheme.elevated, width: 40, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 20 }}>
-          <Text style={{ color: AppTheme.white, fontSize: 24, fontWeight: 'bold', lineHeight: 28 }}>-</Text>
+          <Text style={{ color: AppTheme.white, fontSize: 24, fontWeight: '700', lineHeight: 28 }}>-</Text>
         </TouchableOpacity>
         <Slider
           style={{ flex: 1, height: 40, marginHorizontal: 10 }}
@@ -1800,11 +1802,11 @@ const QuantitySlider = ({ value, onChange }: { value: string, onChange: (v: stri
           thumbTintColor={AppTheme.accentSoft}
         />
         <TouchableOpacity onPress={() => updateValue(numValue + 1)} style={{ backgroundColor: AppTheme.elevated, width: 40, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 20 }}>
-          <Text style={{ color: AppTheme.white, fontSize: 24, fontWeight: 'bold', lineHeight: 28 }}>+</Text>
+          <Text style={{ color: AppTheme.white, fontSize: 24, fontWeight: '700', lineHeight: 28 }}>+</Text>
         </TouchableOpacity>
       </View>
       <View style={{ alignItems: 'center', marginTop: 4 }}>
-        <Text style={{ color: AppTheme.accent, fontSize: 18, fontWeight: 'bold' }}>{numValue}</Text>
+        <Text style={{ color: AppTheme.accent, fontSize: 18, fontWeight: '700' }}>{numValue}</Text>
       </View>
     </View>
   );
@@ -1862,9 +1864,9 @@ const PresetInput = ({
               key={p} 
               onPress={() => onChange(p)} 
               onLongPress={() => removePreset(p)} 
-              style={{ backgroundColor: AppTheme.card, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: AppTheme.success }}
+              style={[AppStyles.chip, { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }]}
             >
-              <Text style={{ color: AppTheme.text, fontSize: 12 }}>{p}</Text>
+              <Text style={[AppStyles.chipText, { fontSize: 13 }]}>{p}</Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -1939,19 +1941,19 @@ const GateSelector = ({
           return (
             <TouchableOpacity
               key={opt}
-              style={{ backgroundColor: active ? AppTheme.successStrong : AppTheme.card, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: AppTheme.success }}
+              style={[AppStyles.chip, active && AppStyles.chipSelected, { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }]}
               onPress={() => onChange(opt)}
               onLongPress={() => {
                 if (!ENTRY_EXIT_GATE_PRESETS.includes(opt)) removePreset(opt);
               }}
             >
-              <Text style={{ color: active ? AppTheme.white : AppTheme.text, fontSize: 12 }}>{opt}</Text>
+              <Text style={[AppStyles.chipText, active && AppStyles.chipSelectedText, { fontSize: 13 }]}>{opt}</Text>
             </TouchableOpacity>
           );
         })}
         {!isPreset && value ? (
-          <View style={{ backgroundColor: AppTheme.successStrong, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: AppTheme.success }}>
-            <Text style={{ color: AppTheme.white, fontSize: 12 }}>{value}</Text>
+          <View style={[AppStyles.chip, AppStyles.chipSelected, { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }]}>
+            <Text style={[AppStyles.chipText, AppStyles.chipSelectedText, { fontSize: 13 }]}>{value}</Text>
           </View>
         ) : null}
       </View>
@@ -2710,11 +2712,7 @@ export default function FormsScreen() {
           title={builtInTitle}
           subtitle="內容會自動保存"
           showHome={false}
-          leftExtra={
-            <IosNavIconButton accessibilityLabel="返回表單列表" onPress={() => setActiveView('list')}>
-              <Ionicons name="chevron-back" size={28} color={AppTheme.accentSoft} />
-            </IosNavIconButton>
-          }
+          leftExtra={<IosNavBackButton accessibilityLabel="返回表單列表" onPress={() => setActiveView('list')} />}
         />
         <KeyboardAvoidingView
           style={styles.dailyReportKeyboardArea}
@@ -2834,9 +2832,10 @@ export default function FormsScreen() {
                   <TouchableOpacity
                     onPress={() => { void closeDailyAiModal(); }}
                     style={styles.dailyAiCloseButton}
+                    hitSlop={8}
                     accessibilityLabel="關閉 AI 智慧輸入"
                   >
-                    <Ionicons name="close" size={23} color={AppTheme.text} />
+                    <Ionicons name="close" size={20} color={AppTheme.textSecondary} />
                   </TouchableOpacity>
                 </View>
 
@@ -2868,7 +2867,7 @@ export default function FormsScreen() {
                     accessibilityRole="button"
                     accessibilityLabel="使用 AI 自動整理目前工作日誌格式"
                   >
-                    <Ionicons name="sparkles" size={17} color={AppTheme.white} />
+                    <Ionicons name="sparkles" size={17} color={AppTheme.accent} />
                     <Text style={styles.dailyAiFormatButtonText}>整理目前格式</Text>
                   </TouchableOpacity>
                 </View>
@@ -2896,7 +2895,7 @@ export default function FormsScreen() {
                         <Ionicons
                           name={option.icon}
                           size={18}
-                          color={active ? AppTheme.white : AppTheme.textSecondary}
+                          color={active ? AppTheme.selectedText : AppTheme.textSecondary}
                         />
                         <Text style={[styles.dailyAiModeText, active && styles.dailyAiModeTextActive]}>
                           {option.label}
@@ -2949,9 +2948,9 @@ export default function FormsScreen() {
                       <Ionicons
                         name={dailyAiIsRecording ? 'stop-circle' : 'mic'}
                         size={21}
-                        color={AppTheme.white}
+                        color={dailyAiIsRecording ? AppTheme.white : AppTheme.accent}
                       />
-                      <Text style={styles.dailyAiActionText}>
+                      <Text style={[styles.dailyAiActionText, dailyAiIsRecording ? { color: AppTheme.white } : AppStyles.secondaryButtonText]}>
                         {dailyAiIsRecording ? '停止並分析' : '語音輸入'}
                       </Text>
                     </TouchableOpacity>
@@ -2963,7 +2962,7 @@ export default function FormsScreen() {
                       onPress={() => { void handleDailyAiAnalyze(); }}
                       disabled={!dailyAiText.trim() || dailyAiIsRecording}
                     >
-                      <Ionicons name="sparkles" size={19} color={AppTheme.white} />
+                      <Ionicons name="sparkles" size={19} color={AppTheme.textOnPrimary} />
                       <Text style={styles.dailyAiActionText}>AI 分析並填入</Text>
                     </TouchableOpacity>
                   </View>
@@ -2997,10 +2996,11 @@ export default function FormsScreen() {
                     </TouchableOpacity>
                     <TouchableOpacity
                       onPress={() => setDailyFastTargetId(null)}
-                      style={{ padding: 4 }}
+                      style={AppStyles.sheetCloseButton}
+                      hitSlop={8}
                       accessibilityLabel="關閉快速輸入"
                     >
-                      <Ionicons name="close" size={24} color={AppTheme.text} />
+                      <Ionicons name="close" size={20} color={AppTheme.textSecondary} />
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -3059,14 +3059,8 @@ export default function FormsScreen() {
       >
         <IosNavBar
           title={builtInTitle}
-          leftExtra={
-            <IosNavIconButton
-              accessibilityLabel="返回表單列表"
-              onPress={() => setActiveView('list')}
-            >
-              <Ionicons name="chevron-back" size={28} color={AppTheme.text} />
-            </IosNavIconButton>
-          }
+          showHome={false}
+          leftExtra={<IosNavBackButton accessibilityLabel="返回表單列表" onPress={() => setActiveView('list')} />}
         />
 
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: formPadding }} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
@@ -3095,18 +3089,18 @@ export default function FormsScreen() {
           <PresetInput label="存放位置" placeholder="例如：3F、B2F 鋼筋置放區" value={entryStorageLocation} onChange={setEntryStorageLocation} presetKey="@preset_entry_storage" />
 
           <TouchableOpacity
-            style={[styles.generateButton, { backgroundColor: AppTheme.successStrong, marginBottom: 12 }]}
+            style={[styles.generateButton, AppStyles.secondaryButton, { marginBottom: 12 }]}
             onPress={() => setPreviewEntryExitVisible(true)}
           >
-            <Ionicons name="eye-outline" size={20} color={AppTheme.white} />
-            <Text style={styles.generateButtonText}>預覽報表</Text>
+            <Ionicons name="eye-outline" size={20} color={AppTheme.accent} />
+            <Text style={[styles.generateButtonText, AppStyles.secondaryButtonText]}>預覽報表</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.generateButton, generating && { opacity: 0.6 }]}
             onPress={handleGenerateEntryExitPdf}
             disabled={generating}
           >
-            <Ionicons name="document-text-outline" size={20} color={AppTheme.white} />
+            <Ionicons name="document-text-outline" size={20} color={AppTheme.textOnPrimary} />
             <Text style={styles.generateButtonText}>{generating ? '產生中...' : '產生 PDF（三聯）'}</Text>
           </TouchableOpacity>
           <Text style={styles.hintText}>
@@ -3118,11 +3112,8 @@ export default function FormsScreen() {
           <IosScreen>
             <IosNavBar
               title="預覽報表"
-              leftExtra={
-                <IosNavIconButton accessibilityLabel="關閉預覽" onPress={() => setPreviewEntryExitVisible(false)}>
-                  <Ionicons name="close" size={28} color={AppTheme.text} />
-                </IosNavIconButton>
-              }
+              showHome={false}
+              leftExtra={<IosNavTextButton label="關閉" accessibilityLabel="關閉預覽" onPress={() => setPreviewEntryExitVisible(false)} />}
             />
             <View style={{ flex: 1 }}>
               <WebView
@@ -3157,14 +3148,8 @@ export default function FormsScreen() {
     >
       <IosNavBar
         title={builtInTitle}
-        leftExtra={
-          <IosNavIconButton
-            accessibilityLabel="返回表單列表"
-            onPress={() => setActiveView('list')}
-          >
-            <Ionicons name="chevron-back" size={28} color={AppTheme.text} />
-          </IosNavIconButton>
-        }
+        showHome={false}
+        leftExtra={<IosNavBackButton accessibilityLabel="返回表單列表" onPress={() => setActiveView('list')} />}
       />
 
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: formPadding }} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
@@ -3192,7 +3177,7 @@ export default function FormsScreen() {
           onPress={handleGenerateElevatorPdf}
           disabled={generating}
         >
-          <Ionicons name="document-text-outline" size={20} color={AppTheme.white} />
+          <Ionicons name="document-text-outline" size={20} color={AppTheme.textOnPrimary} />
           <Text style={styles.generateButtonText}>{generating ? '產生中...' : '產生 PDF'}</Text>
         </TouchableOpacity>
         <Text style={styles.hintText}>
@@ -3244,34 +3229,27 @@ const styles = StyleSheet.create({
   dailyAiIconBadge: {
     width: 42,
     height: 42,
-    borderRadius: 13,
-    backgroundColor: AppTheme.accentStrong,
+    borderRadius: 12,
+    backgroundColor: AppTheme.accentMuted,
     alignItems: 'center',
     justifyContent: 'center',
   },
   dailyAiIconText: {
-    color: AppTheme.white,
+    color: AppTheme.accentSoft,
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   dailyAiModalTitle: {
     color: AppTheme.text,
     fontSize: 18,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   dailyAiModalSubtitle: {
     color: AppTheme.textMuted,
     fontSize: 12,
     marginTop: 3,
   },
-  dailyAiCloseButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 18,
-    backgroundColor: AppTheme.elevated,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  dailyAiCloseButton: AppStyles.sheetCloseButton,
   dailyAiModalScroll: {
     flexShrink: 1,
   },
@@ -3280,7 +3258,7 @@ const styles = StyleSheet.create({
   },
   dailyAiFormatCard: {
     padding: 12,
-    borderRadius: 14,
+    borderRadius: 12,
     borderCurve: 'continuous',
     gap: 12,
     backgroundColor: AppTheme.inset,
@@ -3295,7 +3273,7 @@ const styles = StyleSheet.create({
   dailyAiFormatIcon: {
     width: 36,
     height: 36,
-    borderRadius: 11,
+    borderRadius: 12,
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
@@ -3308,7 +3286,7 @@ const styles = StyleSheet.create({
   dailyAiFormatTitle: {
     color: AppTheme.text,
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   dailyAiFormatDescription: {
     color: AppTheme.textMuted,
@@ -3324,12 +3302,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
-    backgroundColor: AppTheme.accentDeep,
+    ...AppStyles.secondaryButton,
   },
   dailyAiFormatButtonText: {
-    color: AppTheme.white,
+    ...AppStyles.secondaryButtonText,
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   dailyAiSectionDivider: {
     minHeight: 36,
@@ -3344,7 +3322,7 @@ const styles = StyleSheet.create({
   },
   dailyAiDividerText: {
     color: AppTheme.textMuted,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
   },
   dailyAiSectionLabel: {
@@ -3361,7 +3339,7 @@ const styles = StyleSheet.create({
   dailyAiModeButton: {
     flex: 1,
     minHeight: 44,
-    borderRadius: 11,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: AppTheme.border,
     backgroundColor: AppTheme.card,
@@ -3371,22 +3349,17 @@ const styles = StyleSheet.create({
     gap: 7,
     paddingHorizontal: 9,
   },
-  dailyAiModeButtonActive: {
-    backgroundColor: AppTheme.accentStrong,
-    borderColor: AppTheme.accent,
-  },
+  dailyAiModeButtonActive: AppStyles.chipSelected,
   dailyAiModeText: {
     color: AppTheme.textSecondary,
     fontSize: 13,
     fontWeight: '700',
   },
-  dailyAiModeTextActive: {
-    color: AppTheme.white,
-  },
+  dailyAiModeTextActive: AppStyles.chipSelectedText,
   dailyAiInput: {
     minHeight: 80,
     maxHeight: 230,
-    borderRadius: 13,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: AppTheme.border,
     backgroundColor: AppTheme.inset,
@@ -3406,11 +3379,11 @@ const styles = StyleSheet.create({
   dailyAiHint: {
     flex: 1,
     color: AppTheme.textMuted,
-    fontSize: 11,
+    fontSize: 12,
   },
   dailyAiCount: {
     color: AppTheme.textDim,
-    fontSize: 11,
+    fontSize: 12,
   },
   dailyAiActionRow: {
     flexDirection: 'row',
@@ -3420,8 +3393,8 @@ const styles = StyleSheet.create({
   dailyAiVoiceButton: {
     flex: 0.85,
     minHeight: 50,
-    borderRadius: 13,
-    backgroundColor: AppTheme.accentDeep,
+    borderRadius: 12,
+    ...AppStyles.secondaryButton,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -3430,12 +3403,13 @@ const styles = StyleSheet.create({
   },
   dailyAiVoiceButtonRecording: {
     backgroundColor: AppTheme.dangerStrong,
+    borderColor: AppTheme.dangerStrong,
   },
   dailyAiAnalyzeButton: {
     flex: 1.15,
     minHeight: 50,
-    borderRadius: 13,
-    backgroundColor: AppTheme.accentStrong,
+    borderRadius: 12,
+    ...AppStyles.primaryButton,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -3446,14 +3420,14 @@ const styles = StyleSheet.create({
     opacity: 0.4,
   },
   dailyAiActionText: {
-    color: AppTheme.white,
+    ...AppStyles.primaryButtonText,
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   dailyAiProcessingCard: {
     minHeight: 66,
     marginTop: 18,
-    borderRadius: 13,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colorWithAlpha(AppTheme.accent, 0.45),
     backgroundColor: colorWithAlpha(AppTheme.accent, 0.14),
@@ -3478,7 +3452,7 @@ const styles = StyleSheet.create({
   dailyAiCancelButton: {
     paddingHorizontal: 10,
     paddingVertical: 7,
-    borderRadius: 9,
+    borderRadius: 10,
     backgroundColor: AppTheme.elevated,
   },
   dailyAiCancelText: {
@@ -3595,11 +3569,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: AppTheme.accentStrong,
+    ...AppStyles.primaryButton,
+    borderWidth: 1,
     paddingVertical: 15,
     borderRadius: 12,
     marginTop: 28,
   },
-  generateButtonText: { color: AppTheme.white, fontSize: 16, fontWeight: '700' },
+  generateButtonText: { ...AppStyles.primaryButtonText, fontSize: 16, fontWeight: '700' },
   hintText: { color: AppTheme.textMuted, fontSize: 12, marginTop: 10, lineHeight: 18 },
 });

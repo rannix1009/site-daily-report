@@ -76,6 +76,15 @@ export const AppTheme = {
   accentPressed: colorWithAlpha(industrialYellow, 0.24),
   accentBorder: colorWithAlpha(industrialYellow, 0.69),
 
+  // 已選取（全 App 統一）：淡黃底＋黃框＋黃字。實心亮黃只留給主要按鈕。
+  selectedFill: colorWithAlpha(industrialYellow, 0.12),
+  selectedBorder: '#F2D58A',
+  selectedText: '#F2D58A',
+
+  // 第二種說話者／資訊色（翻譯頁的中文方），避免用紅色造成「刪除」的誤會。
+  info: '#67B1FF',
+  infoStrong: '#2C5784',
+
   // Semantic feedback colors keep status distinct from yellow actions.
   success,
   successStrong: '#285844',
@@ -123,6 +132,11 @@ export const AppTheme = {
     lg: 12,
     xl: 16,
     pill: 999,
+  },
+
+  layout: {
+    /** 每一頁內容的左右留白 */
+    screenPadding: 16,
   },
 
   control: {

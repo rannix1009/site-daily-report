@@ -29,6 +29,7 @@ import * as MediaLibrary from 'expo-media-library';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot, { captureRef } from 'react-native-view-shot';
 
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme, AppThemeHex, colorWithAlpha } from '@/constants/app-theme';
 const { width: SW, height: SH } = Dimensions.get('window');
 
@@ -674,9 +675,9 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.bg,
   },
   topBtn: { alignItems: 'center', minWidth: 56, padding: 4 },
-  topBtnText: { color: AppTheme.text, fontSize: 11, fontWeight: '700', marginTop: 2 },
-  topTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '800' },
-  topSub: { color: AppTheme.accentSoft, fontSize: 11, fontWeight: '600', marginTop: 2 },
+  topBtnText: { color: AppTheme.text, fontSize: 12, fontWeight: '700', marginTop: 2 },
+  topTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '700' },
+  topSub: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '600', marginTop: 2 },
   toolbar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -711,11 +712,11 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: AppTheme.border,
   },
-  sizeLabel: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '700' },
+  sizeLabel: { color: AppTheme.textMuted, fontSize: 12, fontWeight: '700' },
   sizeValue: {
     color: AppTheme.accentSoft,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
     minWidth: 20,
     textAlign: 'center',
   },
@@ -729,7 +730,7 @@ const styles = StyleSheet.create({
   },
   sizePreviewText: {
     color: AppTheme.white,
-    fontWeight: '900',
+    fontWeight: '700',
     includeFontPadding: false,
     textAlign: 'center',
   },
@@ -760,13 +761,13 @@ const styles = StyleSheet.create({
       default: {},
     }),
   },
-  pinText: { fontWeight: '900' },
+  pinText: { fontWeight: '700' },
   gestureHint: {
     position: 'absolute',
     bottom: 8,
     alignSelf: 'center',
     color: colorWithAlpha(AppTheme.textSecondary, 0.75),
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
   },
   bottomBar: {
@@ -777,18 +778,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     maxHeight: SH * 0.22,
   },
-  bottomTitle: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '600', marginBottom: 6 },
+  bottomTitle: { color: AppTheme.textMuted, fontSize: 12, fontWeight: '600', marginBottom: 6 },
   chipScroll: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: 4 },
   chip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 14,
+    borderRadius: 12,
     backgroundColor: AppTheme.card,
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
-  chipActive: { backgroundColor: AppTheme.accentStrong, borderColor: AppTheme.accent },
+  chipActive: AppStyles.chipSelected,
   chipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
-  chipTextActive: { color: AppTheme.white },
+  chipTextActive: AppStyles.chipSelectedText,
   doneText: { color: AppTheme.success, fontSize: 13, fontWeight: '700', paddingVertical: 8 },
 });

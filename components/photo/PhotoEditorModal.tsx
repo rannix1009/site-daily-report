@@ -1526,9 +1526,9 @@ export default function PhotoEditorModal({
               disabled={exporting || !!stampAdjustment || !!objectPreview || !!(textDraft && !textDraft.text.trim())}
             >
               {exporting ? (
-                <ActivityIndicator color={AppTheme.white} />
+                <ActivityIndicator color={AppTheme.textOnPrimary} />
               ) : (
-                <Ionicons name="checkmark" size={22} color={AppTheme.white} />
+                <Ionicons name="checkmark" size={22} color={AppTheme.textOnPrimary} />
               )}
             </TouchableOpacity>
           </View>
@@ -1962,7 +1962,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.bg,
   },
   topTitle: { color: AppTheme.text, fontSize: 17, fontWeight: '700' },
-  zoomHint: { color: AppTheme.textMuted, fontSize: 11, marginTop: 2 },
+  zoomHint: { color: AppTheme.textMuted, fontSize: 12, marginTop: 2 },
   topBtn: {
     width: 44,
     height: 44,
@@ -1970,7 +1970,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   saveBtn: {
-    backgroundColor: AppTheme.accentStrong,
+    backgroundColor: AppTheme.primaryFill,
     borderRadius: 10,
     justifyContent: 'center',
     minHeight: 44,
@@ -2022,7 +2022,7 @@ const styles = StyleSheet.create({
   stampControls: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   presetTile: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   presetButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 7,
-    borderWidth: 1, borderColor: AppTheme.borderSoft, borderRadius: 9, backgroundColor: AppTheme.card },
+    borderWidth: 1, borderColor: AppTheme.borderSoft, borderRadius: 10, backgroundColor: AppTheme.card },
   presetSample: { width: 109, height: 36, backgroundColor: AppTheme.panelDeep, borderRadius: 5, overflow: 'hidden' },
   stampSettings: { gap: 3, borderWidth: 1, borderColor: AppTheme.border, borderRadius: 10, padding: 7, backgroundColor: AppTheme.inset },
   stampSliderRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36 },
@@ -2041,7 +2041,7 @@ const styles = StyleSheet.create({
   sizeDotWrapActive: { borderWidth: 1, borderColor: AppTheme.accentSoft },
   hint: {
     color: AppTheme.textMuted,
-    fontSize: 11,
+    fontSize: 12,
     textAlign: 'center',
     marginBottom: 2,
   },

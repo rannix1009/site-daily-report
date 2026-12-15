@@ -18,6 +18,7 @@ import {
 
 import { useGlobalContext } from '@/context/GlobalContext';
 import { useIosBottomInset } from '@/components/ios/IosNavBar';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import { AppButton } from '@/components/ui/app-button';
 import { AI_CHAT_MODEL_LABEL } from '@/constants/ai-model';
@@ -191,7 +192,7 @@ function SettingsForm() {
                     disabled={!newVocabulary.trim()}
                     accessibilityLabel="新增專有名詞"
                   >
-                    <Ionicons name="add" size={22} color={AppTheme.white} />
+                    <Ionicons name="add" size={22} color={AppTheme.accent} />
                     <Text style={styles.addVocabularyButtonText}>新增</Text>
                   </TouchableOpacity>
                 </View>
@@ -304,7 +305,7 @@ const styles = StyleSheet.create({
     minHeight: 64,
     paddingHorizontal: 13,
     paddingVertical: 10,
-    borderRadius: 14,
+    borderRadius: 12,
     backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border,
@@ -314,11 +315,7 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingRight: 10,
   },
-  sectionToggleTitle: {
-    color: AppTheme.text,
-    fontSize: 16,
-    fontWeight: '700',
-  },
+  sectionToggleTitle: AppStyles.cardTitle,
   sectionToggleSubtitle: {
     color: AppTheme.textMuted,
     fontSize: 12,
@@ -387,20 +384,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    backgroundColor: AppTheme.accentStrong,
+    ...AppStyles.secondaryButton,
     borderCurve: 'continuous',
   },
   addVocabularyButtonDisabled: {
     opacity: 0.4,
   },
   addVocabularyButtonText: {
-    color: AppTheme.white,
+    ...AppStyles.secondaryButtonText,
     fontSize: 14,
     fontWeight: '700',
   },
   emptyVocabulary: {
     minHeight: 88,
-    borderRadius: 14,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
@@ -426,7 +423,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 2,
     paddingLeft: 8,
-    borderRadius: 13,
+    borderRadius: 12,
     backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border,
@@ -459,21 +456,5 @@ const styles = StyleSheet.create({
     marginVertical: 22,
   },
   modelName: { color: AppTheme.text, fontWeight: '700' },
-  saveBtn: {
-    flexDirection: 'row',
-    gap: 7,
-    backgroundColor: AppTheme.accentStrong,
-    borderRadius: 12,
-    minHeight: 50,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 22,
-    borderCurve: 'continuous',
-  },
-  saveBtnText: {
-    color: AppTheme.white,
-    fontSize: 16,
-    fontWeight: '700',
-  },
   saveButtonWrap: { marginTop: AppTheme.spacing.xl },
 });

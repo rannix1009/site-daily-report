@@ -6,6 +6,7 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import React, { useState } from 'react';
 import { formatRocDate } from '@/lib/dateUtils';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme, colorWithAlpha } from '@/constants/app-theme';
 import {
   ActivityIndicator,
@@ -21,8 +22,8 @@ import {
   View,
 } from 'react-native';
 import {
+  IosNavBackButton,
   IosNavBar,
-  IosNavIconButton,
   IosScreen,
   useIosBottomInset,
 } from '@/components/ios/IosNavBar';
@@ -326,11 +327,8 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <IosNavBar
         title="預埋件查驗照片表"
-        leftExtra={
-          <IosNavIconButton accessibilityLabel="返回表單列表" onPress={onBack}>
-            <Ionicons name="chevron-back" size={28} color={AppTheme.text} />
-          </IosNavIconButton>
-        }
+        showHome={false}
+        leftExtra={<IosNavBackButton accessibilityLabel="返回表單列表" onPress={onBack} />}
       />
 
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: formPadding }} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
@@ -389,10 +387,10 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
 
         <TouchableOpacity style={styles.pickButton} onPress={pickImages} disabled={picking}>
           {picking ? (
-            <ActivityIndicator color={AppTheme.white} />
+            <ActivityIndicator color={AppTheme.accent} />
           ) : (
             <>
-              <Ionicons name="images-outline" size={20} color={AppTheme.white} />
+              <Ionicons name="images-outline" size={20} color={AppTheme.accent} />
               <Text style={styles.pickButtonText}>從圖庫選取照片</Text>
             </>
           )}
@@ -425,7 +423,7 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
           onPress={handleGeneratePdf}
           disabled={generating}
         >
-          <Ionicons name="document-text-outline" size={20} color={AppTheme.white} />
+          <Ionicons name="document-text-outline" size={20} color={AppTheme.textOnPrimary} />
           <Text style={styles.generateButtonText}>{generating ? '產生中...' : '套用格式並匯出 PDF'}</Text>
         </TouchableOpacity>
       </ScrollView>
@@ -445,12 +443,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: AppTheme.accentStrong,
+    ...AppStyles.secondaryButton,
     paddingVertical: 13,
     borderRadius: 12,
     marginTop: 10,
   },
-  pickButtonText: { color: AppTheme.white, fontSize: 15, fontWeight: '700' },
+  pickButtonText: { ...AppStyles.secondaryButtonText, fontSize: 15, fontWeight: '700' },
   photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 16 },
   photoCell: {
     width: '47%',
@@ -469,7 +467,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     zIndex: 2,
   },
-  photoBadgeText: { color: AppTheme.accentSoft, fontSize: 11, fontWeight: '700' },
+  photoBadgeText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
   photoDeleteButton: {
     position: 'absolute',
     top: 6,
@@ -487,10 +485,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: AppTheme.accentStrong,
+    ...AppStyles.primaryButton,
+    borderWidth: 1,
     paddingVertical: 15,
     borderRadius: 12,
     marginTop: 28,
   },
-  generateButtonText: { color: AppTheme.white, fontSize: 16, fontWeight: '700' },
+  generateButtonText: { ...AppStyles.primaryButtonText, fontSize: 16, fontWeight: '700' },
 });

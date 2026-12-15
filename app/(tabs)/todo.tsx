@@ -46,6 +46,7 @@ import {
   IosScreen,
   useIosBottomInset,
 } from '@/components/ios/IosNavBar';
+import { AppStyles } from '@/constants/app-styles';
 import { AppTheme, AppThemeHex, colorWithAlpha } from '@/constants/app-theme';
 import {
   loadSitePresets,
@@ -1993,7 +1994,7 @@ const styles = StyleSheet.create({
   },
   memoSourceLink: {
     alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingHorizontal: 9, minHeight: 42, borderRadius: 9, backgroundColor: AppTheme.accentMuted,
+    paddingHorizontal: 9, minHeight: 42, borderRadius: 10, backgroundColor: AppTheme.accentMuted,
   },
   memoSourceLinkText: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '700' },
   memoDraftNotice: {
@@ -2061,7 +2062,7 @@ const styles = StyleSheet.create({
     color: AppTheme.textMuted,
   },
   hiddenBadgeText: {
-    fontSize: 11,
+    fontSize: 12,
     color: AppTheme.textDim,
     fontWeight: '500',
     marginTop: 2,
@@ -2084,7 +2085,7 @@ const styles = StyleSheet.create({
   calendarButton: {
     width: 40,
     height: 40,
-    borderRadius: 11,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: AppTheme.card,
@@ -2110,7 +2111,7 @@ const styles = StyleSheet.create({
   },
   dateItem: { alignItems: 'center', width: 44 },
   dayOfWeekText: {
-    fontSize: 11,
+    fontSize: 12,
     color: AppTheme.textMuted,
     fontWeight: '600',
     marginBottom: 4,
@@ -2143,7 +2144,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   summaryPercentRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-  summaryPercent: { fontSize: 32, fontWeight: '800', color: AppTheme.accent },
+  summaryPercent: { fontSize: 32, fontWeight: '700', color: AppTheme.accent },
   summarySubtext: { fontSize: 14, color: AppTheme.textSecondary, fontWeight: '600' },
   settingsLinkBtn: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   progressTrack: {
@@ -2169,13 +2170,13 @@ const styles = StyleSheet.create({
   },
   todoInputMeta: {
     color: AppTheme.textMuted,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
   },
   todoInput: {
     minHeight: 72,
     maxHeight: 160,
-    borderRadius: 14,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: AppTheme.border,
     backgroundColor: AppTheme.bg,
@@ -2474,7 +2475,7 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: AppTheme.borderSoft,
   },
   searchInput: { flex: 1, paddingVertical: 10, paddingRight: 10, color: AppTheme.text, fontSize: 15 },
-  sectionTitle: { fontSize: 15, fontWeight: '700', color: AppTheme.accentSoft },
+  sectionTitle: AppStyles.sectionTitle,
   listHeaderRow: {
     minHeight: 44,
     flexDirection: 'row',
@@ -2516,7 +2517,7 @@ const styles = StyleSheet.create({
   swipeDeleteText: {
     color: AppTheme.white,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   todoCard: {
     backgroundColor: AppTheme.card,
@@ -2585,7 +2586,7 @@ const styles = StyleSheet.create({
   },
   createdDateMetaText: {
     color: AppTheme.textMuted,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
@@ -2604,7 +2605,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 7,
     marginTop: 8,
-    borderRadius: 9,
+    borderRadius: 10,
     backgroundColor: AppTheme.bg,
     borderCurve: 'continuous',
   },
@@ -2622,7 +2623,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 8,
   },
-  tagPillText: { fontSize: 11, fontWeight: '700' },
+  tagPillText: { fontSize: 12, fontWeight: '700' },
   todoExpandedFooter: {
     minHeight: 44,
     flexDirection: 'row',
@@ -2730,7 +2731,7 @@ const styles = StyleSheet.create({
   tagManagerTitle: {
     color: AppTheme.text,
     fontSize: 18,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   tagManagerSubtitle: {
     color: AppTheme.textMuted,
@@ -2755,7 +2756,7 @@ const styles = StyleSheet.create({
   categoryColorTab: {
     minHeight: 38,
     paddingHorizontal: 12,
-    borderRadius: 11,
+    borderRadius: 12,
     borderWidth: 1.5,
     borderColor: AppTheme.border,
     backgroundColor: AppTheme.card,
@@ -2774,7 +2775,7 @@ const styles = StyleSheet.create({
   },
   existingTagColorPanel: {
     padding: 14,
-    borderRadius: 14,
+    borderRadius: 12,
     backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderSoft,
@@ -2808,7 +2809,7 @@ const styles = StyleSheet.create({
   categoryColorDoneButton: {
     minHeight: 50,
     marginTop: 14,
-    borderRadius: 14,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: AppTheme.accentDeep,
@@ -2859,7 +2860,7 @@ const styles = StyleSheet.create({
   },
   editDateStripWrap: {
     overflow: 'hidden',
-    borderRadius: 14,
+    borderRadius: 12,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderSoft,
