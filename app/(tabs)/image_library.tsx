@@ -734,10 +734,10 @@ export default function SiteImageLibraryScreen() {
     <IosScreen>
       <IosNavBar title={selection ? `已選取 ${selectedPhotos.length} 張` : '工地影像資料庫'}
         showHome={!selection}
-        right={<Action label={selection ? '完成' : '選取'} disabled={!!busy || (!selection && !photos.length)} onPress={() => {
+        right={<View style={styles.navRight}><Action label={selection ? '完成' : '選取'} disabled={!!busy || (!selection && !photos.length)} onPress={() => {
           Keyboard.dismiss();
           setSelection(selection ? null : new Set());
-        }} />} />
+        }} /></View>} />
       <View style={[styles.densityBar, { maxWidth: galleryWidth }]}>
         <Text style={styles.hint}>每排張數</Text>
         <View style={styles.densityOptions}>
@@ -1134,6 +1134,8 @@ const styles = StyleSheet.create({
     borderRadius: 9, paddingHorizontal: 9, justifyContent: 'center', alignItems: 'center', flexDirection: 'row', gap: 5,
   },
   primary: { backgroundColor: AppTheme.primaryFill, borderColor: AppTheme.primaryFill },
+  // 導覽列右上的框線按鈕不要貼齊螢幕邊緣
+  navRight: { marginRight: 8 },
   actionText: { fontSize: 13, fontWeight: '700' },
   pressed: { opacity: .74 },
   disabled: { opacity: .43 },

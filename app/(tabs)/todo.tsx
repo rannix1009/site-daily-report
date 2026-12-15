@@ -558,7 +558,7 @@ const TodoCard = ({
             pointerEvents="none"
             style={[styles.todoHighlightOverlay, highlightStyle]}
           />
-      <View style={styles.todoCardHeader}>
+      <View style={[styles.todoCardHeader, expanded && styles.todoCardHeaderExpanded]}>
         <TouchableOpacity
           style={styles.checkbox}
           onPress={() => onToggle(todo.id)}
@@ -576,7 +576,7 @@ const TodoCard = ({
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.todoSummary}
+          style={[styles.todoSummary, expanded && styles.todoSummaryExpanded]}
           onPress={() => onToggleExpanded(todo.id)}
           activeOpacity={0.72}
           accessibilityRole="button"
@@ -588,7 +588,9 @@ const TodoCard = ({
             <Ionicons name={hasPhoto ? 'image' : 'image-outline'} size={17}
               color={hasPhoto ? AppTheme.accentSoft : AppTheme.textMuted} />
           </View>
-          <Text numberOfLines={1} style={[styles.todoText, styles.rowText, todo.completed && styles.todoTextCompleted]}>
+          {/* 收起時只顯示一行；展開時直接在這裡顯示完整內容，下方不再重複一次 */}
+          <Text numberOfLines={expanded ? undefined : 1}
+            style={[styles.todoText, styles.rowText, todo.completed && styles.todoTextCompleted]}>
             {todo.text}
           </Text>
         </TouchableOpacity>
@@ -596,7 +598,6 @@ const TodoCard = ({
 
       {expanded && (
         <View style={styles.todoExpandedContent}>
-          <Text selectable style={[styles.todoText, todo.completed && styles.todoTextCompleted]}>{todo.text}</Text>
           <View style={styles.todoTagRow}>
             {todo.tags?.map(tag => <TagBadge key={tag} label={tag} color={getTagColor(tag, tagColorMap)} />)}
             {dueBadge && (
@@ -2543,6 +2544,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  // 展開後內容可能有好幾行：勾選框、優先度與第一行文字對齊
+  todoCardHeaderExpanded: { alignItems: 'flex-start' },
+  todoSummaryExpanded: { alignItems: 'flex-start', paddingVertical: 11 },
   checkbox: {
     width: 44,
     minHeight: 44,
@@ -2568,7 +2572,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   rowPriority: { minWidth: 26, justifyContent: 'center', flexShrink: 0 },
-  rowPhoto: { width: 19, alignItems: 'center' },
+  rowPhoto: { width: 19, height: 22, alignItems: 'center', justifyContent: 'center' },
   rowText: { flex: 1, minWidth: 0 },
   todoText: { fontSize: 15, color: AppTheme.text, fontWeight: '600', lineHeight: 22 },
   todoTextCompleted: { textDecorationLine: 'line-through', color: AppTheme.textMuted },

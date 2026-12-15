@@ -40,10 +40,10 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { EntryGrowingTextInput } from '@/components/site/EntryComposerSheet';
 
 // 專為 OpenAI Whisper 客製化的錄音設定，強制 iOS 產出真實的 .m4a (AAC) 格式
 // ⚠️ 這裡的 ios 設定絕對不能加入任何 linearPCM 開頭的屬性，否則麥克風會當機
@@ -621,7 +621,8 @@ ${JSON.stringify(inputToUse)}
         </TouchableOpacity>}
         <View style={styles.aiInputWrapper}>
           <Ionicons name="sparkles" size={20} color={AppTheme.accent} style={{ marginRight: 8 }} />
-          <TextInput
+          {/* 可多行：打長句時會往下長高（最多約 5 行），按鍵盤的「傳送」直接送出 */}
+          <EntryGrowingTextInput
             style={styles.aiInput}
             placeholder="告訴 AI 或按麥克風錄音..."
             placeholderTextColor={AppTheme.textMuted}
@@ -630,7 +631,9 @@ ${JSON.stringify(inputToUse)}
             onSubmitEditing={() => handleAiCommand()}
             editable={!isAiProcessing && !isTranscribing}
             returnKeyType="send"
-            blurOnSubmit={false}
+            submitBehavior="submit"
+            // 網頁版的多行輸入框要靠這個設定，按 Enter 才會送出而不是換行
+            {...(Platform.OS === 'web' ? { blurOnSubmit: true } : null)}
           />
           {isAiProcessing || isTranscribing ? (
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -714,9 +717,14 @@ const styles = StyleSheet.create({
   },
   aiInput: {
     flex: 1,
+    minWidth: 0,
     minHeight: 50,
+    maxHeight: 120,
+    paddingTop: 15,
+    paddingBottom: 15,
     color: AppTheme.text,
     fontSize: 15,
+    lineHeight: 20,
   },
   aiInputIconButton: {
     width: AppTheme.control.minimumHitSize,

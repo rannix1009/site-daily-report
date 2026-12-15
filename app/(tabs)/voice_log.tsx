@@ -1121,6 +1121,12 @@ export default function VoiceLogScreen() {
     const photoCount = item.photoUris?.length ?? 0;
     const compactPreview = getCompactLogPreview(item) || (photoCount ? '照片備忘錄' : '無文字內容');
     const canCreateTodo = [item.summaryText, item.polishedText, item.originalText].some((text) => Boolean(text?.trim()));
+    // 展開後下方會顯示完整內容，上方那行預覽就收起來，避免同一段文字出現兩次。
+    // AI 主旨和內容不一樣時，主旨改成粗體顯示在下方內容的上面。
+    const summary = item.summaryText?.trim() ?? '';
+    const bodyText = item.polishedText?.trim() ?? '';
+    const expandedSummary = summary && toOneLine(summary) !== toOneLine(bodyText) ? summary : '';
+    const showHeaderPreview = !isExpanded || (!summary && !bodyText);
 
     return (
       <View style={styles.logCard}>
@@ -1136,25 +1142,28 @@ export default function VoiceLogScreen() {
             {firstTag ? (
               <TagBadge label={firstTag} color={getTagColor(firstTag, tagColorMap)} />
             ) : <Text style={styles.logTime} numberOfLines={1}>無標籤</Text>}
-            {hiddenTagCount > 0 && <Text style={styles.moreTagsText}>+{hiddenTagCount}</Text>}
+            {!isExpanded && hiddenTagCount > 0 && <Text style={styles.moreTagsText}>+{hiddenTagCount}</Text>}
           </View>
           <View accessible={false} style={styles.rowPhoto}>
             <Ionicons name={photoCount ? 'image' : 'image-outline'} size={17}
               color={photoCount ? AppTheme.accentSoft : AppTheme.textMuted} />
           </View>
           <Text style={styles.logTime} numberOfLines={1} maxFontSizeMultiplier={1.4}>{createdDateLabel}</Text>
-          <Text style={styles.previewText} numberOfLines={1} ellipsizeMode="tail">{compactPreview}</Text>
+          {showHeaderPreview
+            ? <Text style={styles.previewText} numberOfLines={1} ellipsizeMode="tail">{compactPreview}</Text>
+            : <View style={styles.previewText} />}
           <Ionicons name={isExpanded ? 'chevron-up' : 'chevron-down'} size={14} color={AppTheme.textMuted} />
         </TouchableOpacity>
 
         {isExpanded && (
           <View style={styles.expandedContent}>
-
+            {!!expandedSummary && <Text style={styles.summaryExpanded}>{expandedSummary}</Text>}
             <Text style={styles.previewTextExpanded}>
               {item.polishedText}
             </Text>
-            {(itemTags.length > 0 || item.priority) && <View style={styles.detailTags}>
-              {itemTags.map((tag) => (
+            {/* 第一個標籤已顯示在上方，這裡只列其餘的標籤 */}
+            {(itemTags.length > 1 || item.priority) && <View style={styles.detailTags}>
+              {itemTags.slice(1).map((tag) => (
                 <TagBadge key={tag} label={tag} color={getTagColor(tag, tagColorMap)} />
               ))}
               {!!item.priority && (
@@ -1787,9 +1796,16 @@ const styles = StyleSheet.create({
   },
   moreTagsText: {
     color: AppTheme.textMuted,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     flexShrink: 0,
+  },
+  summaryExpanded: {
+    marginTop: 4,
+    fontSize: 15,
+    fontWeight: '700',
+    color: AppTheme.text,
+    lineHeight: 22,
   },
   previewTextExpanded: {
     marginTop: 4,

@@ -174,7 +174,7 @@ function SettingsForm() {
                 <View style={styles.addVocabularyRow}>
                   <TextInput
                     style={styles.addVocabularyInput}
-                    placeholder="輸入一組提示詞，例如：TC1-S16-42"
+                    placeholder="例如：TC1-S16-42"
                     placeholderTextColor={AppTheme.textDim}
                     value={newVocabulary}
                     onChangeText={setNewVocabulary}
@@ -240,7 +240,7 @@ function SettingsForm() {
 
             <View style={styles.divider} />
 
-            <Text style={styles.description}>AI 模型<Text style={styles.modelName}>{AI_CHAT_MODEL_LABEL}</Text></Text>
+            <Text style={styles.description}>AI 模型：<Text style={styles.modelName}>{AI_CHAT_MODEL_LABEL}</Text></Text>
 
             <View style={styles.saveButtonWrap}>
               <AppButton

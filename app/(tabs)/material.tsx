@@ -5098,7 +5098,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.accentMuted,
   },
   materialManagerRowTitle: { color: AppTheme.text, fontSize: 14, fontWeight: '700' },
-  materialManagerRowMeta: { color: AppTheme.textMuted, fontSize: 10, marginTop: 1 },
+  materialManagerRowMeta: { color: AppTheme.textMuted, fontSize: 12, marginTop: 1 },
   floorModeControl: {
     flexDirection: 'row',
     gap: 4,
@@ -5629,7 +5629,7 @@ const styles = StyleSheet.create({
   floorListLeft: { flex: 1 },
   floorListTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '800' },
   floorListTitleBase: { fontSize: 13, color: AppTheme.accentSoft },
-  floorListMeta: { color: AppTheme.textMuted, fontSize: 10, marginTop: 2, fontWeight: '600' },
+  floorListMeta: { color: AppTheme.textMuted, fontSize: 12, marginTop: 2, fontWeight: '600' },
   floorListBadges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   badgeHas: {
     backgroundColor: colorWithAlpha(AppTheme.success, 0.25),
@@ -6120,7 +6120,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.bg,
     marginTop: 0,
   },
-  issuePhotoAddText: { color: AppTheme.accentSoft, fontSize: 10, fontWeight: '700', marginTop: 2 },
+  issuePhotoAddText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700', marginTop: 2 },
   issuePhotoPreviewRoot: {
     position: 'absolute',
     top: 0,

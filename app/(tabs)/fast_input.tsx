@@ -344,7 +344,7 @@ const styles = StyleSheet.create({
   },
   newlineDockBtnText: {
     color: AppTheme.white,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     marginTop: 1,
   },
@@ -363,7 +363,7 @@ const styles = StyleSheet.create({
   },
   undoDockBtnText: {
     color: AppTheme.white,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     marginTop: 1,
   },

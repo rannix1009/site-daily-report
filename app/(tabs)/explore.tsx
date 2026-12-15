@@ -2309,7 +2309,7 @@ export default function DailyReportScreen() {
                             style={styles.embedCustomInput}
                             value={custom}
                             onChangeText={setCustom}
-                            placeholder={`新增 ${embedPrefix} 代碼（如 80A）`}
+                            placeholder="代碼，如 80A"
                             placeholderTextColor={AppTheme.textDim}
                             autoCapitalize="characters"
                             autoCorrect={false}
@@ -2392,7 +2392,7 @@ export default function DailyReportScreen() {
                   codes: mjCodes,
                   custom: customMjCode,
                   setCustom: setCustomMjCode,
-                  placeholder: '新增 MJ 代碼（如 80A）',
+                  placeholder: '代碼，如 80A',
                 },
                 {
                   prefix: 'PMJ' as const,
@@ -2401,7 +2401,7 @@ export default function DailyReportScreen() {
                   codes: pmjCodes,
                   custom: customPmjCode,
                   setCustom: setCustomPmjCode,
-                  placeholder: '新增 PMJ 代碼（如 80A）',
+                  placeholder: '代碼，如 80A',
                 },
               ] as const
             )
@@ -2954,6 +2954,7 @@ const styles = StyleSheet.create({
   },
   embedCustomInput: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: AppTheme.card,
     color: AppTheme.text,
     borderColor: AppTheme.border,
@@ -3404,7 +3405,7 @@ const styles = StyleSheet.create({
   },
   pasteDockBtnText: {
     color: AppTheme.white,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     marginTop: 1,
   },
@@ -3424,7 +3425,7 @@ const styles = StyleSheet.create({
   },
   undoDockBtnText: {
     color: AppTheme.white,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     marginTop: 1,
   },

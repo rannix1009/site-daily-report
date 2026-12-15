@@ -33,7 +33,10 @@ export function EntryGrowingTextInput({ ref, style, onContentSizeChange, ...prop
   if (Platform.OS !== 'web') {
     return <TextInput ref={ref} multiline {...props} style={style} onContentSizeChange={onContentSizeChange} />;
   }
-  const { minHeight, maxHeight } = ENTRY_GROWING_INPUT;
+  // 用呼叫端樣式裡的最小／最大高度；沒有寫就用預設值。
+  const flat = StyleSheet.flatten(style) ?? {};
+  const minHeight = typeof flat.minHeight === 'number' ? flat.minHeight : ENTRY_GROWING_INPUT.minHeight;
+  const maxHeight = typeof flat.maxHeight === 'number' ? flat.maxHeight : ENTRY_GROWING_INPUT.maxHeight;
   // scrollHeight leaves out the border, so add room for it.
   const height = !props.value || webHeight == null ? minHeight : Math.min(maxHeight, Math.max(minHeight, webHeight + 2));
   return <TextInput ref={ref} multiline {...({ rows: 1 } as object)} {...props} style={[style, { height }]}

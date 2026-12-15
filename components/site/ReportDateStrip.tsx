@@ -193,10 +193,13 @@ function ReportDateStripInner({
               <Ionicons name="calendar" size={16} color={accentColor} />
             </View>
             <View style={styles.collapsedTextCol}>
-              <Text style={styles.collapsedCaption}>{collapsedCaption}</Text>
+              {/* 「今天」放在上方小字，避免窄螢幕把日期後面截掉 */}
+              <Text style={styles.collapsedCaption} numberOfLines={1}>
+                {collapsedCaption}
+                {isTodaySelected ? <Text style={{ color: accentColor }}> · 今天</Text> : null}
+              </Text>
               <Text style={[styles.collapsedDateText, { color: AppTheme.text }]} numberOfLines={1}>
                 {selectedFull}
-                {isTodaySelected ? ' · 今天' : ''}
               </Text>
             </View>
           </TouchableOpacity>

@@ -830,7 +830,7 @@ export function FastInputPanel({
                   codes: prefix === 'MJ' ? mjCodes : pmjCodes,
                   custom: prefix === 'MJ' ? customMjCode : customPmjCode,
                   setCustom: prefix === 'MJ' ? setCustomMjCode : setCustomPmjCode,
-                  placeholder: '新增 ' + prefix + ' 代碼（如 80A）',
+                  placeholder: '代碼，如 80A',
                 } as const;
                 return (
                   <View key={cat.id} style={styles.sectionBlock}>
@@ -1148,6 +1148,7 @@ const styles = StyleSheet.create({
   },
   embedCustomInput: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: AppTheme.card,
     color: AppTheme.text,
     borderColor: AppTheme.border,
@@ -1220,7 +1221,7 @@ const styles = StyleSheet.create({
   },
   newlineDockBtnText: {
     color: AppTheme.white,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     marginTop: 1,
   },
@@ -1238,7 +1239,7 @@ const styles = StyleSheet.create({
   },
   undoDockBtnText: {
     color: AppTheme.white,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     marginTop: 1,
   },
