@@ -1,24 +1,20 @@
 import { Ionicons } from '@expo/vector-icons';
-import BottomSheet, {
-  BottomSheetBackdrop,
-  BottomSheetScrollView,
-  BottomSheetTextInput,
-  type BottomSheetBackdropProps,
-  type BottomSheetScrollViewMethods,
-  useBottomSheetTimingConfigs,
-} from '@gorhom/bottom-sheet';
 import { Image } from 'expo-image';
-import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
-import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppTheme, contrastingTextOn } from '@/constants/app-theme';
 import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 
 export const ENTRY_COMPOSER_DOCK_HEIGHT = 86;
-export const EntrySheetTextInput = Platform.OS === 'web' ? TextInput : BottomSheetTextInput;
+// The panel is built from ordinary views, so plain text inputs work in it.
+export const EntrySheetTextInput = TextInput;
+const OPEN_DURATION = 220;
+const CLOSE_DURATION = 180;
 export type EntryCreationMode = 'direct' | 'ai';
 export type EntryComposerHandle = { open: () => void; close: () => void };
 
@@ -78,26 +74,20 @@ function ToolButton({ icon, label, onPress, disabled, recording }: {
 }
 
 export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>(function EntryComposerSheet(props, ref) {
-  const sheet = useRef<BottomSheet>(null);
-  const focusOnOpen = useRef(false);
-  const input = useRef<{ focus(): void } | null>(null);
-  const scroller = useRef<BottomSheetScrollViewMethods>(null);
-  const progress = useSharedValue(0);
-  const timing = useBottomSheetTimingConfigs({ duration: 205 });
-  // Both layers stay mounted. Fade them on the UI thread as soon as a
-  // drag or button press moves the sheet, without waiting for onChange.
-  const dockTransition = useAnimatedStyle(() => ({
-    opacity: Math.max(0, 1 - progress.value * 8),
-    pointerEvents: progress.value > 0.12 ? 'none' : 'auto',
-  }));
-  const bodyTransition = useAnimatedStyle(() => ({
-    opacity: Math.min(1, Math.max(0, progress.value * 5)),
-    pointerEvents: progress.value > 0.12 ? 'auto' : 'none',
-  }));
+  // The panel is a layer of ordinary views inside the screen, with a plain
+  // ScrollView. It used to be a drag-driven bottom sheet, whose own touch
+  // handling on iPhone kept the list from scrolling. It is not a Modal
+  // because 快速輸入, tag management and photo preview open their own
+  // Modals on top of it, and iOS cannot present a Modal over another one
+  // from the same screen. It stays mounted so it opens without a delay.
+  const input = useRef<TextInput | null>(null);
+  const scroller = useRef<ScrollView>(null);
   const [expanded, setExpanded] = useState(false);
+  const shown = useSharedValue(0);
+  const { height: windowHeight } = useWindowDimensions();
   const { top: topInset } = useSafeAreaInsets();
+  const keyboard = useReanimatedKeyboardAnimation();
   const bottomPadding = useInputBottomPadding(Math.max(props.bottomInset, 12));
-  const snapPoints = useMemo(() => [ENTRY_COMPOSER_DOCK_HEIGHT + props.bottomInset, '84%'], [props.bottomInset]);
   const busy = Boolean(props.busyMessage);
   const editingLocked = busy || props.recording;
   const runKeyboardAction = (action: () => void) => {
@@ -106,24 +96,24 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
   };
 
   const open = (focusInput = false) => {
-    focusOnOpen.current = focusInput;
-    if (Platform.OS === 'web') setExpanded(true);
-    else {
-      scroller.current?.scrollTo({ y: 0, animated: false });
-      sheet.current?.snapToIndex(1);
-    }
+    scroller.current?.scrollTo({ y: 0, animated: false });
+    setExpanded(true);
+    shown.value = withTiming(1, { duration: OPEN_DURATION });
+    if (focusInput && !editingLocked) requestAnimationFrame(() => input.current?.focus());
   };
   const close = () => {
     Keyboard.dismiss();
-    focusOnOpen.current = false;
-    if (Platform.OS === 'web') setExpanded(false);
-    else sheet.current?.snapToIndex(0);
+    setExpanded(false);
+    shown.value = withTiming(0, { duration: CLOSE_DURATION });
   };
   useImperativeHandle(ref, () => ({ open, close }));
 
-  const renderBackdrop = useCallback((backdrop: BottomSheetBackdropProps) => (
-    <BottomSheetBackdrop {...backdrop} appearsOnIndex={1} disappearsOnIndex={0} opacity={0.35} pressBehavior={0} />
-  ), []);
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: shown.value }));
+  const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - shown.value) * windowHeight }] }));
+  // The keyboard-controller height is 0 when the keyboard is hidden and
+  // negative while it is shown. Padding the panel area by it keeps the
+  // footer and the end of the list above the keyboard.
+  const keyboardSpace = useAnimatedStyle(() => ({ paddingBottom: Math.max(0, -keyboard.height.value) }));
 
   const dock = (
     <View style={styles.dockRow}>
@@ -168,9 +158,7 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
         <Text style={styles.sectionTitle}>{props.inputLabel}</Text>
         <EntrySheetTextInput
           accessibilityLabel={props.inputLabel}
-          ref={node => { input.current = node ?? null; }}
-          autoFocus={Platform.OS === 'web' && focusOnOpen.current && !editingLocked}
-          onFocus={() => { focusOnOpen.current = false; }}
+          ref={input}
           style={styles.input}
           placeholder={props.placeholder}
           placeholderTextColor={AppTheme.textMuted}
@@ -271,61 +259,29 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
     </View>
   );
 
-  if (Platform.OS === 'web') {
-    return (
-      <>
-        <View style={[styles.webDock, { paddingBottom: props.bottomInset }]}>{dock}</View>
-        <Modal visible={expanded} transparent animationType="none" onRequestClose={close}>
-          <View style={styles.overlay}>
-            <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={close} />
-            <View style={styles.webSheet} accessibilityViewIsModal>
-              {heading}
-              <ScrollView style={styles.webScroller} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-                {content}
-              </ScrollView>
-              {footer}
-            </View>
-          </View>
-        </Modal>
-      </>
-    );
-  }
-  // Only the handle drags the sheet. When the content could drag it too, a
-  // swipe up with the keyboard open first closed the keyboard, and while the
-  // sheet settled the library locked the list and jumped it back to the top,
-  // so the fields below the input could not be reached. With content panning
-  // off, the list scrolls like any other. The header button and the backdrop
-  // still collapse the sheet. topInset keeps the sheet below the status bar
-  // when the keyboard pushes it up.
   return (
-    <BottomSheet ref={sheet} index={0} snapPoints={snapPoints} enableDynamicSizing={false} enableOverDrag={false}
-      enableContentPanningGesture={false} topInset={topInset}
-      animatedIndex={progress} animationConfigs={timing}
-      enablePanDownToClose={false} animateOnMount={false} enableBlurKeyboardOnGesture
-      keyboardBehavior="interactive" keyboardBlurBehavior="restore" android_keyboardInputMode="adjustResize"
-      backdropComponent={renderBackdrop} backgroundStyle={styles.sheetBackground} handleIndicatorStyle={styles.handle}
-      onChange={(index) => {
-        if (index < 0) return;
-        setExpanded(index > 0);
-        const shouldFocus = focusOnOpen.current && !editingLocked;
-        focusOnOpen.current = false;
-        if (index === 0) Keyboard.dismiss();
-        else if (shouldFocus) input.current?.focus();
-      }}>
-      <Animated.View style={[styles.scroller, bodyTransition]} accessibilityElementsHidden={!expanded}
-        importantForAccessibility={expanded ? 'auto' : 'no-hide-descendants'}>
-        {heading}
-        <BottomSheetScrollView ref={scroller} style={styles.scroller} contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
-          {content}
-        </BottomSheetScrollView>
-        {footer}
-      </Animated.View>
-      <Animated.View style={[styles.nativeDock, dockTransition]} accessibilityElementsHidden={expanded}
-        importantForAccessibility={expanded ? 'no-hide-descendants' : 'auto'}>
+    <>
+      <View style={[styles.dock, { minHeight: ENTRY_COMPOSER_DOCK_HEIGHT + props.bottomInset, paddingBottom: props.bottomInset }]}
+        aria-hidden={expanded} importantForAccessibility={expanded ? 'no-hide-descendants' : 'auto'}>
         {dock}
-      </Animated.View>
-    </BottomSheet>
+      </View>
+      <View style={styles.layer} pointerEvents={expanded ? 'auto' : 'none'}
+        aria-hidden={!expanded} importantForAccessibility={expanded ? 'auto' : 'no-hide-descendants'}>
+        <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]}>
+          <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={close} />
+        </Animated.View>
+        <Animated.View pointerEvents="box-none" style={[styles.sheetArea, { paddingTop: topInset + 8 }, keyboardSpace]}>
+          <Animated.View style={[styles.sheet, sheetStyle]} accessibilityViewIsModal={expanded}>
+            {heading}
+            <ScrollView ref={scroller} style={styles.scroller} contentContainerStyle={styles.content}
+              keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
+              {content}
+            </ScrollView>
+            {footer}
+          </Animated.View>
+        </Animated.View>
+      </View>
+    </>
   );
 });
 
@@ -365,11 +321,19 @@ export function EntryChoiceGroup({ title, choices, single = false, onManage }: {
 }
 
 const styles = StyleSheet.create({
-  webDock: {
-    position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 20, minHeight: ENTRY_COMPOSER_DOCK_HEIGHT,
-    justifyContent: 'center', backgroundColor: AppTheme.surface, borderTopWidth: 1, borderColor: AppTheme.borderMuted,
+  dock: {
+    position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 20, justifyContent: 'center',
+    backgroundColor: AppTheme.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22,
+    borderTopWidth: 1, borderColor: AppTheme.borderMuted,
   },
-  nativeDock: { position: 'absolute', top: 0, left: 0, right: 0 },
+  layer: { ...StyleSheet.absoluteFillObject, zIndex: 30, overflow: 'hidden' },
+  backdrop: { backgroundColor: AppTheme.overlay },
+  sheetArea: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end', alignItems: 'center' },
+  sheet: {
+    width: '100%', maxWidth: 580, height: '84%', flexShrink: 1, backgroundColor: AppTheme.surface,
+    borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, borderBottomWidth: 0,
+    borderColor: AppTheme.borderMuted, overflow: 'hidden',
+  },
   addIcon: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: AppTheme.accent },
   dockRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 3 },
   draftButton: {
@@ -380,18 +344,10 @@ const styles = StyleSheet.create({
   filledDraft: { color: AppTheme.accentSoft },
   dockMic: { width: 52, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: AppTheme.accent },
   recordingMic: { backgroundColor: AppTheme.dangerStrong },
-  overlay: { flex: 1, justifyContent: 'flex-end', alignItems: 'center', backgroundColor: AppTheme.overlay },
-  webSheet: {
-    width: '100%', maxWidth: 580, maxHeight: '88%', backgroundColor: AppTheme.surface,
-    borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, borderColor: AppTheme.borderMuted, overflow: 'hidden',
-  },
-  sheetBackground: { backgroundColor: AppTheme.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22 },
-  handle: { backgroundColor: AppTheme.textDim, width: 34, height: 4 },
-  heading: { paddingHorizontal: 16, minHeight: 49, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  heading: { paddingHorizontal: 16, paddingTop: 6, minHeight: 55, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   title: { fontSize: 20, fontWeight: '800', color: AppTheme.text },
   closeButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   scroller: { flex: 1 },
-  webScroller: { flexGrow: 0, flexShrink: 1 },
   content: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 14, gap: 12 },
   inputSection: { gap: 7 },
   sectionTitle: { color: AppTheme.text, fontSize: 14, fontWeight: '700' },
