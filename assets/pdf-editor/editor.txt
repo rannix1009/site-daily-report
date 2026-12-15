@@ -5,8 +5,10 @@
   const initialSelection = window.pdfEditorSelection;
   const chunkSize = 192 * 1024;
   const requests = new Map();
-  const labels = { text: '文字', number: '數字', date: '日期', check: '勾選', signature: '簽名', image: '圖片' };
-  const defaults = { text: '', number: '', date: '', check: false, signature: '', image: '' };
+  const labels = { text: '文字', number: '數字', percent: '百分比', date: '日期', check: '勾選', signature: '簽名', image: '圖面' };
+  const defaults = { text: '', number: '', percent: '', date: '', check: false, signature: '', image: '' };
+  const zoomLevels = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5];
+  const maxZoom = zoomLevels[zoomLevels.length - 1];
   const assets = window.pdfEditorAssets;
   const office = window.siteOfficeImport;
   delete window.pdfEditorAssets;
@@ -60,7 +62,8 @@
       const timer = setTimeout(() => {
         requests.delete(id);
         reject(new Error('操作逾時，請重試。'));
-      }, action === 'pick' || action === 'pickFormPhoto' || action === 'pickFieldPhoto' || action === 'print' || action === 'share' ? 900000 :
+      }, action === 'pick' || action === 'pickFormPhoto' || action === 'pickFieldPhoto' || action === 'print' || action === 'share' ||
+        action === 'confirmDiscard' ? 900000 :
         action === 'recognize' ? 75000 : 60000);
       requests.set(id, { resolve, reject, timer, parts: [], count: 0 });
       for (let index = 0; index < total; index++) {
@@ -85,9 +88,30 @@
       else request.resolve(value);
     } catch (error) { request.reject(error); }
   };
+  // The app's own back button sends this: leave zoomed editing first instead of leaving the editor.
+  window.siteCommand = command => {
+    if (command === 'closeZoom') setDocumentFocus(false);
+  };
   window.addEventListener('message', event => {
-    if (event.source === parent && event.data?.sitePdfReply) window.sitePdfReply(event.data.sitePdfReply);
+    if (event.source !== parent) return;
+    if (event.data?.sitePdfReply) window.sitePdfReply(event.data.sitePdfReply);
+    if (typeof event.data?.siteCommand === 'string') window.siteCommand(event.data.siteCommand);
   });
+
+  // The app keeps its own copy of this state, so its back button can warn before unsaved edits are lost.
+  let reportedState = '';
+  function reportState() {
+    const state = { dirty: mode === 'editor' && Boolean(dirty), focused };
+    const key = JSON.stringify(state);
+    if (key === reportedState) return;
+    reportedState = key;
+    void ask('state', state).catch(() => { reportedState = ''; });
+  }
+  function setDirty(next) {
+    dirty = next;
+    reportState();
+  }
+  const confirmDiscard = () => ask('confirmDiscard').then(Boolean, () => false);
 
   function bytes(base64) {
     if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(base64);
@@ -158,6 +182,7 @@
     mode = next; status('');
     for (const id of ['library', 'editor', 'filler']) $(id).hidden = id !== mode;
     window.scrollTo(0, 0);
+    reportState();
   }
   async function work(action, waiting) {
     if (busy) return;
@@ -167,7 +192,7 @@
     finally { busy = false; }
   }
   function switchDocument(next, fresh, draft) {
-    persisted = !fresh; pageIndex = draft?.pageIndex ?? 0; zoom = 1; selected = ''; tool = ''; copySource = undefined; dirty = fresh;
+    persisted = !fresh; pageIndex = draft?.pageIndex ?? 0; zoom = 1; selected = ''; tool = ''; copySource = undefined; setDirty(fresh);
     values = {};
     undoStack.length = 0;
     completed.clear();
@@ -275,7 +300,7 @@
       if (file) void work(async () => importFormPhoto(await readBrowserFile(file, 10)), '正在開啟表單照片…');
     };
   }
-  $('template-name').oninput = () => { dirty = true; };
+  $('template-name').oninput = () => { setDirty(true); };
   $('edit-template').onclick = () => {
     if (mode !== 'filler' || busy) return;
     fillDraft = {
@@ -294,11 +319,11 @@
     if (restoreTemplate) template = draft.template;
     return switchDocument('filler', false, draft);
   }
-  $('editor-back').onclick = () => {
+  $('editor-back').onclick = async () => {
     activeGesture?.();
-    if (!dirty || window.confirm('返回將捨棄這次未儲存的欄位修改。')) {
-      void work(() => fillDraft ? returnToFill(true) : ask('exit'));
-    }
+    if (dirty && !(await confirmDiscard())) return;
+    if (fillDraft) void work(() => returnToFill(true));
+    else void ask('exit').catch(error => status(describe(error)));
   };
   $('save').onclick = () => void work(async () => {
     const name = $('template-name').value.trim();
@@ -306,7 +331,7 @@
     if (!template.fields.length) throw new Error('請先框選至少一個欄位。');
     template.name = name;
     await ask('save', { template: { ...template, fieldCount: template.fields.length }, source: persisted ? undefined : source });
-    persisted = true; dirty = false;
+    persisted = true; setDirty(false);
     if (fillDraft) await returnToFill(false);
     else await ask('exit');
   }, '正在儲存範本…');
@@ -314,9 +339,55 @@
   function zoomControls() {
     $('document-zoom').textContent = Math.round(zoom * 100) + '%';
     $('zoom-out').disabled = zoom <= 1;
-    $('zoom-in').disabled = zoom >= 3;
+    $('zoom-in').disabled = zoom >= maxZoom - .001;
     $('zoom-fit').disabled = zoom <= 1;
   }
+
+  // The page bitmap is sized for 100–150%. When zoomed further, redraw just the visible part at screen resolution.
+  let detailTimer, detailTask, detailCanvas;
+  function clearDetail() {
+    clearTimeout(detailTimer);
+    detailTask?.cancel();
+    detailTask = undefined;
+    detailCanvas?.remove();
+    detailCanvas = undefined;
+  }
+  function scheduleDetail() {
+    clearTimeout(detailTimer);
+    if (!focused || mode !== 'editor' || !pageRoot || zoom < 1.4) { clearDetail(); return; }
+    detailTimer = setTimeout(() => void renderDetail().catch(() => {}), 220);
+  }
+  async function renderDetail() {
+    const root = pageRoot, layer = fieldLayer, index = pageIndex;
+    if (!focused || !root || !pdf) return;
+    const page = root.getBoundingClientRect(), view = editorViewer.getBoundingClientRect();
+    const left = Math.max(view.left, page.left), top = Math.max(view.top, page.top);
+    const right = Math.min(view.right, page.right), bottom = Math.min(view.bottom, page.bottom);
+    if (right - left < 4 || bottom - top < 4) return;
+    let ratio = Math.min(window.devicePixelRatio || 1, 3);
+    const area = (right - left) * (bottom - top) * ratio * ratio;
+    if (area > 8_000_000) ratio *= Math.sqrt(8_000_000 / area);
+    const p = await pdf.getPage(index + 1);
+    if (root !== pageRoot || !focused) return;
+    const base = p.getViewport({ scale: 1 });
+    const viewport = p.getViewport({
+      scale: page.width / base.width * ratio, offsetX: -(left - page.left) * ratio, offsetY: -(top - page.top) * ratio,
+    });
+    const canvas = element('canvas', { class: 'detail', width: Math.ceil((right - left) * ratio), height: Math.ceil((bottom - top) * ratio) });
+    Object.assign(canvas.style, {
+      left: (left - page.left) / page.width * 100 + '%', top: (top - page.top) / page.height * 100 + '%',
+      width: (right - left) / page.width * 100 + '%', height: (bottom - top) / page.height * 100 + '%',
+    });
+    detailTask?.cancel();
+    const task = detailTask = p.render({ canvas, viewport });
+    try { await task.promise; } catch { return; }
+    if (task !== detailTask || root !== pageRoot || !focused) return;
+    detailTask = undefined;
+    detailCanvas?.remove();
+    detailCanvas = canvas;
+    root.insertBefore(canvas, layer);
+  }
+  editorViewer.addEventListener('scroll', () => { if (focused && zoom >= 1.4) scheduleDetail(); }, { passive: true });
 
   function setDocumentFocus(next, anchor) {
     if (next === focused) return;
@@ -327,6 +398,8 @@
     suppressViewerClick = false;
     focused = next;
     zoom = 1;
+    clearDetail();
+    if (focused) window.scrollTo(0, 0);
     $('editor').classList.toggle('focused', focused);
     document.documentElement.classList.toggle('document-focused', focused);
     $('document-controls').hidden = !focused;
@@ -336,11 +409,12 @@
       editorViewer.scrollTop = pageRoot.offsetHeight * anchor.y - editorViewer.clientHeight / 2;
     }
     zoomControls();
+    reportState();
   }
 
   function zoomPage(next, focal, anchor) {
     if (!focused || !pageRoot) return;
-    zoom = clamp(next, 1, 3);
+    zoom = clamp(next, 1, maxZoom);
     if (!focal) {
       const frame = editorViewer.getBoundingClientRect();
       focal = { x: frame.left + frame.width / 2, y: frame.top + frame.height / 2 };
@@ -351,11 +425,12 @@
     editorViewer.scrollLeft += page.left + anchor.x * page.width - focal.x;
     editorViewer.scrollTop += page.top + anchor.y * page.height - focal.y;
     zoomControls();
+    scheduleDetail();
   }
 
   $('close-document').onclick = () => setDocumentFocus(false);
-  $('zoom-out').onclick = () => zoomPage(zoom - .25);
-  $('zoom-in').onclick = () => zoomPage(zoom + .25);
+  $('zoom-out').onclick = () => zoomPage([...zoomLevels].reverse().find(level => level < zoom - .01) ?? 1);
+  $('zoom-in').onclick = () => zoomPage(zoomLevels.find(level => level > zoom + .01) ?? maxZoom);
   $('zoom-fit').onclick = () => zoomPage(1);
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && focused) setDocumentFocus(false);
@@ -446,6 +521,7 @@
 
   async function renderPage() {
     pageControls();
+    clearDetail();
     const current = ++rendering;
     const p = await pdf.getPage(pageIndex + 1);
     if (current !== rendering) return;
@@ -476,7 +552,7 @@
       };
     }
     await p.render({ canvas, viewport: pixels }).promise;
-    if (current === rendering) renderOverlay();
+    if (current === rendering) { renderOverlay(); scheduleDetail(); }
   }
 
   function overlaps(box, other) {
@@ -592,7 +668,7 @@
     suggestions.delete(pageIndex);
     if (added.length) {
       rememberFields(before);
-      dirty = true; selected = added[0]; tool = ''; copySource = undefined;
+      setDirty(true); selected = added[0]; tool = ''; copySource = undefined;
       syncTools(); renderFieldPanel();
     }
     renderReview(); renderOverlay();
@@ -661,7 +737,7 @@
     $('selected-actions').hidden = !selected || !!tool;
     $('undo').disabled = !undoStack.length;
     $('editor-hint').textContent = copySource ? '' : tool ? '在表單上拖曳，框選「' + labels[tool] + '」要填寫的範圍。'
-      : '點一下表單空白處可進入放大編輯，或先選欄位類型框選位置。';
+      : '點一下表單空白處可放大編輯（最大 500%），或先選欄位類型框選位置。';
   }
   for (const [type, name] of Object.entries(labels)) {
     const b = button(name, () => {
@@ -696,7 +772,7 @@
     const changedPage = pageIndex !== previous.pageIndex;
     template.fields = JSON.parse(previous.fields);
     pageIndex = previous.pageIndex;
-    tool = ''; copySource = undefined; selected = previous.selected; dirty = true;
+    tool = ''; copySource = undefined; selected = previous.selected; setDirty(true);
     status('已回到上一步。');
     syncTools(); renderFieldPanel(); renderReview();
     if (changedPage) await renderPage();
@@ -726,7 +802,7 @@
       page: pageIndex, box, quickValues: original.quickValues ? [...original.quickValues] : undefined,
     } : { id, key: id, type, label: labels[type] + ' ' + (template.fields.length + 1),
       page: pageIndex, box, default: defaults[type], fixed: false });
-    dirty = true; selected = id; tool = ''; copySource = undefined;
+    setDirty(true); selected = id; tool = ''; copySource = undefined;
     syncTools(); renderOverlay(); renderFieldPanel();
   }
 
@@ -788,7 +864,7 @@
         const box = at(e);
         if (Object.keys(box).some(key => Math.abs(box[key] - original[key]) > .0001)) {
           rememberFields();
-          field.box = box; dirty = true;
+          field.box = box; setDirty(true);
         }
       }
       place(node, field.box);
@@ -814,8 +890,8 @@
       }, 'field-box' + (active ? ' selected' : '') + (field.coverOriginal ? ' cover-original' : ''),
       { 'aria-label': '欄位 ' + field.label + '，' + labels[field.type],
         'aria-pressed': active, 'data-field-type': field.type });
-      const text = field.coverOriginal && field.default && ['text', 'number', 'date'].includes(field.type)
-        ? field.type === 'date' ? formatDateText(field.default, field.dateFormat) : field.default : field.label;
+      const text = field.coverOriginal && field.default && ['text', 'number', 'percent', 'date'].includes(field.type)
+        ? fieldText(field, field.default, field.dateFormat) : field.label;
       node.append(element('span', { class: 'box-label', text }));
       if (tool) node.style.pointerEvents = 'none';
       if (active) {
@@ -841,13 +917,24 @@
 
   function inputFor(type, value, onChange, disabled = false) {
     const input = type === 'text' ? element('textarea', { rows: '2', disabled }) :
-      element('input', { type: type === 'check' ? 'checkbox' : type, disabled });
-    if (type === 'number') input.step = 'any';
+      element('input', { type: type === 'check' ? 'checkbox' : type === 'percent' ? 'number' : type, disabled });
+    if (type === 'number' || type === 'percent') { input.step = 'any'; input.inputMode = 'decimal'; }
+    if (type === 'percent') input.placeholder = '例如 85';
     if (type === 'date') input.lang = 'zh-Hant-TW';
     if (type === 'check') input.checked = Boolean(value);
     else input.value = value || '';
     input.oninput = () => onChange(type === 'check' ? input.checked : input.value);
     return input;
+  }
+  // Percent fields keep the number only; the % sign is shown beside the box and added on the PDF.
+  function percentBox(input, label) {
+    input.setAttribute('aria-label', label + '（百分比）');
+    return element('div', { class: 'percent-input' }, [input, element('span', { text: '%', 'aria-hidden': 'true' })]);
+  }
+  function fieldText(field, value, era) {
+    if (field.type === 'date') return formatDateText(value, era);
+    const text = String(value ?? '');
+    return field.type === 'percent' && text.trim() && !/%\s*$/.test(text) ? text.trim() + '%' : text;
   }
   function formatDateText(value, era) {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
@@ -919,7 +1006,7 @@
       if (nameSnapshot) { rememberFields(nameSnapshot); nameSnapshot = null; }
       field.label = next;
       title.textContent = next;
-      dirty = true;
+      setDirty(true);
       renderOverlay();
     };
     const synced = element('select', null, [
@@ -936,12 +1023,12 @@
         field.key = target.key; field.default = target.default; field.fixed = target.fixed;
         field.quickValues = target.quickValues ? [...target.quickValues] : undefined;
       } else field.key = field.id;
-      dirty = true; renderFieldPanel();
+      setDirty(true); renderFieldPanel();
     };
     const synchronize = (change, remember = true) => {
       if (remember) rememberFields();
       for (const matching of template.fields.filter(f => f.key === field.key)) Object.assign(matching, change);
-      dirty = true;
+      setDirty(true);
     };
     const type = element('select', null, Object.entries(labels).map(([value, title]) => option(value, title)));
     type.value = field.type;
@@ -953,7 +1040,7 @@
     const cover = inputFor('check', field.coverOriginal, value => {
       rememberFields();
       field.coverOriginal = value;
-      dirty = true;
+      setDirty(true);
       renderOverlay();
     });
     const contents = [meta('欄位名稱', name), meta('欄位類型', type),
@@ -975,14 +1062,14 @@
         contents.push(meta('日期格式', eraPicker(field.dateFormat, value => {
           rememberFields();
           field.dateFormat = value;
-          dirty = true;
+          setDirty(true);
           renderFieldPanel();
           renderOverlay();
         })), meta('預設日期', date.node));
       } else {
         const input = inputFor(field.type, field.default, changeDefault);
         input.onfocus = () => { defaultEdited = false; };
-        contents.push(meta('預設值', input));
+        contents.push(meta('預設值', field.type === 'percent' ? percentBox(input, '預設值') : input));
       }
       const fixed = element('input', { type: 'checkbox' });
       fixed.checked = field.fixed;
@@ -1012,7 +1099,7 @@
     activeGesture?.();
     rememberFields();
     template.fields = template.fields.filter(candidate => candidate.id !== field.id);
-    selected = ''; dirty = true;
+    selected = ''; setDirty(true);
     syncTools(); renderOverlay(); renderFieldPanel();
   }
 
@@ -1054,7 +1141,7 @@
       const current = String(values[field.key] ?? '').trim();
       if (!current) { input.focus(); return; }
       if (current.length > 120) throw new Error('常用值最多可儲存 120 個字。');
-      if (field.type === 'number' && !Number.isFinite(Number(current))) throw new Error('請輸入有效數字。');
+      if ((field.type === 'number' || field.type === 'percent') && !Number.isFinite(Number(current))) throw new Error('請輸入有效數字。');
       const before = savedValues(field);
       const exists = before.includes(current);
       const after = exists ? before.filter(value => value !== current) : [current, ...before];
@@ -1118,8 +1205,9 @@
           element('span', { text: '勾選此項' }),
         ]);
       } else input = inputFor(field.type, values[field.key], value => setValue(field.key, value), field.fixed);
-      const item = element('div', { class: 'field-item', 'data-field-type': field.type }, [meta(field.label, input)]);
-      if (!field.fixed && (field.type === 'text' || field.type === 'number')) item.append(quickValuePanel(field, input));
+      const control = field.type === 'percent' ? percentBox(input, field.label) : input;
+      const item = element('div', { class: 'field-item', 'data-field-type': field.type }, [meta(field.label, control)]);
+      if (!field.fixed && ['text', 'number', 'percent'].includes(field.type)) item.append(quickValuePanel(field, input));
       const footer = element('div', { class: 'fill-meta' }, [
         element('small', { class: 'muted', text: (field.fixed ? '固定值 · ' : '') + '第 ' + (field.page + 1) + ' 頁' }),
       ]);
@@ -1252,7 +1340,7 @@
       ctx.lineTo(w / 2 + size * .42, h / 2 - size * .33);
       ctx.stroke();
     } else {
-      const text = field.type === 'date' ? formatDateText(value, dateOverrides.get(field.key) || field.dateFormat) : String(value);
+      const text = fieldText(field, value, dateOverrides.get(field.key) || field.dateFormat);
       const padding = Math.min(w * .055, h * .12, resolution * 3);
       let size = Math.min(resolution * 12, h * .75);
       let lines;

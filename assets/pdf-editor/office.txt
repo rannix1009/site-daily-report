@@ -186,9 +186,182 @@
     return pages;
   }
 
+  // Word stores checkbox and bullet glyphs as codes in symbol fonts that phones do not have.
+  const symbolGlyphs = {
+    wingdings: {
+      0x4A: '☺', 0x4C: '☹', 0x6C: '●', 0x6D: '❍', 0x6E: '■', 0x6F: '☐', 0x70: '□', 0x71: '❑', 0x72: '❒',
+      0x73: '⬧', 0x74: '⧫', 0x75: '◆', 0x76: '❖', 0x77: '⬥', 0x78: '⌧', 0x9F: '•', 0xA1: '○', 0xA4: '◉',
+      0xA5: '◎', 0xA7: '▪', 0xA8: '☐', 0xAB: '★', 0xD8: '➢', 0xE8: '➔', 0xF0: '⇨', 0xFB: '✗', 0xFC: '✓',
+      0xFD: '☒', 0xFE: '☑',
+    },
+    wingdings2: { 0x2A: '☐', 0x4F: '✗', 0x50: '✓', 0x51: '✗', 0x52: '☑', 0x53: '☒', 0x54: '☒', 0xA3: '☐' },
+    symbol: {
+      0xA3: '≤', 0xA5: '∞', 0xA7: '♣', 0xA8: '♦', 0xA9: '♥', 0xAA: '♠', 0xAC: '←', 0xAD: '↑', 0xAE: '→',
+      0xAF: '↓', 0xB0: '°', 0xB1: '±', 0xB3: '≥', 0xB4: '×', 0xB7: '•', 0xB8: '÷', 0xB9: '≠', 0xBB: '≈',
+      0xBC: '…', 0xD6: '√', 0xD7: '·', 0xDB: '⇔', 0xDE: '⇒', 0xE0: '◊', 0xE2: '®', 0xE3: '©', 0xE4: '™',
+    },
+  };
+  for (const [index, letter] of [...'ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ'].entries()) symbolGlyphs.symbol[0x41 + index] = letter;
+  for (const [index, letter] of [...'αβχδεφγηιϕκλμνοπθρστυϖωξψζ'].entries()) symbolGlyphs.symbol[0x61 + index] = letter;
+
+  function replaceSymbols(host) {
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    const changes = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (!parent || !node.data) continue;
+      const family = getComputedStyle(parent).fontFamily.split(',')[0].replace(/["']/g, '').trim().toLowerCase();
+      const glyphs = family === 'wingdings 2' ? symbolGlyphs.wingdings2 : family === 'wingdings' ? symbolGlyphs.wingdings
+        : family === 'symbol' ? symbolGlyphs.symbol : null;
+      if (!glyphs) continue;
+      let changed = false;
+      const text = [...node.data].map(character => {
+        let code = character.codePointAt(0);
+        if (code >= 0xF000 && code <= 0xF0FF) code -= 0xF000;
+        if (!glyphs[code]) return character;
+        changed = true;
+        return glyphs[code];
+      }).join('');
+      if (changed) changes.push([node, text, parent]);
+    }
+    for (const [node, text, parent] of changes) {
+      node.data = text;
+      parent.style.fontFamily = '"PingFang TC", "Apple Symbols", "Segoe UI Symbol", "Microsoft JhengHei", sans-serif';
+    }
+  }
+
+  function counterText(value, kind) {
+    const digits = '〇一二三四五六七八九', formal = '零壹貳參肆伍陸柒捌玖';
+    const alpha = n => {
+      let text = '';
+      for (; n > 0; n = Math.floor((n - 1) / 26)) text = String.fromCharCode(65 + (n - 1) % 26) + text;
+      return text;
+    };
+    const roman = n => {
+      if (n <= 0 || n >= 4000) return String(n);
+      let text = '';
+      for (const [size, mark] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'],
+        [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]) {
+        for (; n >= size; n -= size) text += mark;
+      }
+      return text;
+    };
+    const chinese = (n, set, ten) => {
+      if (n < 0 || n >= 100) return String(n);
+      if (n < 10) return set[n];
+      const tens = Math.floor(n / 10), ones = n % 10;
+      return (tens > 1 || set === formal ? set[tens] : '') + ten + (ones ? set[ones] : '');
+    };
+    switch (kind) {
+      case 'decimal-leading-zero': return String(value).padStart(2, '0');
+      case 'lower-alpha': case 'lower-latin': return alpha(value).toLowerCase();
+      case 'upper-alpha': case 'upper-latin': return alpha(value);
+      case 'lower-roman': return roman(value).toLowerCase();
+      case 'upper-roman': return roman(value);
+      case 'cjk-ideographic': case 'trad-chinese-informal': case 'simp-chinese-informal': case 'japanese-informal':
+        return chinese(value, digits, '十');
+      case 'trad-chinese-formal': case 'simp-chinese-formal': case 'japanese-formal': return chinese(value, formal, '拾');
+      case 'cjk-decimal': return String(value).replace(/\d/g, digit => digits[digit]);
+      case 'cjk-heavenly-stem': return '甲乙丙丁戊己庚辛壬癸'[(value - 1) % 10] ?? String(value);
+      case 'cjk-earthly-branch': return '子丑寅卯辰巳午未申酉戌亥'[(value - 1) % 12] ?? String(value);
+      case 'decimalFullWidth': case 'decimalFullWidth2': return String(value).replace(/\d/g, digit => '０１２３４５６７８９'[digit]);
+      case 'decimalEnclosedCircle': case 'decimalEnclosedCircleChinese':
+        return value >= 1 && value <= 20 ? String.fromCodePoint(0x2460 + value - 1) : String(value);
+      case 'decimalEnclosedParen': return value >= 1 && value <= 20 ? String.fromCodePoint(0x2474 + value - 1) : String(value);
+      case 'ideographEnclosedCircle': return value >= 1 && value <= 10 ? String.fromCodePoint(0x3280 + value - 1) : String(value);
+      case 'disc': return '•';
+      case 'circle': return '◦';
+      case 'square': return '▪';
+      case 'none': return '';
+      default: return String(value);
+    }
+  }
+
+  const counterPairs = text => [...String(text || '').matchAll(/(-?[_a-zA-Z][\w-]*)(?:\s+(-?\d+))?/g)]
+    .filter(([, name]) => name !== 'none').map(([, name, value]) => [name, value == null ? null : Number(value)]);
+
+  // List numbers are CSS ::before content. Turn them into real text so the page painter can see them.
+  function materializeNumbering(host) {
+    const css = [...host.querySelectorAll('style')].map(style => style.textContent).join('\n');
+    const before = new Map(), sets = new Map(), resets = [];
+    for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const props = {};
+      for (const line of body.split(/\r?\n/)) {
+        const match = /^\s*([\w-]+)\s*:\s*(.*?)\s*;?\s*$/.exec(line);
+        if (match) props[match[1]] = match[2];
+      }
+      if (props['counter-reset']?.includes('-num-')) resets.push(props['counter-reset']);
+      for (const selector of selectors.split(',').map(item => item.trim())) {
+        const match = /^p\.([\w-]+-num-[\w-]+?)(:{1,2}before)?$/.exec(selector);
+        if (!match) continue;
+        if (match[2] && props.content) before.set(match[1], { content: props.content, increment: props['counter-increment'] });
+        else if (!match[2] && props['counter-set']) sets.set(match[1], [...(sets.get(match[1]) || []), props['counter-set']]);
+      }
+    }
+    if (!before.size) return;
+    const counters = new Map();
+    for (const text of resets) for (const [name, value] of counterPairs(text)) counters.set(name, value ?? 0);
+    const unescape = text => text.replace(/\\([0-9a-f]{1,6})\s?|\\([\s\S])/gi,
+      (_, hex, other) => hex ? String.fromCodePoint(parseInt(hex, 16)) : other);
+    const markers = [];
+    for (const paragraph of host.querySelectorAll('p')) {
+      const classes = [...paragraph.classList];
+      for (const name of classes) for (const text of sets.get(name) || []) {
+        for (const [counter, value] of counterPairs(text)) counters.set(counter, value ?? 0);
+      }
+      const rule = classes.map(name => before.get(name)).find(Boolean);
+      if (!rule) continue;
+      const pseudo = getComputedStyle(paragraph, '::before');
+      if (!pseudo.content || pseudo.content === 'none' || pseudo.content === 'normal' || pseudo.display === 'none') continue;
+      for (const [counter, value] of counterPairs(rule.increment)) counters.set(counter, (counters.get(counter) ?? 0) + (value ?? 1));
+      let text = '';
+      for (const [, quoted, name, kind] of rule.content.matchAll(/"((?:[^"\\]|\\[\s\S])*)"|counter\(\s*([^\s,)]+)\s*(?:,\s*([^\s)]+))?\s*\)/g)) {
+        text += quoted != null ? unescape(quoted) : counterText(counters.get(name) ?? 0, kind || 'decimal');
+      }
+      const tab = /\t$/.test(text);
+      const marker = create('span', text.replace(/\t$/, ''));
+      for (const property of ['font-family', 'font-size', 'font-weight', 'font-style', 'color', 'letter-spacing',
+        'vertical-align', 'text-decoration-line', 'text-decoration-style', 'text-decoration-color']) {
+        marker.style.setProperty(property, pseudo.getPropertyValue(property));
+      }
+      marker.style.whiteSpace = 'pre';
+      marker.style.display = 'inline-block';
+      // An inline-block inherits the paragraph's negative first-line indent, which would push the number left again.
+      marker.style.textIndent = '0';
+      markers.push({ marker, paragraph, tab });
+    }
+    if (!markers.length) return;
+    host.append(create('style', '.office-numbered::before{content:none!important;display:none!important}'));
+    for (const { marker, paragraph } of markers) {
+      paragraph.classList.add('office-numbered');
+      paragraph.prepend(marker);
+    }
+    // Word moves the text after a numbering tab to the hanging indent.
+    const sizes = markers.map(({ marker, paragraph }) => ({
+      width: marker.getBoundingClientRect().width,
+      indent: parseFloat(getComputedStyle(paragraph).textIndent) || 0,
+      font: parseFloat(getComputedStyle(marker).fontSize) || 14,
+    }));
+    markers.forEach(({ marker, tab }, index) => {
+      if (!tab) return;
+      const { width, indent, font } = sizes[index];
+      marker.style.minWidth = (indent < 0 && width < -indent - 1 ? -indent : width + font * .5) + 'px';
+    });
+  }
+
   async function renderWord(data, docx, host) {
-    await docx.renderAsync(data, host, host, { className: 'form-office-word', inWrapper: true,
+    await docx.renderAsync(data, host, host, { className: 'form-office-word', inWrapper: true, experimental: true,
       renderAltChunks: false, renderComments: false, useBase64URL: true, ignoreLastRenderedPageBreak: false });
+    // Run before docx-preview lays out tab stops 500 ms after rendering, so tabs see the final line starts.
+    materializeNumbering(host);
+    replaceSymbols(host);
+    await document.fonts?.ready;
+    // docx-preview sets every tab width in one timer callback (each tab becomes a no-break space).
+    // Wait for that instead of a fixed delay, so a slow phone never measures half-finished lines.
+    const tabs = [...host.querySelectorAll('.form-office-word-tab-stop')];
+    const started = Date.now();
+    do await new Promise(resolve => setTimeout(resolve, 100));
+    while (tabs.length && Date.now() - started < 2500 && !tabs.some(tab => tab.textContent === ' '));
     return [...host.querySelectorAll('section.form-office-word')].map(node => {
       const rect = node.getBoundingClientRect();
       const nominalHeight = parseFloat(getComputedStyle(node).minHeight) || rect.height;
@@ -197,64 +370,95 @@
     });
   }
 
-  function drawText(ctx, node, style) {
-    if (!node.data.trim()) return;
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    const rects = range.getClientRects();
-    if (!rects.length) return;
+  const ink = /\S/;
+  function drawDecorations(ctx, lines, decorations) {
+    for (const decoration of decorations) for (const line of lines) {
+      const thickness = Math.max(.75, line.size / 16);
+      ctx.strokeStyle = decoration.color;
+      ctx.lineWidth = thickness;
+      ctx.setLineDash(decoration.style === 'dashed' ? [thickness * 4, thickness * 2.5]
+        : decoration.style === 'dotted' ? [thickness, thickness * 1.8] : []);
+      for (const kind of decoration.line.split(/\s+/)) {
+        const y = kind === 'underline' ? line.baseline + Math.max(thickness * 1.6, line.size * .12)
+          : kind === 'line-through' ? line.baseline - line.size * .3
+          : kind === 'overline' ? line.top + thickness : null;
+        if (y == null) continue;
+        for (const offset of decoration.style === 'double' ? [0, thickness * 2.2] : [0]) {
+          ctx.beginPath();
+          ctx.moveTo(line.left, y + offset);
+          ctx.lineTo(line.right, y + offset);
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.setLineDash([]);
+  }
+
+  function drawText(ctx, node, style, decorations) {
+    const data = node.data;
+    if (!data || (!ink.test(data) && !decorations.length)) return;
     ctx.font = [style.fontStyle, style.fontWeight, style.fontSize, style.fontFamily].join(' ');
     ctx.fillStyle = style.color;
-    ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
-    ctx.direction = style.direction;
-    const preserveSpaces = /pre|break-spaces/.test(style.whiteSpace);
-    const paint = (text, rect) => {
-      if (!rect || !rect.width) return;
-      const content = preserveSpaces ? text : text.replace(/\s+/g, ' ').trim();
-      if (content) ctx.fillText(content, rect.left, rect.top + rect.height / 2, rect.width + 0.5);
-    };
-    if (rects.length === 1) { paint(node.data, rects[0]); return; }
-
-    // Use the browser's actual line breaks to keep wrapped text aligned with its cell.
-    let offset = 0, text = '', line;
-    for (const character of node.data) {
+    ctx.textBaseline = 'alphabetic';
+    const size = parseFloat(style.fontSize) || 14;
+    const metrics = ctx.measureText('國Hg');
+    const ascent = metrics.fontBoundingBoxAscent || metrics.actualBoundingBoxAscent || size * .88;
+    const descent = metrics.fontBoundingBoxDescent || metrics.actualBoundingBoxDescent || size * .12;
+    const transform = style.textTransform === 'uppercase' ? text => text.toUpperCase()
+      : style.textTransform === 'lowercase' ? text => text.toLowerCase() : text => text;
+    // Paint each character where the browser placed it, so justified lines, letter spacing and tabs keep their positions.
+    const range = document.createRange();
+    const lines = [];
+    let offset = 0, line;
+    for (const character of data) {
       range.setStart(node, offset);
       offset += character.length;
       range.setEnd(node, offset);
       const rect = range.getBoundingClientRect();
-      if (!rect.height || !rect.width) continue;
-      if (line && Math.abs(rect.top - line.top) > 1) {
-        paint(text, line);
-        text = ''; line = undefined;
-      }
-      if (!line) line = { left: rect.left, right: rect.right, top: rect.top, height: rect.height, width: rect.width };
-      else {
+      if (!rect.width || !rect.height) continue;
+      const baseline = rect.top + rect.height * ascent / (ascent + descent);
+      if (ink.test(character)) ctx.fillText(transform(character), rect.left, baseline);
+      if (line && Math.abs(rect.top - line.top) <= 1) {
         line.left = Math.min(line.left, rect.left);
         line.right = Math.max(line.right, rect.right);
-        line.width = line.right - line.left;
-      }
-      text += character;
+      } else lines.push(line = { left: rect.left, right: rect.right, top: rect.top, baseline, size });
     }
-    paint(text, line);
+    if (decorations.length) drawDecorations(ctx, lines, decorations);
   }
 
   function drawBorders(ctx, rect, style) {
-    for (const [side, x, y, width, height] of [
-      ['Top', rect.left, rect.top, rect.width, 0], ['Bottom', rect.left, rect.bottom, rect.width, 0],
-      ['Left', rect.left, rect.top, 0, rect.height], ['Right', rect.right, rect.top, 0, rect.height],
+    for (const [side, x1, y1, x2, y2] of [
+      ['Top', rect.left, rect.top, rect.right, rect.top], ['Bottom', rect.left, rect.bottom, rect.right, rect.bottom],
+      ['Left', rect.left, rect.top, rect.left, rect.bottom], ['Right', rect.right, rect.top, rect.right, rect.bottom],
     ]) {
-      const thickness = parseFloat(style['border' + side + 'Width']);
-      if (!thickness) continue;
-      ctx.fillStyle = style['border' + side + 'Color'];
-      if (width) ctx.fillRect(x, y - thickness / 2, width, thickness);
-      else ctx.fillRect(x - thickness / 2, y, thickness, height);
+      const width = parseFloat(style['border' + side + 'Width']);
+      const kind = style['border' + side + 'Style'];
+      if (!width || kind === 'none' || kind === 'hidden') continue;
+      const horizontal = y1 === y2;
+      const stroke = (lineWidth, shift) => {
+        ctx.lineWidth = lineWidth;
+        ctx.beginPath();
+        ctx.moveTo(x1 + (horizontal ? 0 : shift), y1 + (horizontal ? shift : 0));
+        ctx.lineTo(x2 + (horizontal ? 0 : shift), y2 + (horizontal ? shift : 0));
+        ctx.stroke();
+      };
+      // Collapsed table borders are centered on their cell edges.
+      ctx.strokeStyle = style['border' + side + 'Color'];
+      ctx.lineCap = kind === 'dashed' || kind === 'dotted' ? 'butt' : 'square';
+      ctx.setLineDash(kind === 'dashed' ? [width * 3, width * 2] : kind === 'dotted' ? [width, width * 1.6] : []);
+      if (kind === 'double' && width >= 2) { stroke(width / 3, -width / 3); stroke(width / 3, width / 3); }
+      else stroke(width, 0);
     }
+    ctx.setLineDash([]);
+    ctx.lineCap = 'butt';
   }
 
+  const transparent = color => !color || color === 'transparent' || /^rgba\(.*,\s*0\)$/.test(color);
   function drawPage(node, width, y, height) {
     const canvas = create('canvas');
-    const scale = Math.min(1.65, 2300 / Math.max(width, height));
+    // About 3 pixels per point, so forms stay sharp when zoomed in on a phone.
+    const scale = Math.min(3, Math.sqrt(9_000_000 / (width * height)), 4000 / Math.max(width, height));
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -263,32 +467,87 @@
     const rect = node.getBoundingClientRect(), top = rect.top + y;
     ctx.scale(scale, scale);
     ctx.translate(-rect.left, -top);
-    const walk = (parent, style) => {
-      for (const child of parent.childNodes) {
-        if (child.nodeType === Node.TEXT_NODE) drawText(ctx, child, style);
-        else if (child.nodeType === Node.ELEMENT_NODE) drawElement(child);
-      }
-    };
-    function drawElement(el) {
+    function drawElement(el, decorations) {
       const style = getComputedStyle(el);
       if (style.display === 'none' || style.visibility === 'hidden') return;
       const box = el.getBoundingClientRect();
       if (box.height && (box.bottom < top || box.top > top + height)) return;
-      if (box.width && box.height) {
-        // Collapsed table borders are centered on their cell edges.
+      const inline = style.display === 'inline';
+      if (!transparent(style.backgroundColor)) {
         ctx.fillStyle = style.backgroundColor;
-        ctx.fillRect(box.left, box.top, box.width, box.height);
-        if (el instanceof HTMLImageElement) {
-          if (/^(data:image\/|blob:)/i.test(el.currentSrc) && el.complete && el.naturalWidth) {
-            ctx.drawImage(el, box.left, box.top, box.width, box.height);
-          }
+        // Highlighted words that wrap get one box per line, not one box around the whole paragraph.
+        for (const part of inline ? el.getClientRects() : [box]) {
+          if (part.width && part.height) ctx.fillRect(part.left, part.top, part.width, part.height);
         }
       }
-      walk(el, style);
-      if (box.width && box.height) drawBorders(ctx, box, style);
+      if (el instanceof HTMLImageElement && box.width && box.height &&
+          /^(data:image\/|blob:)/i.test(el.currentSrc) && el.complete && el.naturalWidth) {
+        ctx.drawImage(el, box.left, box.top, box.width, box.height);
+      }
+      const kind = style.textDecorationLine;
+      const decoration = { line: kind, style: style.textDecorationStyle, color: style.textDecorationColor || style.color };
+      const inherited = kind && kind !== 'none' && !decorations.some(item =>
+        item.line === decoration.line && item.style === decoration.style && item.color === decoration.color)
+        ? [...decorations, decoration] : decorations;
+      for (const child of el.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) drawText(ctx, child, style, inherited);
+        else if (child.nodeType === Node.ELEMENT_NODE) drawElement(child, inherited);
+      }
+      if (!inline && box.width && box.height) drawBorders(ctx, box, style);
     }
-    drawElement(node);
+    drawElement(node, []);
     return canvas;
+  }
+
+  // Text lines and pictures must not be cut in half where one PDF page ends.
+  function layoutLines(node) {
+    const origin = node.getBoundingClientRect().top;
+    const lines = [];
+    let bottom = 0;
+    const range = document.createRange();
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      range.selectNodeContents(text);
+      for (const rect of range.getClientRects()) {
+        if (!rect.width || !rect.height) continue;
+        lines.push([rect.top - origin, rect.bottom - origin]);
+        if (ink.test(text.data)) bottom = Math.max(bottom, rect.bottom - origin);
+      }
+    }
+    for (const item of node.querySelectorAll('img, svg, table')) {
+      const rect = item.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      if (item.tagName !== 'TABLE') lines.push([rect.top - origin, rect.bottom - origin]);
+      bottom = Math.max(bottom, rect.bottom - origin);
+    }
+    return { lines, bottom };
+  }
+  function breakAt(lines, start, limit) {
+    let y = start + limit;
+    for (let guard = 0; guard < 400; guard++) {
+      let crossing = Infinity;
+      for (const [a, b] of lines) if (a < y - .5 && b > y + .5) crossing = Math.min(crossing, a);
+      if (crossing === Infinity) return y;
+      if (crossing <= start + limit * .55) return start + limit;
+      y = Math.floor(crossing);
+    }
+    return start + limit;
+  }
+  function pageSlices(node, height, pageHeight, split) {
+    if (!split) return [[0, height]];
+    if (height <= pageHeight + 2) return [[0, Math.min(height, pageHeight)]];
+    const { lines, bottom } = layoutLines(node);
+    const used = Math.min(height, Math.ceil(bottom + (parseFloat(getComputedStyle(node).paddingBottom) || 0)));
+    if (used <= pageHeight + 2) return [[0, pageHeight]];
+    // A page that only spills over a little (phone fonts are a bit taller than Word's) is shrunk to stay one page.
+    if (used <= pageHeight * 1.2) return [[0, used]];
+    const slices = [];
+    for (let y = 0; y < used - 2;) {
+      const end = Math.min(used, breakAt(lines, y, pageHeight));
+      slices.push([y, end]);
+      y = end;
+    }
+    return slices;
   }
 
   async function createPdf(data, kind, assets, writer, onProgress) {
@@ -318,16 +577,15 @@
       for (const { node, target, split } of pages) {
         const rect = node.getBoundingClientRect();
         const height = Math.ceil(Math.max(rect.height, node.scrollHeight));
-        const width = Math.ceil(Math.max(rect.width, node.scrollWidth));
+        // A Word page clips anything wider than the paper, so only its own width counts.
+        const width = Math.ceil(split ? rect.width : Math.max(rect.width, node.scrollWidth));
         const pageHeight = Math.max(1, Math.ceil(target[1] / .75));
         if (!width || !height || width > 2600 || height > 75000) throw new Error('文件版面太大，請分頁或縮小列印範圍後再匯入。');
-        const step = split ? pageHeight : height;
-        const totalHeight = step < height && height - step <= 2 ? step : height;
-        for (let y = 0; y < totalHeight; y += step) {
+        for (const [start, end] of pageSlices(node, height, pageHeight, split)) {
           if (pdf.getPageCount() >= maxPages) throw new Error('轉換頁數超過 ' + maxPages + ' 頁，請分段匯入。');
           onProgress(pdf.getPageCount() + 1);
-          const canvas = drawPage(node, width, y, Math.min(step, totalHeight - y));
-          const image = await pdf.embedJpg(canvas.toDataURL('image/jpeg', .92));
+          const canvas = drawPage(node, width, start, end - start);
+          const image = await pdf.embedJpg(canvas.toDataURL('image/jpeg', .9));
           const page = pdf.addPage(target);
           const dimensions = image.scaleToFit(target[0], target[1]);
           page.drawImage(image, { x: (target[0] - dimensions.width) / 2, y: target[1] - dimensions.height, ...dimensions });

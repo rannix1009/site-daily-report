@@ -5,7 +5,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
 import WebView from 'react-native-webview';
 import { IosNavBackButton, IosNavBar, IosScreen } from '@/components/ios/IosNavBar';
 import { AppTheme } from '@/constants/app-theme';
@@ -48,9 +48,23 @@ const documentTypes = [
 const workspaceColors = `--bg:${AppTheme.bg};--card:${AppTheme.card};--surface:${AppTheme.surface};
   --inset:${AppTheme.inset};--line:${AppTheme.border};--text:${AppTheme.text};--muted:${AppTheme.textMuted};
   --accent:${AppTheme.accent};--primary:${AppTheme.primaryFill};--primary-ink:${AppTheme.textOnPrimary};--selected:${AppTheme.accentMuted};
-  --danger:${AppTheme.danger};--success:${AppTheme.success};--success-bg:${AppTheme.successSoft};--overlay:${AppTheme.overlay};
-  --text-dot:${AppTheme.tagPalette[7]};--number-dot:${AppTheme.tagPalette[5]};--date-dot:${AppTheme.tagPalette[8]};
-  --check-dot:${AppTheme.tagPalette[6]};--signature-dot:${AppTheme.tagPalette[9]};--image-dot:${AppTheme.tagPalette[1]};`;
+  --danger:${AppTheme.danger};--success:${AppTheme.success};--success-bg:${AppTheme.successSoft};--overlay:${AppTheme.overlay};`;
+
+const discardTitle = '還沒儲存範本';
+const discardMessage = '這份表單的修改還沒儲存，離開後會全部消失。';
+
+/** Asks before unsaved template edits are thrown away. Resolves true when the user chooses to leave. */
+function confirmDiscard() {
+  if (Platform.OS === 'web') {
+    return Promise.resolve(window.confirm(discardTitle + '\n' + discardMessage + '\n\n確定要放棄修改並離開嗎？'));
+  }
+  return new Promise<boolean>(resolve => {
+    Alert.alert(discardTitle, discardMessage, [
+      { text: '繼續編輯', style: 'cancel', onPress: () => resolve(false) },
+      { text: '放棄修改並離開', style: 'destructive', onPress: () => resolve(true) },
+    ], { cancelable: true, onDismiss: () => resolve(false) });
+  });
+}
 
 async function assetText(source: number) {
   const asset = Asset.fromModule(source);
@@ -65,7 +79,9 @@ async function assetText(source: number) {
 }
 
 type BridgePart = { id: string; action: string; index: number; total: number; body: string };
-type BridgePayload = { id?: string; kind?: string; source?: string; template?: unknown; name?: string };
+type BridgePayload = {
+  id?: string; kind?: string; source?: string; template?: unknown; name?: string; dirty?: boolean; focused?: boolean;
+};
 export type PdfTemplateSelection = { id: string; mode: 'editor' | 'filler' };
 
 export default function PdfTemplateWorkspace({ onBack, selection }: {
@@ -77,9 +93,12 @@ export default function PdfTemplateWorkspace({ onBack, selection }: {
   const [html, setHtml] = useState('');
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  // Mirrors the editor page: unsaved edits, and whether the form is in zoomed editing.
+  const editorState = useRef({ dirty: false, focused: false });
   useEffect(() => {
     let active = true;
     setError('');
+    editorState.current = { dirty: false, focused: false };
     Promise.all([markup, editorCode, pdfjs, worker, pdflib, resources, officeCode, sheetReader, wordReader,
       zipReader].map(assetText))
       .then(([page, code, renderer, rendererWorker, writer, binaryResources, office, sheets, word, zip]) => {
@@ -108,6 +127,11 @@ export default function PdfTemplateWorkspace({ onBack, selection }: {
 
   const handle = useCallback(async (action: string, data: BridgePayload) => {
     if (action === 'exit') { onBack(); return null; }
+    if (action === 'state') {
+      editorState.current = { dirty: data.dirty === true, focused: data.focused === true };
+      return null;
+    }
+    if (action === 'confirmDiscard') return confirmDiscard();
     if (action === 'load' && data.id) return loadPdfTemplate(data.id);
     if (action === 'recognize' && typeof data.source === 'string') return recognizePdfFields(data.source);
     if (action === 'save') {
@@ -185,9 +209,31 @@ export default function PdfTemplateWorkspace({ onBack, selection }: {
     return () => window.removeEventListener('message', receive);
   }, [onPart]);
 
+  const sendCommand = useCallback((command: string) => {
+    if (Platform.OS === 'web') frame.current?.contentWindow?.postMessage({ siteCommand: command }, '*');
+    else webview.current?.injectJavaScript('window.siteCommand && window.siteCommand(' + JSON.stringify(command) + ');true;');
+  }, []);
+
+  // The back button first leaves zoomed editing, then asks before throwing away unsaved edits.
+  const goBack = useCallback(() => {
+    if (!html || error) { onBack(); return; }
+    if (editorState.current.focused) {
+      editorState.current = { ...editorState.current, focused: false };
+      sendCommand('closeZoom');
+      return;
+    }
+    if (!editorState.current.dirty) { onBack(); return; }
+    void confirmDiscard().then(leave => { if (leave) onBack(); });
+  }, [error, html, onBack, sendCommand]);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { goBack(); return true; });
+    return () => subscription.remove();
+  }, [goBack]);
+
   return <IosScreen>
     <IosNavBar title="表單範本" showHome={false}
-      leftExtra={<IosNavBackButton accessibilityLabel="返回自訂表單" onPress={onBack} />} />
+      leftExtra={<IosNavBackButton accessibilityLabel="返回自訂表單" onPress={goBack} />} />
     {error ? <View style={styles.center}>
       <Text style={styles.text}>{error}</Text>
       <Text accessibilityRole="button" style={styles.retry} onPress={() => setRetry(n => n + 1)}>重新載入</Text>
