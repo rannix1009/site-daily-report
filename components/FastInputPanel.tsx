@@ -269,6 +269,14 @@ export function FastInputPanel({
   const [timeMinute, setTimeMinute] = useState(() => new Date().getMinutes());
   /** 各項目名稱右邊「新增選項」輸入框的內容 */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** 正在「修改／刪除」選項的項目（一次一個） */
+  const [editingId, setEditingId] = useState<string | null>(null);
+  /** 修改中的選項文字（第幾個 → 文字）；用 ref 讓「完成」和離開輸入框不會重複存 */
+  const itemDraftsRef = useRef<Record<number, string>>({});
+  const [, setDraftTick] = useState(0);
+  /** 剛刪除的選項，可按「復原」放回去 */
+  const [removed, setRemoved] = useState<{ catId: string; item: string; index: number;
+    system: NonNullable<SitePresetCategory['itemSystems']>[number] } | null>(null);
   const [newCategory, setNewCategory] = useState('');
 
   const projectPresets = useMemo(() => getProjectItemsAll(siteCategories), [siteCategories]);
@@ -314,15 +322,83 @@ export function FastInputPanel({
     setDrafts((prev) => ({ ...prev, [cat.id]: '' }));
   };
 
-  const removeItem = (cat: SitePresetCategory, index: number) => {
-    const item = cat.items[index];
-    if (item === undefined) return;
-    confirmAction('刪除選項', `確定從「${cat.title}」刪除「${item}」？`, '刪除', () => {
+  const setItemDraft = (index: number, text: string) => {
+    itemDraftsRef.current = { ...itemDraftsRef.current, [index]: text };
+    setDraftTick((tick) => tick + 1);
+  };
+
+  /**
+   * 把修改中的文字存起來，需要時再刪掉第 removeIndex 個選項（一次寫回，不會互相蓋掉）。
+   * 空白或和其他選項重複的修改不會存，並跳出說明。
+   */
+  const saveItems = (cat: SitePresetCategory, removeIndex?: number) => {
+    const pending = itemDraftsRef.current;
+    itemDraftsRef.current = {};
+    setDraftTick((tick) => tick + 1);
+    const items = [...cat.items];
+    let problem = '';
+    let renamedProject: string | null = null;
+    for (const [key, text] of Object.entries(pending)) {
+      const index = Number(key);
+      const value = text.trim();
+      const original = cat.items[index];
+      if (original === undefined || value === original) continue;
+      if (!value) { problem = '選項不能是空白的，已改回原本的文字。要刪除選項，請按右邊的垃圾桶。'; continue; }
+      if (items.some((other, i) => i !== index && other === value)) {
+        problem = `「${cat.title}」裡已經有「${value}」了，已改回原本的文字。`;
+        continue;
+      }
+      items[index] = value;
+      if (cat.role === 'project' && projectName === original) renamedProject = value;
+    }
+    const systems = cat.itemSystems ? cat.items.map((_, i) => cat.itemSystems?.[i] ?? null) : undefined;
+    const changed = removeIndex !== undefined || items.some((item, i) => item !== cat.items[i]);
+    if (changed) {
+      const keep = (_: unknown, i: number) => i !== removeIndex;
       update(siteCategories.map((c) => c.id !== cat.id ? c : {
-        ...c, items: c.items.filter((_, i) => i !== index),
-        itemSystems: c.itemSystems?.filter((_, i) => i !== index),
+        ...c, items: items.filter(keep), itemSystems: systems?.filter(keep),
       }));
-    });
+    }
+    if (renamedProject) onSelectProject(renamedProject);
+    if (problem) notify('沒有存這個修改', problem);
+    return items;
+  };
+
+  const startEditing = (cat: SitePresetCategory) => {
+    const current = editingId ? siteCategories.find((c) => c.id === editingId) : undefined;
+    if (current && current.id !== cat.id) saveItems(current);
+    itemDraftsRef.current = {};
+    setRemoved(null);
+    setEditingId(cat.id);
+  };
+
+  const finishEditing = (cat: SitePresetCategory) => {
+    saveItems(cat);
+    setRemoved(null);
+    setEditingId(null);
+  };
+
+  /** 直接刪除，下面會出現「復原」可以放回去 */
+  const removeItem = (cat: SitePresetCategory, index: number) => {
+    const items = saveItems(cat, index);
+    setRemoved({ catId: cat.id, item: items[index], index, system: cat.itemSystems?.[index] ?? null });
+  };
+
+  const undoRemove = (cat: SitePresetCategory) => {
+    if (!removed || removed.catId !== cat.id) return;
+    if (cat.items.includes(removed.item)) {
+      notify('不用復原', `「${cat.title}」裡已經有「${removed.item}」了。`);
+      setRemoved(null);
+      return;
+    }
+    const at = Math.min(removed.index, cat.items.length);
+    const items = [...cat.items];
+    items.splice(at, 0, removed.item);
+    const systems = cat.itemSystems || removed.system
+      ? cat.items.map((_, i) => cat.itemSystems?.[i] ?? null) : undefined;
+    systems?.splice(at, 0, removed.system ?? null);
+    update(siteCategories.map((c) => c.id !== cat.id ? c : { ...c, items, itemSystems: systems }));
+    setRemoved(null);
   };
 
   const removeCategory = (cat: SitePresetCategory) => {
@@ -457,31 +533,80 @@ export function FastInputPanel({
     return null;
   };
 
-  const chip = (label: string, active: boolean, onPress: () => void, onRemove?: () => void) => (
+  const chip = (label: string, active: boolean, onPress: () => void, onLongPress?: () => void) => (
     <TouchableOpacity key={label} style={[styles.presetButton, active && styles.presetButtonActive]} onPress={onPress}
-      onLongPress={onRemove} delayLongPress={420} accessibilityRole="button" accessibilityState={{ selected: active }}
-      accessibilityHint={onRemove ? '長按可刪除' : undefined}>
+      onLongPress={onLongPress} delayLongPress={420} accessibilityRole="button" accessibilityState={{ selected: active }}
+      accessibilityHint={onLongPress ? '長按可修改或刪除選項' : undefined}>
       <Text style={[styles.presetButtonText, active && styles.presetButtonTextActive]}>{label}</Text>
     </TouchableOpacity>
   );
 
+  /** 選項最後面的「修改／刪除」按鈕 */
+  const editChip = (cat: SitePresetCategory) => (
+    <TouchableOpacity key="__edit" style={styles.editChip} onPress={() => startEditing(cat)} accessibilityRole="button"
+      accessibilityLabel={`修改或刪除${cat.title}的選項`}>
+      <Ionicons name="create-outline" size={14} color={AppTheme.textSecondary} />
+      <Text style={styles.editChipText}>修改／刪除</Text>
+    </TouchableOpacity>
+  );
+
+  /** 修改／刪除選項：每個選項一行，直接改文字，右邊垃圾桶刪除 */
+  const itemEditor = (cat: SitePresetCategory) => (
+    <View style={[styles.editBox, cat.color ? { borderColor: cat.color } : null]}>
+      <View style={styles.editHead}>
+        <Text style={styles.editTitle}>修改選項</Text>
+        <Text style={styles.editHint}>點文字直接修改，按垃圾桶刪除</Text>
+      </View>
+      {cat.items.length === 0 && <Text style={styles.floorHint}>目前沒有選項，在上面的「新增選項」輸入後按 ＋ 加入</Text>}
+      {cat.items.map((item, index) => (
+        <View key={`${index}-${item}`} style={styles.editRow}>
+          <Text style={styles.editNumber}>{index + 1}</Text>
+          <TextInput style={[styles.addInput, styles.editInput]} value={itemDraftsRef.current[index] ?? item}
+            onChangeText={(text) => setItemDraft(index, text)} onBlur={() => saveItems(cat)}
+            onSubmitEditing={() => saveItems(cat)} returnKeyType="done" maxLength={40} selectTextOnFocus={false}
+            accessibilityLabel={`修改選項 ${item}`} />
+          <TouchableOpacity style={styles.iconBtn} onPress={() => removeItem(cat, index)} accessibilityRole="button"
+            accessibilityLabel={`刪除選項 ${item}`}>
+            <Ionicons name="trash-outline" size={17} color={AppTheme.danger} />
+          </TouchableOpacity>
+        </View>
+      ))}
+      {removed?.catId === cat.id && (
+        <View style={styles.undoRow}>
+          <Text style={styles.undoText} numberOfLines={1}>已刪除「{removed.item}」</Text>
+          <TouchableOpacity style={styles.undoBtn} onPress={() => undoRemove(cat)} accessibilityRole="button"
+            accessibilityLabel={`復原 ${removed.item}`}>
+            <Ionicons name="arrow-undo" size={14} color={AppTheme.accent} />
+            <Text style={styles.titleWriteBtnText}>復原</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      <TouchableOpacity style={styles.editDone} onPress={() => finishEditing(cat)} accessibilityRole="button"
+        accessibilityLabel={`完成修改${cat.title}的選項`}>
+        <Text style={styles.editDoneText}>完成</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
   /** 各項目的內容 */
   const body = (cat: SitePresetCategory) => {
-    const remove = editable ? (index: number) => removeItem(cat, index) : undefined;
+    if (editable && editingId === cat.id && cat.kind === 'preset') return itemEditor(cat);
+    const openEditor = editable ? () => startEditing(cat) : undefined;
     if (cat.role === 'project') return (
       <View style={styles.chipRow}>
         {projectPresets.length === 0 ? <Text style={styles.floorHint}>尚無選項，在名稱右邊輸入後按 ＋ 加入</Text>
-          : projectPresets.map((name, index) => chip(name, projectName === name, () => onSelectProject(name),
-            remove && (() => remove(index))))}
+          : projectPresets.map((name) => chip(name, projectName === name, () => onSelectProject(name), openEditor))}
+        {editable && projectPresets.length > 0 && editChip(cat)}
       </View>
     );
     if (cat.role === 'building') return (
       <View style={styles.chipRow}>
         {buildingPresets.length === 0 ? <Text style={styles.floorHint}>尚無選項，在名稱右邊輸入後按 ＋ 加入</Text>
-          : buildingPresets.map((building, index) => chip(building, currentBuilding === building, () => {
+          : buildingPresets.map((building) => chip(building, currentBuilding === building, () => {
             setCurrentBuilding(building);
             write(building, cat.id);
-          }, remove && (() => remove(index))))}
+          }, openEditor))}
+        {editable && buildingPresets.length > 0 && editChip(cat)}
       </View>
     );
     if (cat.kind === 'floor') return (
@@ -569,7 +694,8 @@ export function FastInputPanel({
         )}
       </>
     );
-    return <SitePresetItemChoices category={cat} onAppend={(text) => write(text, cat.id)} onRemove={remove} />;
+    return <SitePresetItemChoices category={cat} onAppend={(text) => write(text, cat.id)} onEdit={openEditor}
+      editButton={editable && cat.items.length > 0 ? editChip(cat) : undefined} />;
   };
 
   /** 標題列：（≡ 由拖曳列提供）名稱、新增選項框、寫入等按鈕、顯示／收合、刪除 */
@@ -661,7 +787,7 @@ export function FastInputPanel({
         onContentSizeChange={(_, height) => { contentHeight.value = height; }}
       >
         {editable && (
-          <Text style={styles.listHint}>長按左邊 ≡ 拖曳排序 · 名稱右邊可直接加入選項 · 長按選項可刪除</Text>
+          <Text style={styles.listHint}>長按左邊 ≡ 拖曳排序 · 名稱右邊可加入選項 · 按「修改／刪除」整理選項</Text>
         )}
         <View style={styles.flowBlock}>{rows}</View>
         {editable && (
@@ -740,6 +866,46 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.card,
     ...siteOptionBorder,
   },
+  /** 選項最後的「修改／刪除」：虛線框，看得出是設定用的按鈕 */
+  editChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: AppTheme.borderMuted,
+  },
+  editChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
+  editBox: {
+    borderWidth: 1,
+    borderColor: AppTheme.border,
+    borderRadius: 10,
+    backgroundColor: AppTheme.inset,
+    padding: 8,
+    gap: 6,
+  },
+  editHead: { flexDirection: 'row', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
+  editTitle: { color: AppTheme.text, fontSize: 13, fontWeight: '700' },
+  editHint: { color: AppTheme.textMuted, fontSize: 12 },
+  editRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  editNumber: { width: 18, textAlign: 'right', color: AppTheme.textDim, fontSize: 12, fontVariant: ['tabular-nums'] },
+  editInput: { height: 38, fontSize: 14, backgroundColor: AppTheme.card },
+  undoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: AppTheme.card,
+  },
+  undoText: { flex: 1, color: AppTheme.textSecondary, fontSize: 12 },
+  undoBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 30, paddingHorizontal: 8 },
+  editDone: { ...AppStyles.primaryButton, minHeight: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  editDoneText: { ...AppStyles.primaryButtonText, fontSize: 14 },
   newCategoryRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
   newCategoryInput: { height: 38 },
   /** 標題列右側寫入：次要按鈕（深灰底＋灰框＋黃字） */

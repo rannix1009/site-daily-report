@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppStyles } from '@/constants/app-styles';
 import { AppTheme as c } from '@/constants/app-theme';
@@ -72,18 +72,20 @@ function Field({ label, value, numeric, onChange, onFocus }: {
   </View>;
 }
 
-export function SitePresetItemChoices({ category, onAppend, onRemove }: {
+export function SitePresetItemChoices({ category, onAppend, onEdit, editButton }: {
   category: SitePresetCategory;
   onAppend: (text: string) => void;
-  /** 有給時，長按選項可刪除（快速輸入頁） */
-  onRemove?: (index: number) => void;
+  /** 有給時，長按選項會打開「修改／刪除」（快速輸入頁） */
+  onEdit?: () => void;
+  /** 放在選項最後面的按鈕（快速輸入頁的「修改／刪除」） */
+  editButton?: ReactNode;
 }) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [draft, setDraft] = useState<PresetItemSystem | null>(null);
   const label = activeIndex === null ? '' : category.items[activeIndex] ?? '';
   const preview = label && draft ? formatPresetItem(label, draft) : '';
   if (!category.items.length) {
-    return <Text style={styles.hint}>{onRemove ? '尚無選項，在名稱右邊輸入後按 ＋ 加入' : '尚無選項'}</Text>;
+    return <Text style={styles.hint}>{onEdit ? '尚無選項，在名稱右邊輸入後按 ＋ 加入' : '尚無選項'}</Text>;
   }
   return <View style={styles.fields}>
     <View style={styles.items}>
@@ -92,8 +94,8 @@ export function SitePresetItemChoices({ category, onAppend, onRemove }: {
         return <Pressable key={`${item}-${index}`} accessibilityRole="button"
           accessibilityLabel={system ? `${item}，${presetItemKindLabels[system.kind]}` : item}
           accessibilityState={system ? { expanded: activeIndex === index } : undefined}
-          accessibilityHint={onRemove ? '長按可刪除' : undefined}
-          onLongPress={onRemove ? () => onRemove(index) : undefined} delayLongPress={420}
+          accessibilityHint={onEdit ? '長按可修改或刪除選項' : undefined}
+          onLongPress={onEdit} delayLongPress={420}
           onPress={() => {
             if (!system) { onAppend(item); return; }
             if (activeIndex === index) { setActiveIndex(null); setDraft(null); return; }
@@ -104,6 +106,7 @@ export function SitePresetItemChoices({ category, onAppend, onRemove }: {
           <Text style={styles.choiceText}>{item}</Text>
         </Pressable>;
       })}
+      {editButton}
     </View>
     {Boolean(label) && draft && <View style={styles.panel}>
       <Text style={styles.title}>{label}</Text>
