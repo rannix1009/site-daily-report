@@ -115,8 +115,50 @@
   function setDirty(next) {
     dirty = next;
     reportState();
+    keepRecovery();
   }
   const confirmDiscard = () => ask('confirmDiscard').then(Boolean, () => false);
+
+  /* iOS may close this page while the app is in the background, to free memory. The app keeps a copy of the open
+     form — the fields, what has been filled in and, for a form not saved yet, its PDF — and reopens the page with it,
+     so nothing is lost. The copy is sent a moment after each change and right away when the app goes to the background. */
+  const recovery = window.pdfEditorRecovery;
+  delete window.pdfEditorRecovery;
+  let recoveryTimer, sentSource = '';
+  const draftCopy = draft => ({ template: draft.template, pageIndex: draft.pageIndex, values: draft.values,
+    completed: [...draft.completed], dateOverrides: [...draft.dateOverrides] });
+  function recoveryState() {
+    if (mode === 'library' || !template || !pdf) return { mode: 'library' };
+    const state = { mode, persisted: Boolean(persisted), dirty: Boolean(dirty), ...draftCopy({ template, pageIndex, values,
+      completed, dateOverrides }), fillDraft: fillDraft ? draftCopy(fillDraft) : null };
+    // The PDF itself goes once per form, and only while the form has not been saved (a saved one is reopened by id).
+    if (!persisted && sentSource !== source) { state.source = source; sentSource = source; }
+    return state;
+  }
+  function keepRecovery(now = false) {
+    clearTimeout(recoveryTimer);
+    const send = () => {
+      if (busy && !now) { recoveryTimer = setTimeout(send, 1200); return; }
+      void ask('recovery', recoveryState()).catch(() => { sentSource = ''; });
+    };
+    if (now) send();
+    else recoveryTimer = setTimeout(send, 1200);
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') keepRecovery(true); });
+  const draftFrom = copy => copy && { template: copy.template, pageIndex: copy.pageIndex || 0, values: copy.values || {},
+    completed: new Set(copy.completed || []), dateOverrides: new Map(copy.dateOverrides || []) };
+  // Reopens the form exactly as it was: same page, same mode, the unsaved changes and the filled-in values.
+  async function restore(saved) {
+    const data = saved.source ? { source: saved.source } : await ask('load', { id: saved.template.id });
+    await useSource(data.source);
+    template = saved.template;
+    fillDraft = draftFrom(saved.fillDraft) || undefined;
+    if (fillDraft) $('editor-back').textContent = '返回填寫';
+    await switchDocument(saved.mode === 'filler' ? 'filler' : 'editor', !saved.persisted, draftFrom(saved));
+    setDirty(Boolean(saved.dirty));
+    status('剛才切到其他 App 時，手機暫時關閉了這個畫面，已恢復到離開前的內容' +
+      (saved.dirty ? '。修改還沒儲存，記得按「儲存範本」。' : '。'));
+  }
 
   function bytes(base64) {
     if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(base64);
@@ -188,6 +230,7 @@
     for (const id of ['library', 'editor', 'filler']) $(id).hidden = id !== mode;
     window.scrollTo(0, 0);
     reportState();
+    keepRecovery();
   }
   async function work(action, waiting) {
     if (busy) return;
@@ -1655,6 +1698,7 @@
   function updateFillProgress() {
     const total = completions.size;
     $('fill-progress').textContent = total > 0 ? '已完成 ' + completed.size + ' / ' + total + ' 個可填寫欄位' : '';
+    keepRecovery();   // values typed in and fields marked done are kept too
   }
 
   async function saveQuickValues(field, items) {
@@ -1978,5 +2022,6 @@
     status('PDF 已產生。');
   }, '正在產生 PDF…');
 
-  if (initialSelection) open(initialSelection.id, initialSelection.mode);
+  if (recovery?.template) void work(() => restore(recovery), '正在恢復剛才的表單…');
+  else if (initialSelection) open(initialSelection.id, initialSelection.mode);
 })();

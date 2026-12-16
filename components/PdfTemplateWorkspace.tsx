@@ -81,6 +81,7 @@ async function assetText(source: number) {
 type BridgePart = { id: string; action: string; index: number; total: number; body: string };
 type BridgePayload = {
   id?: string; kind?: string; source?: string; template?: unknown; name?: string; dirty?: boolean; focused?: boolean;
+  mode?: string; persisted?: boolean; [key: string]: unknown;
 };
 export type PdfTemplateSelection = { id: string; mode: 'editor' | 'filler' };
 
@@ -95,10 +96,16 @@ export default function PdfTemplateWorkspace({ onBack, selection }: {
   const [retry, setRetry] = useState(0);
   // Mirrors the editor page: unsaved edits, and whether the form is in full-screen edit mode (not the preview).
   const editorState = useRef({ dirty: false, focused: false });
+  /* iOS can close the editor page while the app is in the background (to free memory), leaving only the title bar.
+     The page keeps a copy of the open form here; when its page is closed, it is reopened from that copy. */
+  const recovery = useRef<{ state: Record<string, unknown>; source?: string } | null>(null);
+  const [revived, setRevived] = useState<{ html: string; generation: number } | null>(null);
   useEffect(() => {
     let active = true;
     setError('');
     editorState.current = { dirty: false, focused: false };
+    recovery.current = null;
+    setRevived(null);
     Promise.all([markup, editorCode, pdfjs, worker, pdflib, resources, officeCode, sheetReader, wordReader,
       zipReader].map(assetText))
       .then(([page, code, renderer, rendererWorker, writer, binaryResources, office, sheets, word, zip]) => {
@@ -129,6 +136,14 @@ export default function PdfTemplateWorkspace({ onBack, selection }: {
     if (action === 'exit') { onBack(); return null; }
     if (action === 'state') {
       editorState.current = { dirty: data.dirty === true, focused: data.focused === true };
+      return null;
+    }
+    if (action === 'recovery') {
+      // The form list, or nothing open: nothing to bring back. A saved form's PDF is reloaded by id, so it is not kept.
+      if (data.mode !== 'editor' && data.mode !== 'filler') { recovery.current = null; return null; }
+      const { source, ...state } = data;
+      recovery.current = { state, source: typeof source === 'string' ? source
+        : state.persisted ? undefined : recovery.current?.source };
       return null;
     }
     if (action === 'confirmDiscard') return confirmDiscard();
@@ -231,6 +246,19 @@ export default function PdfTemplateWorkspace({ onBack, selection }: {
     return () => subscription.remove();
   }, [goBack]);
 
+  /* The page was closed by the system (iOS while in the background, or Android when memory ran low): open a new one,
+     handing it the copy of the form so it continues where the user left off. */
+  const revive = useCallback(() => {
+    if (!html) return;
+    pending.current.clear();
+    editorState.current = { ...editorState.current, focused: false };
+    const saved = recovery.current;
+    const restored = saved ? html.replace('<script>window.pdfEditorAssets=', () => '<script>window.pdfEditorRecovery=' +
+      JSON.stringify({ ...saved.state, source: saved.source }).replace(/</g, '\\u003c') + ';window.pdfEditorAssets=') : html;
+    setRevived(current => ({ html: restored, generation: (current?.generation ?? 0) + 1 }));
+  }, [html]);
+  const page = revived?.html ?? html;
+
   return <IosScreen>
     <IosNavBar title="表單範本" showHome={false}
       leftExtra={<IosNavBackButton accessibilityLabel="返回自訂表單" onPress={goBack} />} />
@@ -241,9 +269,11 @@ export default function PdfTemplateWorkspace({ onBack, selection }: {
       : Platform.OS === 'web' ? <View style={styles.fill}>{React.createElement('iframe', {
         title: 'PDF 範本編輯器', ref: frame, sandbox: 'allow-scripts allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox',
         srcDoc: html, style: { border: 0, flex: 1, width: '100%', minHeight: 0, backgroundColor: AppTheme.bg },
-      })}</View> : <WebView ref={webview} source={{ html, baseUrl: editorBaseUrl }} style={styles.fill}
+      })}</View> : <WebView key={revived?.generation ?? 0} ref={webview} source={{ html: page, baseUrl: editorBaseUrl }}
+        style={styles.fill}
         originWhitelist={['about:blank', 'https://localhost']} onShouldStartLoadWithRequest={request =>
           request.url === editorBaseUrl || request.url === 'about:blank'}
+        onContentProcessDidTerminate={revive} onRenderProcessGone={revive}
         javaScriptEnabled onMessage={event => onPart(event.nativeEvent.data)} />}
   </IosScreen>;
 }

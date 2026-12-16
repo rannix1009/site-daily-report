@@ -93,6 +93,11 @@ function removeEditableItem(category: EditableCategory, index: number): Editable
  * 長按把手才啟動，拖曳座標與邊緣自動捲動皆留在 UI thread。
  * React 只在開始／結束各更新一次，放手時才真正交換陣列位置。
  */
+/** 不是選項清單的系統項目（只能改名、排序） */
+const CONTROL_LABELS: Record<string, string> = {
+  floor: '樓層控件', materialCode: '材料編號控件', time: '時間控件', progress: '完成進度控件',
+};
+
 export function DraggableSettingsRow({
   index,
   count,
@@ -949,7 +954,7 @@ export function SitePresetsSettingsModal({
               </Text>
 
               {sorted.map((cat, index) => {
-                if (cat.kind === 'floor' || cat.kind === 'materialCode') {
+                if (cat.kind !== 'preset') {
                   return (
                     <DraggableSettingsRow
                       key={cat.id}
@@ -978,7 +983,7 @@ export function SitePresetsSettingsModal({
                           onFocus={scrollInputIntoView}
                         />
                         <Text style={styles.settingsGroupCount} numberOfLines={1}>
-                          {cat.kind === 'floor' ? '樓層控件' : '材料編號控件'} · 系統
+                          {CONTROL_LABELS[cat.kind] ?? '控件'} · 系統
                         </Text>
                       </View>
                     </DraggableSettingsRow>

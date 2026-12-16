@@ -72,15 +72,19 @@ function Field({ label, value, numeric, onChange, onFocus }: {
   </View>;
 }
 
-export function SitePresetItemChoices({ category, onAppend }: {
+export function SitePresetItemChoices({ category, onAppend, onRemove }: {
   category: SitePresetCategory;
   onAppend: (text: string) => void;
+  /** 有給時，長按選項可刪除（快速輸入頁） */
+  onRemove?: (index: number) => void;
 }) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [draft, setDraft] = useState<PresetItemSystem | null>(null);
   const label = activeIndex === null ? '' : category.items[activeIndex] ?? '';
   const preview = label && draft ? formatPresetItem(label, draft) : '';
-  if (!category.items.length) return <Text style={styles.hint}>尚無選項</Text>;
+  if (!category.items.length) {
+    return <Text style={styles.hint}>{onRemove ? '尚無選項，在名稱右邊輸入後按 ＋ 加入' : '尚無選項'}</Text>;
+  }
   return <View style={styles.fields}>
     <View style={styles.items}>
       {category.items.map((item, index) => {
@@ -88,6 +92,8 @@ export function SitePresetItemChoices({ category, onAppend }: {
         return <Pressable key={`${item}-${index}`} accessibilityRole="button"
           accessibilityLabel={system ? `${item}，${presetItemKindLabels[system.kind]}` : item}
           accessibilityState={system ? { expanded: activeIndex === index } : undefined}
+          accessibilityHint={onRemove ? '長按可刪除' : undefined}
+          onLongPress={onRemove ? () => onRemove(index) : undefined} delayLongPress={420}
           onPress={() => {
             if (!system) { onAppend(item); return; }
             if (activeIndex === index) { setActiveIndex(null); setDraft(null); return; }
@@ -99,7 +105,7 @@ export function SitePresetItemChoices({ category, onAppend }: {
         </Pressable>;
       })}
     </View>
-    {label && draft && <View style={styles.panel}>
+    {Boolean(label) && draft && <View style={styles.panel}>
       <Text style={styles.title}>{label}</Text>
       <SitePresetItemFields value={draft} onChange={setDraft} />
       <Text style={styles.hint}>{preview || (draft.kind === 'number' ? '輸入編號後即可寫入'

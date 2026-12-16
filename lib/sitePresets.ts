@@ -48,8 +48,8 @@ export type SitePresetCategory = {
   visible: boolean;
   /** 系統類：不可刪除，可改名／排序／隱藏 */
   system: boolean;
-  /** preset = 詞 chips；floor = 快速輸入樓層控件；materialCode = 材料編號控件 */
-  kind: 'preset' | 'floor' | 'materialCode';
+  /** preset = 詞 chips；floor = 快速輸入樓層控件；materialCode = 材料編號控件；progress = 完成進度；time = 時間（時、分） */
+  kind: 'preset' | 'floor' | 'materialCode' | 'progress' | 'time';
   /** 語意角色，供各頁對應（棟別前綴等） */
   role: PresetRole;
   /** 待辦標籤色等 */
@@ -273,6 +273,43 @@ export function ensureEmbedTypeCategory(cats: SitePresetCategory[]): SitePresetC
   return list.map((category, order) => ({ ...category, order }));
 }
 
+/** 快速輸入的必要項目：樓層、時間、完成進度、材料編號（不能刪除） */
+export const REQUIRED_CATEGORY_KINDS = ['floor', 'time', 'progress', 'materialCode'] as const;
+export function isRequiredCategory(category: Pick<SitePresetCategory, 'kind'>): boolean {
+  return (REQUIRED_CATEGORY_KINDS as readonly string[]).includes(category.kind);
+}
+
+/** MJ- / PMJ- 埋件編號（快速輸入不顯示；相機回報仍保留） */
+export function isEmbedTypeCategory(category: Pick<SitePresetCategory, 'id' | 'role'>): boolean {
+  return category.role === 'embedType' || category.role === 'mjType' || category.role === 'pmjType' ||
+    category.id === 'embedType' || category.id === 'mjType' || category.id === 'pmjType';
+}
+
+/**
+ * 確保有「時間」與「完成進度」兩個控件分類（舊資料沒有）。
+ * 時間放在樓層前面，完成進度放最後（與以前固定在最下方的位置一致）。回傳 added 表示有補上、需要寫回。
+ */
+export function ensureControlCategories(cats: SitePresetCategory[]): { categories: SitePresetCategory[]; added: boolean } {
+  const list = sortCategories(cats);
+  let added = false;
+  if (!list.some((c) => c.kind === 'time' || c.id === 'time')) {
+    const floorIdx = list.findIndex((c) => c.kind === 'floor' || c.id === 'floor');
+    list.splice(floorIdx >= 0 ? floorIdx : list.length, 0, {
+      id: 'time', title: '時間', items: [], order: 0, visible: true, system: true, kind: 'time', role: null,
+      color: DEFAULT_COLORS[6 % DEFAULT_COLORS.length],
+    });
+    added = true;
+  }
+  if (!list.some((c) => c.kind === 'progress' || c.id === 'progress')) {
+    list.push({
+      id: 'progress', title: '完成進度', items: [], order: 0, visible: true, system: true, kind: 'progress', role: null,
+      color: DEFAULT_COLORS[5 % DEFAULT_COLORS.length],
+    });
+    added = true;
+  }
+  return { categories: list.map((category, order) => ({ ...category, order })), added };
+}
+
 /** 確保舊資料也有系統「材料編號」分類 */
 export function ensureMaterialCodeCategory(cats: SitePresetCategory[]): SitePresetCategory[] {
   if (cats.some((c) => c.role === 'materialCode' || c.id === 'materialCode')) {
@@ -456,12 +493,14 @@ function parseJsonArray(raw: string | null): string[] | null {
 function normalizeCategory(raw: any, index: number): SitePresetCategory | null {
   if (!raw || typeof raw !== 'object') return null;
   const id = String(raw.id || `cat_${index}_${Date.now()}`);
-  const kind =
+  const kind: SitePresetCategory['kind'] =
     raw.kind === 'floor' || raw.type === 'floor'
       ? 'floor'
       : raw.kind === 'materialCode' || raw.id === 'materialCode'
         ? 'materialCode'
-        : 'preset';
+        : raw.kind === 'progress' ? 'progress'
+          : raw.kind === 'time' ? 'time'
+            : 'preset';
   let role: PresetRole = raw.role ?? null;
   if (!role && raw.system !== false) {
     if (
@@ -494,6 +533,8 @@ function normalizeCategory(raw: any, index: number): SitePresetCategory | null {
           'embedType',
           'embedtype',
           'materialCode',
+          'time',
+          'progress',
         ].includes(id);
 
   const items = Array.isArray(raw.items) ? raw.items.map(String) : Array.isArray(raw.options) ? raw.options.map(String) : [];
@@ -642,9 +683,10 @@ export async function loadSitePresets(): Promise<SitePresetCategory[]> {
           .map((c, i) => normalizeCategory(c, i))
           .filter(Boolean) as SitePresetCategory[];
         const withEmbed = ensureEmbedTypeCategory(reindexOrders(normalized));
-        const finalCats = ensureMaterialCodeCategory(withEmbed);
-        // 若剛補上 embedType，靜默寫回
-        if (!normalized.some((c) => c.id === 'mjType' || c.role === 'mjType')) {
+        const controls = ensureControlCategories(ensureMaterialCodeCategory(withEmbed));
+        const finalCats = controls.categories;
+        // 若剛補上 embedType、時間或完成進度，靜默寫回
+        if (controls.added || !normalized.some((c) => c.id === 'mjType' || c.role === 'mjType')) {
           saveSitePresets(finalCats).catch(() => {});
         }
         return finalCats;
@@ -656,7 +698,7 @@ export async function loadSitePresets(): Promise<SitePresetCategory[]> {
 
   const migrated = await migrateFromLegacy();
   const withEmbed = ensureEmbedTypeCategory(migrated);
-  const finalCats = ensureMaterialCodeCategory(withEmbed);
+  const finalCats = ensureControlCategories(ensureMaterialCodeCategory(withEmbed)).categories;
   await saveSitePresets(finalCats);
   return finalCats;
 }
@@ -713,6 +755,7 @@ export async function saveSitePresets(categories: SitePresetCategory[]): Promise
     id: c.id,
     title: c.title,
     type: c.kind === 'floor' ? 'floor' : 'preset',
+    kind: c.kind,
     items: c.items,
     visible: c.visible,
     system: c.system,

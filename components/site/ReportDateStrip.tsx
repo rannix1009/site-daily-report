@@ -38,6 +38,11 @@ export type ReportDateStripProps = {
   /** collapsible 時的預設是否收起 */
   defaultCollapsed?: boolean;
   collapsedCaption?: string;
+  /** 由外部控制是否收起（例如記住使用者上次的選擇）；有給時 defaultCollapsed 不作用 */
+  collapsed?: boolean;
+  onCollapsedChange?: (collapsed: boolean) => void;
+  /** 精簡版：星期與日期數字較小、上下間距較窄（快速輸入用） */
+  compact?: boolean;
 };
 
 function parseDateStr(dateStr: string): Date {
@@ -144,6 +149,9 @@ function ReportDateStripInner({
   collapsible = false,
   defaultCollapsed = false,
   collapsedCaption = '回報日期',
+  collapsed: collapsedProp,
+  onCollapsedChange,
+  compact = false,
 }: ReportDateStripProps) {
   const anchor = selectedDate || getLocalDateString(new Date());
   const pager = useRef<DatePagerHandle>(null);
@@ -151,7 +159,8 @@ function ReportDateStripInner({
     getMondayOfWeek(parseDateStr(anchor))
   );
   const [showCalendar, setShowCalendar] = useState(false);
-  const [collapsed, setCollapsed] = useState(defaultCollapsed);
+  const [collapsedState, setCollapsedState] = useState(defaultCollapsed);
+  const collapsed = collapsedProp ?? collapsedState;
 
   // 外部選日變更時，對齊到該週週一
   useEffect(() => {
@@ -175,8 +184,9 @@ function ReportDateStripInner({
   );
 
   const toggleCollapsed = useCallback(() => {
-    setCollapsed((v) => !v);
-  }, []);
+    setCollapsedState(!collapsed);
+    onCollapsedChange?.(!collapsed);
+  }, [collapsed, onCollapsedChange]);
 
   // ── 收起：精簡列（目前日期 + 月曆 + 展開） ──
   if (collapsible && collapsed) {
@@ -206,7 +216,7 @@ function ReportDateStripInner({
 
           <TouchableOpacity
             onPress={toggleCollapsed}
-            style={[styles.collapseToggleBtn, { borderColor: accentColor }]}
+            style={[styles.collapseToggleBtn, compact && styles.collapseToggleCompact, { borderColor: accentColor }]}
             accessibilityLabel="展開日期選擇"
             accessibilityState={{ expanded: false }}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -229,8 +239,8 @@ function ReportDateStripInner({
 
   // ── 展開（或非 collapsible）：完整週曆 ──
   return (
-    <View style={styles.container}>
-      <View style={styles.headerRow}>
+    <View style={[styles.container, compact && styles.containerCompact]}>
+      <View style={[styles.headerRow, compact && styles.headerRowCompact]}>
         <TouchableOpacity
           onPress={() => pager.current?.move(-1)}
           style={styles.weekNavBtn}
@@ -263,7 +273,7 @@ function ReportDateStripInner({
         {collapsible ? (
           <TouchableOpacity
             onPress={toggleCollapsed}
-            style={[styles.collapseToggleBtn, { borderColor: accentColor }]}
+            style={[styles.collapseToggleBtn, compact && styles.collapseToggleCompact, { borderColor: accentColor }]}
             accessibilityLabel="收起日期選擇"
             accessibilityState={{ expanded: true }}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -287,16 +297,18 @@ function ReportDateStripInner({
               accessibilityLabel={dateStr}
               accessibilityState={{ selected: isSelected }}
             >
-              <Text style={styles.dayOfWeekText}>{getDayOfWeekStr(d)}</Text>
+              <Text style={[styles.dayOfWeekText, compact && styles.dayOfWeekTextCompact]}>{getDayOfWeekStr(d)}</Text>
               <View
                 style={[
                   styles.dayCircle,
+                  compact && styles.dayCircleCompact,
                   isSelected && { backgroundColor: accentColor },
                 ]}
               >
                 <Text
                   style={[
                     styles.dayNumberText,
+                    compact && styles.dayNumberTextCompact,
                     isSelected && { color: contrastingTextOn(accentColor, AppTheme.textOnPrimary) },
                     !isSelected && isToday && { color: accentColor },
                   ]}
@@ -445,6 +457,13 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: AppTheme.textSecondary,
   },
+  // 精簡版：數字一列從約 80 縮到約 52 高，數字不再顯得又高又空
+  containerCompact: { paddingBottom: 6 },
+  collapseToggleCompact: { minHeight: 32, paddingVertical: 3 },
+  headerRowCompact: { marginBottom: 2 },
+  dayOfWeekTextCompact: { fontSize: 11, marginBottom: 2 },
+  dayCircleCompact: { width: 30, maxWidth: 30, height: 30, aspectRatio: undefined, borderRadius: 15 },
+  dayNumberTextCompact: { fontSize: 15, lineHeight: 18, fontVariant: ['tabular-nums'] },
   fullDateDisplay: {
     fontSize: 15,
     fontWeight: '500',

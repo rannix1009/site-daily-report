@@ -1,8 +1,8 @@
 import { siteOptionBorder } from '@/components/site/siteOptionBorders';
 import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 /**
- * 快速輸入：支援【相機標註】共用詞庫、表單自訂詞庫的預設值設定系統
- * 底部列為防呆預覽 + 複製／傳 LINE
+ * 快速輸入：和【相機回報】共用工地詞庫，項目的排序、新增選項、刪除都直接在畫面上做。
+ * 右上角設定：日期的連接符號、固定排在最前面的項目。底部列為預覽 + 複製／傳 LINE。
  */
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -26,17 +26,21 @@ import {
   IosScreen,
   useIosBottomInset,
 } from '@/components/ios/IosNavBar';
-import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsModal';
 import { FastInputPanel } from '@/components/FastInputPanel';
+import { FastInputSettingsSheet } from '@/components/FastInputSettingsSheet';
 import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { useLocalToday } from '@/hooks/use-local-today';
 import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
+import { PROJECT_NAME_KEY, loadSiteInputPrefs } from '@/lib/siteInputPrefs';
 import {
-  PROJECT_NAME_KEY,
-  loadSiteInputPrefs,
-  type SiteInputPrefs,
-} from '@/lib/siteInputPrefs';
+  DEFAULT_FAST_INPUT_SETTINGS,
+  loadFastInputSettings,
+  placeText,
+  saveFastInputSettings,
+  type FastInputSettings,
+  type PinnedPart,
+} from '@/lib/fastInputLayout';
 import {
   loadSitePresets,
   saveSitePresets,
@@ -48,7 +52,14 @@ const FAST_INPUT_DRAFT_KEY = 'fastInputDraft_v1';
 type FastInputDraft = {
   reportDate?: string;
   textContent?: string;
+  /** 開頭由固定項目組成的那幾段（讓之後輸入的固定項目能插到對的位置） */
+  pinnedParts?: PinnedPart[];
 };
+
+type UndoStep = { text: string; parts: PinnedPart[] };
+
+const isPinnedParts = (value: unknown): value is PinnedPart[] => Array.isArray(value) &&
+  value.every((part) => part && typeof part.source === 'string' && typeof part.text === 'string');
 
 export default function FastInputScreen() {
   const bottomInset = useIosBottomInset(8);
@@ -59,16 +70,15 @@ export default function FastInputScreen() {
   const [projectName, setProjectName] = useState('未知');
   const [textContent, setTextContent] = useState('');
   
-  // Settings
-  const [rememberLastFloor, setRememberLastFloor] = useState(true);
   const [defaultFloor, setDefaultFloor] = useState('12');
-  
-  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [layout, setLayout] = useState<FastInputSettings>(DEFAULT_FAST_INPUT_SETTINGS);
+  const [showSettings, setShowSettings] = useState(false);
+  const partsRef = useRef<PinnedPart[]>([]);
   const [siteCategories, setSiteCategories] = useState<SitePresetCategory[]>([]);
   const [draftLoaded, setDraftLoaded] = useState(false);
   const hydratedRef = useRef(false);
 
-  const undoStackRef = useRef<string[]>([]);
+  const undoStackRef = useRef<UndoStep[]>([]);
   const [canUndo, setCanUndo] = useState(false);
   const applyingUndoRef = useRef(false);
   const textContentRef = useRef('');
@@ -81,8 +91,8 @@ export default function FastInputScreen() {
     if (applyingUndoRef.current) return;
     const s = textContentRef.current;
     const last = undoStackRef.current[undoStackRef.current.length - 1];
-    if (last === s) return;
-    undoStackRef.current = [...undoStackRef.current.slice(-29), s];
+    if (last?.text === s) return;
+    undoStackRef.current = [...undoStackRef.current.slice(-29), { text: s, parts: partsRef.current }];
     setCanUndo(true);
   }, []);
 
@@ -94,7 +104,9 @@ export default function FastInputScreen() {
     setCanUndo(undoStackRef.current.length > 0);
 
     applyingUndoRef.current = true;
-    setTextContent(prev);
+    partsRef.current = prev.parts;
+    textContentRef.current = prev.text;
+    setTextContent(prev.text);
     requestAnimationFrame(() => {
       applyingUndoRef.current = false;
     });
@@ -105,22 +117,24 @@ export default function FastInputScreen() {
     let cancelled = false;
     (async () => {
       try {
-        const [cats, prefs, draftRaw] = await Promise.all([
+        const [cats, prefs, draftRaw, settings] = await Promise.all([
           loadSitePresets(),
           loadSiteInputPrefs(),
           AsyncStorage.getItem(FAST_INPUT_DRAFT_KEY),
+          loadFastInputSettings(),
         ]);
         if (cancelled) return;
         setSiteCategories(cats);
         setProjectName(prefs.projectName);
-        setRememberLastFloor(prefs.rememberLastFloor);
         setDefaultFloor(prefs.defaultFloor || '12');
+        setLayout(settings);
         if (draftRaw) {
           const draft = JSON.parse(draftRaw) as FastInputDraft;
           if (!draft || typeof draft !== 'object' || Array.isArray(draft) || typeof draft.textContent !== 'string') {
             throw new Error('快速輸入草稿格式無法辨識');
           }
           if (typeof draft.textContent === 'string') setTextContent(draft.textContent);
+          if (isPinnedParts(draft.pinnedParts)) partsRef.current = draft.pinnedParts;
         }
         hydratedRef.current = true;
         setDraftLoaded(true);
@@ -163,7 +177,7 @@ export default function FastInputScreen() {
   useEffect(() => {
     if (!draftLoaded) return;
     const timer = setTimeout(() => {
-      const draft: FastInputDraft = { reportDate, textContent };
+      const draft: FastInputDraft = { reportDate, textContent, pinnedParts: textContent ? partsRef.current : [] };
       AsyncStorage.setItem(FAST_INPUT_DRAFT_KEY, JSON.stringify(draft)).catch((error) => {
         console.log('儲存快速輸入草稿失敗', error);
       });
@@ -183,18 +197,27 @@ export default function FastInputScreen() {
     });
   }, []);
 
-  /** 埋件代碼加入／刪除等：即時更新並持久化（MJ / PMJ 清單互不影響） */
+  /** 畫面上加入／刪除選項、刪除項目、拖曳排序：即時更新並存起來（全站共用） */
   const handleUpdateCategories = useCallback((next: SitePresetCategory[]) => {
     setSiteCategories(next);
-    saveSitePresets(next).catch((e) => console.log('save embed codes fail', e));
+    saveSitePresets(next).catch((e) => console.log('save site presets fail', e));
   }, []);
 
-  const handleAppend = useCallback((phrase: string) => {
-    const p = phrase.trim();
-    if (!p) return;
+  const updateLayout = useCallback((next: FastInputSettings) => {
+    setLayout(next);
+    saveFastInputSettings(next).catch((e) => console.log('save fast input settings fail', e));
+  }, []);
+
+  /** 點選的文字放進輸入框：固定的項目排在最前面（依設定的順序），其他接在後面 */
+  const handleAppend = useCallback((phrase: string, source?: string) => {
+    if (!phrase.trim()) return;
     if (!applyingUndoRef.current) pushUndo();
-    setTextContent((prev) => (prev ? prev + ' ' + p : p));
-  }, [pushUndo]);
+    const current = textContentRef.current;
+    const next = placeText(current, current ? partsRef.current : [], phrase, source, layout.pinned);
+    partsRef.current = next.parts;
+    textContentRef.current = next.text;
+    setTextContent(next.text);
+  }, [layout.pinned, pushUndo]);
 
   const handleCopyToLine = async () => {
     const body = textContent.trim();
@@ -214,35 +237,14 @@ export default function FastInputScreen() {
     }
   };
 
-  const handleSaveSettings = async ({
-    categories,
-    prefs,
-  }: {
-    categories: SitePresetCategory[];
-    prefs: SiteInputPrefs;
-  }) => {
-    const applied = categories.map((c) => ({
-      ...c,
-      items: [...c.items],
-      visible: c.visible === false ? false : true,
-    }));
-    await saveSitePresets(applied);
-    setSiteCategories(applied);
-
-    setProjectName(prefs.projectName);
-    setRememberLastFloor(prefs.rememberLastFloor);
-    setDefaultFloor(prefs.defaultFloor || '12');
-    setShowSettingsModal(false);
-  };
-
   return (
     <IosScreen>
       <IosNavBar
         title="快速輸入"
         right={
           <IosNavIconButton
-            accessibilityLabel="設定預設值"
-            onPress={() => setShowSettingsModal(true)}
+            accessibilityLabel="快速輸入設定"
+            onPress={() => setShowSettings(true)}
           >
             <Ionicons name="settings-outline" size={22} color={AppTheme.accentSoft} />
           </IosNavIconButton>
@@ -261,7 +263,10 @@ export default function FastInputScreen() {
         projectName={projectName}
         onSelectProject={setProjectName}
         defaultFloor={defaultFloor}
-        rememberLastFloor={rememberLastFloor}
+        editable
+        dateSeparator={layout.dateSeparator}
+        dateCollapsed={layout.dateCollapsed}
+        onDateCollapsedChange={(dateCollapsed) => updateLayout({ ...layout, dateCollapsed })}
       />
 
         <View style={[styles.bottomDockedContainer, { paddingBottom: dockPadding }]}>
@@ -271,6 +276,8 @@ export default function FastInputScreen() {
               value={textContent}
               onChangeText={(txt) => {
                 if (!applyingUndoRef.current) pushUndo();
+                if (!txt) partsRef.current = [];
+                textContentRef.current = txt;
                 setTextContent(txt);
               }}
               placeholder="預覽結果..."
@@ -304,18 +311,13 @@ export default function FastInputScreen() {
         </View>
       </KeyboardAvoidingView>
 
-      {showSettingsModal && (
-        <SitePresetsSettingsModal
-          visible={showSettingsModal}
-          onClose={() => setShowSettingsModal(false)}
-          initialCategories={siteCategories}
-          initialPrefs={{
-            projectName,
-            preferredBuilding: '',
-            rememberLastFloor,
-            defaultFloor,
-          }}
-          onSave={handleSaveSettings}
+      {showSettings && (
+        <FastInputSettingsSheet
+          visible={showSettings}
+          onClose={() => setShowSettings(false)}
+          categories={siteCategories}
+          settings={layout}
+          onChange={updateLayout}
         />
       )}
     </IosScreen>
