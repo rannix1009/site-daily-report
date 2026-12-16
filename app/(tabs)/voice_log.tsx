@@ -14,6 +14,11 @@ import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ENTRY_COMPOSER_DOCK_HEIGHT, EntryComposerSheet, type EntryComposerHandle, type EntryCreationMode } from '@/components/site/EntryComposerSheet';
 import { EntryCreateFields } from '@/components/site/EntryCreateFields';
+import { VendorFilterSheet } from '@/components/site/EntryVendorField';
+import {
+  checkVendorName, findTimeInText, findVendorsInText, formatMemoTime, isMemoTime, MEMO_VENDOR_DEFAULTS,
+  normalizeVendorList, replaceTimestampTime,
+} from '@/lib/memoDetails';
 import { EntryFastInputModal } from '@/components/site/EntryFastInputModal';
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
@@ -74,6 +79,7 @@ import {
   compactCameraReportText,
   compactMaterialIssueText,
   editVoiceMemo,
+  VOICE_LOG_VENDORS_STORAGE_KEY,
   VOICE_LOGS_STORAGE_KEY,
   type VoiceLogRecord,
 } from '@/lib/voiceLogStorage';
@@ -173,13 +179,17 @@ export default function VoiceLogScreen() {
     const ids = viewableItems.map(token => token.item.id);
     setVisibleCardIds(previous => ids.length === previous.size && ids.every(id => previous.has(id)) ? previous : new Set(ids));
   }).current;
-  const [editDraft, setEditDraft] = useState<(EntryEditValues & { id: string; date: string; tags: string[]; photoUris: string[] }) | null>(null);
+  const [editDraft, setEditDraft] = useState<(EntryEditValues & {
+    id: string; date: string; eventTime: string | null; tags: string[]; vendors: string[]; photoUris: string[];
+  }) | null>(null);
   const [editBusy, setEditBusy] = useState(false);
   const [editPhotoBusy, setEditPhotoBusy] = useState(false);
   const editLock = useRef(false);
   // The memo being edited, and its photos as saved, so photos picked but not saved can be removed.
   const editSessionRef = useRef<{ id: string; savedPhotos: string[] } | null>(null);
   const [filterTag, setFilterTag] = useState<string>('全部');
+  const [filterVendor, setFilterVendor] = useState<string | null>(null);
+  const [showVendorFilter, setShowVendorFilter] = useState(false);
   const [showCalendar, setShowCalendar] = useState<boolean>(false);
   const [selectedFilterDate, setSelectedFilterDate] = useState<string | null>(null);
   
@@ -187,6 +197,12 @@ export default function VoiceLogScreen() {
   const [selectedInputTags, setSelectedInputTags] = useState<string[]>([]);
   // The day the recorded event happened; null means today.
   const [newMemoDate, setNewMemoDate] = useState<string | null>(null);
+  // When it happened, 'HH:mm'; null means the time the memo is saved.
+  const [newMemoTime, setNewMemoTime] = useState<string | null>(null);
+  const [selectedVendors, setSelectedVendors] = useState<string[]>([]);
+  const [vendorOptions, setVendorOptions] = useState<string[]>(MEMO_VENDOR_DEFAULTS);
+  const [showVendorManager, setShowVendorManager] = useState(false);
+  const [newVendorName, setNewVendorName] = useState('');
   const [newNote, setNewNote] = useState('');
   const [newFloor, setNewFloor] = useState('');
   const [previewPhotoTarget, setPreviewPhotoTarget] = useState<VoicePhotoTarget | null>(null);
@@ -234,6 +250,10 @@ export default function VoiceLogScreen() {
 
   useEffect(() => {
     loadTagOptions();
+    AsyncStorage.getItem(VOICE_LOG_VENDORS_STORAGE_KEY).then((stored) => {
+      // 還沒自訂過就用預設的常用廠商；存過（即使是空清單）就照使用者的清單。
+      if (stored !== null) setVendorOptions(normalizeVendorList(JSON.parse(stored)));
+    }).catch((error) => console.log('讀取常用廠商失敗', error));
   }, []);
 
   const loadLogs = useCallback(async () => {
@@ -351,6 +371,55 @@ export default function VoiceLogScreen() {
     }
   };
 
+  const saveVendorOptions = (vendors: string[]) => {
+    setVendorOptions(vendors);
+    AsyncStorage.setItem(VOICE_LOG_VENDORS_STORAGE_KEY, JSON.stringify(vendors))
+      .catch((error) => console.log('儲存常用廠商失敗', error));
+  };
+
+  /** 把廠商加進常用清單；不能加時回傳原因。已經在清單裡的名稱直接沿用。 */
+  const addVendorOption = (rawName: string) => {
+    const problem = checkVendorName(rawName);
+    if (problem) return { problem, name: '' };
+    const name = rawName.trim();
+    if (!vendorOptions.includes(name)) saveVendorOptions([...vendorOptions, name]);
+    return { problem: null, name };
+  };
+
+  const addVendorFromManager = () => {
+    const name = newVendorName.trim();
+    if (vendorOptions.includes(name)) {
+      Alert.alert('廠商已存在', `「${name}」已經在常用廠商裡。`);
+      return;
+    }
+    const { problem } = addVendorOption(name);
+    if (problem) {
+      Alert.alert('無法新增', problem);
+      return;
+    }
+    setNewVendorName('');
+  };
+
+  const confirmDeleteVendor = (vendor: string) => {
+    Alert.alert('刪除廠商', `確定從常用廠商刪除「${vendor}」嗎？已記錄的備忘錄仍會保留這個廠商名稱。`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '刪除',
+        style: 'destructive',
+        onPress: () => {
+          saveVendorOptions(vendorOptions.filter((name) => name !== vendor));
+          setSelectedVendors((current) => current.filter((name) => name !== vendor));
+        },
+      },
+    ]);
+  };
+
+  const toggleSelectedVendor = (vendor: string) => {
+    setSelectedVendors((current) => current.includes(vendor)
+      ? current.filter((name) => name !== vendor)
+      : [...current, vendor]);
+  };
+
   const saveLogs = async (newLogs: VoiceLog[]) => {
     if (!logsLoadedRef.current) throw new Error('備忘錄尚未載入');
     logsRef.current = newLogs;
@@ -383,7 +452,9 @@ export default function VoiceLogScreen() {
     setEditDraft({
       id: log.id, text: log.polishedText || log.originalText || '', note: log.note || '',
       date: getLocalDateString(new Date(log.timestamp)),
-      tags: [...(log.tags ?? [])], floor: log.floor ?? log.materialIssueRef?.floorKey ?? '', photoUris,
+      eventTime: isMemoTime(log.eventTime) ? log.eventTime : null,
+      tags: [...(log.tags ?? [])], vendors: normalizeVendorList(log.vendors),
+      floor: log.floor ?? log.materialIssueRef?.floorKey ?? '', photoUris,
     });
   };
 
@@ -448,10 +519,13 @@ export default function VoiceLogScreen() {
         );
         removedPhotos = (log.photoUris ?? []).filter((uri) => !kept.has(uri))
           .flatMap((uri) => [uri, log.photoEditorStates?.[uri]?.baseUri ?? '']).filter(Boolean);
+        const day = replaceTimestampDate(log.timestamp, editDraft.date);
         return {
-          ...log, timestamp: replaceTimestampDate(log.timestamp, editDraft.date),
+          ...log, timestamp: editDraft.eventTime ? replaceTimestampTime(day, editDraft.eventTime) : day,
+          eventTime: editDraft.eventTime ?? undefined,
           ...(changedText ? { polishedText: text, summaryText: undefined } : {}),
           note: editDraft.note.trim(), floor: editDraft.floor.trim(), tags: editDraft.tags,
+          vendors: editDraft.vendors.length ? [...editDraft.vendors] : undefined,
           photoUris: editDraft.photoUris.length ? [...editDraft.photoUris] : undefined,
           photoEditorStates: Object.keys(photoEditorStates).length ? photoEditorStates : undefined,
         };
@@ -866,8 +940,22 @@ export default function VoiceLogScreen() {
     setDraftOriginalText(originalText);
     setDraftSummaryText(summaryText);
     setAiDraftReady(true);
-    setInputResultMessage('AI 已整理完成，你可以先修改內容，再建立備忘錄。');
     if (selectedInputTags.length === 0 && suggestedTag) setSelectedInputTags([suggestedTag]);
+    // 內容有提到時間或常用廠商，就幫忙帶入；使用者已經自己選過的不覆蓋。
+    const filled: string[] = [];
+    const spokenTime = newMemoTime === null ? findTimeInText(resultText) ?? findTimeInText(originalText) : null;
+    if (spokenTime) {
+      setNewMemoTime(spokenTime);
+      filled.push(`時間 ${spokenTime}`);
+    }
+    const spokenVendors = selectedVendors.length === 0 ? findVendorsInText(resultText, vendorOptions) : [];
+    if (spokenVendors.length) {
+      setSelectedVendors(spokenVendors);
+      filled.push(`廠商 ${spokenVendors.join('、')}`);
+    }
+    setInputResultMessage(filled.length
+      ? `AI 已整理完成，並從內容帶入${filled.join('、')}。你可以先修改，再建立備忘錄。`
+      : 'AI 已整理完成，你可以先修改內容，再建立備忘錄。');
   };
 
   // 首頁 AI 總機帶來的備忘內容：放進新增框並交給 AI 整理，使用者確認後再建立。
@@ -905,6 +993,8 @@ export default function VoiceLogScreen() {
     setNewPhotoUris([]);
     setSelectedInputTags([]);
     setNewMemoDate(null);
+    setNewMemoTime(null);
+    setSelectedVendors([]);
     setNewNote('');
     setNewFloor('');
   };
@@ -914,10 +1004,14 @@ export default function VoiceLogScreen() {
     if (!text || isProcessing || isRecording) return;
     const suggestedTag = suggestTagFromText(text);
     const now = Date.now();
+    // 日期與發生時間是事件發生的時候；沒選時間就記錄儲存當下的時間。
+    const eventTime = newMemoTime ?? formatMemoTime(new Date(now));
+    const day = newMemoDate ? replaceTimestampDate(now, newMemoDate) : now;
     const newLog: VoiceLog = {
       id: now.toString(),
-      // 日期 is the day the event happened; the time of day stays the time it was recorded.
-      timestamp: newMemoDate ? replaceTimestampDate(now, newMemoDate) : now,
+      timestamp: replaceTimestampTime(day, eventTime),
+      eventTime,
+      vendors: selectedVendors.length > 0 ? [...selectedVendors] : undefined,
       originalText: creationMode === 'ai' && aiDraftReady
         ? draftOriginalText.trim() || text
         : text,
@@ -936,6 +1030,7 @@ export default function VoiceLogScreen() {
 
     await saveLogsWithUpdater((current) => [newLog, ...current]);
     setFilterTag('全部');
+    setFilterVendor(null);
     setSelectedFilterDate(null);
     setSearchQuery('');
     setExpandedIds((current) => new Set(current).add(newLog.id));
@@ -1087,6 +1182,7 @@ export default function VoiceLogScreen() {
       if (filterTag !== '全部') {
         matchesTag = !!(log.tags && log.tags.includes(filterTag));
       }
+      if (filterVendor && !(log.vendors ?? []).includes(filterVendor)) return false;
       if (selectedFilterDate) {
         const logDateStr = new Date(log.timestamp).toLocaleDateString('zh-TW', { year: 'numeric', month: '2-digit', day: '2-digit' }).replace(/\//g, '-');
         matchesDate = logDateStr === selectedFilterDate;
@@ -1096,12 +1192,24 @@ export default function VoiceLogScreen() {
         matchesSearch = Boolean(
           (log.originalText && log.originalText.toLowerCase().includes(q)) ||
           (log.polishedText && log.polishedText.toLowerCase().includes(q)) ||
-          (log.summaryText && log.summaryText.toLowerCase().includes(q))
+          (log.summaryText && log.summaryText.toLowerCase().includes(q)) ||
+          (log.vendors ?? []).some((vendor) => vendor.toLowerCase().includes(q))
         );
       }
       return matchesTag && matchesDate && matchesSearch;
     });
-  }, [logs, focusedMemoId, filterTag, selectedFilterDate, searchQuery]);
+  }, [logs, focusedMemoId, filterTag, filterVendor, selectedFilterDate, searchQuery]);
+
+  // 篩選面板列出常用廠商，以及備忘錄上用過、但已從清單刪掉的廠商。
+  const vendorCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const log of logs) for (const vendor of log.vendors ?? []) counts[vendor] = (counts[vendor] ?? 0) + 1;
+    return counts;
+  }, [logs]);
+  const vendorFilterOptions = useMemo(
+    () => Array.from(new Set([...vendorOptions, ...Object.keys(vendorCounts)])),
+    [vendorOptions, vendorCounts],
+  );
 
   useFocusEffect(useCallback(() => {
     if (focusedMemoId) setExpandedIds((current) => new Set(current).add(focusedMemoId));
@@ -1137,7 +1245,8 @@ export default function VoiceLogScreen() {
       '',
       ...filteredLogs.map((log, index) => {
         const metadata = [
-          new Date(log.timestamp).toLocaleString('zh-TW'),
+          formatYearMonthDay(log.timestamp) + (isMemoTime(log.eventTime) ? ` ${log.eventTime}` : ''),
+          log.vendors?.length ? `廠商 ${log.vendors.join('、')}` : '',
           log.floor ? `樓層 ${log.floor}` : '',
           ...(log.tags ?? []).map((tag) => `#${tag}`),
         ].filter(Boolean).join('｜');
@@ -1158,6 +1267,8 @@ export default function VoiceLogScreen() {
     const firstTag = itemTags[0];
     const hiddenTagCount = itemTags.length - 1;
     const floor = item.floor ?? item.materialIssueRef?.floorKey;
+    const eventTime = isMemoTime(item.eventTime) ? item.eventTime : '';
+    const itemVendors = item.vendors ?? [];
     const photoCount = item.photoUris?.length ?? 0;
     const compactPreview = getCompactLogPreview(item) || (photoCount ? '照片備忘錄' : '無文字內容');
     const canCreateTodo = [item.summaryText, item.polishedText, item.originalText].some((text) => Boolean(text?.trim()));
@@ -1176,7 +1287,7 @@ export default function VoiceLogScreen() {
           activeOpacity={0.7}
           accessibilityRole="button"
           accessibilityState={{ expanded: isExpanded }}
-          accessibilityLabel={`${itemTags.join('、') || '無標籤'}，${photoCount ? '有照片' : '無照片'}，日期 ${createdDateLabel}，${compactPreview}`}
+          accessibilityLabel={`${itemTags.join('、') || '無標籤'}，${photoCount ? '有照片' : '無照片'}，日期 ${createdDateLabel}${eventTime ? ` ${eventTime}` : ''}，${compactPreview}`}
         >
           <View style={styles.rowTags}>
             {firstTag ? (
@@ -1206,6 +1317,14 @@ export default function VoiceLogScreen() {
               {itemTags.slice(1).map((tag) => (
                 <TagBadge key={tag} label={tag} color={getTagColor(tag, tagColorMap)} />
               ))}
+            </View>}
+            {!!eventTime && <View style={styles.memoMetaRow}>
+              <Ionicons name="time-outline" size={15} color={AppTheme.textSecondary} />
+              <Text style={styles.memoMetaText}>發生時間 {createdDateLabel} {eventTime}</Text>
+            </View>}
+            {itemVendors.length > 0 && <View style={styles.memoMetaRow}>
+              <Ionicons name="business-outline" size={15} color={AppTheme.textSecondary} />
+              <Text selectable style={styles.memoMetaText}>相關廠商 {itemVendors.join('、')}</Text>
             </View>}
             {!!floor && <Text style={styles.memoDetail}>樓層 {floor}</Text>}
             {!!item.note?.trim() && <Text selectable style={styles.memoDetail}>備註　{item.note.trim()}</Text>}
@@ -1407,6 +1526,17 @@ export default function VoiceLogScreen() {
               >
                 <Ionicons name="calendar" size={16} color={showCalendar ? AppTheme.selectedText : AppTheme.textSecondary} />
               </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.vendorFilterChip, !!filterVendor && styles.vendorFilterChipActive]}
+                onPress={() => setShowVendorFilter(true)}
+                accessibilityRole="button"
+                accessibilityLabel={filterVendor ? `依廠商篩選：${filterVendor}，點一下更換` : '依廠商篩選'}
+              >
+                <Ionicons name="business-outline" size={15} color={filterVendor ? AppTheme.selectedText : AppTheme.textSecondary} />
+                <Text style={[styles.filterChipText, !!filterVendor && { color: AppTheme.selectedText, fontWeight: '700' }]}
+                  numberOfLines={1}>{filterVendor ?? '廠商'}</Text>
+                <Ionicons name="chevron-down" size={13} color={filterVendor ? AppTheme.selectedText : AppTheme.textMuted} />
+              </TouchableOpacity>
               {['全部', ...availableTags].map((tag) => {
                 const active = filterTag === tag;
                 // 選取時統一用「淡色底＋同色框＋同色字」：「全部」用黃色，其他標籤用自己的顏色
@@ -1534,6 +1664,16 @@ export default function VoiceLogScreen() {
         >
           <EntryCreateFields due={newMemoDate ?? getLocalDateString(new Date())} setDue={setNewMemoDate}
             dateLabel="日期" dateClearable={false}
+            time={{ value: newMemoTime, onChange: setNewMemoTime }}
+            vendors={{
+              options: vendorOptions, selected: selectedVendors, onToggle: toggleSelectedVendor,
+              onManage: () => setShowVendorManager(true),
+              onAdd: (name) => {
+                const added = addVendorOption(name);
+                if (!added.problem) setSelectedVendors((current) => current.includes(added.name) ? current : [...current, added.name]);
+                return added.problem;
+              },
+            }}
             note={newNote} setNote={setNewNote} quickNote={() => openFastInput('note')}
             floor={newFloor} setFloor={setNewFloor} onManage={() => setShowTagManager(true)}
             tags={availableTags.map(tag => ({
@@ -1548,7 +1688,20 @@ export default function VoiceLogScreen() {
         onClose={closeEdit} onSave={() => void saveEdit()}>
         <EntryEditFields values={editDraft}
           calendar={{ title: '日期', value: editDraft.date,
-            onSelect: date => setEditDraft(current => current && { ...current, date }) }}
+            onSelect: date => setEditDraft(current => current && { ...current, date }),
+            time: { value: editDraft.eventTime, onChange: eventTime => setEditDraft(current => current && { ...current, eventTime }) } }}
+          vendors={{
+            options: vendorOptions, selected: editDraft.vendors,
+            onToggle: vendor => setEditDraft(current => current && { ...current, vendors: current.vendors.includes(vendor)
+              ? current.vendors.filter(name => name !== vendor) : [...current.vendors, vendor] }),
+            onAdd: (name) => {
+              const added = addVendorOption(name);
+              if (!added.problem) setEditDraft(current => current && {
+                ...current, vendors: current.vendors.includes(added.name) ? current.vendors : [...current.vendors, added.name],
+              });
+              return added.problem;
+            },
+          }}
           onChange={change => setEditDraft(current => current && { ...current, ...change })}
           photos={{ uris: editDraft.photoUris, limit: MAX_LOG_PHOTOS, adding: editPhotoBusy,
             onAdd: pickEditPhotos, onRemove: removeEditPhoto }}
@@ -1595,6 +1748,25 @@ export default function VoiceLogScreen() {
         onAddTag={addTag}
         onDeleteTag={confirmDeleteTag}
         onColorChange={updateTagColor}
+      />
+      <TagManagerModal
+        visible={showVendorManager}
+        noun="廠商"
+        subtitle="新增或刪除常用廠商。刪除後，已記錄的備忘錄仍會保留廠商名稱。"
+        tags={vendorOptions}
+        newTagName={newVendorName}
+        onClose={() => setShowVendorManager(false)}
+        onNewTagNameChange={setNewVendorName}
+        onAddTag={addVendorFromManager}
+        onDeleteTag={confirmDeleteVendor}
+      />
+      <VendorFilterSheet
+        visible={showVendorFilter}
+        options={vendorFilterOptions}
+        counts={vendorCounts}
+        selected={filterVendor}
+        onSelect={setFilterVendor}
+        onClose={() => setShowVendorFilter(false)}
       />
       <EditablePhotoPreviewModal
         uri={previewPhotoTarget?.uri ?? draftPreviewUri}
@@ -2023,6 +2195,21 @@ const styles = StyleSheet.create({
     maxHeight: 120,
   },
   memoDetail: { color: AppTheme.textSecondary, fontSize: 13, marginTop: 6, lineHeight: 19 },
+  memoMetaRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 5, marginTop: 6 },
+  memoMetaText: { flex: 1, color: AppTheme.textSecondary, fontSize: 13, lineHeight: 19 },
+  vendorFilterChip: {
+    minHeight: 34,
+    maxWidth: 150,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    borderRadius: 17,
+    backgroundColor: AppTheme.bg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.borderSoft,
+  },
+  vendorFilterChipActive: AppStyles.chipSelected,
   finishEditingButton: {
     backgroundColor: AppTheme.accentStrong,
     borderColor: AppTheme.accentSoft,

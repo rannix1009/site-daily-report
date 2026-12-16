@@ -321,18 +321,23 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
 });
 
 type Choice = { key: string; label: string; color: string; selected: boolean; onPress: () => void };
-export function EntryChoiceGroup({ title, choices, single = false, onManage }: {
+export function EntryChoiceGroup({ title, choices, single = false, onManage, manageLabel = '管理標籤', icon, trailing }: {
   title: string;
   choices: Choice[];
   single?: boolean;
   onManage?: () => void;
+  manageLabel?: string;
+  /** Shown on unselected choices instead of the colored dot, e.g. for vendors, which have no color of their own. */
+  icon?: React.ComponentProps<typeof Ionicons>['name'];
+  /** Placed after the last choice, e.g. an add button. */
+  trailing?: React.ReactNode;
 }) {
   return (
     <View style={styles.choiceGroup}>
       <View style={styles.choiceHeading}>
         <Text style={styles.sectionTitle}>{title}</Text>
         {onManage && (
-          <Pressable accessibilityRole="button" accessibilityLabel="管理標籤" onPress={() => { Keyboard.dismiss(); onManage(); }} hitSlop={8}>
+          <Pressable accessibilityRole="button" accessibilityLabel={manageLabel} onPress={() => { Keyboard.dismiss(); onManage(); }} hitSlop={8}>
             <Text style={styles.link}>管理</Text>
           </Pressable>
         )}
@@ -346,11 +351,14 @@ export function EntryChoiceGroup({ title, choices, single = false, onManage }: {
               aria-checked={selected}
               style={({ pressed }) => [styles.choice, selected && { borderColor: color, backgroundColor: colorWithAlpha(color, 0.16) },
                 pressed && styles.pressed]}>
-              <Ionicons name={selected ? 'checkmark' : 'ellipse'} size={selected ? 15 : 9} color={selected ? textColor : color} />
+              {selected || !icon
+                ? <Ionicons name={selected ? 'checkmark' : 'ellipse'} size={selected ? 15 : 9} color={selected ? textColor : color} />
+                : <Ionicons name={icon} size={14} color={AppTheme.textSecondary} />}
               <Text style={[styles.choiceText, { color: textColor }]}>{label}</Text>
             </Pressable>
           );
         })}
+        {trailing}
       </View>
     </View>
   );

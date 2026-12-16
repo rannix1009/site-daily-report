@@ -5,6 +5,8 @@ import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { AppStyles } from '@/constants/app-styles';
 import { AppTheme as c } from '@/constants/app-theme';
 import { ENTRY_GROWING_INPUT, EntryChoiceGroup, EntryGrowingTextInput, EntrySheetTextInput } from './EntryComposerSheet';
+import { EntryTimeField } from './EntryTimeField';
+import { EntryVendorField, type EntryVendorFieldProps } from './EntryVendorField';
 import { ReportDateStrip } from './ReportDateStrip';
 
 export const ENTRY_FLOORS = ['B3', 'B2', 'B1', '1F', '2F', '3F', '4F', '5F', '6F', '7F', '8F', '9F', '10F', 'RF'];
@@ -22,6 +24,10 @@ type Props = {
   dateLabel?: string;
   /** A deadline is optional; an event date always has a value. */
   dateClearable?: boolean;
+  /** A memo's 發生時間, shown under the date; null means the time it is saved. */
+  time?: { value: string | null; onChange: (value: string | null) => void };
+  /** A memo's 相關廠商, shown after the tags. */
+  vendors?: EntryVendorFieldProps;
   note: string;
   setNote: (value: string) => void;
   quickNote: () => void;
@@ -32,12 +38,13 @@ type Props = {
 };
 
 export function EntryCreateFields({
-  tags, priorities, onManage, due, setDue, dateLabel = '期限', dateClearable = true, note, setNote, quickNote,
+  tags, priorities, onManage, due, setDue, dateLabel = '期限', dateClearable = true, time, vendors, note, setNote, quickNote,
   floor, setFloor, floorPresets = ENTRY_FLOORS, order = ENTRY_FIELD_ORDER,
 }: Props) {
   const fields: Record<string, ReactNode> = {
     category: <EntryChoiceGroup title="標籤（可多選）" choices={tags} onManage={onManage} />,
     ...(priorities ? { priority: <EntryChoiceGroup title="優先度" single choices={priorities} /> } : {}),
+    ...(vendors ? { vendor: <EntryVendorField {...vendors} /> } : {}),
     due: <>
       {due && dateClearable && <Pressable accessibilityRole="button" accessibilityLabel={'清除' + dateLabel}
         onPress={() => setDue(null)} style={styles.clear} hitSlop={5}>
@@ -45,6 +52,7 @@ export function EntryCreateFields({
       </Pressable>}
       <ReportDateStrip selectedDate={due} collapsible defaultCollapsed collapsedCaption={dateLabel}
         onSelectDate={date => setDue(dateClearable && due === date ? null : date)} footerText="" />
+      {time ? <EntryTimeField value={time.value} onChange={time.onChange} emptyMeansNow /> : null}
     </>,
     note: <>
       <View style={styles.row}>
@@ -73,9 +81,11 @@ export function EntryCreateFields({
     </>,
   };
   // Retain a previously saved custom field order, inserting the common date
-  // after priority (after the tags when there is no priority).
-  const keys = Array.from(new Set([...order, ...ENTRY_FIELD_ORDER])).filter(key => key in fields);
+  // after priority (after the tags when there is no priority), and vendors
+  // right after the tags.
+  const keys = Array.from(new Set([...order, ...ENTRY_FIELD_ORDER])).filter(key => key in fields && key !== 'vendor');
   keys.splice(keys.indexOf(priorities ? 'priority' : 'category') + 1, 0, 'due');
+  if (vendors) keys.splice(keys.indexOf('category') + 1, 0, 'vendor');
   return <View style={styles.sections}>
     {keys.map(key => <View key={key} style={styles.section}>{fields[key]}</View>)}
   </View>;

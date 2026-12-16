@@ -3,6 +3,7 @@ import type { PhotoEditorStateMap } from './photoEditorTypes';
 
 export const VOICE_LOGS_STORAGE_KEY = '@voice_logs_history';
 export const VOICE_LOG_TAGS_STORAGE_KEY = '@voice_log_tags';
+export const VOICE_LOG_VENDORS_STORAGE_KEY = '@voice_log_vendors';
 
 export interface VoiceLogRecord {
   id: string;
@@ -14,6 +15,11 @@ export interface VoiceLogRecord {
   note?: string;
   floor?: string;
   tags?: string[];
+  /** 事件發生的時間 'HH:mm'；日期在 timestamp。舊資料與相機回報等沒有這一欄。 */
+  eventTime?: string;
+  /** 相關廠商（可多個）。 */
+  vendors?: string[];
+  /** 舊版欄位：備忘錄已不使用優先度與期限，只為了讀取舊資料而保留。 */
   priority?: '高' | '中' | '低';
   dueDate?: number;
   source?: 'voice' | 'manual' | 'camera_report' | 'material_issue';

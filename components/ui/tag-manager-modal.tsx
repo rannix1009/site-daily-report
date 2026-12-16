@@ -9,10 +9,14 @@ import { TAG_COLOR_OPTIONS } from '@/constants/tag-colors';
 
 type Props = {
   visible: boolean; subtitle: string; tags: string[];
+  /** What is being managed, e.g. 標籤 or 廠商. */
+  noun?: string;
   priorities?: { key: string; label: string; color: string }[];
-  newTagName: string; newTagColor: string; getTagColor(tag: string): string;
-  onClose(): void; onNewTagNameChange(name: string): void; onNewTagColorChange(color: string): void;
-  onAddTag(): void; onDeleteTag(tag: string): void; onColorChange(key: string, color: string): void;
+  newTagName: string; onClose(): void; onNewTagNameChange(name: string): void;
+  onAddTag(): void; onDeleteTag(tag: string): void;
+  /** Leave the color props out for a list without colors, such as vendors. */
+  newTagColor?: string; getTagColor?(tag: string): string;
+  onNewTagColorChange?(color: string): void; onColorChange?(key: string, color: string): void;
 };
 
 function Palette({ value, change }: { value: string; change(color: string): void }) {
@@ -29,6 +33,7 @@ function Palette({ value, change }: { value: string; change(color: string): void
 }
 
 export function TagManagerModal(p: Props) {
+  const noun = p.noun ?? '標籤';
   const keyboardVisible = useKeyboardState(state => state.isVisible);
   function close() {
     Keyboard.dismiss();
@@ -38,8 +43,8 @@ export function TagManagerModal(p: Props) {
     <SafeAreaProvider style={styles.screen}>
     <SafeAreaView edges={keyboardVisible ? ['top', 'left', 'right'] : undefined} style={styles.screen} onAccessibilityEscape={close}>
       <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.title}>標籤管理</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="關閉標籤管理" onPress={close} style={styles.close} hitSlop={8}>
+        <Text accessibilityRole="header" style={styles.title}>{noun}管理</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={`關閉${noun}管理`} onPress={close} style={styles.close} hitSlop={8}>
           <Ionicons name="close" size={20} color={AppTheme.textSecondary} />
         </Pressable>
       </View>
@@ -47,23 +52,26 @@ export function TagManagerModal(p: Props) {
       <ScrollView style={styles.body} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.list}>
         <Text style={{ color: AppTheme.textSecondary }}>{p.subtitle}</Text>
         <View style={styles.entry}>
-          <TextInput accessibilityLabel="新標籤名稱" placeholder="新標籤名稱" placeholderTextColor={AppTheme.textMuted}
+          <TextInput accessibilityLabel={`新${noun}名稱`} placeholder={`新${noun}名稱`} placeholderTextColor={AppTheme.textMuted}
             style={styles.input} value={p.newTagName} onChangeText={p.onNewTagNameChange} />
-          <Palette value={p.newTagColor} change={p.onNewTagColorChange} />
-          <AppButton title="新增標籤" size="compact" disabled={!p.newTagName.trim()} onPress={p.onAddTag} />
+          {p.newTagColor && p.onNewTagColorChange
+            ? <Palette value={p.newTagColor} change={p.onNewTagColorChange} /> : null}
+          <AppButton title={`新增${noun}`} size="compact" disabled={!p.newTagName.trim()} onPress={p.onAddTag} />
         </View>
         {p.tags.map(tag => {
-          const color = p.getTagColor(tag);
+          const color = p.getTagColor?.(tag);
           return (
             <View key={tag} style={styles.entry}>
               <View style={styles.entryHeading}>
                 <View style={styles.entryName}>
-                  <View style={[styles.entryDot, { backgroundColor: color }]} />
+                  {color ? <View style={[styles.entryDot, { backgroundColor: color }]} />
+                    : <Ionicons name="business-outline" size={15} color={AppTheme.textSecondary} />}
                   <Text style={styles.entryLabel}>{tag}</Text>
                 </View>
-                <AppButton title="刪除" accessibilityLabel={`刪除標籤 ${tag}`} variant="destructive" size="compact" onPress={() => p.onDeleteTag(tag)} />
+                <AppButton title="刪除" accessibilityLabel={`刪除${noun} ${tag}`} variant="destructive" size="compact" onPress={() => p.onDeleteTag(tag)} />
               </View>
-              <Palette value={color} change={nextColor => p.onColorChange(tag, nextColor)} />
+              {color && p.onColorChange
+                ? <Palette value={color} change={nextColor => p.onColorChange?.(tag, nextColor)} /> : null}
             </View>
           );
         })}
@@ -72,7 +80,7 @@ export function TagManagerModal(p: Props) {
             <View style={[styles.entryDot, { backgroundColor: item.color }]} />
             <Text style={styles.entryLabel}>{item.label}</Text>
           </View>
-          <Palette value={item.color} change={color => p.onColorChange(item.key, color)} />
+          <Palette value={item.color} change={color => p.onColorChange?.(item.key, color)} />
         </View>)}
       </ScrollView>
       <View style={styles.footer}>

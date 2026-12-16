@@ -5,6 +5,8 @@ import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useGlobalContext } from '@/context/GlobalContext';
 import { ENTRY_GROWING_INPUT, EntryChoiceGroup, EntryGrowingTextInput } from '@/components/site/EntryComposerSheet';
+import { EntryTimeField } from '@/components/site/EntryTimeField';
+import { EntryVendorField, type EntryVendorFieldProps } from '@/components/site/EntryVendorField';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { AppButton } from '@/components/ui/app-button';
 import { AI_CHAT_MODEL } from '@/constants/ai-model';
@@ -58,8 +60,10 @@ function EntryEditText({ title, value, onChangeText, maxLength, placeholder, sho
   </EditField>;
 }
 
-function EntryEditDate({ title, value, onSelect, onClear }: {
+function EntryEditDate({ title, value, onSelect, onClear, time }: {
   title: string; value: string | null; onSelect: (date: string) => void; onClear?: () => void;
+  /** A memo's 發生時間, shown under the date. null means no time was recorded. */
+  time?: { value: string | null; onChange: (value: string | null) => void };
 }) {
   return <EditField>
     {value && onClear && <Pressable accessibilityRole="button" accessibilityLabel={`清除${title}`}
@@ -68,6 +72,7 @@ function EntryEditDate({ title, value, onSelect, onClear }: {
     </Pressable>}
     <ReportDateStrip collapsible defaultCollapsed collapsedCaption={title} selectedDate={value}
       onSelectDate={onSelect} closeCalendarOnSelect footerText="" />
+    {time ? <EntryTimeField value={time.value} onChange={time.onChange} /> : null}
   </EditField>;
 }
 
@@ -104,13 +109,15 @@ function EntryEditPhotoField({ uris, limit, adding, onAdd, onRemove }: EntryEdit
 
 export type EntryEditValues = { text: string; note: string; floor: string };
 
-export function EntryEditFields({ values, calendar, onChange, tags, priorities, photos, maxLength }: {
+export function EntryEditFields({ values, calendar, onChange, tags, priorities, vendors, photos, maxLength }: {
   values: EntryEditValues;
   calendar: ComponentProps<typeof EntryEditDate>;
   onChange: (change: Partial<EntryEditValues>) => void;
   tags: ComponentProps<typeof EntryChoiceGroup>['choices'];
   /** Leave out to hide the priority group (memos have none). */
   priorities?: ComponentProps<typeof EntryChoiceGroup>['choices'];
+  /** A memo's 相關廠商, shown after the tags. */
+  vendors?: EntryVendorFieldProps;
   photos?: EntryEditPhotos;
   maxLength?: number;
 }) {
@@ -120,6 +127,7 @@ export function EntryEditFields({ values, calendar, onChange, tags, priorities, 
     <EntryEditText title="備註" value={values.note} onChangeText={note => onChange({ note })} maxLength={1000} placeholder="可填寫補充說明" />
     <EntryEditDate {...calendar} />
     <EditField><EntryChoiceGroup title="標籤" choices={tags} /></EditField>
+    {vendors && <EditField><EntryVendorField title="相關廠商" {...vendors} /></EditField>}
     {priorities && <EditField><EntryChoiceGroup title="優先度" choices={priorities} single /></EditField>}
     <EntryEditText title="樓層" value={values.floor} onChangeText={floor => onChange({ floor })} maxLength={40}
       placeholder="例如 12F、B2F 或機房層" short />
