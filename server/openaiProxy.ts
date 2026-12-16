@@ -29,6 +29,8 @@ type ProxyErrorCode =
   | 'UPSTREAM_ERROR';
 
 export const ALLOWED_CHAT_MODELS = new Set([
+  'gpt-6-luna',
+  // 舊版 App（還沒更新到 GPT-6 Luna 的手機）仍會送這個，保留讓它們繼續能用
   'gpt-5.6-luna',
   'gpt-4o',
   'gpt-4o-mini',
