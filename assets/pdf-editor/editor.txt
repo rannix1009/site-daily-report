@@ -11,6 +11,10 @@
   const checkStyles = { tick: '✓ 打勾', square: '□ 方框', circle: '○ 圓圈' };
   const checkStyleOf = field => field.type === 'check' && checkStyles[field.checkStyle] ? field.checkStyle : 'tick';
   const minBox = { w: .008, h: .005 };
+  // Filled-in text is centred in its box unless the field says otherwise.
+  const alignments = { center: '置中', left: '靠左' };
+  const alignTypes = ['text', 'number', 'percent', 'date'];
+  const alignOf = field => field.align === 'left' ? 'left' : 'center';
   const maxZoom = zoomLevels[zoomLevels.length - 1];
   const assets = window.pdfEditorAssets;
   const office = window.siteOfficeImport;
@@ -545,6 +549,8 @@
     fieldLayer = element('div', { class: 'overlay', 'aria-label': 'PDF 欄位圖層' });
     pageRoot.append(canvas, fieldLayer);
     viewer.replaceChildren(pageRoot);
+    labelObserver?.disconnect();
+    if (mode === 'editor') labelObserver?.observe(pageRoot);
     if (mode === 'editor') {
       viewer.scrollTo(0, 0);
       pageRoot.tabIndex = 0;
@@ -810,6 +816,7 @@
   const rectFrom = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
   function place(node, box) {
     Object.assign(node.style, { left: box.x * 100 + '%', top: box.y * 100 + '%', width: box.w * 100 + '%', height: box.h * 100 + '%' });
+    if (node.labelInfo) { node.labelBox = box; fitLabel(node, box); }
   }
 
   function copiedBox(field, point) {
@@ -928,14 +935,15 @@
     syncDock(true);
     return true;
   }
-  let dockShown = false;
+  // The panel shows size and position, or (dockView 'presets') the selected field's preset options.
+  let dockShown = false, dockView = 'size', dockPresets;
   function syncDock(keepSliders) {
     const field = focused && !tool ? selectedField() : undefined;
     const show = Boolean(field && field.page === pageIndex);
     const dock = $('field-dock');
     dock.hidden = !show;
     if (show !== dockShown) { dockShown = show; scheduleDetail(); }
-    if (!show) return;
+    if (!show) { dockView = 'size'; dockPresets = undefined; return; }
     const { x, y, w, h } = field.box;
     dock.dataset.fieldType = field.type;
     $('dock-name').textContent = field.label;
@@ -954,7 +962,23 @@
     $('move-down').disabled = y + h >= 1 - 1e-6;
     $('make-square').hidden = field.type !== 'check';
     $('make-square').textContent = checkStyleOf(field) === 'circle' ? '調成正圓' : '調成正方形';
+    // Text, number and percent fields can switch the panel to their preset options.
+    const presetsAllowed = presetTypes.includes(field.type);
+    if (!presetsAllowed) dockView = 'size';
+    const count = savedValues(field).length;
+    $('open-presets').hidden = !presetsAllowed;
+    $('open-presets').textContent = '預設選項' + (count ? '（' + count + '）' : '');
+    const showPresets = dockView === 'presets';
+    for (const row of dock.querySelectorAll('.size-row, .nudge-row')) row.hidden = showPresets;
+    $('dock-presets').hidden = !showPresets;
+    if (!showPresets) dockPresets = undefined;
+    else if (dockPresets?.id !== field.id || dockPresets.fields !== template.fields) {
+      dockPresets = { id: field.id, fields: template.fields };
+      $('dock-preset-panel').replaceChildren(presetPanel(field.id));
+    }
   }
+  $('open-presets').onclick = () => { dockView = 'presets'; syncDock(); revealSelected(); };
+  $('presets-done').onclick = () => { dockView = 'size'; syncDock(); revealSelected(); };
   // Keeps the selected field on screen when the panel appears below it.
   function revealSelected() {
     requestAnimationFrame(() => {
@@ -1021,8 +1045,58 @@
     return { w, h, x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2 };
   }, snapshotFields());
 
-  // Field names sit in the middle of their box, across and down.
-  const boxLabel = text => element('span', { class: 'box-label' }, [element('span', { text })]);
+  /* Field names sit in the middle of their box, across and down, and shrink to fit it (down to 6 px).
+     A check box too small for its name shows just its mark; a name that still does not fit is cut evenly on both
+     sides, so it stays centred instead of starting at the left edge. */
+  const labelWidths = new Map();
+  let labelFont, labelPage = { width: 0, height: 0 };
+  function textEm(text) {
+    if (!labelWidths.has(text)) {
+      const context = textEm.context ||= document.createElement('canvas').getContext('2d');
+      labelFont ||= getComputedStyle(document.body).fontFamily;
+      context.font = '700 100px ' + labelFont;
+      labelWidths.set(text, context.measureText(text).width / 100);
+    }
+    return labelWidths.get(text);
+  }
+  function attachLabel(node, text, mark) {
+    const span = element('span', null, mark
+      ? [element('span', { class: 'mark', text: mark }), element('span', { class: 'check-name', text: ' ' + text })]
+      : [document.createTextNode(text)]);
+    node.append(element('span', { class: 'box-label' }, [span]));
+    node.labelInfo = { span, em: textEm(mark ? mark + ' ' + text : text), markEm: mark ? textEm(mark) : 0 };
+  }
+  function fitLabel(node, box) {
+    const info = node.labelInfo;
+    if (!info || !labelPage.width) return;
+    // Room inside the dashed border and the label's side padding.
+    const width = box.w * labelPage.width - 9, height = (box.h * labelPage.height - 5) / 1.05;
+    let size = Math.min(12, height, width / info.em);
+    const compact = size < 6 && info.markEm > 0;
+    if (compact) size = Math.min(12, height, width / info.markEm);
+    info.span.style.fontSize = Math.max(6, size).toFixed(2) + 'px';
+    node.classList.toggle('compact', compact);
+  }
+  function fitLabels() {
+    const page = pageRoot?.getBoundingClientRect();
+    labelPage = { width: page?.width || 0, height: page?.height || 0 };
+    if (!labelPage.width || !fieldLayer) return;
+    for (const node of fieldLayer.querySelectorAll('.field-box')) if (node.labelInfo && node.labelBox) fitLabel(node, node.labelBox);
+  }
+  // Zooming, pinching, turning the phone or showing the page again all change the page size: refit the names.
+  const labelObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(() => fitLabels()) : null;
+  // Boxes on the form are plain divs that act as buttons: iPhone lays out a real <button>'s contents its own way,
+  // which pushed the name to the left edge.
+  function boxButton(onClick, cls, props) {
+    const node = element('div', { class: cls, role: 'button', tabindex: '0', ...props });
+    node.addEventListener('click', onClick);
+    node.addEventListener('keydown', event => {
+      if (event.target !== node || (event.key !== 'Enter' && event.key !== ' ')) return;
+      event.preventDefault();
+      node.click();
+    });
+    return node;
+  }
   // The smallest field under a point, for a tap on the preview.
   function fieldAt(point) {
     return template.fields
@@ -1042,19 +1116,22 @@
       void drawPreview(stage).catch(error => status(describe(error)));
       return;
     }
+    const page = pageRoot?.getBoundingClientRect();
+    labelPage = { width: page?.width || 0, height: page?.height || 0 };
     for (const field of template.fields.filter(f => f.page === pageIndex)) {
       const active = !tool && selected === field.id;
-      const node = button('', () => {
+      const node = boxButton(() => {
         if (tool) return;
         selected = field.id; syncTools(); renderOverlay(); renderFieldPanel(); revealSelected();
       }, 'field-box' + (active ? ' selected' : '') + (field.coverOriginal ? ' cover-original' : ''),
       { 'aria-label': '欄位 ' + field.label + '，' + labels[field.type],
-        'aria-pressed': active, 'data-field-type': field.type, 'data-field-id': field.id });
+        'aria-pressed': String(active), 'data-field-type': field.type, 'data-field-id': field.id });
       if (field.type === 'check') node.dataset.checkStyle = checkStyleOf(field);
-      const text = field.coverOriginal && field.default && ['text', 'number', 'percent', 'date'].includes(field.type)
-        ? fieldText(field, field.default, field.dateFormat)
-        : field.type === 'check' ? checkStyles[checkStyleOf(field)].slice(0, 1) + ' ' + field.label : field.label;
-      node.append(boxLabel(text));
+      const showsDefault = field.coverOriginal && field.default && alignTypes.includes(field.type);
+      // Field names are always centred; a default value shown in place sits where it will print.
+      if (showsDefault && alignOf(field) === 'left') node.dataset.align = 'left';
+      if (showsDefault) attachLabel(node, fieldText(field, field.default, field.dateFormat));
+      else attachLabel(node, field.label, field.type === 'check' ? checkStyles[checkStyleOf(field)].slice(0, 1) : '');
       if (tool) node.style.pointerEvents = 'none';
       if (active && focused) {
         node.onpointerdown = e => moveBox(e, field, node, false);
@@ -1067,10 +1144,10 @@
       stage.append(node);
     }
     for (const field of currentSuggestions()) {
-      const node = button('', () => chooseSuggestion(field, !field.checked), 'field-box suggestion', {
-        'aria-label': 'AI 建議 ' + field.label, 'aria-pressed': field.checked,
+      const node = boxButton(() => chooseSuggestion(field, !field.checked), 'field-box suggestion', {
+        'aria-label': 'AI 建議 ' + field.label, 'aria-pressed': String(Boolean(field.checked)),
       });
-      node.append(boxLabel(field.label));
+      attachLabel(node, field.label);
       if (tool) node.style.pointerEvents = 'none';
       place(node, field.box);
       stage.append(node);
@@ -1156,6 +1233,90 @@
         [summary, details]);
     }));
     if (!fields.length) host.append(element('p', { class: 'muted', text: '框選後，欄位會出現在這裡。' }));
+  }
+
+  // ---- Preset options: answers saved with the template; filling in, one tap puts one in the field. ----
+  const maxPresets = 30;
+  const presetTypes = ['text', 'number', 'percent'];
+  function savedValues(field) {
+    return Array.isArray(field.quickValues)
+      ? field.quickValues.filter(value => typeof value === 'string' && value.length > 0 && value.length <= 120).slice(0, maxPresets) : [];
+  }
+  // Percent options keep the number only, like the field itself.
+  const presetText = (field, value) => {
+    const text = String(value ?? '').trim();
+    return field.type === 'percent' ? text.replace(/\s*%$/, '') : text;
+  };
+  function presetProblem(field, text, list) {
+    if (!text) return '請先輸入選項的內容。';
+    if (text.length > 120) return '每個選項最多 120 個字。';
+    if ((field.type === 'number' || field.type === 'percent') && !Number.isFinite(Number(text))) return '這是數字欄位，選項請輸入數字。';
+    if (list.includes(text)) return '已經有「' + text + '」這個選項了。';
+    if (list.length >= maxPresets) return '每個欄位最多 ' + maxPresets + ' 個選項，請先刪除一些。';
+    return '';
+  }
+  // Changes a field and every field filled in together with it, as one undo step.
+  function updateField(field, change) {
+    rememberFields();
+    for (const matching of template.fields.filter(f => f.key === field.key)) Object.assign(matching, change);
+    setDirty(true);
+  }
+  /* The option list with an add box. Tap an option to make it the default value (★), × to delete it.
+     `fieldId` is looked up on each change, so an undo that replaces the fields is never edited by mistake. */
+  function presetPanel(fieldId, onDefault) {
+    const host = element('div', { class: 'stack preset-editor' });
+    const current = () => template.fields.find(f => f.id === fieldId);
+    function draw(refocus, message = '') {
+      const field = current();
+      if (!field) { host.replaceChildren(); return; }
+      const list = savedValues(field);
+      const chosen = presetText(field, field.default);
+      const input = element('input', { maxlength: 120, enterkeyhint: 'done',
+        placeholder: field.type === 'text' ? '輸入選項，例如：晴天' : '輸入數字，例如：85' });
+      input.setAttribute('aria-label', '新增預設選項');
+      if (field.type !== 'text') input.inputMode = 'decimal';
+      const add = button('＋ 加入', () => {
+        const target = current();
+        if (!target) return;
+        const text = presetText(target, input.value);
+        const problem = presetProblem(target, text, savedValues(target));
+        if (problem) { feedback.textContent = problem; input.focus(); return; }
+        updateField(target, { quickValues: [...savedValues(target), text] });
+        draw(true, '已加入「' + text + '」。');
+      }, 'primary');
+      input.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); add.click(); }
+      });
+      const chips = list.map(value => {
+        const isDefault = value === chosen;
+        return element('span', { class: 'preset-chip' + (isDefault ? ' active' : '') }, [
+          button((isDefault ? '★ ' : '') + value, () => {
+            const target = current();
+            if (!target) return;
+            updateField(target, { default: isDefault ? '' : value });
+            onDefault?.(isDefault ? '' : value);
+            if (target.coverOriginal) renderOverlay();
+            draw(false, isDefault ? '已取消預設值。' : '「' + value + '」已設成預設值，開啟表單時會先填好。');
+          }, 'preset-text', { 'aria-pressed': String(isDefault), 'aria-label': (isDefault ? '取消預設值 ' : '設成預設值 ') + value }),
+          button('×', () => {
+            const target = current();
+            if (!target) return;
+            updateField(target, { quickValues: savedValues(target).filter(item => item !== value) });
+            draw(false, '已刪除「' + value + '」。');
+          }, 'preset-remove', { 'aria-label': '刪除選項 ' + value }),
+        ]);
+      });
+      const feedback = element('small', { class: 'muted', role: 'status', text: message });
+      host.replaceChildren(
+        element('small', { class: 'muted', text: '填寫表單時，點一下選項就會換成那段文字。點選項可設成預設值（★），按 × 刪除。' }),
+        chips.length ? element('div', { class: 'preset-chips' }, chips)
+          : element('small', { class: 'muted', text: '還沒有選項。在下面輸入文字後按「＋ 加入」，可以加很多個。' }),
+        element('div', { class: 'preset-add' }, [input, add]), feedback);
+      if (refocus) input.focus();
+    }
+    host.refresh = () => draw();
+    draw();
+    return host;
   }
 
   function fieldSettings(field, title) {
@@ -1245,14 +1406,30 @@
           renderOverlay();
         })), meta('預設日期', date.node));
       } else {
-        const input = inputFor(field.type, field.default, changeDefault);
+        let presets;
+        const input = inputFor(field.type, field.default, value => { changeDefault(value); presets?.refresh(); });
         input.onfocus = () => { defaultEdited = false; };
-        contents.push(meta('預設值', field.type === 'percent' ? percentBox(input, '預設值') : input));
+        contents.push(meta('預設值（開啟表單時先填好）', field.type === 'percent' ? percentBox(input, '預設值') : input));
+        presets = presetPanel(field.id, value => { input.value = value; });
+        contents.push(meta('預設選項', presets));
       }
       const fixed = element('input', { type: 'checkbox' });
       fixed.checked = field.fixed;
       fixed.oninput = () => synchronize({ fixed: fixed.checked });
       contents.push(element('label', { class: 'fixed' }, [fixed, element('span', { text: '固定使用預設值' })]));
+    }
+    if (alignTypes.includes(field.type)) {
+      // Where the filled-in words sit inside the box on the PDF: centred unless asked otherwise.
+      const current = alignOf(field);
+      const choices = element('div', { class: 'segmented two', role: 'group', 'aria-label': '文字位置' },
+        Object.entries(alignments).map(([value, text]) => button(text, () => {
+          if (value === current) return;
+          rememberFields();
+          field.align = value === 'center' ? undefined : value;
+          setDirty(true);
+          renderFieldPanel();
+        }, value === current ? 'active' : '', { 'aria-pressed': String(value === current) })));
+      contents.push(meta('填入的文字位置', choices));
     }
     if (synced.options.length > 1) contents.push(meta('同步填寫', synced));
     contents.push(element('div', { class: 'row field-actions' }, [
@@ -1317,42 +1494,46 @@
     $('fill-progress').textContent = total > 0 ? '已完成 ' + completed.size + ' / ' + total + ' 個可填寫欄位' : '';
   }
 
-  function savedValues(field) {
-    return Array.isArray(field.quickValues)
-      ? field.quickValues.filter(value => typeof value === 'string' && value.length > 0 && value.length <= 120).slice(0, 12) : [];
-  }
   async function saveQuickValues(field, items) {
     const fields = template.fields.map(candidate => candidate.key === field.key ? { ...candidate, quickValues: items } : candidate);
     await ask('save', { template: { ...template, fields, fieldCount: fields.length } });
     for (const entry of template.fields) if (entry.key === field.key) entry.quickValues = items;
   }
 
+  // Filling in: the field's preset options sit right under its input; one tap swaps the value.
   function quickValuePanel(field, input) {
-    const chips = element('div', { class: 'row quick-values' });
-    const command = button('儲存為常用值', () => void work(async () => {
-      const current = String(values[field.key] ?? '').trim();
+    const chips = element('div', { class: 'row quick-values', role: 'group', 'aria-label': field.label + ' 的預設選項' });
+    const command = button('加入預設選項', () => void work(async () => {
+      const current = presetText(field, values[field.key]);
       if (!current) { input.focus(); return; }
-      if (current.length > 120) throw new Error('常用值最多可儲存 120 個字。');
-      if ((field.type === 'number' || field.type === 'percent') && !Number.isFinite(Number(current))) throw new Error('請輸入有效數字。');
       const before = savedValues(field);
       const exists = before.includes(current);
-      const after = exists ? before.filter(value => value !== current) : [current, ...before];
-      if (after.length > 12) throw new Error('每個欄位最多 12 組常用值，請先移除一組。');
-      await saveQuickValues(field, after);
+      if (!exists) {
+        const problem = presetProblem(field, current, before);
+        if (problem) throw new Error(problem);
+      }
+      await saveQuickValues(field, exists ? before.filter(value => value !== current) : [...before, current]);
       redraw();
-      status(exists ? '已移除此常用值。' : '已儲存，下次填寫時也能使用。');
+      status(exists ? '已移除這個預設選項。' : '已加入預設選項，下次填寫時點一下就能換。');
     }), 'quick-command');
     function redrawCommand() {
-      const current = String(values[field.key] ?? '').trim();
+      const current = presetText(field, values[field.key]);
       command.disabled = !current;
-      command.textContent = savedValues(field).includes(current) ? '移除這個常用值' : '儲存為常用值';
+      command.textContent = savedValues(field).includes(current) ? '移除這個預設選項' : '加入預設選項';
+      for (const chip of chips.querySelectorAll('button')) {
+        const chosen = chip.dataset.value === current;
+        chip.classList.toggle('active', chosen);
+        chip.setAttribute('aria-pressed', String(chosen));
+      }
     }
     function redraw() {
-      chips.replaceChildren(...savedValues(field).map(value => button(value, () => {
-        input.value = value;
-        setValue(field.key, input.value);
-      }, '', { 'aria-label': '填入常用值 ' + value })));
-      chips.hidden = !chips.childElementCount;
+      const list = savedValues(field);
+      chips.replaceChildren(...(list.length ? [element('small', { class: 'muted', text: '點一下換成：' })] : []),
+        ...list.map(value => button(value, () => {
+          input.value = value;
+          setValue(field.key, input.value);
+        }, '', { 'aria-label': '換成預設選項 ' + value, 'data-value': value })));
+      chips.hidden = !list.length;
       redrawCommand();
     }
     fieldRefresh.set(field.key, redrawCommand);
@@ -1553,9 +1734,13 @@
         if (lines.length * size * 1.18 <= h - 2 * padding) break;
         size *= .88;
       } while (size >= 2);
-      ctx.textBaseline = 'top'; ctx.fillStyle = '#17233a';
-      const y = Math.max(0, (h - lines.length * size * 1.18) / 2);
-      lines.forEach((line, index) => ctx.fillText(line, padding, y + index * size * 1.18, w - 2 * padding));
+      // Each line is placed by its middle, so the block of lines sits in the middle of the box, across and down.
+      ctx.textBaseline = 'middle'; ctx.fillStyle = '#17233a';
+      const left = alignOf(field) === 'left';
+      ctx.textAlign = left ? 'left' : 'center';
+      const x = left ? padding : w / 2, step = size * 1.18;
+      const first = Math.max(step / 2, h / 2 - (lines.length - 1) * step / 2);
+      lines.forEach((line, index) => ctx.fillText(line, x, first + index * step, w - 2 * padding));
     }
     return canvas;
   }
