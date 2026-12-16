@@ -47,10 +47,11 @@ export function buildHomeSchedule(todos: readonly unknown[], memos: readonly unk
       const title = kind === 'todo' ? displayText(row.text) : displayText(row.summaryText, row.polishedText, row.originalText);
       if (!title) continue;
       const date = timestampDate(kind === 'todo' ? row.createdAt : row.timestamp);
-      const due = kind === 'todo' ? dateOnly(row.dueDate) : timestampDate(row.dueDate);
+      // A memo records the day something happened; deadlines and priority belong to to-dos only.
+      // Older memos may still carry them, but they are no longer shown anywhere.
+      const due = kind === 'todo' ? dateOnly(row.dueDate) : undefined;
       const completed = kind === 'todo' && row.completed === true;
-      const priority = row.priority === 'high' || row.priority === '高' ? 0
-        : row.priority === 'low' || row.priority === '低' ? 2 : 1;
+      const priority = kind !== 'todo' ? 1 : row.priority === 'high' ? 0 : row.priority === 'low' ? 2 : 1;
 
       for (const day of new Set([date, due])) {
         if (!day) continue;

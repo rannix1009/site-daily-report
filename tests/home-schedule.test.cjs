@@ -24,13 +24,23 @@ const today = '2026-12-13';
 test('首頁日曆依本機日期整理待辦與備忘錄，同日的日期及期限合為一筆', () => {
   const { byDate } = buildHomeSchedule(
     [{ id: 'todo', text: '工區查驗', createdAt: stamp(today), dueDate: today }],
-    [{ id: 'memo', summaryText: '現場交代', timestamp: stamp(today), dueDate: stamp('2026-12-15') }],
+    [{ id: 'memo', summaryText: '現場交代', timestamp: stamp(today) }],
     today,
   );
   assert.deepEqual(plain(byDate.get(today)).map(item => [item.kind, item.title, item.deadline]), [
     ['todo', '工區查驗', true], ['memo', '現場交代', false],
   ]);
-  assert.deepEqual(plain(byDate.get('2026-12-15')).map(item => [item.kind, item.deadline]), [['memo', true]]);
+});
+
+test('備忘錄只顯示在事件日期，舊資料留下的期限與優先度不再使用', () => {
+  const { byDate } = buildHomeSchedule([], [
+    { id: 'old', summaryText: '舊的備忘', timestamp: stamp(today), dueDate: stamp('2026-12-15'), priority: '低' },
+    { id: 'new', summaryText: '新的備忘', timestamp: stamp(today) },
+    { id: 'urgent', summaryText: '舊的高優先', timestamp: stamp(today), priority: '高' },
+  ], today);
+  assert.equal(byDate.get('2026-12-15'), undefined);
+  assert.deepEqual(plain(byDate.get(today)).map(item => [item.id, item.deadline]),
+    [['old', false], ['new', false], ['urgent', false]]);
 });
 
 test('下一筆取今天起最早期限的未完成待辦，同日優先比較優先度', () => {

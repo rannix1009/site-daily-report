@@ -607,7 +607,7 @@ const TodoCard = ({
                 <Text style={[styles.tagPillText, { color: dueBadge.color }]}>{dueBadge.label}</Text>
               </View>
             )}
-            {todo.floor && (
+            {!!todo.floor && (
               <View style={[styles.tagPill, { backgroundColor: colorWithAlpha(AppTheme.accent, 0.18) }]}>
                 <Ionicons name="layers-outline" size={11} color={AppTheme.accent} />
                 <Text style={[styles.tagPillText, { color: AppTheme.accent }]}>{todo.floor}</Text>
@@ -720,16 +720,42 @@ const EditTodoModal = ({
   }));
   const [priority, setPriority] = useState<Priority>(todo.priority || 'medium');
   const [tags, setTags] = useState(() => normalizeTodoTags(todo.tags));
+  const [photos, setPhotos] = useState(() => [...(todo.photoUris ?? [])]);
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
+  const open = useRef(true);
+  // Photos picked here are copied into the app right away; drop the copies nobody saved.
+  const discardAddedPhotos = (uris: readonly string[]) => {
+    const added = uris.filter(uri => !todo.photoUris?.includes(uri));
+    if (added.length) void cleanupUnreferencedManagedMediaFiles(added).catch(error => console.log('清理待辦照片失敗', error));
+  };
+  useEffect(() => () => { open.current = false; }, []);
 
   const handleSave = () => {
     const text = values.text.trim();
     if (!text) return;
+    open.current = false;
     onSave({ ...todo, text, note: values.note.trim(), priority, tags, floor: values.floor.trim(),
-      dueDate: values.due });
+      dueDate: values.due, photoUris: photos });
   };
 
-  return <EntryEditSheet visible title="編輯待辦" blocked={!values.text.trim()} onClose={onClose} onSave={handleSave}>
+  const handleClose = () => {
+    open.current = false;
+    discardAddedPhotos(photosRef.current);
+    onClose();
+  };
+
+  return <EntryEditSheet visible title="編輯待辦" blocked={!values.text.trim()} onClose={handleClose} onSave={handleSave}>
     <EntryEditFields values={values} onChange={change => setValues(previous => ({ ...previous, ...change }))} maxLength={500}
+      photos={{ uris: photos, limit: MAX_TODO_PHOTOS,
+        onAdd: () => pickTodoPhotoUris(photosRef.current.length, uris => {
+          if (!open.current) { discardAddedPhotos(uris); return; }
+          setPhotos(previous => [...previous, ...uris].slice(0, MAX_TODO_PHOTOS));
+        }),
+        onRemove: uri => {
+          setPhotos(previous => previous.filter(item => item !== uri));
+          discardAddedPhotos([uri]);
+        } }}
       calendar={{ title: '期限', value: values.due,
         onSelect: due => setValues(previous => ({ ...previous, due })),
         onClear: () => setValues(previous => ({ ...previous, due: null })) }}

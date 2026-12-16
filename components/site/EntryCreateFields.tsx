@@ -13,10 +13,15 @@ type Choices = ComponentProps<typeof EntryChoiceGroup>['choices'];
 
 type Props = {
   tags: Choices;
-  priorities: Choices;
+  /** Leave out to hide the priority group (memos have none). */
+  priorities?: Choices;
   onManage: () => void;
   due: string | null;
   setDue: (value: string | null) => void;
+  /** Caption of the date row: 期限 for a to-do, 日期 for when a memo's event happened. */
+  dateLabel?: string;
+  /** A deadline is optional; an event date always has a value. */
+  dateClearable?: boolean;
   note: string;
   setNote: (value: string) => void;
   quickNote: () => void;
@@ -27,19 +32,19 @@ type Props = {
 };
 
 export function EntryCreateFields({
-  tags, priorities, onManage, due, setDue, note, setNote, quickNote,
+  tags, priorities, onManage, due, setDue, dateLabel = '期限', dateClearable = true, note, setNote, quickNote,
   floor, setFloor, floorPresets = ENTRY_FLOORS, order = ENTRY_FIELD_ORDER,
 }: Props) {
   const fields: Record<string, ReactNode> = {
     category: <EntryChoiceGroup title="標籤（可多選）" choices={tags} onManage={onManage} />,
-    priority: <EntryChoiceGroup title="優先度" single choices={priorities} />,
+    ...(priorities ? { priority: <EntryChoiceGroup title="優先度" single choices={priorities} /> } : {}),
     due: <>
-      {due && <Pressable accessibilityRole="button" accessibilityLabel="清除期限"
+      {due && dateClearable && <Pressable accessibilityRole="button" accessibilityLabel={'清除' + dateLabel}
         onPress={() => setDue(null)} style={styles.clear} hitSlop={5}>
-        <Text style={styles.link}>清除期限</Text>
+        <Text style={styles.link}>清除{dateLabel}</Text>
       </Pressable>}
-      <ReportDateStrip selectedDate={due} collapsible defaultCollapsed collapsedCaption="期限"
-        onSelectDate={date => setDue(due === date ? null : date)} footerText="" />
+      <ReportDateStrip selectedDate={due} collapsible defaultCollapsed collapsedCaption={dateLabel}
+        onSelectDate={date => setDue(dateClearable && due === date ? null : date)} footerText="" />
     </>,
     note: <>
       <View style={styles.row}>
@@ -67,10 +72,10 @@ export function EntryCreateFields({
       </ScrollView>}
     </>,
   };
-  // Retain a previously saved custom field order, inserting the common deadline
-  // after priority. A new template on either screen uses the same defaults.
-  const keys = Array.from(new Set([...order, ...ENTRY_FIELD_ORDER]));
-  keys.splice(keys.indexOf('priority') + 1, 0, 'due');
+  // Retain a previously saved custom field order, inserting the common date
+  // after priority (after the tags when there is no priority).
+  const keys = Array.from(new Set([...order, ...ENTRY_FIELD_ORDER])).filter(key => key in fields);
+  keys.splice(keys.indexOf(priorities ? 'priority' : 'category') + 1, 0, 'due');
   return <View style={styles.sections}>
     {keys.map(key => <View key={key} style={styles.section}>{fields[key]}</View>)}
   </View>;

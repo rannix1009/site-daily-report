@@ -89,22 +89,6 @@ const persistVoiceLogPhoto = async (sourceUri: string) => {
 type AiProcessingMode = 'initial' | 'summary';
 
 type VoiceLog = VoiceLogRecord;
-type VoicePriority = NonNullable<VoiceLogRecord['priority']>;
-
-const VOICE_PRIORITY_COLOR_KEYS: Record<VoicePriority, string> = {
-  高: '__priority_high',
-  中: '__priority_medium',
-  低: '__priority_low',
-};
-
-const DEFAULT_VOICE_PRIORITY_COLORS: Record<VoicePriority, string> = {
-  高: AppTheme.tagPalette[0],
-  中: AppTheme.tagPalette[2],
-  低: AppTheme.tagPalette[6],
-};
-
-const getVoicePriorityColor = (priority: VoicePriority, colors: Record<string, string>) =>
-  colors[VOICE_PRIORITY_COLOR_KEYS[priority]] ?? DEFAULT_VOICE_PRIORITY_COLORS[priority];
 
 const TAG_COLORS: Record<string, string> = {
   '缺失': AppTheme.tagPalette[0],
@@ -118,14 +102,9 @@ const TAG_COLORS: Record<string, string> = {
 
 const DEFAULT_TAGS = ['缺失', '重要', '紀錄', '材料', '設計', '現場問題', '犯錯'];
 const REMOVED_TAGS = new Set(['備忘', '待辦']);
-const DEFAULT_TAG_COLOR_MAP = {
-  ...Object.fromEntries(
-    DEFAULT_TAGS.map((tag) => [tag, TAG_COLORS[tag] ?? getFallbackTagColor(tag)])
-  ),
-  [VOICE_PRIORITY_COLOR_KEYS.高]: DEFAULT_VOICE_PRIORITY_COLORS.高,
-  [VOICE_PRIORITY_COLOR_KEYS.中]: DEFAULT_VOICE_PRIORITY_COLORS.中,
-  [VOICE_PRIORITY_COLOR_KEYS.低]: DEFAULT_VOICE_PRIORITY_COLORS.低,
-} as Record<string, string>;
+const DEFAULT_TAG_COLOR_MAP = Object.fromEntries(
+  DEFAULT_TAGS.map((tag) => [tag, TAG_COLORS[tag] ?? getFallbackTagColor(tag)])
+) as Record<string, string>;
 
 const getTagColor = (tag: string, colors: Record<string, string>) =>
   colors[tag] ?? TAG_COLORS[tag] ?? getFallbackTagColor(tag);
@@ -194,17 +173,20 @@ export default function VoiceLogScreen() {
     const ids = viewableItems.map(token => token.item.id);
     setVisibleCardIds(previous => ids.length === previous.size && ids.every(id => previous.has(id)) ? previous : new Set(ids));
   }).current;
-  const [editDraft, setEditDraft] = useState<(EntryEditValues & { id: string; date: string; tags: string[]; priority?: VoicePriority }) | null>(null);
+  const [editDraft, setEditDraft] = useState<(EntryEditValues & { id: string; date: string; tags: string[]; photoUris: string[] }) | null>(null);
   const [editBusy, setEditBusy] = useState(false);
+  const [editPhotoBusy, setEditPhotoBusy] = useState(false);
   const editLock = useRef(false);
+  // The memo being edited, and its photos as saved, so photos picked but not saved can be removed.
+  const editSessionRef = useRef<{ id: string; savedPhotos: string[] } | null>(null);
   const [filterTag, setFilterTag] = useState<string>('全部');
   const [showCalendar, setShowCalendar] = useState<boolean>(false);
   const [selectedFilterDate, setSelectedFilterDate] = useState<string | null>(null);
   
   // 底部新增輸入列
   const [selectedInputTags, setSelectedInputTags] = useState<string[]>([]);
-  const [selectedPriority, setSelectedPriority] = useState<'高' | '中' | '低' | null>(null);
-  const [newDueDate, setNewDueDate] = useState<string | null>(null);
+  // The day the recorded event happened; null means today.
+  const [newMemoDate, setNewMemoDate] = useState<string | null>(null);
   const [newNote, setNewNote] = useState('');
   const [newFloor, setNewFloor] = useState('');
   const [previewPhotoTarget, setPreviewPhotoTarget] = useState<VoicePhotoTarget | null>(null);
@@ -340,7 +322,7 @@ export default function VoiceLogScreen() {
       const nextTags = normalized.length > 0 ? normalized : DEFAULT_TAGS;
       const parsedColors = colorData ? JSON.parse(colorData) : {};
       const normalizedColors = Object.fromEntries(
-        [...nextTags, ...Object.values(VOICE_PRIORITY_COLOR_KEYS)].map(key => [
+        nextTags.map(key => [
           key, restoreTagColor(parsedColors?.[key], DEFAULT_TAG_COLOR_MAP[key] ?? getFallbackTagColor(key)),
         ]),
       );
@@ -396,34 +378,91 @@ export default function VoiceLogScreen() {
   };
 
   const openEdit = (log: VoiceLog) => {
+    const photoUris = [...(log.photoUris ?? [])];
+    editSessionRef.current = { id: log.id, savedPhotos: photoUris };
     setEditDraft({
       id: log.id, text: log.polishedText || log.originalText || '', note: log.note || '',
       date: getLocalDateString(new Date(log.timestamp)),
-      tags: [...(log.tags ?? [])], priority: log.priority, floor: log.floor ?? log.materialIssueRef?.floorKey ?? '',
+      tags: [...(log.tags ?? [])], floor: log.floor ?? log.materialIssueRef?.floorKey ?? '', photoUris,
     });
   };
 
-  const closeEdit = () => setEditDraft(null);
+  /** Removes photo copies that were picked in the edit sheet but never saved. */
+  const discardUnsavedEditPhotos = (uris: readonly string[], savedPhotos: readonly string[]) => {
+    const unsaved = uris.filter((uri) => !savedPhotos.includes(uri));
+    if (unsaved.length) void cleanupUnreferencedManagedMediaFiles(unsaved).catch((error) => {
+      console.log('清理未儲存的備忘錄照片失敗', error);
+    });
+  };
+
+  const closeEdit = () => {
+    const session = editSessionRef.current;
+    editSessionRef.current = null;
+    if (session && editDraft) discardUnsavedEditPhotos(editDraft.photoUris, session.savedPhotos);
+    setEditDraft(null);
+  };
+
+  const addEditPhotos = async (sourceUris: string[]) => {
+    const session = editSessionRef.current;
+    if (!session || !sourceUris.length) return;
+    setEditPhotoBusy(true);
+    const persisted: string[] = [];
+    try {
+      for (const uri of sourceUris) persisted.push(await persistVoiceLogPhoto(uri));
+      if (editSessionRef.current !== session) {
+        discardUnsavedEditPhotos(persisted, session.savedPhotos);
+        return;
+      }
+      setEditDraft((current) => current && {
+        ...current, photoUris: [...current.photoUris, ...persisted].slice(0, MAX_LOG_PHOTOS),
+      });
+    } catch (error) {
+      console.log('加入備忘錄照片失敗', error);
+      discardUnsavedEditPhotos(persisted, session.savedPhotos);
+      Alert.alert('加入失敗', '無法加入照片，請稍後再試。');
+    } finally {
+      setEditPhotoBusy(false);
+    }
+  };
+
+  const removeEditPhoto = (uri: string) => {
+    setEditDraft((current) => current && { ...current, photoUris: current.photoUris.filter((item) => item !== uri) });
+    // A photo that was already saved stays until the edit is saved, so 取消 can still keep it.
+    if (editSessionRef.current) discardUnsavedEditPhotos([uri], editSessionRef.current.savedPhotos);
+  };
 
   const saveEdit = async () => {
-    if (!editDraft || editLock.current) return;
+    if (!editDraft || editLock.current || editPhotoBusy) return;
     Keyboard.dismiss();
     editLock.current = true;
     setEditBusy(true);
     try {
       const text = editDraft.text.trim();
+      let removedPhotos: string[] = [];
       const { logs: nextLogs } = await editVoiceMemo(editDraft.id, log => {
-        if (!text && !log.photoUris?.length) throw new Error('請輸入備忘錄內容。');
+        if (!text && !editDraft.photoUris.length) throw new Error('請輸入備忘錄內容，或加入照片。');
         const changedText = text !== (log.polishedText || log.originalText || '').trim();
+        const kept = new Set(editDraft.photoUris);
+        const photoEditorStates = Object.fromEntries(
+          Object.entries(log.photoEditorStates ?? {}).filter(([uri]) => kept.has(uri)),
+        );
+        removedPhotos = (log.photoUris ?? []).filter((uri) => !kept.has(uri))
+          .flatMap((uri) => [uri, log.photoEditorStates?.[uri]?.baseUri ?? '']).filter(Boolean);
         return {
           ...log, timestamp: replaceTimestampDate(log.timestamp, editDraft.date),
           ...(changedText ? { polishedText: text, summaryText: undefined } : {}),
-          note: editDraft.note.trim(), floor: editDraft.floor.trim(), tags: editDraft.tags, priority: editDraft.priority,
+          note: editDraft.note.trim(), floor: editDraft.floor.trim(), tags: editDraft.tags,
+          photoUris: editDraft.photoUris.length ? [...editDraft.photoUris] : undefined,
+          photoEditorStates: Object.keys(photoEditorStates).length ? photoEditorStates : undefined,
         };
       });
       logsRef.current = nextLogs;
       setLogs(nextLogs);
-      closeEdit();
+      editSessionRef.current = null;
+      setEditDraft(null);
+      if (removedPhotos.length) void cleanupUnreferencedManagedMediaFiles(removedPhotos).catch((error) => {
+        console.log('清理已移除的備忘錄照片失敗', error);
+      });
     } catch (error) {
       Alert.alert('無法儲存備忘錄', error instanceof Error ? error.message : '請再試一次。');
     } finally {
@@ -581,8 +620,12 @@ export default function VoiceLogScreen() {
     }
   };
 
-  const pickDraftPhotos = () => {
-    const remaining = MAX_LOG_PHOTOS - newPhotoUris.length;
+  const pickDraftPhotos = () => choosePhotos(newPhotoUris.length, saveDraftPhotos);
+  const pickEditPhotos = () => { if (editDraft) choosePhotos(editDraft.photoUris.length, addEditPhotos); };
+
+  /** Asks for camera or album, then hands the picked photo addresses to onPicked. */
+  const choosePhotos = (currentCount: number, onPicked: (uris: string[]) => Promise<void>) => {
+    const remaining = MAX_LOG_PHOTOS - currentCount;
     if (remaining <= 0) {
       Alert.alert('照片已達上限', `每筆備忘錄最多可加入 ${MAX_LOG_PHOTOS} 張照片。`);
       return;
@@ -603,7 +646,7 @@ export default function VoiceLogScreen() {
             quality: 0.8,
           });
           if (!result.canceled && result.assets?.[0]) {
-            await saveDraftPhotos([result.assets[0].uri]);
+            await onPicked([result.assets[0].uri]);
           }
         },
       },
@@ -622,7 +665,7 @@ export default function VoiceLogScreen() {
             quality: 0.8,
           });
           if (!result.canceled && result.assets?.length) {
-            await saveDraftPhotos(result.assets.map((asset) => asset.uri));
+            await onPicked(result.assets.map((asset) => asset.uri).slice(0, remaining));
           }
         },
       },
@@ -861,8 +904,7 @@ export default function VoiceLogScreen() {
     setInputResultMessage('');
     setNewPhotoUris([]);
     setSelectedInputTags([]);
-    setSelectedPriority(null);
-    setNewDueDate(null);
+    setNewMemoDate(null);
     setNewNote('');
     setNewFloor('');
   };
@@ -874,7 +916,8 @@ export default function VoiceLogScreen() {
     const now = Date.now();
     const newLog: VoiceLog = {
       id: now.toString(),
-      timestamp: now,
+      // 日期 is the day the event happened; the time of day stays the time it was recorded.
+      timestamp: newMemoDate ? replaceTimestampDate(now, newMemoDate) : now,
       originalText: creationMode === 'ai' && aiDraftReady
         ? draftOriginalText.trim() || text
         : text,
@@ -885,8 +928,6 @@ export default function VoiceLogScreen() {
       tags: selectedInputTags.length > 0
         ? selectedInputTags
         : suggestedTag ? [suggestedTag] : ['紀錄'],
-      priority: selectedPriority || undefined,
-      dueDate: newDueDate ? replaceTimestampDate(now, newDueDate) : undefined,
       note: newNote.trim() || undefined,
       floor: newFloor.trim() || undefined,
       source: 'manual',
@@ -1097,9 +1138,7 @@ export default function VoiceLogScreen() {
       ...filteredLogs.map((log, index) => {
         const metadata = [
           new Date(log.timestamp).toLocaleString('zh-TW'),
-          log.priority ? `優先度：${log.priority}` : '',
           log.floor ? `樓層 ${log.floor}` : '',
-          log.dueDate ? `期限 ${formatYearMonthDay(log.dueDate)}` : '',
           ...(log.tags ?? []).map((tag) => `#${tag}`),
         ].filter(Boolean).join('｜');
         const text = log.polishedText?.trim() || log.originalText?.trim() || '（無文字內容）';
@@ -1137,7 +1176,7 @@ export default function VoiceLogScreen() {
           activeOpacity={0.7}
           accessibilityRole="button"
           accessibilityState={{ expanded: isExpanded }}
-          accessibilityLabel={`${itemTags.join('、') || '無標籤'}，${photoCount ? '有照片' : '無照片'}，建立日期 ${createdDateLabel}，${compactPreview}`}
+          accessibilityLabel={`${itemTags.join('、') || '無標籤'}，${photoCount ? '有照片' : '無照片'}，日期 ${createdDateLabel}，${compactPreview}`}
         >
           <View style={styles.rowTags}>
             {firstTag ? (
@@ -1163,17 +1202,12 @@ export default function VoiceLogScreen() {
               {item.polishedText}
             </Text>
             {/* 第一個標籤已顯示在上方，這裡只列其餘的標籤 */}
-            {(itemTags.length > 1 || item.priority) && <View style={styles.detailTags}>
+            {itemTags.length > 1 && <View style={styles.detailTags}>
               {itemTags.slice(1).map((tag) => (
                 <TagBadge key={tag} label={tag} color={getTagColor(tag, tagColorMap)} />
               ))}
-              {!!item.priority && (
-                <TagBadge label={`優先 ${item.priority}`} color={getVoicePriorityColor(item.priority, tagColorMap)} />
-              )}
             </View>}
-            {(!!floor || !!item.dueDate) && <Text style={styles.memoDetail}>
-              {[floor && '樓層 ' + floor, item.dueDate && '期限 ' + formatYearMonthDay(item.dueDate)].filter(Boolean).join(' · ')}
-            </Text>}
+            {!!floor && <Text style={styles.memoDetail}>樓層 {floor}</Text>}
             {!!item.note?.trim() && <Text selectable style={styles.memoDetail}>備註　{item.note.trim()}</Text>}
 
             {photoCount > 0 && (
@@ -1498,38 +1532,30 @@ export default function VoiceLogScreen() {
           onPreviewPhoto={(uri) => { Keyboard.dismiss(); setDraftPreviewUri(uri); }}
           onSubmit={handleCreateSubmit}
         >
-          <EntryCreateFields due={newDueDate} setDue={setNewDueDate}
+          <EntryCreateFields due={newMemoDate ?? getLocalDateString(new Date())} setDue={setNewMemoDate}
+            dateLabel="日期" dateClearable={false}
             note={newNote} setNote={setNewNote} quickNote={() => openFastInput('note')}
             floor={newFloor} setFloor={setNewFloor} onManage={() => setShowTagManager(true)}
             tags={availableTags.map(tag => ({
               key: tag, label: tag, color: getTagColor(tag, tagColorMap),
               selected: selectedInputTags.includes(tag), onPress: () => toggleInputTag(tag),
-            }))}
-            priorities={(['高', '中', '低'] as const).map(priority => ({
-              key: priority, label: priority + '優先', color: getVoicePriorityColor(priority, tagColorMap),
-              selected: selectedPriority === priority,
-              onPress: () => setSelectedPriority(previous => previous === priority ? null : priority),
             }))} />
         </EntryComposerSheet>
       </View>
 
       {editDraft && <EntryEditSheet visible title="編輯備忘錄" saving={editBusy}
-        blocked={!editDraft.text.trim() && !logs.find(log => log.id === editDraft.id)?.photoUris?.length}
+        blocked={editPhotoBusy || (!editDraft.text.trim() && !editDraft.photoUris.length)}
         onClose={closeEdit} onSave={() => void saveEdit()}>
         <EntryEditFields values={editDraft}
           calendar={{ title: '日期', value: editDraft.date,
             onSelect: date => setEditDraft(current => current && { ...current, date }) }}
           onChange={change => setEditDraft(current => current && { ...current, ...change })}
+          photos={{ uris: editDraft.photoUris, limit: MAX_LOG_PHOTOS, adding: editPhotoBusy,
+            onAdd: pickEditPhotos, onRemove: removeEditPhoto }}
           tags={availableTags.map(tag => ({
             key: tag, label: tag, color: getTagColor(tag, tagColorMap), selected: editDraft.tags.includes(tag),
             onPress: () => setEditDraft(current => current && { ...current, tags: current.tags.includes(tag)
               ? current.tags.filter(value => value !== tag) : [...current.tags, tag] }),
-          }))}
-          priorities={(['高', '中', '低'] as const).map(priority => ({
-            key: priority, label: priority + '優先', color: getVoicePriorityColor(priority, tagColorMap),
-            selected: editDraft.priority === priority,
-            onPress: () => setEditDraft(current => current && { ...current,
-              priority: current.priority === priority ? undefined : priority }),
           }))} />
       </EntryEditSheet>}
 
@@ -1560,11 +1586,6 @@ export default function VoiceLogScreen() {
         visible={showTagManager}
         subtitle="新增、刪除或調整顏色，既有備忘錄會同步更新"
         tags={availableTags}
-        priorities={(['高', '中', '低'] as const).map((priority) => ({
-          key: VOICE_PRIORITY_COLOR_KEYS[priority],
-          label: `${priority}優先度`,
-          color: getVoicePriorityColor(priority, tagColorMap),
-        }))}
         newTagName={newTagName}
         newTagColor={newTagColor}
         getTagColor={(tag) => getTagColor(tag, tagColorMap)}

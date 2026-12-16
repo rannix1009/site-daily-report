@@ -9,7 +9,7 @@ import { TAG_COLOR_OPTIONS } from '@/constants/tag-colors';
 
 type Props = {
   visible: boolean; subtitle: string; tags: string[];
-  priorities: { key: string; label: string; color: string }[];
+  priorities?: { key: string; label: string; color: string }[];
   newTagName: string; newTagColor: string; getTagColor(tag: string): string;
   onClose(): void; onNewTagNameChange(name: string): void; onNewTagColorChange(color: string): void;
   onAddTag(): void; onDeleteTag(tag: string): void; onColorChange(key: string, color: string): void;
@@ -67,7 +67,7 @@ export function TagManagerModal(p: Props) {
             </View>
           );
         })}
-        {p.priorities.map(item => <View key={item.key} style={styles.entry}>
+        {(p.priorities ?? []).map(item => <View key={item.key} style={styles.entry}>
           <View style={styles.entryName}>
             <View style={[styles.entryDot, { backgroundColor: item.color }]} />
             <Text style={styles.entryLabel}>{item.label}</Text>

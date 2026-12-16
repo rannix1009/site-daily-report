@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -70,22 +71,56 @@ function EntryEditDate({ title, value, onSelect, onClear }: {
   </EditField>;
 }
 
+export type EntryEditPhotos = {
+  uris: string[]; limit: number; adding?: boolean;
+  onAdd: () => void; onRemove: (uri: string) => void;
+};
+
+// Photos added or removed here only take effect when the sheet is saved.
+function EntryEditPhotoField({ uris, limit, adding, onAdd, onRemove }: EntryEditPhotos) {
+  const full = uris.length >= limit;
+  return <EditField>
+    <View style={styles.photoHeader}>
+      <Text style={styles.label}>照片（{uris.length}/{limit}）</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="加照片" accessibilityState={{ disabled: full || adding }}
+        disabled={full || adding} hitSlop={6} style={[styles.addPhoto, (full || adding) && styles.disabled]}
+        onPress={() => { Keyboard.dismiss(); onAdd(); }}>
+        <Ionicons name="camera-outline" size={17} color={c.accentSoft} />
+        <Text style={styles.link}>{adding ? '加入中…' : full ? '已達上限' : '加照片'}</Text>
+      </Pressable>
+    </View>
+    {uris.length ? <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.photoRow}>
+      {uris.map((uri, index) => <View key={uri} style={styles.photoItem}>
+        <Image source={{ uri }} style={styles.photo} contentFit="cover" accessibilityLabel={`照片 ${index + 1}`} />
+        <Pressable style={styles.removePhoto} accessibilityRole="button" accessibilityLabel={`移除照片 ${index + 1}`}
+          onPress={() => onRemove(uri)} hitSlop={6}>
+          <Ionicons name="close" size={16} color={c.white} />
+        </Pressable>
+      </View>)}
+    </ScrollView> : <Text style={styles.hint}>還沒有照片，可拍照或從相簿加入。</Text>}
+  </EditField>;
+}
+
 export type EntryEditValues = { text: string; note: string; floor: string };
 
-export function EntryEditFields({ values, calendar, onChange, tags, priorities, maxLength }: {
+export function EntryEditFields({ values, calendar, onChange, tags, priorities, photos, maxLength }: {
   values: EntryEditValues;
   calendar: ComponentProps<typeof EntryEditDate>;
   onChange: (change: Partial<EntryEditValues>) => void;
   tags: ComponentProps<typeof EntryChoiceGroup>['choices'];
-  priorities: ComponentProps<typeof EntryChoiceGroup>['choices'];
+  /** Leave out to hide the priority group (memos have none). */
+  priorities?: ComponentProps<typeof EntryChoiceGroup>['choices'];
+  photos?: EntryEditPhotos;
   maxLength?: number;
 }) {
   return <>
     <EntryEditText title="內容" value={values.text} onChangeText={text => onChange({ text })} maxLength={maxLength} placeholder="輸入內容" />
+    {photos && <EntryEditPhotoField {...photos} />}
     <EntryEditText title="備註" value={values.note} onChangeText={note => onChange({ note })} maxLength={1000} placeholder="可填寫補充說明" />
     <EntryEditDate {...calendar} />
     <EditField><EntryChoiceGroup title="標籤" choices={tags} /></EditField>
-    <EditField><EntryChoiceGroup title="優先度" choices={priorities} single /></EditField>
+    {priorities && <EditField><EntryChoiceGroup title="優先度" choices={priorities} single /></EditField>}
     <EntryEditText title="樓層" value={values.floor} onChangeText={floor => onChange({ floor })} maxLength={40}
       placeholder="例如 12F、B2F 或機房層" short />
     <EntryEditAi text={values.text} maxLength={maxLength} onChange={text => onChange({ text })} />
@@ -177,6 +212,14 @@ const styles = StyleSheet.create({
   shortInput: { minHeight: 44, textAlignVertical: 'center' },
   growingInput: { ...ENTRY_GROWING_INPUT },
   link: { color: c.accentSoft, fontSize: 14, fontWeight: '700' },
+  hint: { color: c.textMuted, fontSize: 13, lineHeight: 18 },
+  photoHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  addPhoto: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36, paddingHorizontal: 4 },
+  disabled: { opacity: 0.45 },
+  photoRow: { gap: 8 },
+  photoItem: { paddingTop: 3, paddingRight: 3 },
+  photo: { width: 64, height: 64, borderRadius: 8, backgroundColor: c.bg },
+  removePhoto: { position: 'absolute', top: 3, right: 3, backgroundColor: c.overlay, borderRadius: 12, padding: 3 },
   dateClear: { alignSelf: 'flex-end' },
   aiActions: { flexDirection: 'row', gap: 8 },
   feedback: { color: c.textSecondary, fontSize: 13, lineHeight: 18 },
