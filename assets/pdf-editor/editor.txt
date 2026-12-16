@@ -5,16 +5,14 @@
   const initialSelection = window.pdfEditorSelection;
   const chunkSize = 192 * 1024;
   const requests = new Map();
-  const labels = { text: '文字', number: '數字', percent: '百分比', date: '日期', check: '勾選', signature: '簽名', image: '圖面' };
+  const labels = { text: '文字', number: '數字', percent: '百分比', date: '日期', check: '勾選', signature: '簽名', image: '圖片' };
   const defaults = { text: '', number: '', percent: '', date: '', check: false, signature: '', image: '' };
   const zoomLevels = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
   const checkStyles = { tick: '✓ 打勾', square: '□ 方框', circle: '○ 圓圈' };
   const checkStyleOf = field => field.type === 'check' && checkStyles[field.checkStyle] ? field.checkStyle : 'tick';
   const minBox = { w: .008, h: .005 };
-  // Filled-in text is centred in its box unless the field says otherwise.
-  const alignments = { center: '置中', left: '靠左' };
-  const alignTypes = ['text', 'number', 'percent', 'date'];
-  const alignOf = field => field.align === 'left' ? 'left' : 'center';
+  // Field types whose filled-in words are printed as text, always in the middle of the box.
+  const textTypes = ['text', 'number', 'percent', 'date'];
   const maxZoom = zoomLevels[zoomLevels.length - 1];
   const assets = window.pdfEditorAssets;
   const office = window.siteOfficeImport;
@@ -216,11 +214,13 @@
       if (reuse && draft.dateOverrides.has(f.key)) dateOverrides.set(f.key, draft.dateOverrides.get(f.key));
     }
     clearOutput();
-    // Older copies named 「…（副本）（副本）」 are shown with numbers; saving the template keeps the new names.
-    const renamed = renumberCopies(template.fields);
+    /* Older names are brought up to date: 「…（副本）（副本）」 becomes a number, copies take their original's
+       current name and 「圖面」 cards are called 「圖片」. Saving the template keeps the new names. */
+    const renamed = tidyNames(template.fields);
     show(next);
     if (next === 'editor') {
-      if (renamed) status('已把 ' + renamed + ' 個「（副本）」名稱改成編號，例如「文字 1（2）」。按「儲存範本」就會保存。');
+      if (renamed.length) status('已自動更新 ' + renamed.length + ' 個欄位名稱，例如「' + renamed[0].label +
+        '」（副本會用原卡片的名稱加編號）。按「儲存範本」就會保存。');
       $('template-name').value = template.name;
       syncTools();
       renderFieldPanel();
@@ -845,7 +845,54 @@
     const marks = label => (label.match(/（副本）/g) || []).length;
     const old = fields.filter(f => copyMarks.test(f.label)).sort((a, b) => marks(a.label) - marks(b.label));
     for (const field of old) field.label = numberedName(field.label, fields.filter(f => f !== field).map(f => f.label));
-    return old.length;
+    return old;
+  }
+  /* A copy remembers the card it came from (`copyOf`) and is named after it: 品名（2）. Templates saved before that
+     was recorded find the card by name — 「文字 1（2）」 comes from 「文字 1」 — or, when the original has been renamed
+     since, as the un-numbered card it is filled in together with. Those copies take the original's new name. */
+  const copyNumber = /^(.*?)\s*（(\d+)）$/;
+  function linkCopies(fields) {
+    const renamed = [];
+    for (const copy of fields) {
+      if (copy.copyOf && fields.some(f => f.id === copy.copyOf)) continue;
+      delete copy.copyOf;
+      const match = copyNumber.exec(copy.label);
+      if (!match || !match[1]) continue;
+      const original = fields.find(f => f !== copy && f.label === match[1]) ||
+        fields.find(f => f !== copy && f.key === copy.key && f.type === copy.type && !copyNumber.test(f.label));
+      if (!original) continue;
+      copy.copyOf = original.id;
+      if (original.label === match[1]) continue;
+      copy.label = freeName(original.label, Number(match[2]), fields.filter(f => f !== copy).map(f => f.label));
+      renamed.push(copy);
+    }
+    return renamed;
+  }
+  // 「品名（n）」, or the next free number when another card already has that name.
+  function freeName(base, number, taken) {
+    while (taken.includes(base + '（' + number + '）')) number++;
+    return base + '（' + number + '）';
+  }
+  /* When a card is renamed, its copies follow: 文字 1（2） becomes 品名（2）. A copy given a name of its own
+     (anything but 「old name（n）」) keeps it. Returns the copies whose names changed. */
+  function renameCopies(original, before) {
+    const changed = [];
+    for (const copy of template.fields) {
+      if (copy.copyOf !== original.id) continue;
+      const match = copyNumber.exec(copy.label);
+      if (!match || match[1] !== before) continue;
+      copy.label = freeName(original.label, Number(match[2]), template.fields.filter(f => f !== copy).map(f => f.label));
+      changed.push(copy);
+    }
+    return changed;
+  }
+  // Copies are named after (and linked to) the first card, not to a copy of it.
+  const originalOf = field => template.fields.find(f => f.id === field.copyOf) || field;
+  // Older names brought up to date when a template is opened; saving keeps them. Returns the renamed fields.
+  function tidyNames(fields) {
+    const pictures = fields.filter(f => f.type === 'image' && /^圖面(?=\s*\d|（|$)/.test(f.label));
+    for (const field of pictures) field.label = field.label.replace(/^圖面/, '圖片');
+    return [...new Set([...pictures, ...renumberCopies(fields), ...linkCopies(fields)])];
   }
 
   function copiedBox(field, point) {
@@ -858,8 +905,10 @@
   function addEditorField(box, type, original) {
     const id = uuid();
     rememberFields();
+    const source = original && originalOf(original);
     template.fields.push(original ? {
-      ...original, id, key: copySync ? original.key : id, label: numberedName(original.label, template.fields.map(f => f.label)),
+      ...original, id, key: copySync ? original.key : id, copyOf: source.id,
+      label: numberedName(source.label, template.fields.map(f => f.label)),
       page: pageIndex, box, quickValues: original.quickValues ? [...original.quickValues] : undefined,
     } : { id, key: id, type, label: labels[type] + ' ' + (template.fields.length + 1),
       page: pageIndex, box, default: defaults[type], fixed: false });
@@ -1158,9 +1207,8 @@
       { 'aria-label': '欄位 ' + field.label + '，' + labels[field.type],
         'aria-pressed': String(active), 'data-field-type': field.type, 'data-field-id': field.id });
       if (field.type === 'check') node.dataset.checkStyle = checkStyleOf(field);
-      const showsDefault = field.coverOriginal && field.default && alignTypes.includes(field.type);
-      // Field names are always centred; a default value shown in place sits where it will print.
-      if (showsDefault && alignOf(field) === 'left') node.dataset.align = 'left';
+      // A default value shown in place sits where it will print: in the middle, like the field name.
+      const showsDefault = field.coverOriginal && field.default && textTypes.includes(field.type);
       if (showsDefault) attachLabel(node, fieldText(field, field.default, field.dateFormat));
       else attachLabel(node, field.label, field.type === 'check' ? checkStyles[checkStyleOf(field)].slice(0, 1) : '');
       if (tool) node.style.pointerEvents = 'none';
@@ -1185,24 +1233,35 @@
     }
   }
 
+  /* Text boxes start one line tall, like the other inputs, and grow with what is typed (Enter adds a line).
+     A box not on screen yet measures 0 and is fitted on the next frame. */
+  function fitText(box) {
+    if (box?.localName !== 'textarea' || !box.isConnected) return;
+    box.style.height = 'auto';
+    if (box.scrollHeight) box.style.height = box.scrollHeight + box.offsetHeight - box.clientHeight + 'px';
+  }
+  window.addEventListener('resize', () => { for (const box of document.querySelectorAll('textarea.grow')) fitText(box); });
   function inputFor(type, value, onChange, disabled = false) {
-    const input = type === 'text' ? element('textarea', { rows: '2', disabled }) :
+    const input = type === 'text' ? element('textarea', { rows: '1', class: 'grow', disabled }) :
       element('input', { type: type === 'check' ? 'checkbox' : type === 'percent' ? 'number' : type, disabled });
     if (type === 'number' || type === 'percent') { input.step = 'any'; input.inputMode = 'decimal'; }
     if (type === 'percent') input.placeholder = '例如 85';
-    if (type === 'date') input.lang = 'zh-Hant-TW';
+    if (type === 'date' || type === 'time') input.lang = 'zh-Hant-TW';
     if (type === 'check') input.checked = Boolean(value);
     else input.value = value || '';
-    input.oninput = () => onChange(type === 'check' ? input.checked : input.value);
+    input.oninput = () => { fitText(input); onChange(type === 'check' ? input.checked : input.value); };
+    if (type === 'text') requestAnimationFrame(() => fitText(input));
     return input;
   }
+  // Puts words into a box from code (an option tapped, say) and lets a text box grow to fit them.
+  function setText(input, value) { input.value = value; fitText(input); }
   // Percent fields keep the number only; the % sign is shown beside the box and added on the PDF.
   function percentBox(input, label) {
     input.setAttribute('aria-label', label + '（百分比）');
     return element('div', { class: 'percent-input' }, [input, element('span', { text: '%', 'aria-hidden': 'true' })]);
   }
   function fieldText(field, value, era) {
-    if (field.type === 'date') return formatDateText(value, era, field.dateSeparator);
+    if (field.type === 'date') return formatDateText(value, era, field.dateSeparator, Boolean(field.dateTime));
     const text = String(value ?? '');
     return field.type === 'percent' && text.trim() && !/%\s*$/.test(text) ? text.trim() + '%' : text;
   }
@@ -1211,25 +1270,44 @@
   const dateSeparators = { '': '年月日', '/': '斜線 /', '-': '橫線 -', '.': '點 .', ' ': '空格' };
   const separatorMarks = new Set(Object.keys(dateSeparators));
   const separatorOf = field => separatorMarks.has(field.dateSeparator) ? field.dateSeparator : '';
-  function formatDateText(value, era, separator = '') {
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
-    if (!match) return String(value || '');
-    const [, year, month, day] = match.map(Number);
-    const mark = separatorMarks.has(separator) ? separator : '';
-    if (mark) {
-      const shown = era === 'roc' ? year >= 1912 ? String(year - 1911) : '民國前' + (1912 - year) : String(year);
-      return [shown, String(month).padStart(2, '0'), String(day).padStart(2, '0')].join(mark);
-    }
-    const prefix = era === 'roc'
-      ? year >= 1912 ? '民國' + (year - 1911) : '民國前' + (1912 - year)
-      : String(year);
-    return prefix + '年' + month + '月' + day + '日';
+  /* A date is kept as 2026-12-05; a date card set to include the time keeps 2026-12-05T14:30 (either half may be
+     missing while it is being filled in). splitDate takes it apart, joinDate puts it back together. */
+  const datePattern = /^(?:(\d{4})-(\d{2})-(\d{2}))?(?:T(\d{2}):(\d{2}))?$/;
+  function splitDate(value) {
+    const match = datePattern.exec(String(value ?? ''));
+    return match ? { date: match[1] ? match.slice(1, 4).join('-') : '', time: match[4] ? match[4] + ':' + match[5] : '' }
+      : { date: '', time: '' };
   }
-  // The separator choices, each with an example in the field's current calendar.
+  const joinDate = (date, time) => (date || '') + (time ? 'T' + time : '');
+  /* The time follows the date's style: 2026年12月5日 14時30分, or 2026/12/05 14:30 with a separator.
+     A card without the time prints the date alone, even if a time was kept. */
+  function formatDateText(value, era, separator = '', withTime = false) {
+    const match = datePattern.exec(String(value ?? ''));
+    if (!match) return String(value || '');
+    const [, year, month, day] = match.slice(0, 4).map(Number);
+    const mark = separatorMarks.has(separator) ? separator : '';
+    let text = '';
+    if (match[1] && mark) {
+      const shown = era === 'roc' ? year >= 1912 ? String(year - 1911) : '民國前' + (1912 - year) : String(year);
+      text = [shown, String(month).padStart(2, '0'), String(day).padStart(2, '0')].join(mark);
+    } else if (match[1]) {
+      const prefix = era === 'roc'
+        ? year >= 1912 ? '民國' + (year - 1911) : '民國前' + (1912 - year)
+        : String(year);
+      text = prefix + '年' + month + '月' + day + '日';
+    }
+    if (withTime && match[4]) {
+      const time = mark ? match[4] + ':' + match[5] : Number(match[4]) + '時' + match[5] + '分';
+      text = text ? text + ' ' + time : time;
+    }
+    return text;
+  }
+  // The separator choices, each with an example in the field's current calendar (and time, when it has one).
   function separatorPicker(field, change) {
-    const sample = /^\d{4}-\d{2}-\d{2}$/.test(String(field.default)) ? field.default : '2026-12-05';
+    const parts = splitDate(field.default);
+    const sample = joinDate(parts.date || '2026-12-05', field.dateTime ? parts.time || '14:30' : '');
     const picker = element('select', { 'aria-label': '日期分隔符號' }, Object.entries(dateSeparators).map(([value, name]) =>
-      option(value, name + '（' + formatDateText(sample, field.dateFormat, value) + '）')));
+      option(value, name + '（' + formatDateText(sample, field.dateFormat, value, Boolean(field.dateTime)) + '）')));
     picker.value = separatorOf(field);
     picker.onchange = () => change(picker.value);
     return picker;
@@ -1240,15 +1318,23 @@
     picker.onchange = () => change(picker.value);
     return picker;
   }
-  // `shown(value)` gives the date as it will print, in the field's calendar and separator.
-  function dateInput(value, shown, onChangeDate, label, disabled = false) {
-    const display = element('small', { class: 'muted', text: value ? shown(value) : '尚未選擇日期' });
-    const input = inputFor('date', value, next => {
-      onChangeDate(next);
-      display.textContent = next ? shown(next) : '尚未選擇日期';
-    }, disabled);
-    input.setAttribute('aria-label', label);
-    return { node: element('div', { class: 'stack' }, [input, display]), input, display };
+  /* A date box, and beside it a time box (時:分) when the card includes the time. `shown(value)` gives the
+     value as it will print, in the field's calendar and separator. */
+  function dateInput(value, shown, onChangeDate, label, disabled = false, withTime = false) {
+    const empty = withTime ? '尚未選擇日期和時間' : '尚未選擇日期';
+    const parts = splitDate(value);
+    const display = element('small', { class: 'muted' });
+    const current = () => joinDate(date.value, time?.value);
+    const refresh = () => { const next = current(); display.textContent = shown(next) || empty; };
+    const changed = () => { onChangeDate(current()); refresh(); };
+    const date = inputFor('date', parts.date, changed, disabled);
+    date.setAttribute('aria-label', label);
+    const time = withTime ? inputFor('time', parts.time, changed, disabled) : undefined;
+    time?.setAttribute('aria-label', label + '的時間');
+    const node = element('div', { class: 'stack' }, [
+      time ? element('div', { class: 'date-time' }, [date, time]) : date, display]);
+    refresh();
+    return { node, inputs: time ? [date, time] : [date], refresh };
   }
   function supportsDefault(type) { return type !== 'signature' && type !== 'image'; }
   const selectedField = () => template?.fields.find(field => field.id === selected);
@@ -1388,8 +1474,14 @@
       const next = name.value.trim() || labels[field.type];
       if (next === field.label) return;
       if (nameSnapshot) { rememberFields(nameSnapshot); nameSnapshot = null; }
+      const before = field.label;
       field.label = next;
       title.textContent = next;
+      // Its copies take the new name too, keeping their numbers; their rows in the list are updated in place.
+      for (const copy of renameCopies(field, before)) {
+        const row = $('field-row-' + copy.id)?.querySelector('.field-summary-label');
+        if (row) row.textContent = copy.label;
+      }
       setDirty(true);
       renderOverlay();
     };
@@ -1415,8 +1507,9 @@
       rememberFields();
       const target = template.fields.find(f => f.id !== field.id && f.key === synced.value);
       leaveGroup(field);
+      // One shared value: the field takes the group's default, options and (for dates) whether the time is included.
       if (target) Object.assign(field, { key: target.key, default: target.default, fixed: target.fixed,
-        quickValues: target.quickValues ? [...target.quickValues] : undefined });
+        quickValues: target.quickValues ? [...target.quickValues] : undefined, dateTime: target.dateTime });
       setDirty(true); renderFieldPanel();
     };
     const synchronize = (change, remember = true) => {
@@ -1428,7 +1521,7 @@
     type.value = field.type;
     type.onchange = () => {
       synchronize({ type: type.value, default: defaults[type.value], fixed: false, dateFormat: undefined, dateSeparator: undefined,
-        quickValues: undefined, checkStyle: undefined });
+        dateTime: undefined, quickValues: undefined, checkStyle: undefined });
       renderFieldPanel();
       renderOverlay();
     };
@@ -1466,8 +1559,10 @@
         const check = inputFor('check', field.default, value => synchronize({ default: value }));
         contents.push(element('label', { class: 'fixed' }, [check, element('span', { text: '預設勾選（開啟後會先打勾）' })]));
       } else if (field.type === 'date') {
-        const date = dateInput(field.default, value => fieldText(field, value, field.dateFormat), changeDefault, '預設日期');
-        date.input.onfocus = () => { defaultEdited = false; };
+        const withTime = Boolean(field.dateTime);
+        const date = dateInput(field.default, value => fieldText(field, value, field.dateFormat), changeDefault,
+          '預設日期', false, withTime);
+        for (const input of date.inputs) input.onfocus = () => { defaultEdited = false; };
         const changeFormat = change => {
           rememberFields();
           Object.assign(field, change);
@@ -1475,34 +1570,29 @@
           renderFieldPanel();
           renderOverlay();
         };
+        /* Whether the card also prints the time (時、分). The whole sync group follows, since it shares one value;
+           turning it off drops the time from the default. */
+        const time = inputFor('check', withTime, value => {
+          synchronize(value ? { dateTime: true } : { dateTime: undefined, default: splitDate(field.default).date });
+          renderFieldPanel();
+          renderOverlay();
+        });
         contents.push(meta('日期格式', eraPicker(field.dateFormat, value => changeFormat({ dateFormat: value }))),
           meta('日期分隔符號', separatorPicker(field, value => changeFormat({ dateSeparator: value || undefined }))),
-          meta('預設日期', date.node));
+          element('label', { class: 'fixed' }, [time, element('span', { text: '加入時間（時、分）' })]),
+          meta(withTime ? '預設日期和時間' : '預設日期', date.node));
       } else {
         let presets;
         const input = inputFor(field.type, field.default, value => { changeDefault(value); presets?.refresh(); });
         input.onfocus = () => { defaultEdited = false; };
         contents.push(meta('預設值（開啟表單時先填好）', field.type === 'percent' ? percentBox(input, '預設值') : input));
-        presets = presetPanel(field.id, value => { input.value = value; });
+        presets = presetPanel(field.id, value => setText(input, value));
         contents.push(meta('預設選項', presets));
       }
       const fixed = element('input', { type: 'checkbox' });
       fixed.checked = field.fixed;
       fixed.oninput = () => synchronize({ fixed: fixed.checked });
       contents.push(element('label', { class: 'fixed' }, [fixed, element('span', { text: '固定使用預設值' })]));
-    }
-    if (alignTypes.includes(field.type)) {
-      // Where the filled-in words sit inside the box on the PDF: centred unless asked otherwise.
-      const current = alignOf(field);
-      const choices = element('div', { class: 'segmented two', role: 'group', 'aria-label': '文字位置' },
-        Object.entries(alignments).map(([value, text]) => button(text, () => {
-          if (value === current) return;
-          rememberFields();
-          field.align = value === 'center' ? undefined : value;
-          setDirty(true);
-          renderFieldPanel();
-        }, value === current ? 'active' : '', { 'aria-pressed': String(value === current) })));
-      contents.push(meta('填入的文字位置', choices));
     }
     if (synced.options.length > 1) contents.push(meta('同步填寫', synced));
     contents.push(element('div', { class: 'row field-actions' }, [
@@ -1603,7 +1693,7 @@
       const list = savedValues(field);
       chips.replaceChildren(...(list.length ? [element('small', { class: 'muted', text: '點一下換成：' })] : []),
         ...list.map(value => button(value, () => {
-          input.value = value;
+          setText(input, value);
           setValue(field.key, input.value);
         }, '', { 'aria-label': '換成預設選項 ' + value, 'data-value': value })));
       chips.hidden = !list.length;
@@ -1638,11 +1728,11 @@
       } else if (field.type === 'date') {
         const era = () => dateOverrides.get(field.key) || field.dateFormat;
         const date = dateInput(values[field.key], value => fieldText(field, value, era()), value => setValue(field.key, value),
-          field.label, field.fixed);
+          field.label, field.fixed, Boolean(field.dateTime));
         input = date.node;
         date.node.append(eraPicker(era(), next => {
           dateOverrides.set(field.key, next);
-          if (date.input.value) date.display.textContent = fieldText(field, date.input.value, next);
+          date.refresh();
           completed.delete(field.key);
           setValue(field.key, values[field.key]);
         }));
@@ -1808,13 +1898,16 @@
         if (lines.length * size * 1.18 <= h - 2 * padding) break;
         size *= .88;
       } while (size >= 2);
-      // Each line is placed by its middle, so the block of lines sits in the middle of the box, across and down.
-      ctx.textBaseline = 'middle'; ctx.fillStyle = '#17233a';
-      const left = alignOf(field) === 'left';
-      ctx.textAlign = left ? 'left' : 'center';
-      const x = left ? padding : w / 2, step = size * 1.18;
+      /* Always in the middle of the box, across and down. Each line is lowered by half the height of its letters'
+         ink (measured, so digits and Chinese both sit dead centre); a block taller than the box starts at the top. */
+      ctx.fillStyle = '#17233a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      const ink = ctx.measureText(lines.join(''));
+      const rise = ink.actualBoundingBoxAscent || size * .8, drop = ink.actualBoundingBoxDescent || 0;
+      const step = size * 1.18;
       const first = Math.max(step / 2, h / 2 - (lines.length - 1) * step / 2);
-      lines.forEach((line, index) => ctx.fillText(line, x, first + index * step, w - 2 * padding));
+      lines.forEach((line, index) => ctx.fillText(line, w / 2, first + index * step + (rise - drop) / 2, w - 2 * padding));
     }
     return canvas;
   }
