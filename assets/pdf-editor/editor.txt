@@ -7,7 +7,10 @@
   const requests = new Map();
   const labels = { text: '文字', number: '數字', percent: '百分比', date: '日期', check: '勾選', signature: '簽名', image: '圖面' };
   const defaults = { text: '', number: '', percent: '', date: '', check: false, signature: '', image: '' };
-  const zoomLevels = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5];
+  const zoomLevels = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+  const checkStyles = { tick: '✓ 打勾', square: '□ 方框', circle: '○ 圓圈' };
+  const checkStyleOf = field => field.type === 'check' && checkStyles[field.checkStyle] ? field.checkStyle : 'tick';
+  const minBox = { w: .008, h: .005 };
   const maxZoom = zoomLevels[zoomLevels.length - 1];
   const assets = window.pdfEditorAssets;
   const office = window.siteOfficeImport;
@@ -15,12 +18,12 @@
   let renderer, writer, libraryLoading;
   let source = '', loadingTask, pdf, template, persisted, dirty, mode = 'library';
   let pageIndex = 0, zoom = 1, selected = '', tool = '', values = {}, output, outputUrl, rendering = 0, previewVersion = 0;
-  let pageRoot, fieldLayer, previewTimer, busy = false;
+  let pageRoot, fieldLayer, previewTimer, busy = false, pageSize = { width: 595.28, height: 841.89 };
   let activeGesture, fillDraft;
   let focused = false, copySource;
   const editorViewer = $('editor-viewer');
   const touches = new Map();
-  let viewGesture, suppressViewerClick = false, tapToFocus = false;
+  let viewGesture, suppressViewerClick = false, tapToFocus = false, tapBrowse = false;
   const undoStack = [];
   const completed = new Set();
   const completions = new Map();
@@ -389,6 +392,7 @@
   }
   editorViewer.addEventListener('scroll', () => { if (focused && zoom >= 1.4) scheduleDetail(); }, { passive: true });
 
+  // Edit mode is the full-screen state with the field cards; leaving it returns to the preview.
   function setDocumentFocus(next, anchor) {
     if (next === focused) return;
     activeGesture?.();
@@ -397,6 +401,7 @@
     viewGesture = undefined;
     suppressViewerClick = false;
     focused = next;
+    if (!focused) { tool = ''; copySource = undefined; }
     zoom = 1;
     clearDetail();
     if (focused) window.scrollTo(0, 0);
@@ -405,12 +410,14 @@
     $('document-controls').hidden = !focused;
     if (pageRoot) pageRoot.style.width = '100%';
     editorViewer.scrollTo(0, 0);
+    if (mode === 'editor' && template && fieldLayer) { syncTools(); renderOverlay(); renderFieldPanel(); }
     if (focused && anchor && pageRoot) {
       editorViewer.scrollTop = pageRoot.offsetHeight * anchor.y - editorViewer.clientHeight / 2;
     }
     zoomControls();
     reportState();
   }
+  $('start-edit').onclick = () => { if (!busy) setDocumentFocus(true); };
 
   function zoomPage(next, focal, anchor) {
     if (!focused || !pageRoot) return;
@@ -446,6 +453,7 @@
   }
   editorViewer.addEventListener('pointerdown', event => {
     tapToFocus = !tool && !focused;
+    tapBrowse = !tool;
     if (!touches.size) suppressViewerClick = false;
     if (!focused || event.pointerType !== 'touch') return;
     const point = { x: event.clientX, y: event.clientY };
@@ -526,6 +534,7 @@
     const p = await pdf.getPage(pageIndex + 1);
     if (current !== rendering) return;
     const viewport = p.getViewport({ scale: 1 });
+    pageSize = { width: viewport.width, height: viewport.height };
     const pixels = p.getViewport({ scale: Math.min(3, 2200 / Math.max(viewport.width, viewport.height)) });
     const viewer = $(mode === 'editor' ? 'editor-viewer' : 'fill-viewer');
     const canvas = element('canvas');
@@ -540,8 +549,19 @@
       viewer.scrollTo(0, 0);
       pageRoot.tabIndex = 0;
       pageRoot.onclick = event => {
-        if (tapToFocus && !tool && !focused && !busy && !event.target.closest('button')) {
-          setDocumentFocus(true, pointer(event));
+        if (busy || event.target.closest('.field-box.suggestion')) return;
+        if (!focused) {
+          // Preview: any tap opens edit mode there, and a tap on a field also selects it.
+          if (!tapToFocus || tool) return;
+          const point = pointer(event);
+          const hit = fieldAt(point);
+          if (hit) selected = hit.id;
+          setDocumentFocus(true, point);
+          if (hit) revealSelected();
+        } else if (tapBrowse && !tool && selected && !event.target.closest('.field-box')) {
+          // Edit mode: a tap on empty paper puts the selected field down again.
+          selected = '';
+          syncTools(); renderOverlay(); renderFieldPanel();
         }
       };
       pageRoot.onkeydown = event => {
@@ -730,14 +750,18 @@
       b.setAttribute('aria-pressed', active);
       b.classList.toggle('active', active);
     }
-    $('browse').classList.toggle('active', !tool);
     $('cancel-draw').hidden = !tool;
     $('cancel-draw').textContent = copySource ? '取消放置' : '取消框選';
-    $('placement-hint').hidden = !copySource;
-    $('selected-actions').hidden = !selected || !!tool;
     $('undo').disabled = !undoStack.length;
-    $('editor-hint').textContent = copySource ? '' : tool ? '在表單上拖曳，框選「' + labels[tool] + '」要填寫的範圍。'
-      : '點一下表單空白處可放大編輯（最大 500%），或先選欄位類型框選位置。';
+    const editing = Boolean(selectedField()) && !tool;
+    $('edit-hint').hidden = editing;
+    $('edit-hint').textContent = copySource ? '點一下表單上的位置，放置「' + copySource.label + '」的副本。'
+      : tool ? '在表單上拖曳，畫出「' + labels[tool] + '」要填寫的範圍。'
+      : '先點上方一張卡片，再到表單上拖曳畫出範圍。點已加入的卡片可以調整；兩指可放大縮小（最大 1000%）。';
+    $('editor-hint').textContent = template?.fields.length
+      ? '這是預覽畫面。按「✎ 編輯表單」或點一下表單，就能加入卡片、移動和調整大小。'
+      : '還沒有任何欄位。按「✎ 編輯表單」，選一張卡片在表單上畫出要填寫的位置；也可以先按「AI 辨識這一頁」。';
+    syncDock();
   }
   for (const [type, name] of Object.entries(labels)) {
     const b = button(name, () => {
@@ -754,7 +778,6 @@
     if (!copySource) selected = '';
     tool = ''; copySource = undefined; syncTools(); renderOverlay(); renderFieldPanel();
   }
-  $('browse').onclick = cancelDraw;
   $('cancel-draw').onclick = cancelDraw;
 
   function snapshotFields() {
@@ -803,7 +826,7 @@
     } : { id, key: id, type, label: labels[type] + ' ' + (template.fields.length + 1),
       page: pageIndex, box, default: defaults[type], fixed: false });
     setDirty(true); selected = id; tool = ''; copySource = undefined;
-    syncTools(); renderOverlay(); renderFieldPanel();
+    syncTools(); renderOverlay(); renderFieldPanel(); revealSelected();
   }
 
   function gesture(target, event, move, end) {
@@ -836,6 +859,7 @@
     const type = tool;
     const original = copySource;
     const region = element('div', { class: original ? 'region copy-region' : 'region', 'data-field-type': type });
+    if (original?.type === 'check') region.dataset.checkStyle = checkStyleOf(original);
     const boxAt = point => original ? copiedBox(original, point) : rectFrom(start, point);
     if (original) place(region, boxAt(start));
     fieldLayer.append(region);
@@ -856,7 +880,7 @@
     const at = e => {
       const now = pointer(e); const dx = now.x - first.x; const dy = now.y - first.y;
       return resize
-        ? { ...original, w: clamp(original.w + dx, .008, 1 - original.x), h: clamp(original.h + dy, .005, 1 - original.y) }
+        ? { ...original, w: clamp(original.w + dx, minBox.w, 1 - original.x), h: clamp(original.h + dy, minBox.h, 1 - original.y) }
         : { ...original, x: clamp(original.x + dx, 0, 1 - original.w), y: clamp(original.y + dy, 0, 1 - original.h) };
     };
     gesture(node, event, e => place(node, at(e)), (e, cancel) => {
@@ -868,7 +892,143 @@
         }
       }
       place(node, field.box);
+      syncDock();
     });
+  }
+
+  // ---- Adjust panel: exact size and position for the selected field, away from the finger. ----
+  const millimetres = (fraction, side) => {
+    const value = fraction * pageSize[side] * 25.4 / 72;
+    return (value < 100 ? value.toFixed(1) : Math.round(value)) + ' mm';
+  };
+  // The sliders are logarithmic, so a small checkbox and a wide text row both get fine control.
+  const sliderFrom = (value, min, max) => max <= min ? 1000 : Math.round(1000 * Math.log(value / min) / Math.log(max / min));
+  const sliderTo = (position, min, max) => max <= min ? max : min * Math.pow(max / min, position / 1000);
+  // One tap moves about 1.5 screen pixels at the current zoom: zoom in for finer steps.
+  function screenStep(side) {
+    const rect = pageRoot?.getBoundingClientRect();
+    const length = side === 'x' ? rect?.width : rect?.height;
+    return length ? 1.5 / length : .002;
+  }
+  function fitBox(box) {
+    const w = clamp(box.w, minBox.w, 1), h = clamp(box.h, minBox.h, 1);
+    return { w, h, x: clamp(box.x, 0, 1 - w), y: clamp(box.y, 0, 1 - h) };
+  }
+  // Applies a box change to the selected field. `remember` is the undo snapshot to keep, or false if one is already kept.
+  function adjustSelected(change, remember) {
+    const field = selectedField();
+    if (!field || !focused || tool) return false;
+    const box = fitBox(change({ ...field.box }));
+    if (!Object.keys(box).some(key => Math.abs(box[key] - field.box[key]) > 1e-7)) return false;
+    if (remember) rememberFields(remember);
+    field.box = box;
+    setDirty(true);
+    const node = fieldLayer?.querySelector('[data-field-id="' + field.id + '"]');
+    if (node) place(node, box);
+    syncDock(true);
+    return true;
+  }
+  let dockShown = false;
+  function syncDock(keepSliders) {
+    const field = focused && !tool ? selectedField() : undefined;
+    const show = Boolean(field && field.page === pageIndex);
+    const dock = $('field-dock');
+    dock.hidden = !show;
+    if (show !== dockShown) { dockShown = show; scheduleDetail(); }
+    if (!show) return;
+    const { x, y, w, h } = field.box;
+    dock.dataset.fieldType = field.type;
+    $('dock-name').textContent = field.label;
+    $('dock-type').textContent = labels[field.type] + (field.type === 'check' ? '・' + checkStyles[checkStyleOf(field)].slice(2) : '');
+    $('size-w-value').textContent = millimetres(w, 'width');
+    $('size-h-value').textContent = millimetres(h, 'height');
+    if (!keepSliders || document.activeElement !== $('size-w')) $('size-w').value = sliderFrom(w, minBox.w, 1 - x);
+    if (!keepSliders || document.activeElement !== $('size-h')) $('size-h').value = sliderFrom(h, minBox.h, 1 - y);
+    $('width-less').disabled = w <= minBox.w + 1e-6;
+    $('width-more').disabled = x + w >= 1 - 1e-6;
+    $('height-less').disabled = h <= minBox.h + 1e-6;
+    $('height-more').disabled = y + h >= 1 - 1e-6;
+    $('move-left').disabled = x <= 1e-6;
+    $('move-right').disabled = x + w >= 1 - 1e-6;
+    $('move-up').disabled = y <= 1e-6;
+    $('move-down').disabled = y + h >= 1 - 1e-6;
+    $('make-square').hidden = field.type !== 'check';
+    $('make-square').textContent = checkStyleOf(field) === 'circle' ? '調成正圓' : '調成正方形';
+  }
+  // Keeps the selected field on screen when the panel appears below it.
+  function revealSelected() {
+    requestAnimationFrame(() => {
+      const node = fieldLayer?.querySelector('.field-box.selected');
+      if (!node || !focused) return;
+      const box = node.getBoundingClientRect(), view = editorViewer.getBoundingClientRect(), margin = 20;
+      if (box.top < view.top + margin || box.bottom > view.bottom - margin) {
+        editorViewer.scrollTop += box.top + box.height / 2 - (view.top + view.height / 2);
+      }
+      if (box.left < view.left + margin || box.right > view.right - margin) {
+        editorViewer.scrollLeft += box.left + box.width / 2 - (view.left + view.width / 2);
+      }
+      scheduleDetail();
+    });
+  }
+  // Press once for one small step; hold to keep going, faster after a moment.
+  function holdToRepeat(control, change) {
+    let timer, count = 0, snapshot;
+    const run = () => {
+      const factor = count >= 24 ? 6 : count >= 10 ? 3 : 1;
+      count++;
+      if (adjustSelected(box => change(box, factor), snapshot)) snapshot = false;
+    };
+    const stop = () => { clearTimeout(timer); clearInterval(timer); timer = undefined; };
+    control.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || control.disabled) return;
+      event.preventDefault();
+      stop();
+      count = 0;
+      snapshot = snapshotFields();
+      run();
+      timer = setTimeout(() => { timer = setInterval(() => { if (control.disabled) stop(); else run(); }, 60); }, 380);
+    });
+    for (const type of ['pointerup', 'pointerleave', 'pointercancel']) control.addEventListener(type, stop);
+    control.addEventListener('contextmenu', event => event.preventDefault());
+    // Keyboard and screen readers send a click without a pointer press.
+    control.addEventListener('click', event => {
+      if (event.detail !== 0) return;
+      count = 0; snapshot = snapshotFields(); run();
+    });
+  }
+  holdToRepeat($('width-less'), (box, k) => ({ ...box, w: box.w - screenStep('x') * k }));
+  holdToRepeat($('width-more'), (box, k) => ({ ...box, w: Math.min(box.w + screenStep('x') * k, 1 - box.x) }));
+  holdToRepeat($('height-less'), (box, k) => ({ ...box, h: box.h - screenStep('y') * k }));
+  holdToRepeat($('height-more'), (box, k) => ({ ...box, h: Math.min(box.h + screenStep('y') * k, 1 - box.y) }));
+  holdToRepeat($('move-left'), (box, k) => ({ ...box, x: box.x - screenStep('x') * k }));
+  holdToRepeat($('move-right'), (box, k) => ({ ...box, x: box.x + screenStep('x') * k }));
+  holdToRepeat($('move-up'), (box, k) => ({ ...box, y: box.y - screenStep('y') * k }));
+  holdToRepeat($('move-down'), (box, k) => ({ ...box, y: box.y + screenStep('y') * k }));
+  for (const [id, side, min] of [['size-w', 'w', minBox.w], ['size-h', 'h', minBox.h]]) {
+    let sliding = false;
+    $(id).addEventListener('input', () => {
+      const position = Number($(id).value);
+      const changed = adjustSelected(box => ({ ...box,
+        [side]: sliderTo(position, min, 1 - (side === 'w' ? box.x : box.y)) }), sliding ? false : snapshotFields());
+      if (changed) sliding = true;
+    });
+    $(id).addEventListener('change', () => { sliding = false; syncDock(); });
+  }
+  // Checkboxes are usually square: make the box square on paper, keeping its centre.
+  $('make-square').onclick = () => adjustSelected(box => {
+    const side = Math.min(box.w * pageSize.width, box.h * pageSize.height);
+    const w = side / pageSize.width, h = side / pageSize.height;
+    return { w, h, x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2 };
+  }, snapshotFields());
+
+  // Field names sit in the middle of their box, across and down.
+  const boxLabel = text => element('span', { class: 'box-label' }, [element('span', { text })]);
+  // The smallest field under a point, for a tap on the preview.
+  function fieldAt(point) {
+    return template.fields
+      .filter(({ page, box }) => page === pageIndex &&
+        point.x >= box.x && point.x <= box.x + box.w && point.y >= box.y && point.y <= box.y + box.h)
+      .sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h)[0];
   }
 
   function renderOverlay() {
@@ -886,15 +1046,17 @@
       const active = !tool && selected === field.id;
       const node = button('', () => {
         if (tool) return;
-        selected = field.id; syncTools(); renderOverlay(); renderFieldPanel();
+        selected = field.id; syncTools(); renderOverlay(); renderFieldPanel(); revealSelected();
       }, 'field-box' + (active ? ' selected' : '') + (field.coverOriginal ? ' cover-original' : ''),
       { 'aria-label': '欄位 ' + field.label + '，' + labels[field.type],
-        'aria-pressed': active, 'data-field-type': field.type });
+        'aria-pressed': active, 'data-field-type': field.type, 'data-field-id': field.id });
+      if (field.type === 'check') node.dataset.checkStyle = checkStyleOf(field);
       const text = field.coverOriginal && field.default && ['text', 'number', 'percent', 'date'].includes(field.type)
-        ? fieldText(field, field.default, field.dateFormat) : field.label;
-      node.append(element('span', { class: 'box-label', text }));
+        ? fieldText(field, field.default, field.dateFormat)
+        : field.type === 'check' ? checkStyles[checkStyleOf(field)].slice(0, 1) + ' ' + field.label : field.label;
+      node.append(boxLabel(text));
       if (tool) node.style.pointerEvents = 'none';
-      if (active) {
+      if (active && focused) {
         node.onpointerdown = e => moveBox(e, field, node, false);
         const handle = element('span', { class: 'resize' });
         handle.style.pointerEvents = 'auto';
@@ -908,7 +1070,7 @@
       const node = button('', () => chooseSuggestion(field, !field.checked), 'field-box suggestion', {
         'aria-label': 'AI 建議 ' + field.label, 'aria-pressed': field.checked,
       });
-      node.append(element('span', { class: 'box-label', text: field.label }));
+      node.append(boxLabel(field.label));
       if (tool) node.style.pointerEvents = 'none';
       place(node, field.box);
       stage.append(node);
@@ -985,7 +1147,8 @@
       const summary = button('', () => toggleField(field), 'field-summary', {
         'aria-expanded': expanded, 'aria-controls': 'settings-' + field.id, id: 'field-row-' + field.id,
       });
-      summary.append(title, element('small', { class: 'muted', text: labels[field.type] + ' · 第 ' + (field.page + 1) + ' 頁' }),
+      const kind = labels[field.type] + (field.type === 'check' ? '（' + checkStyles[checkStyleOf(field)].slice(2) + '）' : '');
+      summary.append(title, element('small', { class: 'muted', text: kind + ' · 第 ' + (field.page + 1) + ' 頁' }),
         element('span', { text: expanded ? '⌃' : '⌄', 'aria-hidden': 'true' }));
       const details = element('div', { class: 'field-details stack', id: 'settings-' + field.id, hidden: !expanded },
         expanded ? fieldSettings(field, title) : []);
@@ -1033,7 +1196,8 @@
     const type = element('select', null, Object.entries(labels).map(([value, title]) => option(value, title)));
     type.value = field.type;
     type.onchange = () => {
-      synchronize({ type: type.value, default: defaults[type.value], fixed: false, dateFormat: undefined, quickValues: undefined });
+      synchronize({ type: type.value, default: defaults[type.value], fixed: false, dateFormat: undefined, quickValues: undefined,
+        checkStyle: undefined });
       renderFieldPanel();
       renderOverlay();
     };
@@ -1046,6 +1210,20 @@
     const contents = [meta('欄位名稱', name), meta('欄位類型', type),
       element('label', { class: 'fixed' }, [cover, element('span', { text: '遮住原有內容（白底覆蓋）' })])];
     if (peer) contents.push(element('small', { class: 'muted', text: '變更類型會一併更新同步欄位，並清除原來的預設值。' }));
+    if (field.type === 'check') {
+      // What a ticked box prints: a tick, or a square or round frame drawn along the field's box.
+      const current = checkStyleOf(field);
+      const styles = element('div', { class: 'segmented', role: 'group', 'aria-label': '勾選後印出的記號' },
+        Object.entries(checkStyles).map(([value, text]) => button(text, () => {
+          if (value === current) return;
+          rememberFields();
+          field.checkStyle = value === 'tick' ? undefined : value;
+          setDirty(true);
+          renderFieldPanel(); renderOverlay(); syncDock();
+        }, value === current ? 'active' : '', { 'aria-pressed': value === current })));
+      contents.push(meta('勾選後印出的記號', styles), element('small', { class: 'muted',
+        text: '方框、圓圈會沿著卡片的範圍畫出來，適合圈選「合格／不合格」這類選項。想要正方形或正圓，編輯時按「調成正方形」。' }));
+    }
     if (supportsDefault(field.type)) {
       let defaultEdited = false;
       const changeDefault = value => {
@@ -1078,10 +1256,24 @@
     }
     if (synced.options.length > 1) contents.push(meta('同步填寫', synced));
     contents.push(element('div', { class: 'row field-actions' }, [
+      button('在表單上調整', () => editOnPage(field)),
       button('複製欄位並放置', () => beginCopy(field)),
       button('刪除此欄位', () => deleteField(field), 'danger'),
     ]));
     return contents;
+  }
+
+  const boxCentre = field => ({ x: field.box.x + field.box.w / 2, y: field.box.y + field.box.h / 2 });
+  // From the preview's field list: open edit mode on the field's page with the field selected.
+  function editOnPage(field) {
+    void work(async () => {
+      activeGesture?.();
+      selected = field.id; tool = ''; copySource = undefined;
+      if (pageIndex !== field.page) { pageIndex = field.page; $('ai-feedback').textContent = ''; renderReview(); await renderPage(); }
+      if (focused) { syncTools(); renderOverlay(); renderFieldPanel(); }
+      else setDocumentFocus(true, boxCentre(field));
+      revealSelected();
+    });
   }
 
   function beginCopy(field) {
@@ -1090,8 +1282,8 @@
     selected = field.id;
     copySource = field;
     tool = field.type;
-    syncTools(); renderOverlay(); renderFieldPanel();
-    if (!focused) editorViewer.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (!focused && field.page === pageIndex) setDocumentFocus(true, boxCentre(field));
+    else { if (!focused) setDocumentFocus(true); syncTools(); renderOverlay(); renderFieldPanel(); }
   }
 
   function deleteField(field) {
@@ -1200,9 +1392,10 @@
           setValue(field.key, values[field.key]);
         }));
       } else if (field.type === 'check') {
+        const action = { tick: '勾選此項', square: '框起此項', circle: '圈選此項' }[checkStyleOf(field)];
         input = element('label', { class: 'fixed' }, [
           inputFor('check', values[field.key], value => setValue(field.key, value), field.fixed),
-          element('span', { text: '勾選此項' }),
+          element('span', { text: action }),
         ]);
       } else input = inputFor(field.type, values[field.key], value => setValue(field.key, value), field.fixed);
       const control = field.type === 'percent' ? percentBox(input, field.label) : input;
@@ -1331,6 +1524,16 @@
       const scale = Math.min(w / image.naturalWidth, h / image.naturalHeight);
       const dw = image.naturalWidth * scale, dh = image.naturalHeight * scale;
       ctx.drawImage(image, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    } else if (field.type === 'check' && checkStyleOf(field) !== 'tick') {
+      // A frame along the box: a pen-width line, thinner on tiny boxes, kept fully inside the box.
+      const line = Math.max(1, Math.min(resolution * 1.5, Math.min(w, h) * .12));
+      const inset = line / 2 + .5;
+      ctx.strokeStyle = '#17233a'; ctx.lineWidth = line; ctx.lineJoin = 'round';
+      ctx.beginPath();
+      if (checkStyleOf(field) === 'circle') {
+        ctx.ellipse(w / 2, h / 2, Math.max(.5, w / 2 - inset), Math.max(.5, h / 2 - inset), 0, 0, Math.PI * 2);
+      } else ctx.rect(inset, inset, Math.max(1, w - 2 * inset), Math.max(1, h - 2 * inset));
+      ctx.stroke();
     } else if (field.type === 'check') {
       const size = Math.min(w, h) * .76;
       ctx.strokeStyle = '#17233a'; ctx.lineWidth = Math.max(1, size * .1); ctx.lineCap = 'round'; ctx.lineJoin = 'round';

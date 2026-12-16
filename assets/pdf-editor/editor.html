@@ -26,21 +26,40 @@ main{max-width:1180px;margin:0 auto;padding:12px 12px max(15px,env(safe-area-ins
 .workspace{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 .viewer{overflow:auto;touch-action:pan-x pan-y;padding:8px;background:var(--inset);border:1px solid var(--line);border-radius:10px}
 .document-focused{overflow:hidden}
+/* The editor has two states. Preview: the form and its fields, nothing to drag. Edit (full screen): cards, zoom and the adjust panel. */
 #editor.focused{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;gap:0;background:var(--bg)}
 #editor.focused .controls{position:static;flex-shrink:0;padding:8px 10px}
-#editor.focused :is(.name-row,#editor-heading,#editor-hint,#recognition-controls,#editor-sidebar){display:none}
+#editor.focused :is(.name-row,#editor-heading,#editor-hint,#recognition-controls,#editor-sidebar,#start-edit){display:none}
+#editor:not(.focused) :is(#field-tools,#edit-hint,#cancel-draw,#field-dock){display:none!important}
+#editor:not(.focused) .field-box:not(.suggestion){pointer-events:none}
 #editor.focused .workspace{min-height:0;flex:1}
 #editor.focused .viewer{height:100%;border-radius:0;overscroll-behavior:contain;touch-action:none}
 #editor.focused #document-controls{flex-wrap:nowrap;gap:6px}
 #document-controls .row{flex-wrap:nowrap;gap:4px}
 #document-controls .row button{min-width:40px;padding:6px 9px}
 #zoom-fit{font-size:13px}
-.zoom-done{color:var(--accent);border:1.5px solid var(--accent);background:var(--selected);white-space:nowrap;padding:8px 11px}
+.accent-button{color:var(--accent);border:1.5px solid var(--accent);background:var(--selected);white-space:nowrap;padding:8px 11px}
+#editor-nav{flex-wrap:nowrap}#editor-nav>.row{flex-wrap:nowrap}
+.edit-hint{font-size:12.5px;line-height:1.35;min-height:2.7em}
 #editor .page{cursor:zoom-in}
 #editor:not(.focused) .page{max-width:860px}
 #editor.focused .page{cursor:default}
 #editor.focused .overlay,#editor.focused .field-box{touch-action:none}
-.zoom-label{font-variant-numeric:tabular-nums;min-width:4ch;text-align:center}
+.zoom-label{font-variant-numeric:tabular-nums;min-width:5ch;text-align:center}
+/* Adjust panel: shown under the form while a field is selected, so the finger never covers the field being resized. */
+.dock{flex-shrink:0;display:grid;gap:5px;padding:8px 10px max(8px,env(safe-area-inset-bottom));background:var(--card);border-top:2px solid var(--field-color)}
+.dock button{min-height:36px;padding:4px 10px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
+.dock-head{display:flex;align-items:center;gap:6px}
+.dock-title{flex:1;min-width:0;display:flex;align-items:center;gap:6px}
+.dock-title::before{content:"";width:10px;height:10px;flex-shrink:0;border-radius:50%;background:var(--field-color)}
+.dock-title strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dock-title small{white-space:nowrap}
+.size-row{display:grid;grid-template-columns:3.6em 40px minmax(0,1fr) 40px;align-items:center;gap:6px}
+.size-name{display:grid;line-height:1.2}.size-name b{font-size:13px}.size-name output{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dock .step{width:40px;min-width:40px;padding:0;font-size:18px}
+.size-row input[type=range]{width:100%;min-height:36px;padding:0;margin:0;border:0;background:none;accent-color:var(--field-color)}
+.nudge-row{display:flex;align-items:center;gap:6px}.nudge-row>.size-name{width:3.6em;flex-shrink:0}
+#make-square{margin-left:auto}
 .page{position:relative;background:#fff;margin:0 auto;box-shadow:0 2px 8px #0008}
 .page canvas{display:block;width:100%;height:100%;pointer-events:none}.page canvas.detail{position:absolute}.overlay{position:absolute;inset:0}
 .overlay.marking{touch-action:none;cursor:crosshair}
@@ -52,9 +71,13 @@ main{max-width:1180px;margin:0 auto;padding:12px 12px max(15px,env(safe-area-ins
 [data-field-type=check]{--field-color:#14A9BD;--field-ink:#0A6370;--field-fill:#14A9BD24;--field-strong:#14A9BD40}
 [data-field-type=signature]{--field-color:#E0569E;--field-ink:#9A2262;--field-fill:#E0569E24;--field-strong:#E0569E40}
 [data-field-type=image]{--field-color:#F0812F;--field-ink:#A14B10;--field-fill:#F0812F24;--field-strong:#F0812F40}
-.field-box,.region{position:absolute;border:2px dashed var(--field-color);background:var(--field-fill);color:var(--field-ink);box-sizing:border-box;display:grid;place-items:center}
-.field-box{font-size:clamp(8px,2vw,12px);font-weight:700;min-height:0;padding:0;border-radius:3px;line-height:1.05;white-space:nowrap;touch-action:manipulation}
-.field-box .box-label{overflow:hidden;text-overflow:ellipsis;width:100%;pointer-events:none}.field-box.selected{border:2.5px solid var(--field-color);background:var(--field-strong);touch-action:none;z-index:2}
+.field-box,.region{position:absolute;border:2px dashed var(--field-color);background:var(--field-fill);color:var(--field-ink);box-sizing:border-box}
+.field-box{display:block;font-size:clamp(8px,2vw,12px);font-weight:700;min-height:0;padding:0;border-radius:3px;line-height:1.05;white-space:nowrap;touch-action:manipulation}
+/* The label fills the box and centers its text both ways, without relying on how each browser lays out a button. */
+.box-label{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:0 2px;overflow:hidden;pointer-events:none}
+.box-label span{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
+.field-box.selected{border:2.5px solid var(--field-color);background:var(--field-strong);touch-action:none;z-index:2}
+.field-box[data-check-style=circle],.region[data-check-style=circle]{border-radius:50%}
 .field-box.cover-original{background-image:linear-gradient(var(--field-fill),var(--field-fill));background-color:white}
 .region.copy-region{pointer-events:none;z-index:3}
 .field-box.suggestion{border-color:#775A31;background:#B8975C43;color:#563D23}
@@ -66,6 +89,7 @@ main{max-width:1180px;margin:0 auto;padding:12px 12px max(15px,env(safe-area-ins
 .tools button{padding:4px 0;min-width:0;font-size:clamp(11px,3.4vw,13px);white-space:nowrap;border:1.5px solid var(--field-color);background:var(--field-fill)}
 .tools button.active{background:var(--field-color);border-color:var(--field-color);color:#14161A}
 .percent-input{display:flex;align-items:center;gap:6px}.percent-input span{font-weight:700;color:var(--muted)}
+.segmented{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.segmented button{padding:6px 4px;min-width:0}
 .meta{display:grid;gap:4px;font-weight:650}.fixed{display:flex;gap:7px;align-items:center}.field-item{padding:8px;border-bottom:1px solid var(--line);display:grid;gap:7px}
 #field-list{display:grid;gap:7px}
 .editor-field{min-width:0;border:1.5px solid var(--field-color);border-radius:10px;background:var(--surface)}
@@ -105,7 +129,7 @@ dialog{width:min(420px,calc(100% - 24px));color:var(--text);margin:auto}dialog::
   <div class="controls">
     <div class="row spread" id="editor-heading"><button type="button" id="editor-back">返回表單列表</button><h1>表單範本編輯器</h1></div>
     <div class="row spread" id="document-controls" hidden>
-      <button type="button" id="close-document" class="zoom-done">✕ 結束放大</button>
+      <button type="button" id="close-document" class="accent-button">✓ 完成編輯</button>
       <div class="row">
         <button type="button" id="zoom-out" aria-label="縮小表單">−</button>
         <span class="zoom-label" id="document-zoom">100%</span>
@@ -114,19 +138,14 @@ dialog{width:min(420px,calc(100% - 24px));color:var(--text);margin:auto}dialog::
       </div>
     </div>
     <div class="name-row"><input id="template-name" aria-label="範本名稱" maxlength="80"><button type="button" id="save" class="primary">儲存範本</button></div>
-    <div class="tools" id="field-tools"></div>
-    <div class="row spread"><div class="row" id="editor-pages"></div>
-      <div class="row"><button type="button" id="undo" disabled>上一步</button><button type="button" id="cancel-draw" hidden>取消框選</button><button type="button" id="browse">瀏覽頁面</button></div>
+    <div class="tools" id="field-tools" role="group" aria-label="欄位卡片"></div>
+    <div class="row spread" id="editor-nav"><div class="row" id="editor-pages"></div>
+      <div class="row"><button type="button" id="undo" disabled>上一步</button><button type="button" id="cancel-draw" hidden>取消框選</button><button type="button" id="start-edit" class="accent-button">✎ 編輯表單</button></div>
     </div>
-    <div class="row field-actions" id="selected-actions" hidden>
-      <button type="button" id="field-settings">設定欄位</button>
-      <button type="button" id="copy-field">複製欄位</button>
-      <button type="button" id="delete-field" class="danger">刪除欄位</button>
-    </div>
+    <small class="muted edit-hint" id="edit-hint" role="status"></small>
     <div class="row" id="recognition-controls"><button type="button" id="recognize-fields">AI 辨識這一頁</button><button type="button" id="review-fields" hidden>查看建議欄位</button><small class="muted" id="ai-feedback" role="status"></small></div>
-    <small class="muted" id="placement-hint" role="status" hidden>點選表單上的位置以放置副本。</small>
   </div>
-  <div id="editor-hint" class="muted">點一下表單，進入放大編輯。</div>
+  <div id="editor-hint" class="muted"></div>
   <div class="workspace">
     <div class="viewer" id="editor-viewer"></div>
     <div class="stack" id="editor-sidebar">
@@ -137,6 +156,34 @@ dialog{width:min(420px,calc(100% - 24px));color:var(--text);margin:auto}dialog::
         <div class="row"><button type="button" class="primary" id="accept-fields">加入已勾選欄位</button><button type="button" id="discard-fields">清除此頁建議</button></div>
       </aside>
       <aside class="card stack" id="field-panel"><h2>已加入的欄位</h2><div id="field-list"></div></aside>
+    </div>
+  </div>
+  <div class="dock" id="field-dock" hidden>
+    <div class="dock-head">
+      <div class="dock-title"><strong id="dock-name"></strong><small class="muted" id="dock-type"></small></div>
+      <button type="button" id="field-settings">設定</button>
+      <button type="button" id="copy-field">複製</button>
+      <button type="button" id="delete-field" class="danger">刪除</button>
+    </div>
+    <div class="size-row">
+      <span class="size-name"><b>寬度</b><output id="size-w-value"></output></span>
+      <button type="button" class="step" id="width-less" aria-label="寬度縮小">−</button>
+      <input type="range" id="size-w" min="0" max="1000" step="1" aria-label="寬度">
+      <button type="button" class="step" id="width-more" aria-label="寬度放大">＋</button>
+    </div>
+    <div class="size-row">
+      <span class="size-name"><b>高度</b><output id="size-h-value"></output></span>
+      <button type="button" class="step" id="height-less" aria-label="高度縮小">−</button>
+      <input type="range" id="size-h" min="0" max="1000" step="1" aria-label="高度">
+      <button type="button" class="step" id="height-more" aria-label="高度放大">＋</button>
+    </div>
+    <div class="nudge-row">
+      <span class="size-name"><b>位置</b></span>
+      <button type="button" class="step" id="move-left" aria-label="往左移">←</button>
+      <button type="button" class="step" id="move-up" aria-label="往上移">↑</button>
+      <button type="button" class="step" id="move-down" aria-label="往下移">↓</button>
+      <button type="button" class="step" id="move-right" aria-label="往右移">→</button>
+      <button type="button" id="make-square" hidden>調成正方形</button>
     </div>
   </div>
 </section>

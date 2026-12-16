@@ -93,7 +93,7 @@ export default function PdfTemplateWorkspace({ onBack, selection }: {
   const [html, setHtml] = useState('');
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  // Mirrors the editor page: unsaved edits, and whether the form is in zoomed editing.
+  // Mirrors the editor page: unsaved edits, and whether the form is in full-screen edit mode (not the preview).
   const editorState = useRef({ dirty: false, focused: false });
   useEffect(() => {
     let active = true;
@@ -214,7 +214,7 @@ export default function PdfTemplateWorkspace({ onBack, selection }: {
     else webview.current?.injectJavaScript('window.siteCommand && window.siteCommand(' + JSON.stringify(command) + ');true;');
   }, []);
 
-  // The back button first leaves zoomed editing, then asks before throwing away unsaved edits.
+  // The back button first leaves edit mode for the preview, then asks before throwing away unsaved edits.
   const goBack = useCallback(() => {
     if (!html || error) { onBack(); return; }
     if (editorState.current.focused) {
