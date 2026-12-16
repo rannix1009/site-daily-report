@@ -30,7 +30,8 @@ main{max-width:1180px;margin:0 auto;padding:12px 12px max(15px,env(safe-area-ins
 #editor.focused{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;gap:0;background:var(--bg)}
 #editor.focused .controls{position:static;flex-shrink:0;padding:8px 10px}
 #editor.focused :is(.name-row,#editor-heading,#editor-hint,#recognition-controls,#editor-sidebar,#start-edit){display:none}
-#editor:not(.focused) :is(#field-tools,#edit-hint,#cancel-draw,#field-dock){display:none!important}
+#editor:not(.focused) :is(#field-tools,#edit-hint,#cancel-draw,#field-dock,#copy-sync-row){display:none!important}
+.copy-sync{font-size:13.5px;font-weight:650;color:var(--accent);padding:2px 0}
 #editor:not(.focused) .field-box:not(.suggestion){pointer-events:none}
 #editor.focused .workspace{min-height:0;flex:1}
 #editor.focused .viewer{height:100%;border-radius:0;overscroll-behavior:contain;touch-action:none}
@@ -163,6 +164,7 @@ dialog{width:min(420px,calc(100% - 24px));color:var(--text);margin:auto}dialog::
       <div class="row"><button type="button" id="undo" disabled>上一步</button><button type="button" id="cancel-draw" hidden>取消框選</button><button type="button" id="start-edit" class="accent-button">✎ 編輯表單</button></div>
     </div>
     <small class="muted edit-hint" id="edit-hint" role="status"></small>
+    <label class="fixed copy-sync" id="copy-sync-row" hidden><input type="checkbox" id="copy-sync" checked><span>副本和原卡片填一樣的內容（同步填寫）</span></label>
     <div class="row" id="recognition-controls"><button type="button" id="recognize-fields">AI 辨識這一頁</button><button type="button" id="review-fields" hidden>查看建議欄位</button><small class="muted" id="ai-feedback" role="status"></small></div>
   </div>
   <div id="editor-hint" class="muted"></div>

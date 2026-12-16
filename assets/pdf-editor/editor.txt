@@ -24,7 +24,7 @@
   let pageIndex = 0, zoom = 1, selected = '', tool = '', values = {}, output, outputUrl, rendering = 0, previewVersion = 0;
   let pageRoot, fieldLayer, previewTimer, busy = false, pageSize = { width: 595.28, height: 841.89 };
   let activeGesture, fillDraft;
-  let focused = false, copySource;
+  let focused = false, copySource, copySync = true;
   const editorViewer = $('editor-viewer');
   const touches = new Map();
   let viewGesture, suppressViewerClick = false, tapToFocus = false, tapBrowse = false;
@@ -216,8 +216,11 @@
       if (reuse && draft.dateOverrides.has(f.key)) dateOverrides.set(f.key, draft.dateOverrides.get(f.key));
     }
     clearOutput();
+    // Older copies named 「…（副本）（副本）」 are shown with numbers; saving the template keeps the new names.
+    const renamed = renumberCopies(template.fields);
     show(next);
     if (next === 'editor') {
+      if (renamed) status('已把 ' + renamed + ' 個「（副本）」名稱改成編號，例如「文字 1（2）」。按「儲存範本」就會保存。');
       $('template-name').value = template.name;
       syncTools();
       renderFieldPanel();
@@ -761,7 +764,9 @@
     $('undo').disabled = !undoStack.length;
     const editing = Boolean(selectedField()) && !tool;
     $('edit-hint').hidden = editing;
-    $('edit-hint').textContent = copySource ? '點一下表單上的位置，放置「' + copySource.label + '」的副本。'
+    $('copy-sync-row').hidden = !copySource;
+    $('copy-sync').checked = copySync;
+    $('edit-hint').textContent = copySource ? '點一下表單上的位置，放置「' + copySource.label + '」的副本。副本會沿用原卡片的格式和設定。'
       : tool ? '在表單上拖曳，畫出「' + labels[tool] + '」要填寫的範圍。'
       : '先點上方一張卡片，再到表單上拖曳畫出範圍。點已加入的卡片可以調整；兩指可放大縮小（最大 1000%）。';
     $('editor-hint').textContent = template?.fields.length
@@ -785,6 +790,8 @@
     tool = ''; copySource = undefined; syncTools(); renderOverlay(); renderFieldPanel();
   }
   $('cancel-draw').onclick = cancelDraw;
+  // While placing a copy: fill it in together with the original (on by default), or on its own.
+  $('copy-sync').onchange = () => { copySync = $('copy-sync').checked; };
 
   function snapshotFields() {
     return { fields: JSON.stringify(template.fields), selected, pageIndex };
@@ -819,16 +826,40 @@
     if (node.labelInfo) { node.labelBox = box; fitLabel(node, box); }
   }
 
+  // Copies are numbered — 文字 1, 文字 1（2）, 文字 1（3）… — instead of piling up 「（副本）」.
+  const copyMarks = /(?:\s*（副本）)+$/;
+  function baseName(label, taken) {
+    const plain = label.replace(copyMarks, '').trim() || label;
+    const numbered = /^(.*?)\s*（(\d+)）$/.exec(plain);
+    // 「文字 1（2）」 counts as a copy of 「文字 1」 only when that name is on the form.
+    return numbered && numbered[1] && taken.includes(numbered[1]) ? numbered[1] : plain;
+  }
+  function numberedName(label, taken) {
+    const base = baseName(label, taken).slice(0, 52);
+    let number = 2;
+    while (taken.includes(base + '（' + number + '）')) number++;
+    return base + '（' + number + '）';
+  }
+  // Older templates: turn 「文字 1（副本）（副本）」 into 「文字 1（3）」. Fewer marks first, so the numbers follow the copies.
+  function renumberCopies(fields) {
+    const marks = label => (label.match(/（副本）/g) || []).length;
+    const old = fields.filter(f => copyMarks.test(f.label)).sort((a, b) => marks(a.label) - marks(b.label));
+    for (const field of old) field.label = numberedName(field.label, fields.filter(f => f !== field).map(f => f.label));
+    return old.length;
+  }
+
   function copiedBox(field, point) {
     const { w, h } = field.box;
     return { x: clamp(point.x - w / 2, 0, 1 - w), y: clamp(point.y - h / 2, 0, 1 - h), w, h };
   }
 
+  /* A copy keeps every setting of the original (type, default, options, date and text format, check mark…).
+     With copySync on (the default) it is also filled in together with the original: same key, same content. */
   function addEditorField(box, type, original) {
     const id = uuid();
     rememberFields();
     template.fields.push(original ? {
-      ...original, id, key: id, label: original.label.slice(0, 56) + '（副本）',
+      ...original, id, key: copySync ? original.key : id, label: numberedName(original.label, template.fields.map(f => f.label)),
       page: pageIndex, box, quickValues: original.quickValues ? [...original.quickValues] : undefined,
     } : { id, key: id, type, label: labels[type] + ' ' + (template.fields.length + 1),
       page: pageIndex, box, default: defaults[type], fixed: false });
@@ -1171,18 +1202,37 @@
     return element('div', { class: 'percent-input' }, [input, element('span', { text: '%', 'aria-hidden': 'true' })]);
   }
   function fieldText(field, value, era) {
-    if (field.type === 'date') return formatDateText(value, era);
+    if (field.type === 'date') return formatDateText(value, era, field.dateSeparator);
     const text = String(value ?? '');
     return field.type === 'percent' && text.trim() && !/%\s*$/.test(text) ? text.trim() + '%' : text;
   }
-  function formatDateText(value, era) {
+  /* What goes between year, month and day: 年月日 (the default) or one of these marks.
+     With a mark, month and day get two digits and the ROC year drops 「民國」: 115/12/05. */
+  const dateSeparators = { '': '年月日', '/': '斜線 /', '-': '橫線 -', '.': '點 .', ' ': '空格' };
+  const separatorMarks = new Set(Object.keys(dateSeparators));
+  const separatorOf = field => separatorMarks.has(field.dateSeparator) ? field.dateSeparator : '';
+  function formatDateText(value, era, separator = '') {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
     if (!match) return String(value || '');
     const [, year, month, day] = match.map(Number);
+    const mark = separatorMarks.has(separator) ? separator : '';
+    if (mark) {
+      const shown = era === 'roc' ? year >= 1912 ? String(year - 1911) : '民國前' + (1912 - year) : String(year);
+      return [shown, String(month).padStart(2, '0'), String(day).padStart(2, '0')].join(mark);
+    }
     const prefix = era === 'roc'
       ? year >= 1912 ? '民國' + (year - 1911) : '民國前' + (1912 - year)
       : String(year);
     return prefix + '年' + month + '月' + day + '日';
+  }
+  // The separator choices, each with an example in the field's current calendar.
+  function separatorPicker(field, change) {
+    const sample = /^\d{4}-\d{2}-\d{2}$/.test(String(field.default)) ? field.default : '2026-12-05';
+    const picker = element('select', { 'aria-label': '日期分隔符號' }, Object.entries(dateSeparators).map(([value, name]) =>
+      option(value, name + '（' + formatDateText(sample, field.dateFormat, value) + '）')));
+    picker.value = separatorOf(field);
+    picker.onchange = () => change(picker.value);
+    return picker;
   }
   function eraPicker(era, change) {
     const picker = element('select', { 'aria-label': '日期顯示格式' }, [option('gregorian', '西元'), option('roc', '民國')]);
@@ -1190,11 +1240,12 @@
     picker.onchange = () => change(picker.value);
     return picker;
   }
-  function dateInput(value, era, onChangeDate, label, disabled = false) {
-    const display = element('small', { class: 'muted', text: value ? formatDateText(value, era()) : '尚未選擇日期' });
+  // `shown(value)` gives the date as it will print, in the field's calendar and separator.
+  function dateInput(value, shown, onChangeDate, label, disabled = false) {
+    const display = element('small', { class: 'muted', text: value ? shown(value) : '尚未選擇日期' });
     const input = inputFor('date', value, next => {
       onChangeDate(next);
-      display.textContent = next ? formatDateText(next, era()) : '尚未選擇日期';
+      display.textContent = next ? shown(next) : '尚未選擇日期';
     }, disabled);
     input.setAttribute('aria-label', label);
     return { node: element('div', { class: 'stack' }, [input, display]), input, display };
@@ -1225,7 +1276,8 @@
         'aria-expanded': expanded, 'aria-controls': 'settings-' + field.id, id: 'field-row-' + field.id,
       });
       const kind = labels[field.type] + (field.type === 'check' ? '（' + checkStyles[checkStyleOf(field)].slice(2) + '）' : '');
-      summary.append(title, element('small', { class: 'muted', text: kind + ' · 第 ' + (field.page + 1) + ' 頁' }),
+      const together = template.fields.some(f => f.id !== field.id && f.key === field.key) ? ' · 同步' : '';
+      summary.append(title, element('small', { class: 'muted', text: kind + together + ' · 第 ' + (field.page + 1) + ' 頁' }),
         element('span', { text: expanded ? '⌃' : '⌄', 'aria-hidden': 'true' }));
       const details = element('div', { class: 'field-details stack', id: 'settings-' + field.id, hidden: !expanded },
         expanded ? fieldSettings(field, title) : []);
@@ -1319,6 +1371,14 @@
     return host;
   }
 
+  /* Takes a field out of the group it is filled in with. Fields that use this field's id as their shared key
+     keep sharing one between themselves, so they stay together without it. */
+  function leaveGroup(field) {
+    const others = template.fields.filter(f => f.id !== field.id && f.key === field.id);
+    for (const f of others) f.key = others[0].id;
+    field.key = field.id;
+  }
+
   function fieldSettings(field, title) {
     const name = element('input', { maxlength: 60 });
     name.value = field.label;
@@ -1333,20 +1393,30 @@
       setDirty(true);
       renderOverlay();
     };
+    /* Fields filled in together share a key. The list shows this field's own group once (as the current choice)
+       and every other group of the same type once, so the fields already synced with this one are not listed again. */
+    const mates = template.fields.filter(f => f.id !== field.id && f.key === field.key);
+    const peer = mates[0];
+    const groups = new Map();
+    for (const f of template.fields) {
+      if (f.key !== field.key && f.type === field.type && !groups.has(f.key)) groups.set(f.key, f);
+    }
+    const groupName = (first, count) => '「' + first.label + '」' + (count > 1 ? '等 ' + count + ' 個欄位' : '') +
+      '（第 ' + (first.page + 1) + ' 頁）';
     const synced = element('select', null, [
-      option(field.id, '獨立填寫'),
-      ...template.fields.filter(f => f.id !== field.id && f.type === field.type && f.key !== field.id).map(f =>
-        option(f.id, f.label + '（第 ' + (f.page + 1) + ' 頁）')),
+      option('', '獨立填寫（不和其他欄位同步）'),
+      ...(peer ? [option(field.key, '已和' + groupName(peer, mates.length) + '同步')] : []),
+      ...[...groups].map(([key, first]) => option(key, '改成和' +
+        groupName(first, template.fields.filter(f => f.key === key).length) + '同步')),
     ]);
-    const peer = template.fields.find(f => f.id !== field.id && f.key === field.key);
-    if (field.key !== field.id && peer) synced.value = peer.id;
+    synced.value = peer ? field.key : '';
     synced.onchange = () => {
+      if (synced.value === (peer ? field.key : '')) return;
       rememberFields();
-      const target = template.fields.find(f => f.id === synced.value);
-      if (target && target.id !== field.id) {
-        field.key = target.key; field.default = target.default; field.fixed = target.fixed;
-        field.quickValues = target.quickValues ? [...target.quickValues] : undefined;
-      } else field.key = field.id;
+      const target = template.fields.find(f => f.id !== field.id && f.key === synced.value);
+      leaveGroup(field);
+      if (target) Object.assign(field, { key: target.key, default: target.default, fixed: target.fixed,
+        quickValues: target.quickValues ? [...target.quickValues] : undefined });
       setDirty(true); renderFieldPanel();
     };
     const synchronize = (change, remember = true) => {
@@ -1357,8 +1427,8 @@
     const type = element('select', null, Object.entries(labels).map(([value, title]) => option(value, title)));
     type.value = field.type;
     type.onchange = () => {
-      synchronize({ type: type.value, default: defaults[type.value], fixed: false, dateFormat: undefined, quickValues: undefined,
-        checkStyle: undefined });
+      synchronize({ type: type.value, default: defaults[type.value], fixed: false, dateFormat: undefined, dateSeparator: undefined,
+        quickValues: undefined, checkStyle: undefined });
       renderFieldPanel();
       renderOverlay();
     };
@@ -1396,15 +1466,18 @@
         const check = inputFor('check', field.default, value => synchronize({ default: value }));
         contents.push(element('label', { class: 'fixed' }, [check, element('span', { text: '預設勾選（開啟後會先打勾）' })]));
       } else if (field.type === 'date') {
-        const date = dateInput(field.default, () => field.dateFormat, changeDefault, '預設日期');
+        const date = dateInput(field.default, value => fieldText(field, value, field.dateFormat), changeDefault, '預設日期');
         date.input.onfocus = () => { defaultEdited = false; };
-        contents.push(meta('日期格式', eraPicker(field.dateFormat, value => {
+        const changeFormat = change => {
           rememberFields();
-          field.dateFormat = value;
+          Object.assign(field, change);
           setDirty(true);
           renderFieldPanel();
           renderOverlay();
-        })), meta('預設日期', date.node));
+        };
+        contents.push(meta('日期格式', eraPicker(field.dateFormat, value => changeFormat({ dateFormat: value }))),
+          meta('日期分隔符號', separatorPicker(field, value => changeFormat({ dateSeparator: value || undefined }))),
+          meta('預設日期', date.node));
       } else {
         let presets;
         const input = inputFor(field.type, field.default, value => { changeDefault(value); presets?.refresh(); });
@@ -1564,11 +1637,12 @@
         refresh(); input = wrapper;
       } else if (field.type === 'date') {
         const era = () => dateOverrides.get(field.key) || field.dateFormat;
-        const date = dateInput(values[field.key], era, value => setValue(field.key, value), field.label, field.fixed);
+        const date = dateInput(values[field.key], value => fieldText(field, value, era()), value => setValue(field.key, value),
+          field.label, field.fixed);
         input = date.node;
         date.node.append(eraPicker(era(), next => {
           dateOverrides.set(field.key, next);
-          if (date.input.value) date.display.textContent = formatDateText(date.input.value, next);
+          if (date.input.value) date.display.textContent = fieldText(field, date.input.value, next);
           completed.delete(field.key);
           setValue(field.key, values[field.key]);
         }));
