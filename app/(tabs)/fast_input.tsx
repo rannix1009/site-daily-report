@@ -2,7 +2,8 @@ import { siteOptionBorder } from '@/components/site/siteOptionBorders';
 import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 /**
  * 快速輸入：和【相機回報】共用工地詞庫，項目的排序、新增選項、刪除都直接在畫面上做。
- * 右上角設定：日期的連接符號、固定排在最前面的項目。底部列為預覽 + 複製／傳 LINE。
+ * 右上角設定：日期的連接符號、固定排在最前面的項目。
+ * 底部：上排為換行／復原／下一動／發送，下排為輸入框；發送只會送出輸入框裡的文字。
  */
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -92,7 +93,9 @@ export default function FastInputScreen() {
 
   const undoStackRef = useRef<UndoStep[]>([]);
   const [canUndo, setCanUndo] = useState(false);
-  const applyingUndoRef = useRef(false);
+  /** 按「復原」退回去的內容，可以按「下一動」再拿回來 */
+  const redoStackRef = useRef<UndoStep[]>([]);
+  const [canRedo, setCanRedo] = useState(false);
   const textContentRef = useRef('');
 
   useEffect(() => {
@@ -100,12 +103,23 @@ export default function FastInputScreen() {
   }, [textContent]);
 
   const pushUndo = useCallback(() => {
-    if (applyingUndoRef.current) return;
+    // 有新的輸入，之前復原掉的內容就不能再「下一動」拿回來
+    if (redoStackRef.current.length > 0) {
+      redoStackRef.current = [];
+      setCanRedo(false);
+    }
     const s = textContentRef.current;
     const last = undoStackRef.current[undoStackRef.current.length - 1];
     if (last?.text === s) return;
     undoStackRef.current = [...undoStackRef.current.slice(-29), { text: s, parts: partsRef.current }];
     setCanUndo(true);
+  }, []);
+
+  /** 把輸入框換成某一步的內容（復原／下一動共用） */
+  const applyStep = useCallback((step: UndoStep) => {
+    partsRef.current = step.parts;
+    textContentRef.current = step.text;
+    setTextContent(step.text);
   }, []);
 
   const handleUndo = useCallback(() => {
@@ -114,15 +128,28 @@ export default function FastInputScreen() {
     const prev = stack[stack.length - 1];
     undoStackRef.current = stack.slice(0, -1);
     setCanUndo(undoStackRef.current.length > 0);
+    redoStackRef.current = [...redoStackRef.current.slice(-29), { text: textContentRef.current, parts: partsRef.current }];
+    setCanRedo(true);
+    applyStep(prev);
+  }, [applyStep]);
 
-    applyingUndoRef.current = true;
-    partsRef.current = prev.parts;
-    textContentRef.current = prev.text;
-    setTextContent(prev.text);
-    requestAnimationFrame(() => {
-      applyingUndoRef.current = false;
-    });
-  }, []);
+  const handleRedo = useCallback(() => {
+    const stack = redoStackRef.current;
+    if (stack.length === 0) return;
+    const next = stack[stack.length - 1];
+    redoStackRef.current = stack.slice(0, -1);
+    setCanRedo(redoStackRef.current.length > 0);
+    undoStackRef.current = [...undoStackRef.current.slice(-29), { text: textContentRef.current, parts: partsRef.current }];
+    setCanUndo(true);
+    applyStep(next);
+  }, [applyStep]);
+
+  const handleNewline = useCallback(() => {
+    pushUndo();
+    const next = `${textContentRef.current}\n`;
+    textContentRef.current = next;
+    setTextContent(next);
+  }, [pushUndo]);
 
   // Load preferences
   useEffect(() => {
@@ -223,7 +250,7 @@ export default function FastInputScreen() {
   /** 點選的文字放進輸入框：固定的項目排在最前面（依設定的順序），其他接在後面 */
   const handleAppend = useCallback((phrase: string, source?: string) => {
     if (!phrase.trim()) return;
-    if (!applyingUndoRef.current) pushUndo();
+    pushUndo();
     const current = textContentRef.current;
     const next = placeText(current, current ? partsRef.current : [], phrase, source, layout.pinned, spaced);
     partsRef.current = next.parts;
@@ -237,7 +264,8 @@ export default function FastInputScreen() {
       Alert.alert('提示', '請先點選按鈕或輸入內容');
       return;
     }
-    const full = [`【${reportDate}】${projectName}`, body].filter(Boolean).join('\n');
+    // 只送出輸入框裡的文字，不另外加「【日期】專案名稱」那一行
+    const full = body;
     try {
       await Clipboard.setStringAsync(full);
       const lineUrl = `line://msg/text/${encodeURIComponent(full)}`;
@@ -282,12 +310,32 @@ export default function FastInputScreen() {
       />
 
         <View style={[styles.bottomDockedContainer, { paddingBottom: dockPadding }]}>
+          {/* 輸入框上方的工具列：換行、復原、下一動，最右邊是發送 */}
+          <View style={styles.dockToolbar}>
+            <DockToolButton icon="return-down-back" label="換行" accessibilityLabel="換行" onPress={handleNewline} />
+            <DockToolButton icon="arrow-undo" label="復原" accessibilityLabel="復原上一步" onPress={handleUndo} disabled={!canUndo} />
+            <DockToolButton icon="arrow-redo" label="下一動" accessibilityLabel="下一動，拿回剛才復原掉的內容" onPress={handleRedo} disabled={!canRedo} />
+            <View style={styles.dockToolbarSpacer} />
+            <TouchableOpacity
+              style={styles.sendButton}
+              onPress={handleCopyToLine}
+              accessibilityRole="button"
+              accessibilityLabel="發送"
+              accessibilityHint="複製輸入框的文字並打開 LINE"
+              hitSlop={4}
+            >
+              <Text style={styles.sendButtonText}>發送</Text>
+              <Ionicons name="send" size={16} color={AppTheme.textOnPrimary} />
+            </TouchableOpacity>
+          </View>
           <View style={styles.dockedInputWrapper}>
             <ClearableTextInput
               style={styles.dockedInput}
               value={textContent}
               onChangeText={(txt) => {
-                if (!applyingUndoRef.current) pushUndo();
+                // 跟畫面上的內容一樣（例如剛按復原／下一動），不算新的輸入
+                if (txt === textContentRef.current) return;
+                pushUndo();
                 if (!txt) partsRef.current = [];
                 textContentRef.current = txt;
                 setTextContent(txt);
@@ -295,31 +343,11 @@ export default function FastInputScreen() {
               placeholder="預覽結果..."
               placeholderTextColor={AppTheme.textDim}
               multiline
+              centerClearButton
+              // 網頁版的輸入框不會自己長高：依行數決定高度（最多 5 行），手機版會自動長高
+              {...(Platform.OS === 'web' ? { rows: Math.min(5, textContent.split('\n').length) } : null)}
             />
           </View>
-          <TouchableOpacity
-            style={styles.newlineDockBtn}
-            onPress={() => {
-              pushUndo();
-              setTextContent((prev) => `${prev}\n`);
-            }}
-            accessibilityLabel="換行"
-          >
-            <Ionicons name="return-down-back" size={20} color={AppTheme.accentSoft} />
-            <Text style={styles.newlineDockBtnText}>換行</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.undoDockBtn, !canUndo && styles.undoDockBtnDisabled]}
-            onPress={handleUndo}
-            disabled={!canUndo}
-            accessibilityLabel="復原上一步"
-          >
-            <Ionicons name="arrow-undo" size={22} color={canUndo ? AppTheme.accentSoft : AppTheme.textDim} />
-            <Text style={[styles.undoDockBtnText, !canUndo && { color: AppTheme.textDim }]}>復原</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.sendButton} onPress={handleCopyToLine} accessibilityLabel="複製並跳轉 LINE">
-            <Ionicons name="send" size={19} color={AppTheme.textOnPrimary} style={{ marginLeft: 2 }} />
-          </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
 
@@ -337,63 +365,75 @@ export default function FastInputScreen() {
   );
 }
 
+/** 輸入框上方的小按鈕（圖示＋文字橫排） */
+function DockToolButton({ icon, label, accessibilityLabel, onPress, disabled = false }: {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  accessibilityLabel: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  const color = disabled ? AppTheme.textDim : AppTheme.accentSoft;
+  return (
+    <TouchableOpacity
+      style={[styles.dockToolBtn, disabled && styles.dockToolBtnDisabled]}
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled }}
+      hitSlop={4}
+    >
+      <Ionicons name={icon} size={17} color={color} />
+      <Text style={[styles.dockToolBtnText, { color }]}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
 const styles = StyleSheet.create({
   bottomDockedContainer: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
     paddingHorizontal: AppTheme.layout.screenPadding,
-    paddingTop: 10,
+    paddingTop: 8,
     gap: 8,
     backgroundColor: AppTheme.bg,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: AppTheme.border,
   },
-  newlineDockBtn: {
+  dockToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  dockToolbarSpacer: {
+    flex: 1,
+  },
+  dockToolBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    minWidth: 48,
-    height: 44,
+    gap: 4,
+    height: 38,
+    paddingHorizontal: 10,
     borderRadius: 12,
     backgroundColor: AppTheme.card,
-    paddingHorizontal: 6,
     ...siteOptionBorder,
   },
-  newlineDockBtnText: {
-    color: AppTheme.accentSoft,
-    fontSize: 12,
-    fontWeight: '700',
-    marginTop: 1,
-  },
-  undoDockBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    minWidth: 48,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: AppTheme.card,
-    paddingHorizontal: 6,
-    ...siteOptionBorder,
-  },
-  undoDockBtnDisabled: {
+  dockToolBtnDisabled: {
     opacity: 0.55,
   },
-  undoDockBtnText: {
-    color: AppTheme.accentSoft,
-    fontSize: 12,
+  dockToolBtnText: {
+    fontSize: 13,
     fontWeight: '700',
-    marginTop: 1,
   },
   dockedInputWrapper: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: AppTheme.card,
     borderRadius: 22,
     borderWidth: 1,
     borderColor: AppTheme.border,
-    paddingHorizontal: 14,
+    paddingLeft: 14,
     minHeight: 44,
-    maxHeight: 120,
   },
   dockedInput: {
     flex: 1,
@@ -401,11 +441,21 @@ const styles = StyleSheet.create({
     fontSize: 16,
     paddingVertical: 10,
     paddingTop: Platform.OS === 'ios' ? 12 : 10,
+    // 文字很多時在框裡捲動，不會長高蓋住上面的按鈕
+    maxHeight: 118,
   },
   sendButton: {
     ...AppStyles.roundAction,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    flexDirection: 'row',
+    gap: 5,
+    width: undefined,
+    height: 38,
+    borderRadius: 19,
+    paddingHorizontal: 16,
+  },
+  sendButtonText: {
+    color: AppTheme.textOnPrimary,
+    fontSize: 15,
+    fontWeight: '700',
   },
 });

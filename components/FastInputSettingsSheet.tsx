@@ -197,7 +197,7 @@ export function FastInputSettingsSheet({ visible, onClose, categories, settings,
                 </View>
               ))}
               <Text style={styles.footnote}>
-                工地名稱寫在第一行（【日期】工地名稱），不參與排序。項目的新增、刪除和上下順序，請在快速輸入頁直接調整。
+                按「發送」時只會送出輸入框裡的文字。項目的新增、刪除和上下順序，請在快速輸入頁直接調整。
               </Text>
             </Animated.ScrollView>
             <TouchableOpacity style={[AppStyles.primaryButton, styles.done]} onPress={onClose} accessibilityRole="button">

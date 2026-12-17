@@ -10,8 +10,12 @@ import {
 
 import { AppTheme } from '@/constants/app-theme';
 
-export function ClearableTextInput(props: TextInputProps & { onClear?: () => void }) {
-  const { onClear, style, ...rest } = props;
+export function ClearableTextInput(props: TextInputProps & {
+  onClear?: () => void;
+  /** 多行輸入框也把叉叉放在上下正中間（例如聊天列那種會長高的輸入框） */
+  centerClearButton?: boolean;
+}) {
+  const { onClear, centerClearButton, style, ...rest } = props;
   const flatStyle = StyleSheet.flatten(style || {}) || {};
   const {
     flex,
@@ -82,7 +86,7 @@ export function ClearableTextInput(props: TextInputProps & { onClear?: () => voi
           }}
           style={({ pressed }) => [
             styles.clearButton,
-            props.multiline
+            props.multiline && !centerClearButton
               ? { top: Number(innerStyle.paddingTop || innerStyle.padding || 8) }
               : styles.clearButtonCentered,
             pressed && styles.pressed,
