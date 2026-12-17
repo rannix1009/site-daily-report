@@ -68,21 +68,25 @@ export type PinnedPart = { source: string; text: string };
  * - 來源不在固定清單：接在最後面（和以前一樣）。
  * - 來源是固定項目：放進開頭，依固定清單的順序（同一個項目輸入多次會排在一起）。
  * 開頭若被手動改過（不再是記住的那些文字），就把整段內容當成後面的文字，重新從頭排。
+ * spaced：選項之間要不要加空格（關掉時連在一起：C棟3F灌漿）。
  */
-export function placeText(text: string, parts: PinnedPart[], phrase: string, source: string | undefined, pinned: string[]):
-  { text: string; parts: PinnedPart[] } {
+export function placeText(text: string, parts: PinnedPart[], phrase: string, source: string | undefined, pinned: string[],
+  spaced = true): { text: string; parts: PinnedPart[] } {
   const value = phrase.trim();
   if (!value) return { text, parts };
+  const sep = spaced ? ' ' : '';
+  // 接在一起；已經有空格或換行的地方不再多加空格
+  const join = (a: string, b: string) => (!a ? b : !b ? a : spaced && !/\s$/.test(a) && !/^\s/.test(b) ? a + ' ' + b : a + b);
   const position = source ? pinned.indexOf(source) : -1;
-  if (position < 0) return { text: text ? text + ' ' + value : value, parts };
-  const prefix = parts.map((part) => part.text).join(' ');
-  const intact = parts.length > 0 && (text === prefix || text.startsWith(prefix + ' ') || text.startsWith(prefix + '\n'));
+  if (position < 0) return { text: join(text, value), parts };
+  const prefix = parts.map((part) => part.text).join(sep);
+  const intact = parts.length > 0 && (text === prefix || text.startsWith(prefix + sep) || text.startsWith(prefix + '\n'));
   const kept = intact ? parts : [];
   const rest = intact ? text.slice(prefix.length).replace(/^ +/, '') : text;
   // 插在「位置在它之前或相同」的最後一段後面
   let at = 0;
   kept.forEach((part, index) => { if (pinned.indexOf(part.source) <= position) at = index + 1; });
   const next = [...kept.slice(0, at), { source, text: value } as PinnedPart, ...kept.slice(at)];
-  const head = next.map((part) => part.text).join(' ');
-  return { text: !rest ? head : rest.startsWith('\n') ? head + rest : head + ' ' + rest, parts: next };
+  const head = next.map((part) => part.text).join(sep);
+  return { text: join(head, rest), parts: next };
 }

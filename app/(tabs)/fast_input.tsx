@@ -28,6 +28,7 @@ import {
 } from '@/components/ios/IosNavBar';
 import { FastInputPanel } from '@/components/FastInputPanel';
 import { FastInputSettingsSheet } from '@/components/FastInputSettingsSheet';
+import { SpacingSwitchRow } from '@/components/site/SpacingSwitchRow';
 import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { useLocalToday } from '@/hooks/use-local-today';
 import { AppStyles } from '@/constants/app-styles';
@@ -41,6 +42,7 @@ import {
   type FastInputSettings,
   type PinnedPart,
 } from '@/lib/fastInputLayout';
+import { loadFastInputSpace, QUICK_INPUT_SPACE_KEY, saveFastInputSpace } from '@/lib/fastInputSpacing';
 import {
   loadSitePresets,
   saveSitePresets,
@@ -72,6 +74,17 @@ export default function FastInputScreen() {
   
   const [defaultFloor, setDefaultFloor] = useState('12');
   const [layout, setLayout] = useState<FastInputSettings>(DEFAULT_FAST_INPUT_SETTINGS);
+  /** 選項之間要不要自動加空格（預設開） */
+  const [spaced, setSpaced] = useState(true);
+
+  useEffect(() => {
+    loadFastInputSpace(QUICK_INPUT_SPACE_KEY).then(setSpaced).catch(() => {});
+  }, []);
+
+  const changeSpaced = useCallback((next: boolean) => {
+    setSpaced(next);
+    saveFastInputSpace(QUICK_INPUT_SPACE_KEY, next).catch((e) => console.log('save quick input spacing fail', e));
+  }, []);
   const [showSettings, setShowSettings] = useState(false);
   const partsRef = useRef<PinnedPart[]>([]);
   const [siteCategories, setSiteCategories] = useState<SitePresetCategory[]>([]);
@@ -213,11 +226,11 @@ export default function FastInputScreen() {
     if (!phrase.trim()) return;
     if (!applyingUndoRef.current) pushUndo();
     const current = textContentRef.current;
-    const next = placeText(current, current ? partsRef.current : [], phrase, source, layout.pinned);
+    const next = placeText(current, current ? partsRef.current : [], phrase, source, layout.pinned, spaced);
     partsRef.current = next.parts;
     textContentRef.current = next.text;
     setTextContent(next.text);
-  }, [layout.pinned, pushUndo]);
+  }, [layout.pinned, pushUndo, spaced]);
 
   const handleCopyToLine = async () => {
     const body = textContent.trim();
@@ -267,6 +280,7 @@ export default function FastInputScreen() {
         dateSeparator={layout.dateSeparator}
         dateCollapsed={layout.dateCollapsed}
         onDateCollapsedChange={(dateCollapsed) => updateLayout({ ...layout, dateCollapsed })}
+        listTop={<SpacingSwitchRow value={spaced} onChange={changeSpaced} />}
       />
 
         <View style={[styles.bottomDockedContainer, { paddingBottom: dockPadding }]}>

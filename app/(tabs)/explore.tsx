@@ -43,6 +43,13 @@ import { EntryGrowingTextInput } from '@/components/site/EntryComposerSheet';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsModal';
 import { useSitePresetEditing } from '@/components/site/useSitePresetEditing';
+import { SpacingSwitchRow } from '@/components/site/SpacingSwitchRow';
+import {
+  appendFastInputPiece,
+  CAMERA_REPORT_SPACE_KEY,
+  loadFastInputSpace,
+  saveFastInputSpace,
+} from '@/lib/fastInputSpacing';
 import {
   buildDraftPayload,
   clearCameraReportDraft,
@@ -108,6 +115,8 @@ const PHOTO_CAPTURE_TIMEOUT_MS = 20_000;
 const PHOTO_PERSIST_TIMEOUT_MS = 25_000;
 const PHOTO_ALBUM_TIMEOUT_MS = 30_000;
 const FLOOR_RANGE_TOKEN_RE = /\b\d{1,3}F(?:~\d{1,3}F)?\b/g;
+/** 開頭的樓層（不加空格時樓層後面直接接文字，例如 12F裙樓） */
+const LEADING_FLOOR_TOKEN_RE = /^\s*\d{1,3}F(?:~\d{1,3}F)?/;
 const FLOOR_MAX = 50;
 const UNIT_SEQ_MAX = 50;
 
@@ -473,6 +482,22 @@ export default function DailyReportScreen() {
   /** 時間項目的時、分（和快速輸入一樣） */
   const [timeHour, setTimeHour] = useState(() => new Date().getHours());
   const [timeMinute, setTimeMinute] = useState(() => new Date().getMinutes());
+  /** 選項之間要不要自動加空格（預設開；關掉時 C1-2F裙樓A區M001） */
+  const [workSpaced, setWorkSpaced] = useState(true);
+  useEffect(() => {
+    loadFastInputSpace(CAMERA_REPORT_SPACE_KEY).then(setWorkSpaced).catch(() => {});
+  }, []);
+  const changeWorkSpaced = (next: boolean) => {
+    setWorkSpaced(next);
+    saveFastInputSpace(CAMERA_REPORT_SPACE_KEY, next).catch((error) => console.log('儲存相機回報空格設定失敗', error));
+  };
+  /** 拿掉內容裡原本的樓層，之後再把新的樓層放到最前面 */
+  const stripFloorToken = (rest: string) => {
+    const withoutLeading = rest.replace(LEADING_FLOOR_TOKEN_RE, ' ');
+    return workSpaced
+      ? withoutLeading.replace(FLOOR_RANGE_TOKEN_RE, ' ').replace(/\s+/g, ' ').trim()
+      : withoutLeading.trim();
+  };
   const [customMjCode, setCustomMjCode] = useState('');
   const [customPmjCode, setCustomPmjCode] = useState('');
 
@@ -670,9 +695,9 @@ export default function DailyReportScreen() {
 
   const appendToFloorWorkItem = (value: string) => {
     updateWorkItemContent((rest) => {
-      const words = rest.split(/\s+/).filter(Boolean);
-      if (words.includes(value)) return rest;
-      return rest ? `${rest} ${value}` : value;
+      const already = workSpaced ? rest.split(/\s+/).filter(Boolean).includes(value) : rest.includes(value);
+      if (already) return rest;
+      return appendFastInputPiece(rest, value, workSpaced);
     });
   };
 
@@ -682,7 +707,7 @@ export default function DailyReportScreen() {
     if (!p) return;
     updateWorkItemContent((rest) => {
       if (rest.includes(p)) return rest;
-      return rest ? `${rest} ${p}` : p;
+      return appendFastInputPiece(rest, p, workSpaced);
     });
   };
 
@@ -763,10 +788,8 @@ export default function DailyReportScreen() {
 
     setFloorWorkItem((prevFull) => {
       const { rest: strippedRest } = extractBuildingPrefix(prevFull);
-      let rest = strippedRest.replace(FLOOR_RANGE_TOKEN_RE, ' ').replace(/\s+/g, ' ').trim();
-      if (floorText) {
-        rest = rest ? `${floorText} ${rest}` : floorText;
-      }
+      let rest = stripFloorToken(strippedRest);
+      if (floorText) rest = appendFastInputPiece(floorText, rest, workSpaced);
       const prefix = building ? `${building}-` : '';
       const next = rest ? `${prefix}${rest}` : prefix;
       // setFloorAndSync 已 pushUndo，此處不再重複
@@ -838,8 +861,7 @@ export default function DailyReportScreen() {
       return;
     }
     updateWorkItemContent((rest) => {
-      const cleaned = rest.replace(FLOOR_RANGE_TOKEN_RE, ' ').replace(/\s+/g, ' ').trim();
-      return cleaned ? `${floorWritePhrase} ${cleaned}` : floorWritePhrase;
+      return appendFastInputPiece(floorWritePhrase, stripFloorToken(rest), workSpaced);
     });
   };
 
@@ -2255,6 +2277,7 @@ export default function DailyReportScreen() {
 
           {/* 單一連續捲動：欄位 + 選項 + 照片 + 送出 */}
           <View style={styles.flowBlock}>
+            <SpacingSwitchRow value={workSpaced} onChange={changeWorkSpaced} />
             {presetEdit.listHint}
             {presetShownCategories.map((cat, index) => presetCard(cat, index))}
 

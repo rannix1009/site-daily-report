@@ -54,7 +54,12 @@ import {
   sortCategories,
   type SitePresetCategory,
 } from '@/lib/sitePresets';
-import { appendFastInputPiece, loadTodoFastInputSpace, saveTodoFastInputSpace } from '@/lib/todoFastInput';
+import {
+  appendFastInputPiece,
+  loadFastInputSpace,
+  saveFastInputSpace,
+  TODO_FAST_INPUT_SPACE_KEY,
+} from '@/lib/fastInputSpacing';
 import { formatYearMonthDay } from '@/lib/dateUtils';
 import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
@@ -1244,12 +1249,12 @@ export default function TodoScreen() {
   };
 
   useEffect(() => {
-    loadTodoFastInputSpace().then(setFastInputSpaced).catch(() => {});
+    loadFastInputSpace(TODO_FAST_INPUT_SPACE_KEY).then(setFastInputSpaced).catch(() => {});
   }, []);
 
   const changeFastInputSpaced = (spaced: boolean) => {
     setFastInputSpaced(spaced);
-    saveTodoFastInputSpace(spaced).catch((error) => console.log('儲存快速輸入空格設定失敗', error));
+    saveFastInputSpace(TODO_FAST_INPUT_SPACE_KEY, spaced).catch((error) => console.log('儲存快速輸入空格設定失敗', error));
   };
 
   const undoFastInput = () => {

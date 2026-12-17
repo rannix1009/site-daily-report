@@ -22,9 +22,9 @@ const storage = { getItem: async key => data.get(key) ?? null, setItem: async (k
 const layout = load('fastInputLayout', { '@react-native-async-storage/async-storage': { default: storage, __esModule: true } });
 
 /** Types the phrases in order, as the fast-input page does, and returns the text. */
-function compose(steps, pinned) {
+function compose(steps, pinned, spaced) {
   let state = { text: '', parts: [] };
-  for (const [phrase, source] of steps) state = layout.placeText(state.text, state.parts, phrase, source, pinned);
+  for (const [phrase, source] of steps) state = layout.placeText(state.text, state.parts, phrase, source, pinned, spaced);
   return state;
 }
 
@@ -70,4 +70,15 @@ test('settings are cleaned up when read back', async () => {
     { dateSeparator: '.', pinned: ['date', 'floor'], dateCollapsed: false });
   await layout.saveFastInputSettings({ dateSeparator: '/', pinned: ['time'], dateCollapsed: true });
   assert.deepEqual(await layout.loadFastInputSettings(), { dateSeparator: '/', pinned: ['time'], dateCollapsed: true });
+});
+
+test('spacing off: phrases are joined without spaces, fixed items still go first', () => {
+  assert.equal(compose([['C棟'], ['3F'], ['灌漿']], [], false).text, 'C棟3F灌漿');
+  const result = compose([['安裝', 'workType'], ['12F', 'floor'], ['115.12.17', 'date']], ['date', 'floor'], false);
+  assert.equal(result.text, '115.12.1712F安裝');
+});
+
+test('spacing on: no extra space after a line break', () => {
+  const state = layout.placeText('完成放樣\n', [], '12F', undefined, [], true);
+  assert.equal(state.text, '完成放樣\n12F');
 });

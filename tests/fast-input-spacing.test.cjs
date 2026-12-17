@@ -22,7 +22,7 @@ const AsyncStorage = {
   getItem: async key => (data.has(key) ? data.get(key) : null),
   setItem: async (key, value) => { data.set(key, value); },
 };
-const lib = load('todoFastInput', { '@react-native-async-storage/async-storage': { default: AsyncStorage } });
+const lib = load('fastInputSpacing', { '@react-native-async-storage/async-storage': { default: AsyncStorage } });
 
 test('開啟空格：選項之間加一個空格', () => {
   assert.equal(lib.appendFastInputPiece('', 'C棟', true), 'C棟');
@@ -43,11 +43,19 @@ test('關閉空格：選項連在一起', () => {
   assert.equal(lib.appendFastInputPiece('C棟 ', '3F', false), 'C棟 3F');
 });
 
-test('設定沒存過時預設開啟，存了會記住', async () => {
+test('新的一段開頭是換行時，不另外加空格', () => {
+  assert.equal(lib.appendFastInputPiece('C棟', '\n3F', true), 'C棟\n3F');
+});
+
+test('設定沒存過時預設開啟，存了會記住；三個頁面各自記住', async () => {
   data.clear();
-  assert.equal(await lib.loadTodoFastInputSpace(), true);
-  await lib.saveTodoFastInputSpace(false);
-  assert.equal(await lib.loadTodoFastInputSpace(), false);
-  await lib.saveTodoFastInputSpace(true);
-  assert.equal(await lib.loadTodoFastInputSpace(), true);
+  for (const key of [lib.TODO_FAST_INPUT_SPACE_KEY, lib.QUICK_INPUT_SPACE_KEY, lib.CAMERA_REPORT_SPACE_KEY]) {
+    assert.equal(await lib.loadFastInputSpace(key), true);
+  }
+  await lib.saveFastInputSpace(lib.CAMERA_REPORT_SPACE_KEY, false);
+  assert.equal(await lib.loadFastInputSpace(lib.CAMERA_REPORT_SPACE_KEY), false);
+  assert.equal(await lib.loadFastInputSpace(lib.QUICK_INPUT_SPACE_KEY), true);
+  assert.equal(await lib.loadFastInputSpace(lib.TODO_FAST_INPUT_SPACE_KEY), true);
+  await lib.saveFastInputSpace(lib.CAMERA_REPORT_SPACE_KEY, true);
+  assert.equal(await lib.loadFastInputSpace(lib.CAMERA_REPORT_SPACE_KEY), true);
 });
