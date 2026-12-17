@@ -2,12 +2,11 @@ import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View, type TextInputProps } from 'react-native';
 import { ClearableTextInput } from '@/components/ClearableTextInput';
-import { SpacingSwitchRow } from '@/components/site/SpacingSwitchRow';
 import { AppTheme } from '@/constants/app-theme';
 import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 
 export function EntryFastInputModal({ visible, title, bottomInset, value, canUndo, onChange, onUndo, onClose, children,
-  confirm, inputMode, spacing }: {
+  confirm, inputMode }: {
   visible: boolean;
   title: string;
   bottomInset: number;
@@ -19,8 +18,6 @@ export function EntryFastInputModal({ visible, title, bottomInset, value, canUnd
   children: React.ReactNode;
   confirm?: { apply: () => void; disabled: boolean };
   inputMode?: TextInputProps['inputMode'];
-  /** 有傳才顯示「選項之間加空格」開關 */
-  spacing?: { value: boolean; onChange: (spaced: boolean) => void };
 }) {
   const bottomPadding = useInputBottomPadding(Math.max(bottomInset, 12));
   const finish = () => { Keyboard.dismiss(); onClose(); };
@@ -54,7 +51,6 @@ export function EntryFastInputModal({ visible, title, bottomInset, value, canUnd
             placeholder={inputMode ? '選擇常用數字或直接輸入…' : '點選下方詞組，或直接輸入…'}
             placeholderTextColor={AppTheme.textMuted}
           />
-          {spacing && <SpacingSwitchRow value={spacing.value} onChange={spacing.onChange} style={styles.spaceRow} />}
           <View style={styles.panel}>{children}</View>
         </View>
       </KeyboardAvoidingView>
@@ -79,6 +75,5 @@ const styles = StyleSheet.create({
     marginHorizontal: 12, marginBottom: 8, height: 64, paddingHorizontal: 10, paddingVertical: 8, textAlignVertical: 'top',
     borderRadius: 10, borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.bg, color: AppTheme.text, fontSize: 16,
   },
-  spaceRow: { marginHorizontal: 12 },
   panel: { flex: 1, minHeight: 0 },
 });

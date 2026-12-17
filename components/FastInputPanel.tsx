@@ -184,8 +184,6 @@ export type FastInputPanelProps = {
   /** 上方日期列是否收起（由外部記住） */
   dateCollapsed?: boolean;
   onDateCollapsedChange?: (collapsed: boolean) => void;
-  /** 放在項目清單最上面（例如「選項之間加空格」開關） */
-  listTop?: React.ReactNode;
 };
 
 export function FastInputPanel({
@@ -203,7 +201,6 @@ export function FastInputPanel({
   dateSeparator = '.',
   dateCollapsed,
   onDateCollapsedChange,
-  listTop,
 }: FastInputPanelProps) {
   const lastActionRef = useRef<'date' | 'other'>('other');
   const lastDateYearRef = useRef<string | null>(null);
@@ -510,7 +507,6 @@ export function FastInputPanel({
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
       >
-        {listTop}
         {edit.listHint}
         <View style={styles.flowBlock}>{rows}</View>
         {edit.newCategoryRow}

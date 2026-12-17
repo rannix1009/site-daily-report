@@ -1,5 +1,6 @@
 import { EntryEditFields, EntryEditSheet, type EntryEditValues } from '@/components/site/EntryEditSheet';
 import { EntryFastInputModal } from '@/components/site/EntryFastInputModal';
+import { TodoSettingsSheet } from '@/components/site/TodoSettingsSheet';
 import { Ionicons } from '@expo/vector-icons';
 import { ENTRY_COMPOSER_DOCK_HEIGHT, EntryComposerSheet, type EntryComposerHandle, type EntryCreationMode } from '@/components/site/EntryComposerSheet';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -805,6 +806,7 @@ export default function TodoScreen() {
   const [availableTags, setAvailableTags] = useState<string[]>(DEFAULT_TODO_TAGS);
   const [tagColorMap, setTagColorMap] = useState<Record<string, string>>(DEFAULT_TODO_TAG_COLOR_MAP);
   const [showTagManager, setShowTagManager] = useState(false);
+  const [showTodoSettings, setShowTodoSettings] = useState(false);
   const [newTagName, setNewTagName] = useState('');
   const [newTagColor, setNewTagColor] = useState<string>(AppTheme.tagPalette[0]);
 
@@ -1751,6 +1753,9 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
               >
                 <Ionicons name="color-palette-outline" size={22} color={AppTheme.accent} />
               </IosNavIconButton>
+              <IosNavIconButton onPress={() => setShowTodoSettings(true)} accessibilityLabel="待辦事項設定">
+                <Ionicons name="settings-outline" size={22} color={AppTheme.accent} />
+              </IosNavIconButton>
             </View>
           )}
         />
@@ -1987,6 +1992,12 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
       />
 
 
+      <TodoSettingsSheet
+        visible={showTodoSettings}
+        onClose={() => setShowTodoSettings(false)}
+        spacing={{ value: fastInputSpaced, onChange: changeFastInputSpaced }}
+      />
+
       <EntryFastInputModal
         visible={showFastInputModal}
         title={fastInputTarget === 'todo' ? '快速輸入待辦內容' : '快速輸入備註'}
@@ -1996,7 +2007,6 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
         onChange={updateFastInputValue}
         onUndo={undoFastInput}
         onClose={() => setShowFastInputModal(false)}
-        spacing={{ value: fastInputSpaced, onChange: changeFastInputSpaced }}
       >
         <FastInputPanel
           siteCategories={fastInputCategories}

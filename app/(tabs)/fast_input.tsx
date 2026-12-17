@@ -28,7 +28,6 @@ import {
 } from '@/components/ios/IosNavBar';
 import { FastInputPanel } from '@/components/FastInputPanel';
 import { FastInputSettingsSheet } from '@/components/FastInputSettingsSheet';
-import { SpacingSwitchRow } from '@/components/site/SpacingSwitchRow';
 import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { useLocalToday } from '@/hooks/use-local-today';
 import { AppStyles } from '@/constants/app-styles';
@@ -280,7 +279,6 @@ export default function FastInputScreen() {
         dateSeparator={layout.dateSeparator}
         dateCollapsed={layout.dateCollapsed}
         onDateCollapsedChange={(dateCollapsed) => updateLayout({ ...layout, dateCollapsed })}
-        listTop={<SpacingSwitchRow value={spaced} onChange={changeSpaced} />}
       />
 
         <View style={[styles.bottomDockedContainer, { paddingBottom: dockPadding }]}>
@@ -332,6 +330,7 @@ export default function FastInputScreen() {
           categories={siteCategories}
           settings={layout}
           onChange={updateLayout}
+          spacing={{ value: spaced, onChange: changeSpaced }}
         />
       )}
     </IosScreen>

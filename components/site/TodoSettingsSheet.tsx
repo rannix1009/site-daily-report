@@ -1,0 +1,81 @@
+/**
+ * 待辦事項設定（右上角齒輪）：
+ * - 選項之間加空格：在「新增待辦 → ⚡ 快速輸入」點選項時套用，改了馬上生效
+ */
+import { Ionicons } from '@expo/vector-icons';
+import React from 'react';
+import { Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SpacingSwitchRow } from '@/components/site/SpacingSwitchRow';
+import { AppStyles } from '@/constants/app-styles';
+import { AppTheme } from '@/constants/app-theme';
+
+export function TodoSettingsSheet({ visible, onClose, spacing }: {
+  visible: boolean;
+  onClose: () => void;
+  spacing: { value: boolean; onChange: (spaced: boolean) => void };
+}) {
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose} statusBarTranslucent>
+      <View style={styles.overlay}>
+        <View style={styles.sheet}>
+          <View style={styles.grabber} />
+          <View style={styles.header}>
+            <Text style={styles.title} accessibilityRole="header">待辦事項設定</Text>
+            <TouchableOpacity onPress={onClose} style={AppStyles.sheetCloseButton} hitSlop={8} accessibilityLabel="關閉">
+              <Ionicons name="close" size={20} color={AppTheme.textSecondary} />
+            </TouchableOpacity>
+          </View>
+          <View style={styles.body}>
+            <Text style={styles.section}>快速輸入</Text>
+            <Text style={styles.hint}>在「新增待辦 → ⚡ 快速輸入」點選項時套用。</Text>
+            <SpacingSwitchRow value={spacing.value} onChange={spacing.onChange} style={styles.spacingRow} />
+          </View>
+          <TouchableOpacity style={[AppStyles.primaryButton, styles.done]} onPress={onClose} accessibilityRole="button">
+            <Text style={AppStyles.primaryButtonText}>完成</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    backgroundColor: AppTheme.overlay,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingBottom: Platform.OS === 'ios' ? 12 : 8,
+  },
+  sheet: {
+    backgroundColor: AppTheme.surface,
+    borderRadius: 24,
+    width: '100%',
+    maxWidth: 420,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: AppTheme.borderSoft,
+    overflow: 'hidden',
+    boxShadow: AppTheme.shadow.floating,
+  },
+  grabber: { width: 36, height: 5, borderRadius: 3, backgroundColor: AppTheme.borderMuted, alignSelf: 'center', marginTop: 8 },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: AppTheme.border,
+  },
+  title: { fontSize: 18, fontWeight: '700', color: AppTheme.text },
+  body: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 8 },
+  section: { color: AppTheme.text, fontSize: 15, fontWeight: '700', marginTop: 14, marginBottom: 4 },
+  hint: { color: AppTheme.textMuted, fontSize: 12, lineHeight: 18, marginBottom: 8 },
+  spacingRow: { backgroundColor: AppTheme.card, borderColor: AppTheme.border, borderRadius: 12, marginBottom: 0 },
+  done: {
+    marginHorizontal: 16, marginTop: 6, marginBottom: 14, minHeight: 46, borderRadius: 12,
+    alignItems: 'center', justifyContent: 'center',
+  },
+});

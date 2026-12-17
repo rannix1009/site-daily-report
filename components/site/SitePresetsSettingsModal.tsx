@@ -1,5 +1,6 @@
 import { siteOptionControl } from '@/components/site/siteOptionBorders';
 import { PresetItemKindPicker, SitePresetItemFields } from '@/components/site/SitePresetItemFields';
+import { SpacingSwitchRow } from '@/components/site/SpacingSwitchRow';
 import { AppSwitch } from '@/components/ui/app-switch';
 import { createPresetItemSystem, presetItemKindLabels, type PresetItemSystem } from '@/lib/sitePresetItem';
 import { findPresetDropPosition, type DragRowPosition, type DropPosition } from '@/lib/sitePresetOrder';
@@ -368,10 +369,14 @@ export type SitePresetsSettingsModalProps = {
     autoSaveCompositedPhotos?: boolean;
     categories: SitePresetCategory[];
     prefs: SiteInputPrefs;
+    /** 選項之間加空格（有傳 initialSpaced 才會有） */
+    spaced?: boolean;
   }) => void | Promise<void>;
   initialCategories: SitePresetCategory[];
   initialPrefs: SiteInputPrefs;
   initialAutoSaveCompositedPhotos?: boolean;
+  /** 有傳才顯示「選項之間加空格」開關 */
+  initialSpaced?: boolean;
   extraSettings?: (onDragActiveChange: (active: boolean) => void) => React.ReactNode;
 };
 
@@ -382,12 +387,14 @@ export function SitePresetsSettingsModal({
   initialCategories,
   initialPrefs,
   initialAutoSaveCompositedPhotos,
+  initialSpaced,
   extraSettings,
 }: SitePresetsSettingsModalProps) {
   const [localCats, setLocalCats] = useState<EditableCategory[]>([]);
   const nextItemKey = useRef(0);
   const [prefs, setPrefs] = useState<SiteInputPrefs>(initialPrefs);
   const [savePhotos, setSavePhotos] = useState(initialAutoSaveCompositedPhotos);
+  const [spaced, setSpaced] = useState(initialSpaced);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [newItems, setNewItems] = useState<Record<string, string>>({});
   const [newItemSystems, setNewItemSystems] = useState<Record<string, PresetItemSystem | null>>({});
@@ -441,6 +448,7 @@ export function SitePresetsSettingsModal({
     })));
     setPrefs({ ...initialPrefs });
     setSavePhotos(initialAutoSaveCompositedPhotos);
+    setSpaced(initialSpaced);
     setExpandedId(null);
     setNewItems({});
     setNewItemSystems({});
@@ -707,6 +715,7 @@ export function SitePresetsSettingsModal({
       await Promise.resolve(
         onSave({
           autoSaveCompositedPhotos: savePhotos,
+          spaced,
           categories: categoriesToSave,
           prefs: {
             projectName,
@@ -931,6 +940,10 @@ export function SitePresetsSettingsModal({
                   <Text style={[styles.settingsToggleTitle, { flex: 1 }]}>自動將合成照片存入相簿</Text>
                   <AppSwitch accessibilityLabel="自動將合成照片存入相簿" value={savePhotos} onValueChange={setSavePhotos} />
                 </View>
+              )}
+
+              {spaced !== undefined && (
+                <SpacingSwitchRow value={spaced} onChange={setSpaced} style={styles.settingsSpacingRow} />
               )}
 
               <TouchableOpacity
@@ -1348,6 +1361,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   settingsToggleTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '600' },
+  settingsSpacingRow: { backgroundColor: AppTheme.card, borderWidth: 0, borderRadius: 12, paddingVertical: 9 },
   settingsToggleSub: { color: AppTheme.textMuted, fontSize: 12, marginTop: 1 },
   settingsGroupBlock: { backgroundColor: AppTheme.card, padding: 10, borderRadius: 12, marginBottom: 8 },
   // 工地詞庫的分類列：縮小上下留白，一列約 46 高

@@ -43,7 +43,6 @@ import { EntryGrowingTextInput } from '@/components/site/EntryComposerSheet';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsModal';
 import { useSitePresetEditing } from '@/components/site/useSitePresetEditing';
-import { SpacingSwitchRow } from '@/components/site/SpacingSwitchRow';
 import {
   appendFastInputPiece,
   CAMERA_REPORT_SPACE_KEY,
@@ -2277,7 +2276,6 @@ export default function DailyReportScreen() {
 
           {/* 單一連續捲動：欄位 + 選項 + 照片 + 送出 */}
           <View style={styles.flowBlock}>
-            <SpacingSwitchRow value={workSpaced} onChange={changeWorkSpaced} />
             {presetEdit.listHint}
             {presetShownCategories.map((cat, index) => presetCard(cat, index))}
 
@@ -2563,11 +2561,13 @@ export default function DailyReportScreen() {
           defaultFloor,
         }}
         initialAutoSaveCompositedPhotos={autoSaveCompositedPhotos}
+        initialSpaced={workSpaced}
         extraSettings={(onDragActiveChange) => (
           <PhotoStampLayoutSettings layout={draftStampLayout}
             appearance={stampAppearance} change={setDraftStampLayout} onDragActiveChange={onDragActiveChange} />
         )}
-        onSave={async ({ categories, prefs, autoSaveCompositedPhotos: nextAutoSave }) => {
+        onSave={async ({ categories, prefs, autoSaveCompositedPhotos: nextAutoSave, spaced }) => {
+          if (spaced !== undefined && spaced !== workSpaced) changeWorkSpaced(spaced);
           const applied = categories.map((c) => ({
             ...c,
             items: [...c.items],

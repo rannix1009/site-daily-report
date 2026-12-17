@@ -1,11 +1,13 @@
 /**
  * 快速輸入設定（右上角齒輪）：
+ * - 選項之間加空格（開：C棟 3F 灌漿／關：C棟3F灌漿）
  * - 日期的連接符號（115.12.17／115/12/17／115-12-17／115 12 17）
  * - 排列順序：把項目「固定」後，每次輸入都會排在最前面（第 1、第 2、第 3…），長按 ≡ 可拖曳調整；
  *   沒固定的項目照點選的順序接在後面。上方的預覽會照設定排出範例。
  * 每個項目一張卡片，顏色和它的選項相同。
  */
 import { DraggableSettingsRow } from '@/components/site/SitePresetsSettingsModal';
+import { SpacingSwitchRow } from '@/components/site/SpacingSwitchRow';
 import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import {
@@ -52,12 +54,14 @@ export function fastInputLayoutItems(categories: SitePresetCategory[], separator
 /** 六碼色加上透明度（卡片底色用淡淡的同色） */
 const tint = (color: string, alpha: string) => /^#[0-9a-f]{6}$/i.test(color) ? color + alpha : AppTheme.card;
 
-export function FastInputSettingsSheet({ visible, onClose, categories, settings, onChange }: {
+export function FastInputSettingsSheet({ visible, onClose, categories, settings, onChange, spacing }: {
   visible: boolean;
   onClose: () => void;
   categories: SitePresetCategory[];
   settings: FastInputSettings;
   onChange: (next: FastInputSettings) => void;
+  /** 選項之間加空格（改了馬上生效） */
+  spacing: { value: boolean; onChange: (spaced: boolean) => void };
 }) {
   const items = useMemo(() => fastInputLayoutItems(categories, settings.dateSeparator),
     [categories, settings.dateSeparator]);
@@ -127,6 +131,9 @@ export function FastInputSettingsSheet({ visible, onClose, categories, settings,
             <Animated.ScrollView ref={scrollRef} style={styles.body} contentContainerStyle={styles.bodyContent}
               showsVerticalScrollIndicator={false} scrollEnabled={!dragging} onScroll={onScroll} scrollEventThrottle={16}
               onContentSizeChange={(_, height) => { contentHeight.value = height; }}>
+              <Text style={styles.section}>選項之間的空格</Text>
+              <SpacingSwitchRow value={spacing.value} onChange={spacing.onChange} style={styles.spacingRow} />
+
               <Text style={styles.section}>日期的連接符號</Text>
               <View style={styles.segmented} accessibilityRole="radiogroup">
                 {DATE_SEPARATORS.map((option) => {
@@ -242,6 +249,7 @@ const styles = StyleSheet.create({
   bodyContent: { paddingTop: 4, paddingBottom: 12 },
   section: { color: AppTheme.text, fontSize: 15, fontWeight: '700', marginTop: 14, marginBottom: 6 },
   hint: { color: AppTheme.textMuted, fontSize: 12, lineHeight: 18, marginBottom: 8 },
+  spacingRow: { backgroundColor: AppTheme.card, borderColor: AppTheme.border, borderRadius: 12, marginBottom: 0 },
   segmented: { flexDirection: 'row', gap: 6, marginBottom: 6 },
   segment: {
     flex: 1,
