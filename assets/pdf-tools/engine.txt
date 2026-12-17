@@ -234,6 +234,42 @@
       }
       return;
     }
+    if (mark.kind === 'dim') {
+      // 尺寸標註：照「編輯相片」的樣子畫兩端箭頭、端點短線和中間的長度
+      const a = at(mark.a), b = at(mark.b), stroke = Math.max(1, mark.width * W);
+      const length = Math.hypot(b.x - a.x, b.y - a.y);
+      if (length < 0.05) return;
+      ctx.lineWidth = stroke;
+      ctx.save();
+      dash(ctx, mark.border, stroke);
+      line(ctx, a, b);
+      ctx.restore();
+      const angle = Math.atan2(b.y - a.y, b.x - a.x), head = Math.max(12 * k, stroke * 4);
+      for (const [tip, direction] of [[b, angle], [a, angle + Math.PI]]) {
+        for (const turn of [Math.PI * 0.82, -Math.PI * 0.82]) {
+          line(ctx, tip, { x: tip.x + Math.cos(direction + turn) * head, y: tip.y + Math.sin(direction + turn) * head });
+        }
+      }
+      const tick = Math.max(7 * k, stroke * 2.6), nx = -(b.y - a.y) / length * tick, ny = (b.x - a.x) / length * tick;
+      for (const p of [a, b]) line(ctx, { x: p.x - nx, y: p.y - ny }, { x: p.x + nx, y: p.y + ny });
+      const label = String(mark.label || '');
+      if (!label) return;
+      const size = Math.max(11 * k, mark.fontSize * H);
+      let upright = angle;
+      if (upright > Math.PI / 2) upright -= Math.PI;
+      else if (upright <= -Math.PI / 2) upright += Math.PI;
+      ctx.translate((a.x + b.x) / 2, (a.y + b.y) / 2);
+      ctx.rotate(upright);
+      ctx.font = '800 ' + size + 'px ' + FONT;
+      const w = ctx.measureText(label).width + size * 0.8, h = size * 1.41;
+      roundRect(ctx, -w / 2, -h / 2, w, h, size * 0.35);
+      ctx.fill();
+      ctx.fillStyle = mark.ink || '#000000';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, 0, size * 0.04);
+      return;
+    }
     if (mark.kind === 'rect' || mark.kind === 'circle') {
       const a = at(mark.a), b = at(mark.b), stroke = Math.max(1, mark.width * W);
       const left = Math.min(a.x, b.x), top = Math.min(a.y, b.y);

@@ -41,7 +41,10 @@ import { openPhotoHistory, recordPhotoEdit, stepPhotoHistory } from '@/lib/photo
 import { defaultStampAppearance, deleteStampPreset, loadStampPreferences, normalizeStampOpacity, sameStampAppearance,
   saveStampPreset, stampAlpha, stampColors, type PhotoBorder, stampDisplayText, stampSizeBounds, stampStyles, type StampAppearance, type StampKind, type StampPosition,
   type StampPreset } from '@/lib/photoStampPrefs';
-import { AppTheme, colorWithAlpha } from '@/constants/app-theme';
+import { AppTheme, colorWithAlpha, contrastingTextOn } from '@/constants/app-theme';
+import {
+  DIMENSION_UNITS, dimensionLabel, dimensionPixels, estimateDimension, parseDimensionValue, uprightAngle, type DimensionUnit,
+} from '@/lib/photoDimension';
 
 export type PhotoEditorResult = {
   uri: string;
@@ -61,6 +64,7 @@ type Tool =
   | 'circle'
   | 'arrow'
   | 'line'
+  | 'dim'
   | 'text'
   | 'crop'
   | 'watermark'
@@ -85,6 +89,23 @@ type ShapeAnno = {
   b: Pt;
   color: string;
   width: number;
+};
+
+/** 尺寸標註：兩端箭頭＋中間寫長度 */
+type DimensionAnno = {
+  id: string;
+  kind: 'dim';
+  border?: PhotoBorder;
+  a: Pt;
+  b: Pt;
+  color: string;
+  width: number;
+  /** 使用者輸入的數字（保留原本寫法） */
+  value?: string;
+  unit: DimensionUnit;
+  /** 比例基準：之後畫的尺寸線依這條估算長度 */
+  reference?: boolean;
+  fontSize: number;
 };
 
 type TextAnno = {
@@ -115,7 +136,7 @@ type WatermarkAnno = {
   anchor?: StampPosition;
 };
 
-export type PhotoEditorAnnotation = BrushAnno | ShapeAnno | TextAnno | WatermarkAnno;
+export type PhotoEditorAnnotation = BrushAnno | ShapeAnno | DimensionAnno | TextAnno | WatermarkAnno;
 type Anno = PhotoEditorAnnotation;
 
 type CropBox = { a: Pt; b: Pt }; // 兩角，不保證順序
@@ -345,7 +366,7 @@ function hitTest(annos: Anno[], p: Pt, boxW: number, boxH: number): Anno | null 
         px.y >= bounds.top - inset &&
         px.y <= bounds.bottom + inset
       ) return a;
-    } else if (a.kind === 'line') {
+    } else if (a.kind === 'line' || a.kind === 'dim') {
       const tolerance = Math.max(a.width * 1.5, Math.min(hitX, hitY) * 0.45);
       if (pointToSegmentDistance(p, a.a, a.b) <= tolerance) return a;
     } else if (a.kind === 'rect' || a.kind === 'circle' || a.kind === 'arrow') {
@@ -563,6 +584,11 @@ export default function PhotoEditorModal({
 
   const [draft, setDraft] = useState<Anno | null>(null);
   const [textDraft, setTextDraft] = useState<{ at: Pt; text: string; id?: string; stamp?: boolean } | null>(null);
+  // 正在輸入長度的尺寸線（新畫的還沒加進去，按「完成」才加）
+  const [dimDraft, setDimDraft] = useState<{
+    anno: DimensionAnno; isNew: boolean; value: string; unit: DimensionUnit; reference: boolean; estimate: string | null;
+  } | null>(null);
+  const dimensionUnitRef = useRef<DimensionUnit>('cm');
   const [objectPreview, setObjectPreview] = useState<Anno | null>(null);
   const textInput = useRef<TextInput>(null);
   /** 裁剪框（常駐在 crop 工具下，預設整張） */
@@ -645,6 +671,7 @@ export default function PhotoEditorModal({
     }, () => {});
     setDraft(null);
     setTextDraft(null);
+    setDimDraft(null);
     cropRef.current = fullCropBox;
     setCropBox(fullCropBox);
     setSelectedId(null);
@@ -690,6 +717,7 @@ export default function PhotoEditorModal({
     draftRef.current = null;
     setDraft(null);
     setTextDraft(null);
+    setDimDraft(null);
     setSelectedId(null);
     if (target.uri !== baseUri) {
       cropRef.current = fullCropBox;
@@ -890,7 +918,7 @@ export default function PhotoEditorModal({
     }
 
     // 若點到已存在的文字／時間，即使非手形也可快捷選取移動
-    if (t !== 'brush' && t !== 'rect' && t !== 'circle' && t !== 'arrow' && t !== 'line') {
+    if (t !== 'brush' && t !== 'rect' && t !== 'circle' && t !== 'arrow' && t !== 'line' && t !== 'dim') {
       const hit = hitTest(annosRef.current, p, imgLayerSize.current.w, imgLayerSize.current.h);
       if (hit && (hit.kind === 'text' || hit.kind === 'watermark')) {
         setTool('select');
@@ -930,6 +958,13 @@ export default function PhotoEditorModal({
         b: p,
         color: colorRef.current,
         width: strokeRef.current,
+      };
+      draftRef.current = d;
+      setDraft(d);
+    } else if (t === 'dim') {
+      const d: DimensionAnno = {
+        id: uid('dim'), kind: 'dim', a: p, b: p, color: colorRef.current, width: strokeRef.current,
+        unit: dimensionUnitRef.current, fontSize: 0.035,
       };
       draftRef.current = d;
       setDraft(d);
@@ -1023,10 +1058,10 @@ export default function PhotoEditorModal({
       }
       draftRef.current = { ...d, points: nextPoints };
       scheduleDraftFlush();
-    } else if (t === 'rect' || t === 'circle' || t === 'arrow' || t === 'line') {
+    } else if (t === 'rect' || t === 'circle' || t === 'arrow' || t === 'line' || t === 'dim') {
       const d = draftRef.current;
-      if (!d || (d.kind !== 'rect' && d.kind !== 'circle' && d.kind !== 'arrow' && d.kind !== 'line')) return;
-      draftRef.current = { ...d, b: d.kind === 'line'
+      if (!d || (d.kind !== 'rect' && d.kind !== 'circle' && d.kind !== 'arrow' && d.kind !== 'line' && d.kind !== 'dim')) return;
+      draftRef.current = { ...d, b: d.kind === 'line' || d.kind === 'dim'
         ? snapLineEnd(d.a, p, imgLayerSize.current.w, imgLayerSize.current.h) : p };
       scheduleDraftFlush();
     }
@@ -1065,6 +1100,10 @@ export default function PhotoEditorModal({
       const pts = densifyPoints(d.points, 0.01);
       if (pts.length < 1) return;
       commitAnnos((prev) => [...prev, { ...d, points: pts }]);
+      return;
+    }
+    if (d.kind === 'dim') {
+      if (dist(d.a, d.b) >= 0.008) openDimension(d, true);
       return;
     }
     if (
@@ -1128,7 +1167,103 @@ export default function PhotoEditorModal({
     cancelText();
   };
 
+  /** 比例基準線（不含自己） */
+  const estimateFor = (anno: DimensionAnno, unit: DimensionUnit) => {
+    const reference = annosRef.current.find((item): item is DimensionAnno =>
+      item.kind === 'dim' && !!item.reference && item.id !== anno.id && parseDimensionValue(item.value) !== null);
+    if (!reference) return null;
+    return estimateDimension({ value: reference.value, unit: reference.unit, pixels: dimensionPixels(reference.a, reference.b, imgW, imgH) },
+      dimensionPixels(anno.a, anno.b, imgW, imgH), unit);
+  };
+  function openDimension(anno: DimensionAnno, isNew: boolean) {
+    const unit = isNew ? dimensionUnitRef.current : anno.unit;
+    const estimate = estimateFor(anno, unit);
+    const hasReference = annosRef.current.some(item => item.kind === 'dim' && item.reference && item.id !== anno.id);
+    setSelectedId(null);
+    setDimDraft({
+      anno, isNew, unit, estimate,
+      value: isNew ? estimate ?? '' : anno.value ?? '',
+      // 第一條尺寸線預設當比例基準，之後畫的就能自動估算
+      reference: isNew ? !hasReference : !!anno.reference,
+    });
+  }
+  const changeDimensionUnit = (unit: DimensionUnit) => {
+    setDimDraft(previous => {
+      if (!previous) return previous;
+      const estimate = estimateFor(previous.anno, unit);
+      const automatic = !previous.value.trim() || previous.value === previous.estimate;
+      return { ...previous, unit, estimate, value: automatic && estimate ? estimate : previous.value };
+    });
+  };
+  const cancelDimension = () => {
+    Keyboard.dismiss();
+    setDimDraft(null);
+  };
+  const dimensionReady = !!dimDraft && parseDimensionValue(dimDraft.value) !== null;
+  const commitDimension = () => {
+    if (!dimDraft || parseDimensionValue(dimDraft.value) === null) return;
+    const next: DimensionAnno = { ...dimDraft.anno, value: dimDraft.value.trim(), unit: dimDraft.unit,
+      reference: dimDraft.reference || undefined };
+    dimensionUnitRef.current = dimDraft.unit;
+    commitAnnos(previous => {
+      // 比例基準只會有一條
+      const others = next.reference
+        ? previous.map(item => item.kind === 'dim' && item.reference && item.id !== next.id ? { ...item, reference: undefined } : item)
+        : previous;
+      return dimDraft.isNew ? [...others, next] : others.map(item => item.id === next.id ? next : item);
+    });
+    setSelectedId(next.id);
+    cancelDimension();
+  };
+
   const renderOneAnno = (a: Anno, boxW: number, boxH: number, selected: boolean) => {
+    if (a.kind === 'dim') {
+      const p1 = toPx(a.a, boxW, boxH);
+      const p2 = toPx(a.b, boxW, boxH);
+      const sw = Math.max(1, a.width * boxW);
+      const length = Math.max(1, dist(p1, p2));
+      const tick = Math.max(7, sw * 2.6);
+      const nx = (-(p2.y - p1.y) / length) * tick;
+      const ny = ((p2.x - p1.x) / length) * tick;
+      const label = dimensionLabel(a.value, a.unit);
+      const fontSize = Math.max(11, a.fontSize * boxH);
+      const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+      return (
+        <View key={a.id} pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <ArrowShaft a={p1} b={p2} color={a.color} stroke={sw} style={a.border} />
+          <ArrowHead x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} color={a.color} stroke={sw} />
+          <ArrowHead x1={p2.x} y1={p2.y} x2={p1.x} y2={p1.y} color={a.color} stroke={sw} />
+          <LineSeg x1={p1.x - nx} y1={p1.y - ny} x2={p1.x + nx} y2={p1.y + ny} color={a.color} stroke={sw} />
+          <LineSeg x1={p2.x - nx} y1={p2.y - ny} x2={p2.x + nx} y2={p2.y + ny} color={a.color} stroke={sw} />
+          {!!label && (
+            <View style={{
+              position: 'absolute', left: mid.x - 200, top: mid.y - fontSize * 1.5, width: 400, height: fontSize * 3,
+              alignItems: 'center', justifyContent: 'center', transform: [{ rotate: uprightAngle(a.a, a.b, boxW, boxH) + 'deg' }],
+            }}>
+              <View style={{ backgroundColor: a.color, borderRadius: fontSize * 0.35, paddingHorizontal: fontSize * 0.4, paddingVertical: fontSize * 0.08 }}>
+                <Text allowFontScaling={false} style={{ color: contrastingTextOn(a.color), fontSize, lineHeight: fontSize * 1.25, fontWeight: '800' }}>
+                  {label}
+                </Text>
+              </View>
+            </View>
+          )}
+          {selected && (
+            <View
+              style={{
+                position: 'absolute',
+                left: Math.min(p1.x, p2.x) - tick,
+                top: Math.min(p1.y, p2.y) - tick,
+                width: Math.abs(p2.x - p1.x) + tick * 2,
+                height: Math.abs(p2.y - p1.y) + tick * 2,
+                borderWidth: 1,
+                borderColor: AppTheme.accentSoft,
+                borderStyle: 'dashed',
+              }}
+            />
+          )}
+        </View>
+      );
+    }
     if (a.kind === 'brush') {
       const points = a.points.map((point) => toPx(point, boxW, boxH));
       const xs = points.map((point) => point.x);
@@ -1269,20 +1404,23 @@ export default function PhotoEditorModal({
   const exportH = Math.max(1, Math.round(imgH * exportScale));
 
   const committedLayer = useMemo(
-    () => annos.map((a) => {
+    () => annos.filter(a => a.id !== dimDraft?.anno.id).map((a) => {
       const adjusting = stampAdjustment && a.id === stampAdjustment.id && a.kind === 'watermark';
       const preview = adjusting ? { ...a, ...(stampAdjustment.field === 'size'
         ? { fontSize: stampAdjustment.value } : { opacity: stampAdjustment.value, backdrop: true }) } : a;
       return renderOneAnno(objectPreview?.id === a.id ? objectPreview : preview, layout.w, layout.h, a.id === selectedId);
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [annos, layout.w, layout.h, selectedId, stampAdjustment, objectPreview]
+    [annos, layout.w, layout.h, selectedId, stampAdjustment, objectPreview, dimDraft?.anno.id]
   );
 
   const draftLayer = useMemo(
-    () => (draft ? renderOneAnno(draft, layout.w, layout.h, false) : null),
+    () => {
+      const pending = draft ?? (dimDraft ? { ...dimDraft.anno, value: dimDraft.value, unit: dimDraft.unit } : null);
+      return pending ? renderOneAnno(pending, layout.w, layout.h, false) : null;
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [draft, layout.w, layout.h]
+    [draft, dimDraft, layout.w, layout.h]
   );
 
   const exportAnnosLayer = useMemo(
@@ -1385,6 +1523,8 @@ export default function PhotoEditorModal({
       });
       const annotations = annos.map(annotation => {
         if (annotation.kind === 'brush') return { ...annotation, points: annotation.points.map(remap), width: annotation.width * imgW / cropWidth };
+        if (annotation.kind === 'dim') return { ...annotation, a: remap(annotation.a), b: remap(annotation.b),
+          width: annotation.width * imgW / cropWidth, fontSize: annotation.fontSize * imgH / cropHeight };
         if ('a' in annotation) return { ...annotation, a: remap(annotation.a), b: remap(annotation.b), width: annotation.width * imgW / cropWidth };
         if (annotation.kind === 'watermark' && annotation.anchor) return annotation;
         return { ...annotation, at: remap(annotation.at), fontSize: annotation.fontSize * imgH / cropHeight };
@@ -1453,6 +1593,7 @@ export default function PhotoEditorModal({
     { id: 'rect', icon: 'square-outline', label: '矩形' },
     { id: 'circle', icon: 'ellipse-outline', label: '圓形' },
     { id: 'arrow', icon: 'arrow-forward', label: '箭頭' },
+    { id: 'dim', icon: 'swap-horizontal-outline', label: '尺寸' },
     { id: 'text', icon: 'text', label: '文字' },
     { id: 'watermark', icon: 'pricetag-outline', label: '浮水印' },
     { id: 'time', icon: 'time-outline', label: '時間' },
@@ -1535,26 +1676,27 @@ export default function PhotoEditorModal({
     <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={() => {
       if (exporting) return;
       if (textDraft) cancelText();
+      else if (dimDraft) cancelDimension();
       else onCancel();
     }}>
       <GestureHandlerRootView style={{ flex: 1, backgroundColor: AppTheme.bg }}>
         <KeyboardAvoidingView
           style={{ flex: 1 }}
-          enabled={!!textDraft} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          enabled={!!textDraft || !!dimDraft} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           <View style={[styles.topBar, { paddingTop: insets.top + 6 }]}>
-            <TouchableOpacity accessibilityRole="button" accessibilityLabel={textDraft ? '取消文字' : '取消編輯'} disabled={exporting} onPress={textDraft ? cancelText : onCancel} style={styles.topBtn}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel={textDraft ? '取消文字' : dimDraft ? '取消尺寸' : '取消編輯'} disabled={exporting} onPress={textDraft ? cancelText : dimDraft ? cancelDimension : onCancel} style={styles.topBtn}>
               <Ionicons name="close" size={24} color={AppTheme.text} />
             </TouchableOpacity>
             <View style={{ alignItems: 'center' }}>
-              <Text style={styles.topTitle}>{textDraft ? '編輯文字' : mode === 'document' ? '標註頁面' : '編輯照片'}</Text>
+              <Text style={styles.topTitle}>{textDraft ? '編輯文字' : dimDraft ? '輸入尺寸' : mode === 'document' ? '標註頁面' : '編輯照片'}</Text>
               <Text style={styles.zoomHint}>{viewZoom.toFixed(1)}×{saveAsCopy ? ' · 另存副本' : ''}</Text>
             </View>
             <TouchableOpacity
-              accessibilityRole="button" accessibilityLabel={textDraft ? '套用文字' : tool === 'crop' ? '套用裁剪' : saveAsCopy ? '另存副本' : '完成編輯'}
-              onPress={textDraft ? commitText : tool === 'crop' ? applyCrop : handleSave}
+              accessibilityRole="button" accessibilityLabel={textDraft ? '套用文字' : dimDraft ? '套用尺寸' : tool === 'crop' ? '套用裁剪' : saveAsCopy ? '另存副本' : '完成編輯'}
+              onPress={textDraft ? commitText : dimDraft ? commitDimension : tool === 'crop' ? applyCrop : handleSave}
               style={[styles.topBtn, styles.saveBtn]}
-              disabled={exporting || !!stampAdjustment || !!objectPreview || !!(textDraft && !textDraft.text.trim())}
+              disabled={exporting || !!stampAdjustment || !!objectPreview || !!(textDraft && !textDraft.text.trim()) || !!(dimDraft && !dimensionReady)}
             >
               {exporting ? (
                 <ActivityIndicator color={AppTheme.textOnPrimary} />
@@ -1777,7 +1919,7 @@ export default function PhotoEditorModal({
                 </View>
               </Animated.View>
             </GestureDetector>
-            {textDraft && <Pressable accessibilityRole="button" accessibilityLabel="收起鍵盤" style={StyleSheet.absoluteFill} onPress={Keyboard.dismiss} />}
+            {(textDraft || dimDraft) && <Pressable accessibilityRole="button" accessibilityLabel="收起鍵盤" style={StyleSheet.absoluteFill} onPress={Keyboard.dismiss} />}
           </View>
 
           <View style={styles.exportHost} pointerEvents="none" collapsable={false}>
@@ -1812,6 +1954,46 @@ export default function PhotoEditorModal({
                 </TouchableOpacity>
                 <TouchableOpacity accessibilityRole="button" disabled={!textDraft.text.trim()} onPress={commitText}
                   style={[styles.doneBtn, !textDraft.text.trim() && { opacity: .5 }]}>
+                  <Text style={styles.doneText}>完成</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : dimDraft ? (
+            <View style={[styles.textSheet, { paddingBottom: toolbarPadding }]}>
+              <Text style={styles.dimTitle}>這條線有多長？</Text>
+              <View style={styles.dimRow}>
+                <TextInput autoFocus accessibilityLabel="尺寸數字" value={dimDraft.value} keyboardType="decimal-pad"
+                  onChangeText={value => setDimDraft(previous => previous && { ...previous, value })}
+                  placeholder="例如 120" placeholderTextColor={AppTheme.textMuted} returnKeyType="done"
+                  onSubmitEditing={commitDimension} style={[styles.textInput, styles.dimInput]} />
+                {DIMENSION_UNITS.map(unit => (
+                  <TouchableOpacity key={unit} accessibilityRole="button" accessibilityLabel={'單位 ' + unit}
+                    accessibilityState={{ selected: dimDraft.unit === unit }} onPress={() => changeDimensionUnit(unit)}
+                    style={[styles.unitBtn, dimDraft.unit === unit && styles.unitBtnActive]}>
+                    <Text style={[styles.unitText, dimDraft.unit === unit && styles.unitTextActive]}>{unit}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              {!!dimDraft.estimate && !dimDraft.reference && (
+                <Text style={styles.dimNote}>
+                  依比例基準線估算約 {dimDraft.estimate} {dimDraft.unit}（只有和基準線在同一個平面上才準，可以直接改）
+                </Text>
+              )}
+              <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{ checked: dimDraft.reference }}
+                onPress={() => setDimDraft(previous => previous && { ...previous, reference: !previous.reference })}
+                style={styles.dimCheck}>
+                <Ionicons name={dimDraft.reference ? 'checkbox' : 'square-outline'} size={22}
+                  color={dimDraft.reference ? AppTheme.accent : AppTheme.textSecondary} />
+                <Text style={styles.dimCheckText}>當作比例基準（之後畫的尺寸線會自動估算長度）</Text>
+              </TouchableOpacity>
+              <View style={styles.actionRow}>
+                <EditorIconButton icon="close" label="取消尺寸" onPress={cancelDimension} />
+                <TouchableOpacity accessibilityRole="button" style={styles.keyboardBtn} onPress={Keyboard.dismiss}>
+                  <Ionicons name="chevron-down" color={AppTheme.textSecondary} size={18} />
+                  <Text style={styles.keyboardText}>收起鍵盤</Text>
+                </TouchableOpacity>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="完成尺寸" disabled={!dimensionReady}
+                  onPress={commitDimension} style={[styles.doneBtn, !dimensionReady && { opacity: .5 }]}>
                   <Text style={styles.doneText}>完成</Text>
                 </TouchableOpacity>
               </View>
@@ -1877,7 +2059,8 @@ export default function PhotoEditorModal({
               {selected.kind !== 'watermark' && <View style={styles.stampSettings}>
                 <ObjectControls item={selected} preview={setObjectPreview}
                   commit={next => replaceAnno(next.id, next, true)}
-                  editText={() => { if (selected.kind === 'text') setTextDraft(selected); }} />
+                  editText={() => { if (selected.kind === 'text') setTextDraft(selected); }}
+                  editDimension={() => { if (selected.kind === 'dim') openDimension(selected, false); }} />
               </View>}
             {editingStamp && editingKind && editingAppearance && <View style={styles.stampSettings}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false}
@@ -1963,6 +2146,7 @@ export default function PhotoEditorModal({
               {tool === 'circle' && '拖曳圓形 · 完成後可用「移動」調整'}
               {tool === 'arrow' && '拖出箭頭 · 完成後可用「移動」調整'}
               {tool === 'line' && '拖出直線 · 接近水平或垂直時會自動拉直'}
+              {tool === 'dim' && '拖出尺寸線，放開後輸入長度'}
               {tool === 'text' && '點位置輸入文字 · 放置後用手形拖曳調整'}
               {tool === 'watermark' && '點照片放入浮水印'}
               {tool === 'time' && (mode === 'document' ? '點頁面放入時間' : '點照片放入時間')}
@@ -2077,6 +2261,17 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 2,
   },
+  dimTitle: { color: AppTheme.text, fontSize: 16, fontWeight: '700' },
+  dimRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dimInput: { flex: 1, flexBasis: 0, minWidth: 0, minHeight: 46, fontSize: 20, fontWeight: '700' },
+  unitBtn: { minWidth: 48, minHeight: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.border },
+  unitBtnActive: { borderColor: AppTheme.accent, backgroundColor: AppTheme.accentMuted },
+  unitText: { color: AppTheme.textSecondary, fontSize: 15, fontWeight: '700' },
+  unitTextActive: { color: AppTheme.accentSoft },
+  dimNote: { color: AppTheme.accentSoft, fontSize: 13, lineHeight: 18 },
+  dimCheck: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 },
+  dimCheckText: { flex: 1, color: AppTheme.textSecondary, fontSize: 14 },
   textSheet: { backgroundColor: AppTheme.modal, padding: 10, gap: 8, borderTopWidth: 1, borderColor: AppTheme.border },
   keyboardBtn: { minHeight: 44, borderRadius: 10, backgroundColor: AppTheme.card, flex: 1, flexDirection: 'row',
     gap: 5, alignItems: 'center', justifyContent: 'center' },

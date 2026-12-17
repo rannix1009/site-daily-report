@@ -47,9 +47,10 @@ type ObjectAnno = Exclude<PhotoEditorAnnotation, { kind: 'watermark' }>;
 type Props = {
   item: ObjectAnno; preview: (a: ObjectAnno | null) => void; commit: (a: ObjectAnno) => void;
   editText: () => void;
+  editDimension?: () => void;
 };
 
-export function ObjectControls({ item, preview, commit, editText }: Props) {
+export function ObjectControls({ item, preview, commit, editText, editDimension }: Props) {
   const slider = (title: string, value: number, min: number, max: number, make: (value: number) => ObjectAnno) => (
     <View style={s.row}>
       <Text style={s.label}>{title}</Text>
@@ -75,15 +76,20 @@ export function ObjectControls({ item, preview, commit, editText }: Props) {
       <BorderRow value={item.border ?? 'none'} change={border => commit({ ...item, border })} />
       {slider('字級', item.fontSize, .015, .14, fontSize => ({ ...item, fontSize }))}
     </> : <>
+      {item.kind === 'dim' && <View style={s.row}>
+        <Option label="改尺寸" selected={false} press={() => editDimension?.()} />
+        {item.reference && <Text style={[s.note, s.reference]}>這條是比例基準</Text>}
+      </View>}
       {item.kind === 'brush' ?
         <View style={s.row}>
           <Option label="實色筆" selected={!item.marker} press={() => commit({ ...item, marker: false })} />
           <Option label="螢光筆" selected={!!item.marker} press={() => commit({ ...item, marker: true })} />
         </View> :
-        <BorderRow value={item.border ?? 'solid'} strokeOnly={item.kind === 'arrow' || item.kind === 'line'} change={border => commit({ ...item, border })} />}
+        <BorderRow value={item.border ?? 'solid'} strokeOnly={item.kind === 'arrow' || item.kind === 'line' || item.kind === 'dim'} change={border => commit({ ...item, border })} />}
       {item.kind !== 'brush' && item.border === 'none'
         ? <Text style={s.note}>無框時保留半透明色塊，方便標示範圍。</Text>
         : slider('粗細', item.width, .002, .05, width => ({ ...item, width }))}
+      {item.kind === 'dim' && slider('字級', item.fontSize, .015, .1, fontSize => ({ ...item, fontSize }))}
       {drawingSize(item) > 0 && slider('大小', drawingSize(item), .01, 1, size => resizeDrawing(item, size))}
     </>}
   </>;
@@ -94,6 +100,7 @@ const s = StyleSheet.create({
   label: { color: AppTheme.textSecondary, fontSize: 14, fontWeight: '600' },
   gold: { color: AppTheme.accentSoft },
   note: { color: AppTheme.textMuted, fontSize: 12, paddingVertical: 6 },
+  reference: { flex: 1, textAlign: 'center', color: AppTheme.accentSoft },
   slider: { flex: 1, height: 37, minWidth: 40 },
   option: { flex: 1, minHeight: 36, justifyContent: 'center', alignItems: 'center',
     borderRadius: 8, backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft },

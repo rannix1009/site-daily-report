@@ -10,8 +10,9 @@ import { PdfEngine, type PdfEngineHandle } from '@/components/pdf/PdfEngine';
 import { PdfPagePreview } from '@/components/pdf/PdfPagePreview';
 import { PdfSplitSheet } from '@/components/pdf/PdfSplitSheet';
 import PhotoEditorModal, { type PhotoEditorAnnotation, type PhotoEditorResult } from '@/components/photo/PhotoEditorModal';
-import { AppTheme } from '@/constants/app-theme';
+import { AppTheme, contrastingTextOn } from '@/constants/app-theme';
 import { useAppWindowDimensions } from '@/hooks/use-app-window-dimensions';
+import { dimensionLabel } from '@/lib/photoDimension';
 import { normalizeStampOpacity, stampColors, stampDisplayText, type StampAppearance } from '@/lib/photoStampPrefs';
 import {
   composePdfCrop, formatPdfSize, listPdfPages, mergedPdfName, movePdfFile, PDF_TOOL_PAGE_LIMIT, pdfLimitProblem, pdfPageRanges,
@@ -49,7 +50,8 @@ function stampForEngine(mark: StampAnnotation) {
     size: appearance.size, style: appearance.style, background: colors.background, ink, border: appearance.border ?? 'none',
   };
 }
-const marksForEngine = (list?: PhotoEditorAnnotation[]) => list?.map(mark => mark.kind === 'watermark' ? stampForEngine(mark) : mark);
+const marksForEngine = (list?: PhotoEditorAnnotation[]) => list?.map(mark => mark.kind === 'watermark' ? stampForEngine(mark)
+  : mark.kind === 'dim' ? { ...mark, label: dimensionLabel(mark.value, mark.unit), ink: contrastingTextOn(mark.color) } : mark);
 type Output = SavedPdf & { id: string; pages: string };
 
 const GAP = 10;
@@ -446,7 +448,7 @@ function PdfToolsWorkspace() {
           ['git-merge-outline', '合併：一次選好幾個 PDF，照順序合成一個'],
           ['cut-outline', '分割：把選取的頁另存新檔，或每頁各存一個'],
           ['trash-outline', '刪除不要的頁面'],
-          ['brush-outline', '標註：筆刷、直線、圖形、箭頭、文字、時間、裁剪（和「編輯相片」一樣）'],
+          ['brush-outline', '標註：筆刷、直線、尺寸、圖形、箭頭、文字、時間、裁剪（和「編輯相片」一樣）'],
         ].map(([icon, text]) => <View key={text} style={styles.featureRow}>
           <Ionicons name={icon as React.ComponentProps<typeof Ionicons>['name']} size={18} color={AppTheme.accentSoft} />
           <Text style={styles.featureText}>{text}</Text>

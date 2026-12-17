@@ -107,6 +107,7 @@ const MENU_GROUPS = [
     { id: 'pdf_tools', title: 'PDF 工具', subtitle: '預覽、合併、分割、刪頁與標註', icon: 'documents', route: '/pdf_tools' },
   ] },
   { title: '工具', items: [
+    { id: 'level', title: '水平儀', subtitle: '量地面、牆面是否水平，顯示角度和坡度', icon: 'git-commit-outline', route: '/level' },
     { id: 'translate', title: '現場翻譯', subtitle: '泰、越、印尼、菲律賓、英語雙向翻譯', icon: 'language', route: '/translate' },
     { id: 'social_break', title: '社交逃離器', subtitle: '一鍵設定回電提醒', icon: 'timer-outline', route: '/social_break' },
   ] },
@@ -458,7 +459,8 @@ export default function HomeScreen() {
 11. capture（高畫質圖片擷取）：從 PDF 或照片框選局部圖面、標註與輸出
 12. social_break（社交逃離器）：回電提醒、需要離開一下
 13. pdf_tools（PDF 工具）：合併 PDF、分割 PDF、刪除 PDF 頁面、預覽 PDF、在 PDF 上標註
-14. guide（導覽）：使用說明、怎麼用、功能介紹、導覽
+14. level（水平儀）：水平、水平儀、量坡度、傾斜角度、牆或柱有沒有垂直
+15. guide（導覽）：使用說明、怎麼用、功能介紹、導覽
    - 若判定為 guide，請根據以下資訊，自動生成一篇豐富、排版舒適的新手導覽說明（可分段），並將生成的文字放進參數中：
    - 包含的資訊：首頁 AI 總機（說一句話就會帶到對應功能並填好內容）、施工日報(模板、沿用上一份、AI 填寫)、AI 週報／月報、AI 語音備忘錄(工地巡視與紀錄)、AI 待辦事項(到期提醒)、現場翻譯(泰、越、印尼、菲律賓、英語互譯)、材料管控(預埋件進度、缺失與圖面打點)、專有名詞設定(自訂字庫)。
    - params: guideContent(string, 完整的導覽說明文字)
