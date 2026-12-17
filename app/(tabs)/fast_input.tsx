@@ -279,23 +279,28 @@ export default function FastInputScreen() {
     }
   }, []);
 
-  /** 貼上：剪貼簿的文字接在輸入框最後面（照「選項之間加空格」的設定，可以按復原） */
-  const pasteText = useCallback((text: string) => {
-    if (!text.trim()) {
-      Alert.alert('剪貼簿沒有文字', '請先在其他地方複製文字，再回來按「貼上」。');
-      return;
-    }
-    handleAppend(text);
-  }, [handleAppend]);
-
-  /** 沒有系統貼上按鈕時（網頁、舊版 iOS、Android）：自己讀剪貼簿 */
+  /**
+   * 貼上：剪貼簿的文字接在輸入框最後面（照「選項之間加空格」的設定，可以按復原）。
+   * iPhone 讀剪貼簿時，系統可能會先問「允許貼上？」。
+   */
   const handlePasteFromClipboard = useCallback(async () => {
     try {
-      pasteText(await Clipboard.getStringAsync());
+      const text = await Clipboard.getStringAsync();
+      if (text.trim()) {
+        handleAppend(text);
+        return;
+      }
+      // iPhone 選了「不允許貼上」時讀到的是空的，但剪貼簿其實有文字
+      const blocked = text === '' && Platform.OS === 'ios' && (await Clipboard.hasStringAsync());
+      if (blocked) {
+        Alert.alert('沒有貼上', '剛才選了「不允許貼上」。\n想貼上的話，請再按一次「貼上」，然後選「允許貼上」。');
+      } else {
+        Alert.alert('剪貼簿沒有文字', '請先在其他地方複製文字，再回來按「貼上」。');
+      }
     } catch {
       Alert.alert('貼上失敗', '無法讀取剪貼簿，請再試一次。');
     }
-  }, [pasteText]);
+  }, [handleAppend]);
 
   const handleCopyToLine = async () => {
     const body = textContent.trim();
@@ -362,26 +367,9 @@ export default function FastInputScreen() {
               onPress={handleCopy}
               disabled={!textContent.trim()}
             />
-            {Clipboard.isPasteButtonAvailable ? (
-              // iOS 16 以上用系統的貼上按鈕：直接貼上，不會每次跳出「允許貼上？」
-              <View style={styles.dockToolBtn}>
-                <Clipboard.ClipboardPasteButton
-                  style={styles.pasteControl}
-                  displayMode="iconOnly"
-                  cornerStyle="medium"
-                  acceptedContentTypes={['plain-text']}
-                  backgroundColor={AppTheme.card}
-                  foregroundColor={AppTheme.accentSoft}
-                  onPress={(data) => {
-                    if (data.type === 'text') pasteText(data.text);
-                    else Alert.alert('只能貼上文字', '剪貼簿裡是圖片，快速輸入只能貼上文字。');
-                  }}
-                />
-                <Text style={[styles.dockToolBtnText, { color: AppTheme.accentSoft }]} accessible={false}>貼上</Text>
-              </View>
-            ) : (
-              <DockToolButton icon="clipboard-outline" label="貼上" accessibilityLabel="貼上剪貼簿的文字" onPress={handlePasteFromClipboard} />
-            )}
+            {/* 不用 iOS 系統的貼上按鈕：它在這個 App 裡顯示不出來、按了也沒反應 */}
+            <DockToolButton icon="clipboard-outline" label="貼上" accessibilityLabel="貼上剪貼簿的文字" onPress={handlePasteFromClipboard} />
+
             <TouchableOpacity
               style={styles.sendButton}
               onPress={handleCopyToLine}
@@ -488,11 +476,6 @@ const styles = StyleSheet.create({
   dockToolBtnText: {
     fontSize: 12,
     fontWeight: '700',
-  },
-  /** 系統貼上按鈕（只有圖示）：一定要給寬高才會出現 */
-  pasteControl: {
-    width: '100%',
-    height: 28,
   },
   dockedInputWrapper: {
     flexDirection: 'row',
