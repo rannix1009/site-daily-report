@@ -13,6 +13,7 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
+import { TimeSelectField, TimeWheelPickerModal } from '@/components/ui/time-wheel-picker';
 import { getLocalDateString } from '@/lib/dateUtils';
 import { DATE_SOURCE, formatFastInputDate } from '@/lib/fastInputLayout';
 import { AppStyles } from '@/constants/app-styles';
@@ -239,6 +240,8 @@ export function FastInputPanel({
   const [progressTotal, setProgressTotal] = useState(PROGRESS_MAX);
   const [timeHour, setTimeHour] = useState(() => new Date().getHours());
   const [timeMinute, setTimeMinute] = useState(() => new Date().getMinutes());
+  /** 正在用滾輪選哪個時間項目（項目名稱；null = 沒打開） */
+  const [timePickerTitle, setTimePickerTitle] = useState<string | null>(null);
 
   const projectPresets = useMemo(() => getProjectItemsAll(siteCategories), [siteCategories]);
   const buildingPresets = useMemo(() => getBuildingItemsAll(siteCategories), [siteCategories]);
@@ -405,11 +408,9 @@ export function FastInputPanel({
     );
     if (cat.kind === 'time') return (
       <>
-        <CodeStepper label="時" value={timeHour} min={0} max={23} formatDisplay={(n) => `${pad2(n)} 時`}
-          onDelta={(d) => setTimeHour((v) => clampNum(v + d, 0, 23))} onCommit={setTimeHour} />
-        <CodeStepper label="分" value={timeMinute} min={0} max={59} formatDisplay={(n) => `${pad2(n)} 分`}
-          onDelta={(d) => setTimeMinute((v) => clampNum(v + d, 0, 59))} onCommit={setTimeMinute} />
-        <Text style={styles.floorHint}>「寫入」會寫入 {timeText(timeHour, timeMinute)}；「現在時間」直接寫入此刻的時間</Text>
+        <TimeSelectField value={timeText(timeHour, timeMinute)} label={cat.title}
+          onPress={() => setTimePickerTitle(cat.title)} />
+        <Text style={styles.floorHint}>點上面的時間用滾輪選；「寫入」會寫入 {timeText(timeHour, timeMinute)}；「現在時間」直接寫入此刻的時間</Text>
       </>
     );
     if (cat.kind === 'progress') return (
@@ -512,6 +513,15 @@ export function FastInputPanel({
         {edit.newCategoryRow}
         <View style={{ height: 24 }} />
       </Animated.ScrollView>
+      {timePickerTitle !== null && (
+        <TimeWheelPickerModal title={`選擇${timePickerTitle}`} initialTime={timeText(timeHour, timeMinute)}
+          onClose={() => setTimePickerTitle(null)}
+          onSelect={(time) => {
+            const [hour, minute] = time.split(':').map(Number);
+            setTimeHour(hour);
+            setTimeMinute(minute);
+          }} />
+      )}
     </View>
   );
 }

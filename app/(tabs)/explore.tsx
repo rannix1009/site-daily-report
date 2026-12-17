@@ -42,6 +42,7 @@ import {
 import { EntryGrowingTextInput } from '@/components/site/EntryComposerSheet';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsModal';
+import { TimeSelectField, TimeWheelPickerModal } from '@/components/ui/time-wheel-picker';
 import { useSitePresetEditing } from '@/components/site/useSitePresetEditing';
 import {
   appendFastInputPiece,
@@ -481,6 +482,8 @@ export default function DailyReportScreen() {
   /** 時間項目的時、分（和快速輸入一樣） */
   const [timeHour, setTimeHour] = useState(() => new Date().getHours());
   const [timeMinute, setTimeMinute] = useState(() => new Date().getMinutes());
+  /** 正在用滾輪選哪個時間項目（項目名稱；null = 沒打開） */
+  const [timePickerTitle, setTimePickerTitle] = useState<string | null>(null);
   /** 選項之間要不要自動加空格（預設開；關掉時 C1-2F裙樓A區M001） */
   const [workSpaced, setWorkSpaced] = useState(true);
   useEffect(() => {
@@ -1182,11 +1185,8 @@ export default function DailyReportScreen() {
     );
     if (cat.kind === 'time') return (
       <>
-        <CodeStepper label="時" value={timeHour} min={0} max={23} formatDisplay={(n) => `${pad2(n)} 時`}
-          onDelta={(d) => setTimeHour((v) => clampNum(v + d, 0, 23))} onCommit={setTimeHour} />
-        <CodeStepper label="分" value={timeMinute} min={0} max={59} formatDisplay={(n) => `${pad2(n)} 分`}
-          onDelta={(d) => setTimeMinute((v) => clampNum(v + d, 0, 59))} onCommit={setTimeMinute} />
-        <Text style={styles.floorHint}>「寫入」會寫入 {timeText}；「現在時間」直接寫入此刻的時間</Text>
+        <TimeSelectField value={timeText} label={cat.title} onPress={() => setTimePickerTitle(cat.title)} />
+        <Text style={styles.floorHint}>點上面的時間用滾輪選；「寫入」會寫入 {timeText}；「現在時間」直接寫入此刻的時間</Text>
       </>
     );
     if (cat.kind === 'progress') return (
@@ -2548,6 +2548,16 @@ export default function DailyReportScreen() {
           </View>
         </View>
       </KeyboardAvoidingView>
+
+      {timePickerTitle !== null && (
+        <TimeWheelPickerModal title={`選擇${timePickerTitle}`} initialTime={timeText}
+          onClose={() => setTimePickerTitle(null)}
+          onSelect={(time) => {
+            const [hour, minute] = time.split(':').map(Number);
+            setTimeHour(hour);
+            setTimeMinute(minute);
+          }} />
+      )}
 
       {showSettingsModal && (
       <SitePresetsSettingsModal

@@ -18,7 +18,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -43,6 +42,7 @@ import {
   useIosBottomInset,
 } from '@/components/ios/IosNavBar';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
+import { TimeWheelPickerModal } from '@/components/ui/time-wheel-picker';
 import { FormTemplateLibrary } from '@/components/FormTemplateLibrary';
 import PdfTemplateWorkspace, { type PdfTemplateSelection } from '@/components/PdfTemplateWorkspace';
 import { useLocalToday } from '@/hooks/use-local-today';
@@ -1631,103 +1631,6 @@ const buildEntryExitFormHtml = (data: EntryExitFormData) => {
     `;
 };
 
-/**
- * 時間滾輪：打開時直接停在目前的值。
- * iPhone 上程式捲動滾輪也會送出「滑動結束」，所以只有滾輪停的位置真的換了才改值，
- * 避免程式捲動回頭把值蓋掉（例如結束時間被改成開始時間）。
- */
-const WheelPicker = ({ data, value, onChange }: { data: string[], value: string, onChange: (v: string) => void }) => {
-  const itemHeight = 44;
-  const listRef = React.useRef<FlatList<string>>(null);
-  const paddedData = React.useMemo(() => ['', '', ...data, '', ''], [data]);
-  const [initialIndex] = React.useState(() => Math.max(0, data.indexOf(value)));
-  /** 滾輪現在停在第幾個 */
-  const shownIndex = React.useRef(initialIndex);
-
-  // 值從外面改變（不是滑動造成的）才把滾輪捲過去
-  React.useEffect(() => {
-    const idx = data.indexOf(value);
-    if (idx < 0 || idx === shownIndex.current) return;
-    shownIndex.current = idx;
-    listRef.current?.scrollToOffset({ offset: idx * itemHeight, animated: false });
-  }, [value, data]);
-
-  const handleScroll = (e: { nativeEvent: { contentOffset: { y: number } } }) => {
-    const index = Math.min(data.length - 1, Math.max(0, Math.round(e.nativeEvent.contentOffset.y / itemHeight)));
-    if (index === shownIndex.current) return;
-    shownIndex.current = index;
-    onChange(data[index]);
-  };
-  
-  return (
-    <View style={{ height: itemHeight * 5, width: 80, overflow: 'hidden', position: 'relative' }}>
-      <FlatList
-        ref={listRef}
-        data={paddedData}
-        keyExtractor={(item, index) => String(index)}
-        showsVerticalScrollIndicator={false}
-        snapToInterval={itemHeight}
-        decelerationRate="fast"
-        initialScrollIndex={initialIndex}
-        initialNumToRender={paddedData.length}
-        onMomentumScrollEnd={handleScroll}
-        onScrollEndDrag={handleScroll}
-        getItemLayout={(_, index) => ({ length: itemHeight, offset: itemHeight * index, index })}
-        renderItem={({ item }) => (
-          <View style={{ height: itemHeight, justifyContent: 'center', alignItems: 'center' }}>
-            <Text style={{ fontSize: 22, color: item === value ? AppTheme.text : AppTheme.textDim, fontWeight: item === value ? 'bold' : 'normal' }}>{item}</Text>
-          </View>
-        )}
-      />
-      <View style={{ position: 'absolute', top: itemHeight * 2, width: '100%', height: itemHeight, borderTopWidth: 1, borderBottomWidth: 1, borderColor: AppTheme.accent, zIndex: -1 }} />
-    </View>
-  );
-};
-
-const TimePickerModal = ({
-  visible,
-  onClose,
-  onSelect,
-  initialTime = '09:00',
-  title = '選擇時間'
-}: {
-  visible: boolean;
-  onClose: () => void;
-  onSelect: (time: string) => void;
-  initialTime?: string;
-  title?: string;
-}) => {
-  // 每次打開都重新建立（見 DateTimePickerBlock），一開始就是正確的時間
-  const [initialHour = '09', initialMinute = '00'] = initialTime.split(':');
-  const [tempHour, setTempHour] = React.useState(initialHour.padStart(2, '0'));
-  const [tempMinute, setTempMinute] = React.useState(initialMinute.padStart(2, '0'));
-
-  const hours = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
-  const minutes = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
-
-  return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <View style={styles.modalContent}>
-          <Text style={styles.modalTitle}>{title}</Text>
-          <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginVertical: 20 }}>
-            <WheelPicker data={hours} value={tempHour} onChange={setTempHour} />
-            <Text style={{ fontSize: 24, color: AppTheme.white, marginHorizontal: 10, fontWeight: '700' }}>:</Text>
-            <WheelPicker data={minutes} value={tempMinute} onChange={setTempMinute} />
-          </View>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 }}>
-            <TouchableOpacity onPress={onClose} style={{ flex: 1, padding: 12, alignItems: 'center', borderRadius: 8, backgroundColor: AppTheme.elevated, marginRight: 8 }}>
-              <Text style={{ color: AppTheme.white, fontSize: 16 }}>取消</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => { onSelect(`${tempHour}:${tempMinute}`); onClose(); }} style={{ flex: 1, padding: 12, alignItems: 'center', borderRadius: 8, backgroundColor: AppTheme.accentStrong, marginLeft: 8 }}>
-              <Text style={{ color: AppTheme.white, fontSize: 16, fontWeight: '700' }}>確定</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </View>
-    </Modal>
-  );
-};
 const DateTimePickerBlock = ({
   useDate,
   setUseDate,
@@ -1766,9 +1669,8 @@ const DateTimePickerBlock = ({
       </View>
 
       {pickerTarget !== null && (
-        <TimePickerModal
+        <TimeWheelPickerModal
           key={pickerTarget}
-          visible
           title={pickerTarget === 'start' ? '選擇開始時間' : '選擇結束時間'}
           initialTime={pickerTarget === 'start' ? startTime : endTime}
           onClose={() => setPickerTarget(null)}
@@ -3556,9 +3458,6 @@ const styles = StyleSheet.create({
   dayNumberTextSelected: { color: AppTheme.white },
   fullDateDisplay: { fontSize: 14, fontWeight: '500', color: AppTheme.textSecondary, paddingHorizontal: 14, marginTop: 8, paddingBottom: 4 },
 
-  modalOverlay: { flex: 1, backgroundColor: AppTheme.overlay, justifyContent: 'center', alignItems: 'center', padding: 20 },
-  modalContent: { backgroundColor: AppTheme.card, borderRadius: 24, padding: 20, width: '100%', maxWidth: 400 },
-  modalTitle: { fontSize: 18, fontWeight: '700', color: AppTheme.text, marginBottom: 16, textAlign: 'center' },
   monthNavRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
   monthTitle: { fontSize: 18, fontWeight: '700', color: AppTheme.text },
   monthNavButton: { fontSize: 28, color: AppTheme.accentSoft, paddingHorizontal: 16 },
