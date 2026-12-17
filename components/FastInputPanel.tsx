@@ -541,14 +541,25 @@ export function FastInputPanel({
     </TouchableOpacity>
   );
 
-  /** 選項最後面的「修改／刪除」按鈕 */
-  const editChip = (cat: SitePresetCategory) => (
-    <TouchableOpacity key="__edit" style={styles.editChip} onPress={() => startEditing(cat)} accessibilityRole="button"
-      accessibilityLabel={`修改或刪除${cat.title}的選項`}>
-      <Ionicons name="create-outline" size={14} color={AppTheme.textSecondary} />
-      <Text style={styles.editChipText}>修改／刪除</Text>
-    </TouchableOpacity>
-  );
+  /** ＋ 右邊的筆圖示：打開「修改／刪除」；打開中再按一次就完成 */
+  const editIconBtn = (cat: SitePresetCategory, shown: boolean) => {
+    const editing = editingId === cat.id;
+    const empty = cat.items.length === 0 && !editing;
+    return (
+      <TouchableOpacity style={[styles.addBtn, editing && styles.editIconActive, empty && styles.titleWriteBtnDisabled]}
+        disabled={empty} onPress={() => {
+          if (editing) { finishEditing(cat); return; }
+          startEditing(cat);
+          // 項目被收合時，順便打開才看得到修改畫面
+          if (!shown && onToggleCategory) onToggleCategory(cat.id);
+        }} accessibilityRole="button"
+        accessibilityLabel={editing ? `完成修改${cat.title}的選項` : `修改或刪除${cat.title}的選項`}
+        accessibilityState={{ disabled: empty, selected: editing }}>
+        <Ionicons name={editing ? 'checkmark' : 'create-outline'} size={18}
+          color={editing ? AppTheme.textOnPrimary : AppTheme.textSecondary} />
+      </TouchableOpacity>
+    );
+  };
 
   /** 修改／刪除選項：每個選項一行，直接改文字，右邊垃圾桶刪除 */
   const itemEditor = (cat: SitePresetCategory) => (
@@ -596,7 +607,6 @@ export function FastInputPanel({
       <View style={styles.chipRow}>
         {projectPresets.length === 0 ? <Text style={styles.floorHint}>尚無選項，在名稱右邊輸入後按 ＋ 加入</Text>
           : projectPresets.map((name) => chip(name, projectName === name, () => onSelectProject(name), openEditor))}
-        {editable && projectPresets.length > 0 && editChip(cat)}
       </View>
     );
     if (cat.role === 'building') return (
@@ -606,7 +616,6 @@ export function FastInputPanel({
             setCurrentBuilding(building);
             write(building, cat.id);
           }, openEditor))}
-        {editable && buildingPresets.length > 0 && editChip(cat)}
       </View>
     );
     if (cat.kind === 'floor') return (
@@ -694,8 +703,7 @@ export function FastInputPanel({
         )}
       </>
     );
-    return <SitePresetItemChoices category={cat} onAppend={(text) => write(text, cat.id)} onEdit={openEditor}
-      editButton={editable && cat.items.length > 0 ? editChip(cat) : undefined} />;
+    return <SitePresetItemChoices category={cat} onAppend={(text) => write(text, cat.id)} onEdit={openEditor} />;
   };
 
   /** 標題列：（≡ 由拖曳列提供）名稱、新增選項框、寫入等按鈕、顯示／收合、刪除 */
@@ -718,6 +726,7 @@ export function FastInputPanel({
               onPress={() => addItem(cat)} accessibilityRole="button" accessibilityLabel={`加入到${cat.title}`}>
               <Ionicons name="add" size={18} color={AppTheme.accent} />
             </TouchableOpacity>
+            {editIconBtn(cat, shown)}
           </View>
         )}
         <View style={styles.titleRightActions}>
@@ -787,7 +796,7 @@ export function FastInputPanel({
         onContentSizeChange={(_, height) => { contentHeight.value = height; }}
       >
         {editable && (
-          <Text style={styles.listHint}>長按左邊 ≡ 拖曳排序 · 名稱右邊可加入選項 · 按「修改／刪除」整理選項</Text>
+          <Text style={styles.listHint}>長按左邊 ≡ 拖曳排序 · 名稱右邊可加入選項 · ＋ 右邊的筆可修改／刪除選項</Text>
         )}
         <View style={styles.flowBlock}>{rows}</View>
         {editable && (
@@ -866,19 +875,8 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.card,
     ...siteOptionBorder,
   },
-  /** 選項最後的「修改／刪除」：虛線框，看得出是設定用的按鈕 */
-  editChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: AppTheme.borderMuted,
-  },
-  editChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
+  /** 筆圖示在「修改／刪除」打開時：黃底打勾，按一下就完成 */
+  editIconActive: { backgroundColor: AppTheme.primaryFill, borderColor: AppTheme.primaryFill },
   editBox: {
     borderWidth: 1,
     borderColor: AppTheme.border,

@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppStyles } from '@/constants/app-styles';
 import { AppTheme as c } from '@/constants/app-theme';
@@ -72,13 +72,11 @@ function Field({ label, value, numeric, onChange, onFocus }: {
   </View>;
 }
 
-export function SitePresetItemChoices({ category, onAppend, onEdit, editButton }: {
+export function SitePresetItemChoices({ category, onAppend, onEdit }: {
   category: SitePresetCategory;
   onAppend: (text: string) => void;
   /** 有給時，長按選項會打開「修改／刪除」（快速輸入頁） */
   onEdit?: () => void;
-  /** 放在選項最後面的按鈕（快速輸入頁的「修改／刪除」） */
-  editButton?: ReactNode;
 }) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [draft, setDraft] = useState<PresetItemSystem | null>(null);
@@ -106,7 +104,6 @@ export function SitePresetItemChoices({ category, onAppend, onEdit, editButton }
           <Text style={styles.choiceText}>{item}</Text>
         </Pressable>;
       })}
-      {editButton}
     </View>
     {Boolean(label) && draft && <View style={styles.panel}>
       <Text style={styles.title}>{label}</Text>
