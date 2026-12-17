@@ -9,7 +9,7 @@ import {
 } from '@/lib/daily-report/simple-template';
 import { ReportDragTarget, type DragView, type ReportDrag } from './drag-target';
 import { AutoGrowingTextInput } from './auto-growing-text-input';
-import { IconAction, styles } from './ui';
+import { styles } from './ui';
 
 export type PatternCard = {
   label: string; color: string; icon: ComponentProps<typeof Ionicons>['name']; number?: number; edit?: (ordinal?: number) => void;
@@ -29,6 +29,26 @@ export type RegisterPatternDropPart = (range: SimpleSelection, view: DragView | 
 const patternLineHeight = 24;
 const plainBottomPadding = 32;
 const plainVerticalInsets = c.spacing.xs + plainBottomPadding + 2 * StyleSheet.hairlineWidth;
+// 輸入框比文字多留的空間：放游標，也讓下一個字打出來前不會先被擠到下一行
+const caretRoom = 18;
+
+function measureText(value: string) {
+  return value.replace(/\t/g, '\u00a0\u00a0\u00a0\u00a0').replace(/ /g, '\u00a0') || '\u00a0';
+}
+
+function CaretJump({ icon, text, label, target, jump, trailing = false }: {
+  icon: ComponentProps<typeof Ionicons>['name']; text: string; label: string;
+  target?: number; jump: (offset: number) => void; trailing?: boolean;
+}) {
+  const disabled = target === undefined;
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }}
+    disabled={disabled} hitSlop={4} onPress={() => { if (target !== undefined) jump(target); }}
+    style={({ pressed }) => [local.jump, pressed && local.jumpPressed, disabled && styles.dim]}>
+    {!trailing && <Ionicons name={icon} size={16} color={c.accent} />}
+    <Text style={local.jumpText}>{text}</Text>
+    {trailing && <Ionicons name={icon} size={16} color={c.accent} />}
+  </Pressable>;
+}
 
 function PatternLine({ range, literals, register, children, guide = false, row = true }: {
   range: SimpleSelection; literals: TextPart[]; register: RegisterPatternDropPart;
@@ -198,11 +218,9 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
   const { before, after } = simpleCardCaretStops(parts, anchor, token => cards.has(token));
   return <View style={local.document} accessibilityLabel={label}>
     <View style={local.caretActions}>
-      <Text style={[styles.hint, styles.grow]}>跨卡片移動游標</Text>
-      <IconAction icon="arrow-back" label="游標移到上一張卡片之前" disabled={before === undefined}
-        onPress={() => { if (before !== undefined) focusAt(before); }} />
-      <IconAction icon="arrow-forward" label="游標移到下一張卡片之後" disabled={after === undefined}
-        onPress={() => { if (after !== undefined) focusAt(after); }} />
+      <Text style={[styles.hint, styles.grow]} numberOfLines={1}>游標跳到：</Text>
+      <CaretJump icon="arrow-back" text="卡片前" label="游標跳到前一張卡片的前面" target={before} jump={focusAt} />
+      <CaretJump icon="arrow-forward" text="卡片後" label="游標跳到下一張卡片的後面" target={after} jump={focusAt} trailing />
     </View>
     {documentLines(text, editing).map(line => <PatternLine key={line.start}
       range={{ start: line.start, end: line.parts.at(-1)?.end ?? line.start }}
@@ -217,7 +235,17 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
         if (part.kind === 'editing') {
           const value = text.slice(part.start, part.end);
           const session = editing?.session;
-          return <View key="editing" style={[local.inlineSlot, { flexBasis: Math.max(22, editing?.width ?? 0) }]}>
+          // 輸入框的寬度跟著打的字變寬；放不下時整格換到下一行，不會擠成一字一行
+          return <View key="editing" style={[local.inlineSlot, { flexBasis: Math.max(22, (editing?.width ?? 0) + caretRoom) }]}>
+            <View pointerEvents="none" style={local.measureBox} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <View style={local.measureRow}>
+                <Text style={local.text} onLayout={({ nativeEvent: { layout } }) => {
+                  const width = Math.ceil(layout.width);
+                  setEditing(current => current && current.session === session && current.width !== width
+                    ? { ...current, width } : current);
+                }}>{measureText(value)}</Text>
+              </View>
+            </View>
             <AutoGrowingTextInput key={session} autoFocus accessibilityLabel={label} value={value} lineHeight={patternLineHeight}
               autoCorrect={false} smartInsertDelete={false} selection={editCaret} caretHidden={showDropGuide}
               style={[local.text, local.inlineInput, showDropGuide && local.transparentText]}
@@ -309,14 +337,20 @@ const local = StyleSheet.create({
     padding: c.spacing.xs, backgroundColor: c.inset, borderColor: c.controlBorder,
     borderWidth: StyleSheet.hairlineWidth, borderRadius: c.radius.sm,
   },
-  caretActions: { flexDirection: 'row', alignItems: 'center', paddingLeft: c.spacing.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.borderMuted, marginBottom: c.spacing.xxs },
+  caretActions: { flexDirection: 'row', alignItems: 'center', gap: c.spacing.xs, paddingLeft: c.spacing.xs, paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.borderMuted, marginBottom: c.spacing.xs },
+  jump: { minHeight: 36, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 4,
+    borderRadius: c.radius.sm, borderWidth: 1, borderColor: c.accentBorder, backgroundColor: c.accentMuted },
+  jumpPressed: { backgroundColor: c.accentPressed },
+  jumpText: { ...c.typography.footnote, color: c.accent, fontWeight: '700' },
   line: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', rowGap: 3, minHeight: patternLineHeight },
   emptyLine: { justifyContent: 'center' },
   blankCaret: { width: 2, height: 18, borderRadius: 1, backgroundColor: c.accent },
   text: { ...c.typography.body, color: c.text, lineHeight: patternLineHeight },
   glyph: { ...c.typography.body, color: c.text, lineHeight: patternLineHeight, flexShrink: 0 },
-  inlineSlot: { maxWidth: '100%', flexGrow: 1, flexShrink: 1 },
+  inlineSlot: { maxWidth: '100%', flexGrow: 0, flexShrink: 1 },
+  measureBox: { position: 'absolute', top: 0, left: 0, width: 0, height: 0, overflow: 'hidden' },
+  measureRow: { width: 4000, flexDirection: 'row', alignItems: 'flex-start' },
   inlineInput: { padding: 0, paddingTop: 0, margin: 0, borderWidth: 0,
     textAlignVertical: 'top', backgroundColor: 'transparent' },
   card: {

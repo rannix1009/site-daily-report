@@ -80,7 +80,7 @@ export function ObjectControls({ item, preview, commit, editText }: Props) {
           <Option label="實色筆" selected={!item.marker} press={() => commit({ ...item, marker: false })} />
           <Option label="螢光筆" selected={!!item.marker} press={() => commit({ ...item, marker: true })} />
         </View> :
-        <BorderRow value={item.border ?? 'solid'} strokeOnly={item.kind === 'arrow'} change={border => commit({ ...item, border })} />}
+        <BorderRow value={item.border ?? 'solid'} strokeOnly={item.kind === 'arrow' || item.kind === 'line'} change={border => commit({ ...item, border })} />}
       {item.kind !== 'brush' && item.border === 'none'
         ? <Text style={s.note}>無框時保留半透明色塊，方便標示範圍。</Text>
         : slider('粗細', item.width, .002, .05, width => ({ ...item, width }))}

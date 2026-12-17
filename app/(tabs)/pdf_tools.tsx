@@ -446,7 +446,7 @@ function PdfToolsWorkspace() {
           ['git-merge-outline', '合併：一次選好幾個 PDF，照順序合成一個'],
           ['cut-outline', '分割：把選取的頁另存新檔，或每頁各存一個'],
           ['trash-outline', '刪除不要的頁面'],
-          ['brush-outline', '標註：筆刷、圖形、箭頭、文字、時間、裁剪（和「編輯相片」一樣）'],
+          ['brush-outline', '標註：筆刷、直線、圖形、箭頭、文字、時間、裁剪（和「編輯相片」一樣）'],
         ].map(([icon, text]) => <View key={text} style={styles.featureRow}>
           <Ionicons name={icon as React.ComponentProps<typeof Ionicons>['name']} size={18} color={AppTheme.accentSoft} />
           <Text style={styles.featureText}>{text}</Text>

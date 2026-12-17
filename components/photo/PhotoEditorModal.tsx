@@ -60,6 +60,7 @@ type Tool =
   | 'rect'
   | 'circle'
   | 'arrow'
+  | 'line'
   | 'text'
   | 'crop'
   | 'watermark'
@@ -78,7 +79,7 @@ type BrushAnno = {
 
 type ShapeAnno = {
   id: string;
-  kind: 'rect' | 'circle' | 'arrow';
+  kind: 'rect' | 'circle' | 'arrow' | 'line';
   border?: PhotoBorder;
   a: Pt;
   b: Pt;
@@ -271,6 +272,16 @@ function translateAnno(anno: Anno, dx: number, dy: number): Anno {
   return { ...anno, at: anno.kind === 'watermark' && anno.anchor ? { x, y } : { x: clamp01(x), y: clamp01(y) } };
 }
 
+/** 直線接近水平或垂直（差 5 度以內）時自動拉直；角度用畫面上的實際比例計算 */
+function snapLineEnd(a: Pt, b: Pt, boxW: number, boxH: number): Pt {
+  const dx = (b.x - a.x) * boxW, dy = (b.y - a.y) * boxH;
+  if (!boxW || !boxH || Math.hypot(dx, dy) < 1) return b;
+  const angle = Math.atan2(dy, dx);
+  const quarter = Math.round(angle / (Math.PI / 2));
+  if (Math.abs(angle - quarter * (Math.PI / 2)) > (5 * Math.PI) / 180) return b;
+  return quarter % 2 === 0 ? { x: b.x, y: a.y } : { x: a.x, y: b.y };
+}
+
 function pointToSegmentDistance(p: Pt, a: Pt, b: Pt) {
   const abX = b.x - a.x;
   const abY = b.y - a.y;
@@ -334,6 +345,9 @@ function hitTest(annos: Anno[], p: Pt, boxW: number, boxH: number): Anno | null 
         px.y >= bounds.top - inset &&
         px.y <= bounds.bottom + inset
       ) return a;
+    } else if (a.kind === 'line') {
+      const tolerance = Math.max(a.width * 1.5, Math.min(hitX, hitY) * 0.45);
+      if (pointToSegmentDistance(p, a.a, a.b) <= tolerance) return a;
     } else if (a.kind === 'rect' || a.kind === 'circle' || a.kind === 'arrow') {
       const left = Math.min(a.a.x, a.b.x) - hitX * 0.5;
       const right = Math.max(a.a.x, a.b.x) + hitX * 0.5;
@@ -876,7 +890,7 @@ export default function PhotoEditorModal({
     }
 
     // 若點到已存在的文字／時間，即使非手形也可快捷選取移動
-    if (t !== 'brush' && t !== 'rect' && t !== 'circle' && t !== 'arrow') {
+    if (t !== 'brush' && t !== 'rect' && t !== 'circle' && t !== 'arrow' && t !== 'line') {
       const hit = hitTest(annosRef.current, p, imgLayerSize.current.w, imgLayerSize.current.h);
       if (hit && (hit.kind === 'text' || hit.kind === 'watermark')) {
         setTool('select');
@@ -908,7 +922,7 @@ export default function PhotoEditorModal({
       };
       draftRef.current = d;
       setDraft(d);
-    } else if (t === 'rect' || t === 'circle' || t === 'arrow') {
+    } else if (t === 'rect' || t === 'circle' || t === 'arrow' || t === 'line') {
       const d: ShapeAnno = {
         id: uid(t),
         kind: t,
@@ -1009,10 +1023,11 @@ export default function PhotoEditorModal({
       }
       draftRef.current = { ...d, points: nextPoints };
       scheduleDraftFlush();
-    } else if (t === 'rect' || t === 'circle' || t === 'arrow') {
+    } else if (t === 'rect' || t === 'circle' || t === 'arrow' || t === 'line') {
       const d = draftRef.current;
-      if (!d || (d.kind !== 'rect' && d.kind !== 'circle' && d.kind !== 'arrow')) return;
-      draftRef.current = { ...d, b: p };
+      if (!d || (d.kind !== 'rect' && d.kind !== 'circle' && d.kind !== 'arrow' && d.kind !== 'line')) return;
+      draftRef.current = { ...d, b: d.kind === 'line'
+        ? snapLineEnd(d.a, p, imgLayerSize.current.w, imgLayerSize.current.h) : p };
       scheduleDraftFlush();
     }
   };
@@ -1053,13 +1068,13 @@ export default function PhotoEditorModal({
       return;
     }
     if (
-      (d.kind === 'rect' || d.kind === 'circle' || d.kind === 'arrow') &&
+      (d.kind === 'rect' || d.kind === 'circle' || d.kind === 'arrow' || d.kind === 'line') &&
       dist(d.a, d.b) < 0.008
     ) {
       return;
     }
     commitAnnos((prev) => [...prev, d]);
-    if (d.kind === 'rect' || d.kind === 'circle' || d.kind === 'arrow') {
+    if (d.kind === 'rect' || d.kind === 'circle' || d.kind === 'arrow' || d.kind === 'line') {
       setSelectedId(d.id);
     }
   };
@@ -1148,15 +1163,15 @@ export default function PhotoEditorModal({
         </View>
       );
     }
-    if (a.kind === 'rect' || a.kind === 'circle' || a.kind === 'arrow') {
+    if (a.kind === 'rect' || a.kind === 'circle' || a.kind === 'arrow' || a.kind === 'line') {
       const p1 = toPx(a.a, boxW, boxH);
       const p2 = toPx(a.b, boxW, boxH);
       const sw = Math.max(1, a.width * boxW);
-      if (a.kind === 'arrow') {
+      if (a.kind === 'arrow' || a.kind === 'line') {
         return (
           <View key={a.id} pointerEvents="none" style={StyleSheet.absoluteFill}>
             <ArrowShaft a={p1} b={p2} color={a.color} stroke={sw} style={a.border} />
-            <ArrowHead x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} color={a.color} stroke={sw} />
+            {a.kind === 'arrow' && <ArrowHead x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} color={a.color} stroke={sw} />}
             {selected && (
               <View
                 style={{
@@ -1434,6 +1449,7 @@ export default function PhotoEditorModal({
   const allTools: { id: Tool; icon: keyof typeof Ionicons.glyphMap; label: string }[] = [
     { id: 'select', icon: 'hand-left-outline', label: '移動' },
     { id: 'brush', icon: 'brush', label: '筆刷' },
+    { id: 'line', icon: 'remove-outline', label: '直線' },
     { id: 'rect', icon: 'square-outline', label: '矩形' },
     { id: 'circle', icon: 'ellipse-outline', label: '圓形' },
     { id: 'arrow', icon: 'arrow-forward', label: '箭頭' },
@@ -1946,6 +1962,7 @@ export default function PhotoEditorModal({
               {tool === 'rect' && '拖曳矩形 · 完成後可用「移動」調整'}
               {tool === 'circle' && '拖曳圓形 · 完成後可用「移動」調整'}
               {tool === 'arrow' && '拖出箭頭 · 完成後可用「移動」調整'}
+              {tool === 'line' && '拖出直線 · 接近水平或垂直時會自動拉直'}
               {tool === 'text' && '點位置輸入文字 · 放置後用手形拖曳調整'}
               {tool === 'watermark' && '點照片放入浮水印'}
               {tool === 'time' && (mode === 'document' ? '點頁面放入時間' : '點照片放入時間')}

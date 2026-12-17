@@ -219,7 +219,7 @@
       ctx.stroke();
       return;
     }
-    if (mark.kind === 'arrow') {
+    if (mark.kind === 'arrow' || mark.kind === 'line') {
       const a = at(mark.a), b = at(mark.b), stroke = Math.max(1, mark.width * W);
       if (Math.hypot(b.x - a.x, b.y - a.y) < 0.05) return;
       ctx.lineWidth = stroke;
@@ -227,6 +227,7 @@
       dash(ctx, mark.border, stroke);
       line(ctx, a, b);
       ctx.restore();
+      if (mark.kind === 'line') return;
       const angle = Math.atan2(b.y - a.y, b.x - a.x), head = Math.max(12 * k, stroke * 4);
       for (const turn of [Math.PI * 0.82, -Math.PI * 0.82]) {
         line(ctx, b, { x: b.x + Math.cos(angle + turn) * head, y: b.y + Math.sin(angle + turn) * head });
