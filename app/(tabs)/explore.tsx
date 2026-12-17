@@ -32,6 +32,7 @@ import {
   View,
 } from 'react-native';
 import ViewShot from 'react-native-view-shot';
+import Reanimated from 'react-native-reanimated';
 import {
   IosNavBar,
   IosNavIconButton,
@@ -41,6 +42,7 @@ import {
 import { EntryGrowingTextInput } from '@/components/site/EntryComposerSheet';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsModal';
+import { useSitePresetEditing } from '@/components/site/useSitePresetEditing';
 import {
   buildDraftPayload,
   clearCameraReportDraft,
@@ -468,7 +470,9 @@ export default function DailyReportScreen() {
   const [unitEnd, setUnitEnd] = useState(1);
   const [progressNum, setProgressNum] = useState(1);
   const [progressTotal, setProgressTotal] = useState(152);
-  const [progressBodyShown, setProgressBodyShown] = useState(true);
+  /** 時間項目的時、分（和快速輸入一樣） */
+  const [timeHour, setTimeHour] = useState(() => new Date().getHours());
+  const [timeMinute, setTimeMinute] = useState(() => new Date().getMinutes());
   const [customMjCode, setCustomMjCode] = useState('');
   const [customPmjCode, setCustomPmjCode] = useState('');
 
@@ -603,6 +607,25 @@ export default function DailyReportScreen() {
       return next;
     });
   }, []);
+
+  // ── 項目卡片：和「快速輸入」同一套外框（≡ 拖曳排序、新增選項、＋、筆、眼睛、垃圾桶）──
+  const presetShownCategories = useMemo(() => sortCategories(siteCategories), [siteCategories]);
+  const updateSiteCategories = useCallback((next: SitePresetCategory[]) => {
+    setSiteCategories(next);
+    saveSitePresets(next).catch((error) => {
+      console.log('儲存工地詞庫失敗', error);
+      Alert.alert('儲存失敗', '目前無法更新選項，請稍後再試。');
+    });
+  }, []);
+  const presetEdit = useSitePresetEditing({
+    siteCategories,
+    shownCategories: presetShownCategories,
+    editable: true,
+    onUpdateCategories: updateSiteCategories,
+    onToggleCategory: toggleCategoryBody,
+    projectName,
+    onSelectProject: setProjectName,
+  });
   // 從其他頁回來時同步詞庫（節流 30 秒，減少反覆讀寫與重繪）
   useFocusEffect(
     useCallback(() => {
@@ -880,6 +903,350 @@ export default function DailyReportScreen() {
       ],
       { cancelable: true }
     );
+  };
+
+
+  /** MJ- / PMJ- 埋件編號項目（有自己的輸入框，不另外顯示新增選項框） */
+  const embedPrefixOf = (cat: SitePresetCategory): EmbedFormPrefix | null =>
+    cat.role === 'mjType' || cat.id === 'mjType' ? 'MJ'
+      : cat.role === 'pmjType' || cat.id === 'pmjType' ? 'PMJ' : null;
+
+  const timeText = `${pad2(timeHour)}:${pad2(timeMinute)}`;
+
+  const titleButton = (label: string, onPress: () => void, disabled = false, accessibilityLabel?: string) => (
+    <TouchableOpacity key={label} style={[styles.titleWriteBtn, disabled && styles.titleWriteBtnDisabled]}
+      onPress={onPress} disabled={disabled} accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label} accessibilityState={{ disabled }}>
+      <Text style={styles.titleWriteBtnText}>{label}</Text>
+    </TouchableOpacity>
+  );
+
+  const writeProgress = () => {
+    const percentage = Math.round((progressNum / progressTotal) * 100);
+    appendPhraseToWorkItem(`${progressNum}/${progressTotal}完成${percentage}%`);
+  };
+
+  const writeNowTime = () => {
+    const now = new Date();
+    setTimeHour(now.getHours());
+    setTimeMinute(now.getMinutes());
+    appendPhraseToWorkItem(`${pad2(now.getHours())}:${pad2(now.getMinutes())}`);
+  };
+
+  /** 標題列右邊：各項目的寫入按鈕（收合時不顯示） */
+  const presetTitleActions = (cat: SitePresetCategory, shown: boolean) => {
+    if (!shown) return null;
+    if (cat.kind === 'floor') return titleButton('寫入', handleWriteFloor, !floorWritePhrase, `寫入${cat.title}`);
+    if (cat.kind === 'materialCode') {
+      return titleButton('寫入', handleWriteMaterialCode, !materialCodePreview, `寫入${cat.title}`);
+    }
+    if (cat.kind === 'progress') return titleButton('寫入', writeProgress, false, `寫入${cat.title}`);
+    if (cat.kind === 'time') return <>
+      {titleButton('現在時間', writeNowTime, false, '寫入現在時間')}
+      {titleButton('寫入', () => appendPhraseToWorkItem(timeText), false, `寫入${cat.title} ${timeText}`)}
+    </>;
+    return null;
+  };
+
+  /** 卡片裡面的內容（相機回報自己的寫入方式：棟別加在最前面、樓層自動同步） */
+  const presetBody = (cat: SitePresetCategory): React.ReactNode => {
+    if (presetEdit.isEditingItems(cat)) return presetEdit.itemEditor(cat);
+    const openEditor = presetEdit.editorOpener(cat);
+    const emptyHint = <Text style={styles.floorHint}>尚無選項，在名稱右邊輸入後按 ＋ 加入</Text>;
+    const chip = (label: string, active: boolean, onPress: () => void) => (
+      <TouchableOpacity key={label} style={[styles.presetButton, active && styles.presetButtonActive]} onPress={onPress}
+        onLongPress={openEditor} delayLongPress={420} accessibilityRole="button" accessibilityState={{ selected: active }}
+        accessibilityHint={openEditor ? '長按可修改或刪除選項' : undefined}>
+        <Text style={[styles.presetButtonText, active && styles.presetButtonTextActive]}>{label}</Text>
+      </TouchableOpacity>
+    );
+    if (cat.role === 'project') return (
+      <View style={styles.chipRow}>
+        {projectPresets.length === 0 ? emptyHint
+          : projectPresets.map((name) => chip(name, projectName === name, () => setProjectName(name)))}
+      </View>
+    );
+    if (cat.role === 'building') return (
+      <View style={styles.chipRow}>
+        {buildingPresets.length === 0 ? emptyHint
+          : buildingPresets.map((building) => chip(building, currentBuilding === building, () => selectBuilding(building)))}
+      </View>
+    );
+    if (cat.kind === 'floor') return (
+                      <>
+                        <View style={styles.codeModeRow}>
+                          <TouchableOpacity
+                            style={[
+                              styles.codeModeChip,
+                              floorRangeMode === 'single' && styles.codeModeChipActive,
+                            ]}
+                            onPress={() => setFloorRangeModeSafe('single')}
+                          >
+                            <Text
+                              style={[
+                                styles.codeModeChipText,
+                                floorRangeMode === 'single' && styles.codeModeChipTextActive,
+                              ]}
+                            >
+                              單號
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[
+                              styles.codeModeChip,
+                              floorRangeMode === 'range' && styles.codeModeChipActive,
+                            ]}
+                            onPress={() => setFloorRangeModeSafe('range')}
+                          >
+                            <Text
+                              style={[
+                                styles.codeModeChipText,
+                                floorRangeMode === 'range' && styles.codeModeChipTextActive,
+                              ]}
+                            >
+                              區間
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                        <CodeStepper
+                          label={floorRangeMode === 'single' ? '樓' : '起'}
+                          value={floorStartNum}
+                          min={1}
+                          max={FLOOR_MAX}
+                          formatDisplay={(n) => `${clampNum(n, 1, FLOOR_MAX)}F`}
+                          onDelta={(delta) =>
+                            setFloorStartOnly(clampNum(floorStartNum + delta, 1, FLOOR_MAX))
+                          }
+                          onCommit={setFloorStartOnly}
+                        />
+                        {floorRangeMode === 'range' && (
+                          <CodeStepper
+                            label="迄"
+                            value={floorEndNum}
+                            min={1}
+                            max={FLOOR_MAX}
+                            formatDisplay={(n) => `${clampNum(n, 1, FLOOR_MAX)}F`}
+                            onDelta={(delta) =>
+                              setFloorEndOnly(clampNum(floorEndNum + delta, 1, FLOOR_MAX))
+                            }
+                            onCommit={setFloorEndOnly}
+                          />
+                        )}
+                      </>
+    );
+    if (cat.kind === 'materialCode') return (
+                      <>
+                        <View style={styles.codeKindRow}>
+                          {(['embed', 'secondary', 'unit'] as MaterialCodeKind[]).map((k) => {
+                            const active = codeKind === k;
+                            return (
+                              <TouchableOpacity
+                                key={k}
+                                style={[styles.codeKindChip, active && styles.codeKindChipActive]}
+                                onPress={() => setCodeKind(k)}
+                              >
+                                <Text style={[styles.codeKindChipText, active && styles.codeKindChipTextActive]}>
+                                  {MATERIAL_CODE_META[k].label}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                        <View style={styles.codeModeRow}>
+                          <TouchableOpacity
+                            style={[styles.codeModeChip, codeRangeMode === 'single' && styles.codeModeChipActive]}
+                            onPress={() => setCodeRangeModeSafe('single')}
+                          >
+                            <Text style={[styles.codeModeChipText, codeRangeMode === 'single' && styles.codeModeChipTextActive]}>
+                              單號
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.codeModeChip, codeRangeMode === 'range' && styles.codeModeChipActive]}
+                            onPress={() => setCodeRangeModeSafe('range')}
+                          >
+                            <Text style={[styles.codeModeChipText, codeRangeMode === 'range' && styles.codeModeChipTextActive]}>
+                              區間
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+
+                        {(codeKind === 'embed' || codeKind === 'secondary') && (
+                          <View style={styles.codeControls}>
+                            <CodeStepper
+                              label={codeRangeMode === 'single' ? '編號' : '起'}
+                              value={mlStart}
+                              min={1}
+                              max={MATERIAL_CODE_META[codeKind].max}
+                              formatDisplay={(n) =>
+                                `${MATERIAL_CODE_META[codeKind].prefix}${pad3(clampNum(n, 1, 144))}`
+                              }
+                              onDelta={nudgeMlStart}
+                              onCommit={setMlStartSafe}
+                            />
+                            {codeRangeMode === 'range' && (
+                              <CodeStepper
+                                label="迄"
+                                value={mlEnd}
+                                min={1}
+                                max={MATERIAL_CODE_META[codeKind].max}
+                                formatDisplay={(n) =>
+                                  `${MATERIAL_CODE_META[codeKind].prefix}${pad3(clampNum(n, 1, 144))}`
+                                }
+                                onDelta={nudgeMlEnd}
+                                onCommit={(v) => setMlEnd(clampNum(v, 1, MATERIAL_CODE_META[codeKind].max))}
+                              />
+                            )}
+                          </View>
+                        )}
+
+                        {codeKind === 'unit' && (
+                          <View style={styles.codeControls}>
+                            <View style={styles.unitDirRow}>
+                              {UNIT_DIRS.map((d) => {
+                                const active = unitDir === d;
+                                return (
+                                  <TouchableOpacity
+                                    key={d}
+                                    style={[styles.unitDirChip, active && styles.unitDirChipActive]}
+                                    onPress={() => setUnitDir(d)}
+                                  >
+                                    <Text style={[styles.unitDirChipText, active && styles.unitDirChipTextActive]}>
+                                      {UNIT_DIR_LABEL[d]}
+                                    </Text>
+                                  </TouchableOpacity>
+                                );
+                              })}
+                            </View>
+                            <CodeStepper
+                              label={codeRangeMode === 'single' ? '序號' : '起'}
+                              value={clampNum(unitStart, 1, UNIT_SEQ_MAX)}
+                              min={1}
+                              max={UNIT_SEQ_MAX}
+                              formatDisplay={(n) => pad2(clampNum(n, 1, UNIT_SEQ_MAX))}
+                              onDelta={nudgeUnitStart}
+                              onCommit={setUnitStartSafe}
+                            />
+                            {codeRangeMode === 'range' && (
+                              <CodeStepper
+                                label="迄"
+                                value={clampNum(unitEnd, 1, UNIT_SEQ_MAX)}
+                                min={1}
+                                max={UNIT_SEQ_MAX}
+                                formatDisplay={(n) => pad2(clampNum(n, 1, UNIT_SEQ_MAX))}
+                                onDelta={nudgeUnitEnd}
+                                onCommit={(v) => setUnitEnd(clampNum(v, 1, UNIT_SEQ_MAX))}
+                              />
+                            )}
+                            {!floorNumber && (
+                              <Text style={styles.floorHint}>單元編號需先設定樓層</Text>
+                            )}
+                          </View>
+                        )}
+
+                        {cat.items.length > 0 && (
+                          <View style={[styles.chipRow, { marginTop: 12 }]}>
+                            {cat.items.map((item: string) => (
+                              <TouchableOpacity
+                                key={`${cat.id}_${item}`}
+                                style={[styles.presetButton, cat.color ? { borderColor: cat.color } : null]}
+                                onPress={() => appendToFloorWorkItem(item)}
+                              >
+                                <Text style={styles.presetButtonText}>{item}</Text>
+                              </TouchableOpacity>
+                            ))}
+                          </View>
+                        )}
+                      </>
+    );
+    if (cat.kind === 'time') return (
+      <>
+        <CodeStepper label="時" value={timeHour} min={0} max={23} formatDisplay={(n) => `${pad2(n)} 時`}
+          onDelta={(d) => setTimeHour((v) => clampNum(v + d, 0, 23))} onCommit={setTimeHour} />
+        <CodeStepper label="分" value={timeMinute} min={0} max={59} formatDisplay={(n) => `${pad2(n)} 分`}
+          onDelta={(d) => setTimeMinute((v) => clampNum(v + d, 0, 59))} onCommit={setTimeMinute} />
+        <Text style={styles.floorHint}>「寫入」會寫入 {timeText}；「現在時間」直接寫入此刻的時間</Text>
+      </>
+    );
+    if (cat.kind === 'progress') return (
+      <View style={styles.progressControls}>
+        <CodeStepper label="數量" value={progressNum} min={1} max={152} formatDisplay={(value) => value.toString()}
+          onDelta={(delta) => setProgressNum((value) => clampNum(value + delta, 1, 152))}
+          onCommit={(value) => setProgressNum(clampNum(value, 1, 152))} />
+        <CodeStepper label="總數" value={progressTotal} min={1} max={152} formatDisplay={(value) => value.toString()}
+          onDelta={(delta) => setProgressTotal((value) => clampNum(value + delta, 1, 152))}
+          onCommit={(value) => setProgressTotal(clampNum(value, 1, 152))} />
+      </View>
+    );
+    const embedPrefix = embedPrefixOf(cat);
+    if (embedPrefix) {
+      const codes = embedPrefix === 'MJ' ? mjCodes : pmjCodes;
+      const custom = embedPrefix === 'MJ' ? customMjCode : customPmjCode;
+      const setCustom = embedPrefix === 'MJ' ? setCustomMjCode : setCustomPmjCode;
+      return (
+                      <>
+                        <View style={styles.embedCustomRow}>
+                          <Text style={styles.embedPrefixBadge}>{embedPrefix}-</Text>
+                          <TextInput
+                            style={styles.embedCustomInput}
+                            value={custom}
+                            onChangeText={setCustom}
+                            placeholder="代碼，如 80A"
+                            placeholderTextColor={AppTheme.textDim}
+                            autoCapitalize="characters"
+                            autoCorrect={false}
+                          />
+                          <TouchableOpacity
+                            style={[styles.titleWriteBtn, !custom.trim() && styles.titleWriteBtnDisabled]}
+                            onPress={() => {
+                              if (!custom.trim()) return;
+                              appendPhraseToWorkItem(formatEmbedType(embedPrefix, custom));
+                              setCustom('');
+                            }}
+                            disabled={!custom.trim()}
+                          >
+                            <Text style={styles.titleWriteBtnText}>寫入</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.embedAddBtn, !custom.trim() && styles.titleWriteBtnDisabled]}
+                            onPress={() => handleAddEmbedCode(embedPrefix, custom, () => setCustom(''))}
+                            disabled={!custom.trim()}
+                          >
+                            <Text style={styles.titleWriteBtnText}>加入</Text>
+                          </TouchableOpacity>
+                        </View>
+                        <View style={styles.chipRow}>
+                          {codes.map((code) => {
+                            const full = formatEmbedType(embedPrefix, code);
+                            return (
+                              <TouchableOpacity
+                                key={`${embedPrefix}_${code}`}
+                                style={styles.presetButton}
+                                onPress={() => appendPhraseToWorkItem(full)}
+                                onLongPress={() => handleRemoveEmbedCode(embedPrefix, code)}
+                                delayLongPress={420}
+                              >
+                                <Text style={styles.presetButtonText}>{full}</Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                        <Text style={styles.floorHint}>點選寫入 · 「加入」會存進此清單 · 長按可移除</Text>
+                      </>
+      );
+    }
+    if (cat.kind === 'preset') {
+      return <SitePresetItemChoices category={cat} onAppend={appendToFloorWorkItem} onEdit={openEditor} />;
+    }
+    return null;
+  };
+
+  const presetCard = (cat: SitePresetCategory, index: number) => {
+    const shown = isCatBodyShown(cat);
+    const embed = Boolean(embedPrefixOf(cat));
+    return presetEdit.card(cat, index,
+      presetEdit.header(cat, shown, presetTitleActions(cat, shown), embed ? { addable: false, removable: false } : undefined),
+      shown ? presetBody(cat) : null);
   };
 
   useEffect(() => {
@@ -1880,463 +2247,16 @@ export default function DailyReportScreen() {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         
         {/* 主流程：基本資訊 → 快速標籤 → 照片 → 送出 */}
-        <ScrollView style={styles.content} showsVerticalScrollIndicator={false} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled">
+        <Reanimated.ScrollView {...presetEdit.scrollProps} style={styles.content} showsVerticalScrollIndicator={false}
+          keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled">
 
           {/* 拍攝／匯入後立即顯示在日期列下方，方便先確認照片。 */}
           {renderPhotoGallery()}
 
           {/* 單一連續捲動：欄位 + 選項 + 照片 + 送出 */}
           <View style={styles.flowBlock}>
-            {sortCategories(siteCategories).map((cat: SitePresetCategory) => {
-              if (cat.role === 'project') {
-                return (
-                  <View key={cat.id} style={styles.sectionBlock}>
-                    <View style={styles.fieldLabelRow}>
-                      <Text style={styles.fieldLabelInline}>{cat.title || '專案名稱'}</Text>
-                      <TouchableOpacity
-                        style={styles.sectionEyeBtn}
-                        onPress={() => toggleCategoryBody(cat.id)}
-                        accessibilityLabel={isCatBodyShown(cat) ? '收合專案名稱' : '展開專案名稱'}
-                      >
-                        <Ionicons
-                          name={isCatBodyShown(cat) ? 'eye-outline' : 'eye-off-outline'}
-                          size={20}
-                          color={isCatBodyShown(cat) ? AppTheme.accentSoft : AppTheme.textDim}
-                        />
-                      </TouchableOpacity>
-                    </View>
-                    {isCatBodyShown(cat) && (
-                      <View style={styles.chipRow}>
-                        {projectPresets.length === 0 ? (
-                          <Text style={styles.floorHint}>尚無選項，請至設定新增</Text>
-                        ) : (
-                          projectPresets.map((name) => {
-                            const active = projectName === name;
-                            return (
-                              <TouchableOpacity
-                                key={name}
-                                style={[styles.presetButton, active && styles.presetButtonActive]}
-                                onPress={() => setProjectName(name)}
-                              >
-                                <Text style={[styles.presetButtonText, active && styles.presetButtonTextActive]}>
-                                  {name}
-                                </Text>
-                              </TouchableOpacity>
-                            );
-                          })
-                        )}
-                      </View>
-                    )}
-                  </View>
-                );
-              }
-
-              if (cat.role === 'building') {
-                return (
-                  <View key={cat.id} style={styles.sectionBlock}>
-                    <View style={styles.fieldLabelRow}>
-                      <Text style={styles.fieldLabelInline}>{cat.title || '棟別'}</Text>
-                      <TouchableOpacity
-                        style={styles.sectionEyeBtn}
-                        onPress={() => toggleCategoryBody(cat.id)}
-                        accessibilityLabel={isCatBodyShown(cat) ? '收合棟別選項' : '展開棟別選項'}
-                      >
-                        <Ionicons
-                          name={isCatBodyShown(cat) ? 'eye-outline' : 'eye-off-outline'}
-                          size={20}
-                          color={isCatBodyShown(cat) ? AppTheme.accentSoft : AppTheme.textDim}
-                        />
-                      </TouchableOpacity>
-                    </View>
-                    {isCatBodyShown(cat) && (
-                      <View style={styles.chipRow}>
-                        {buildingPresets.length === 0 ? (
-                          <Text style={styles.floorHint}>尚無選項，請至設定新增</Text>
-                        ) : (
-                          buildingPresets.map((building) => (
-                            <TouchableOpacity
-                              key={building}
-                              style={[styles.presetButton, currentBuilding === building && styles.presetButtonActive]}
-                              onPress={() => selectBuilding(building)}
-                            >
-                              <Text style={[styles.presetButtonText, currentBuilding === building && styles.presetButtonTextActive]}>
-                                {building}
-                              </Text>
-                            </TouchableOpacity>
-                          ))
-                        )}
-                      </View>
-                    )}
-                  </View>
-                );
-              }
-
-              if (cat.kind === 'floor') {
-                const floorBodyShown = isCatBodyShown(cat);
-                return (
-                  <View key={cat.id} style={styles.sectionBlock}>
-                    <View style={styles.fieldLabelRow}>
-                      <Text style={styles.fieldLabelInline}>{cat.title || '樓層'}</Text>
-                      <View style={styles.titleRightActions}>
-                        {floorBodyShown && (
-                          <TouchableOpacity
-                            style={[
-                              styles.titleWriteBtn,
-                              !floorWritePhrase && styles.titleWriteBtnDisabled,
-                            ]}
-                            onPress={handleWriteFloor}
-                            disabled={!floorWritePhrase}
-                          >
-                            <Text style={styles.titleWriteBtnText}>寫入</Text>
-                          </TouchableOpacity>
-                        )}
-                        <TouchableOpacity
-                          style={styles.sectionEyeBtn}
-                          onPress={() => toggleCategoryBody(cat.id)}
-                          accessibilityLabel={floorBodyShown ? '收合樓層控件' : '展開樓層控件'}
-                        >
-                          <Ionicons
-                            name={floorBodyShown ? 'eye-outline' : 'eye-off-outline'}
-                            size={20}
-                            color={floorBodyShown ? AppTheme.accentSoft : AppTheme.textDim}
-                          />
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                    {floorBodyShown && (
-                      <>
-                        <View style={styles.codeModeRow}>
-                          <TouchableOpacity
-                            style={[
-                              styles.codeModeChip,
-                              floorRangeMode === 'single' && styles.codeModeChipActive,
-                            ]}
-                            onPress={() => setFloorRangeModeSafe('single')}
-                          >
-                            <Text
-                              style={[
-                                styles.codeModeChipText,
-                                floorRangeMode === 'single' && styles.codeModeChipTextActive,
-                              ]}
-                            >
-                              單號
-                            </Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={[
-                              styles.codeModeChip,
-                              floorRangeMode === 'range' && styles.codeModeChipActive,
-                            ]}
-                            onPress={() => setFloorRangeModeSafe('range')}
-                          >
-                            <Text
-                              style={[
-                                styles.codeModeChipText,
-                                floorRangeMode === 'range' && styles.codeModeChipTextActive,
-                              ]}
-                            >
-                              區間
-                            </Text>
-                          </TouchableOpacity>
-                        </View>
-                        <CodeStepper
-                          label={floorRangeMode === 'single' ? '樓' : '起'}
-                          value={floorStartNum}
-                          min={1}
-                          max={FLOOR_MAX}
-                          formatDisplay={(n) => `${clampNum(n, 1, FLOOR_MAX)}F`}
-                          onDelta={(delta) =>
-                            setFloorStartOnly(clampNum(floorStartNum + delta, 1, FLOOR_MAX))
-                          }
-                          onCommit={setFloorStartOnly}
-                        />
-                        {floorRangeMode === 'range' && (
-                          <CodeStepper
-                            label="迄"
-                            value={floorEndNum}
-                            min={1}
-                            max={FLOOR_MAX}
-                            formatDisplay={(n) => `${clampNum(n, 1, FLOOR_MAX)}F`}
-                            onDelta={(delta) =>
-                              setFloorEndOnly(clampNum(floorEndNum + delta, 1, FLOOR_MAX))
-                            }
-                            onCommit={setFloorEndOnly}
-                          />
-                        )}
-                      </>
-                    )}
-                  </View>
-                );
-              }
-
-              if (cat.kind === 'materialCode') {
-                return (
-                  <View key={cat.id} style={styles.sectionBlock}>
-                    <View style={styles.fieldLabelRow}>
-                      <Text style={styles.fieldLabelInline}>{cat.title || '材料編號'}</Text>
-                      <View style={styles.titleRightActions}>
-                        {isCatBodyShown(cat) && (
-                          <TouchableOpacity
-                            style={[
-                              styles.titleWriteBtn,
-                              !materialCodePreview && styles.titleWriteBtnDisabled,
-                            ]}
-                            onPress={handleWriteMaterialCode}
-                            disabled={!materialCodePreview}
-                          >
-                            <Text style={styles.titleWriteBtnText}>寫入</Text>
-                          </TouchableOpacity>
-                        )}
-                        <TouchableOpacity
-                          style={styles.sectionEyeBtn}
-                          onPress={() => toggleCategoryBody(cat.id)}
-                          accessibilityLabel={isCatBodyShown(cat) ? '收合材料編號' : '展開材料編號'}
-                        >
-                          <Ionicons
-                            name={isCatBodyShown(cat) ? 'eye-outline' : 'eye-off-outline'}
-                            size={20}
-                            color={isCatBodyShown(cat) ? AppTheme.accentSoft : AppTheme.textDim}
-                          />
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                    {isCatBodyShown(cat) && (
-                      <>
-                        <View style={styles.codeKindRow}>
-                          {(['embed', 'secondary', 'unit'] as MaterialCodeKind[]).map((k) => {
-                            const active = codeKind === k;
-                            return (
-                              <TouchableOpacity
-                                key={k}
-                                style={[styles.codeKindChip, active && styles.codeKindChipActive]}
-                                onPress={() => setCodeKind(k)}
-                              >
-                                <Text style={[styles.codeKindChipText, active && styles.codeKindChipTextActive]}>
-                                  {MATERIAL_CODE_META[k].label}
-                                </Text>
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </View>
-                        <View style={styles.codeModeRow}>
-                          <TouchableOpacity
-                            style={[styles.codeModeChip, codeRangeMode === 'single' && styles.codeModeChipActive]}
-                            onPress={() => setCodeRangeModeSafe('single')}
-                          >
-                            <Text style={[styles.codeModeChipText, codeRangeMode === 'single' && styles.codeModeChipTextActive]}>
-                              單號
-                            </Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={[styles.codeModeChip, codeRangeMode === 'range' && styles.codeModeChipActive]}
-                            onPress={() => setCodeRangeModeSafe('range')}
-                          >
-                            <Text style={[styles.codeModeChipText, codeRangeMode === 'range' && styles.codeModeChipTextActive]}>
-                              區間
-                            </Text>
-                          </TouchableOpacity>
-                        </View>
-
-                        {(codeKind === 'embed' || codeKind === 'secondary') && (
-                          <View style={styles.codeControls}>
-                            <CodeStepper
-                              label={codeRangeMode === 'single' ? '編號' : '起'}
-                              value={mlStart}
-                              min={1}
-                              max={MATERIAL_CODE_META[codeKind].max}
-                              formatDisplay={(n) =>
-                                `${MATERIAL_CODE_META[codeKind].prefix}${pad3(clampNum(n, 1, 144))}`
-                              }
-                              onDelta={nudgeMlStart}
-                              onCommit={setMlStartSafe}
-                            />
-                            {codeRangeMode === 'range' && (
-                              <CodeStepper
-                                label="迄"
-                                value={mlEnd}
-                                min={1}
-                                max={MATERIAL_CODE_META[codeKind].max}
-                                formatDisplay={(n) =>
-                                  `${MATERIAL_CODE_META[codeKind].prefix}${pad3(clampNum(n, 1, 144))}`
-                                }
-                                onDelta={nudgeMlEnd}
-                                onCommit={(v) => setMlEnd(clampNum(v, 1, MATERIAL_CODE_META[codeKind].max))}
-                              />
-                            )}
-                          </View>
-                        )}
-
-                        {codeKind === 'unit' && (
-                          <View style={styles.codeControls}>
-                            <View style={styles.unitDirRow}>
-                              {UNIT_DIRS.map((d) => {
-                                const active = unitDir === d;
-                                return (
-                                  <TouchableOpacity
-                                    key={d}
-                                    style={[styles.unitDirChip, active && styles.unitDirChipActive]}
-                                    onPress={() => setUnitDir(d)}
-                                  >
-                                    <Text style={[styles.unitDirChipText, active && styles.unitDirChipTextActive]}>
-                                      {UNIT_DIR_LABEL[d]}
-                                    </Text>
-                                  </TouchableOpacity>
-                                );
-                              })}
-                            </View>
-                            <CodeStepper
-                              label={codeRangeMode === 'single' ? '序號' : '起'}
-                              value={clampNum(unitStart, 1, UNIT_SEQ_MAX)}
-                              min={1}
-                              max={UNIT_SEQ_MAX}
-                              formatDisplay={(n) => pad2(clampNum(n, 1, UNIT_SEQ_MAX))}
-                              onDelta={nudgeUnitStart}
-                              onCommit={setUnitStartSafe}
-                            />
-                            {codeRangeMode === 'range' && (
-                              <CodeStepper
-                                label="迄"
-                                value={clampNum(unitEnd, 1, UNIT_SEQ_MAX)}
-                                min={1}
-                                max={UNIT_SEQ_MAX}
-                                formatDisplay={(n) => pad2(clampNum(n, 1, UNIT_SEQ_MAX))}
-                                onDelta={nudgeUnitEnd}
-                                onCommit={(v) => setUnitEnd(clampNum(v, 1, UNIT_SEQ_MAX))}
-                              />
-                            )}
-                            {!floorNumber && (
-                              <Text style={styles.floorHint}>單元編號需先設定樓層</Text>
-                            )}
-                          </View>
-                        )}
-
-                        {cat.items.length > 0 && (
-                          <View style={[styles.chipRow, { marginTop: 12 }]}>
-                            {cat.items.map((item: string) => (
-                              <TouchableOpacity
-                                key={`${cat.id}_${item}`}
-                                style={[styles.presetButton, cat.color ? { borderColor: cat.color } : null]}
-                                onPress={() => appendToFloorWorkItem(item)}
-                              >
-                                <Text style={styles.presetButtonText}>{item}</Text>
-                              </TouchableOpacity>
-                            ))}
-                          </View>
-                        )}
-                      </>
-                    )}
-                  </View>
-                );
-              }
-
-              const embedPrefix =
-                cat.role === 'mjType' || cat.id === 'mjType'
-                  ? ('MJ' as const)
-                  : cat.role === 'pmjType' || cat.id === 'pmjType'
-                    ? ('PMJ' as const)
-                    : null;
-
-              if (embedPrefix) {
-                const codes = embedPrefix === 'MJ' ? mjCodes : pmjCodes;
-                const custom = embedPrefix === 'MJ' ? customMjCode : customPmjCode;
-                const setCustom = embedPrefix === 'MJ' ? setCustomMjCode : setCustomPmjCode;
-                const bodyShown = isCatBodyShown(cat);
-                return (
-                  <View key={cat.id} style={styles.sectionBlock}>
-                    <View style={styles.fieldLabelRow}>
-                      <Text style={styles.fieldLabelInline}>{cat.title}</Text>
-                      <TouchableOpacity
-                        style={styles.sectionEyeBtn}
-                        onPress={() => toggleCategoryBody(cat.id)}
-                        accessibilityLabel={bodyShown ? `收合${cat.title}` : `展開${cat.title}`}
-                      >
-                        <Ionicons
-                          name={bodyShown ? 'eye-outline' : 'eye-off-outline'}
-                          size={20}
-                          color={bodyShown ? AppTheme.accentSoft : AppTheme.textDim}
-                        />
-                      </TouchableOpacity>
-                    </View>
-                    {bodyShown && (
-                      <>
-                        <View style={styles.embedCustomRow}>
-                          <Text style={styles.embedPrefixBadge}>{embedPrefix}-</Text>
-                          <TextInput
-                            style={styles.embedCustomInput}
-                            value={custom}
-                            onChangeText={setCustom}
-                            placeholder="代碼，如 80A"
-                            placeholderTextColor={AppTheme.textDim}
-                            autoCapitalize="characters"
-                            autoCorrect={false}
-                          />
-                          <TouchableOpacity
-                            style={[styles.titleWriteBtn, !custom.trim() && styles.titleWriteBtnDisabled]}
-                            onPress={() => {
-                              if (!custom.trim()) return;
-                              appendPhraseToWorkItem(formatEmbedType(embedPrefix, custom));
-                              setCustom('');
-                            }}
-                            disabled={!custom.trim()}
-                          >
-                            <Text style={styles.titleWriteBtnText}>寫入</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={[styles.embedAddBtn, !custom.trim() && styles.titleWriteBtnDisabled]}
-                            onPress={() => handleAddEmbedCode(embedPrefix, custom, () => setCustom(''))}
-                            disabled={!custom.trim()}
-                          >
-                            <Text style={styles.titleWriteBtnText}>加入</Text>
-                          </TouchableOpacity>
-                        </View>
-                        <View style={styles.chipRow}>
-                          {codes.map((code) => {
-                            const full = formatEmbedType(embedPrefix, code);
-                            return (
-                              <TouchableOpacity
-                                key={`${embedPrefix}_${code}`}
-                                style={styles.presetButton}
-                                onPress={() => appendPhraseToWorkItem(full)}
-                                onLongPress={() => handleRemoveEmbedCode(embedPrefix, code)}
-                                delayLongPress={420}
-                              >
-                                <Text style={styles.presetButtonText}>{full}</Text>
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </View>
-                        <Text style={styles.floorHint}>點選寫入 · 「加入」會存進此清單 · 長按可移除</Text>
-                      </>
-                    )}
-                  </View>
-                );
-              }
-
-              if (cat.kind === 'preset') {
-                const bodyShown = isCatBodyShown(cat);
-                return (
-                  <View key={cat.id} style={styles.tagCategoryBlock}>
-                    <View style={styles.fieldLabelRow}>
-                      <Text style={styles.fieldLabelInline}>{cat.title}</Text>
-                      <TouchableOpacity
-                        style={styles.sectionEyeBtn}
-                        onPress={() => toggleCategoryBody(cat.id)}
-                        accessibilityLabel={bodyShown ? `收合${cat.title}` : `展開${cat.title}`}
-                      >
-                        <Ionicons
-                          name={bodyShown ? 'eye-outline' : 'eye-off-outline'}
-                          size={20}
-                          color={bodyShown ? AppTheme.accentSoft : AppTheme.textDim}
-                        />
-                      </TouchableOpacity>
-                    </View>
-                    {bodyShown && <SitePresetItemChoices category={cat} onAppend={appendToFloorWorkItem} />}
-                  </View>
-                );
-              }
-
-              return null;
-            })}
+            {presetEdit.listHint}
+            {presetShownCategories.map((cat, index) => presetCard(cat, index))}
 
             {/* 與快速輸入一致：MJ / PMJ 各自可寫入、加入，長按既有代碼可移除。 */}
             {(
@@ -2450,67 +2370,12 @@ export default function DailyReportScreen() {
                 </View>
               );
             })}
-            <View style={styles.sectionBlock}>
-              <View style={styles.fieldLabelRow}>
-                <Text style={styles.fieldLabelInline}>完成進度</Text>
-                <View style={styles.titleRightActions}>
-                  {progressBodyShown && (
-                    <TouchableOpacity
-                      style={styles.titleWriteBtn}
-                      onPress={() => {
-                        const percentage = Math.round((progressNum / progressTotal) * 100);
-                        appendPhraseToWorkItem(
-                          `${progressNum}/${progressTotal}完成${percentage}%`
-                        );
-                      }}
-                    >
-                      <Text style={styles.titleWriteBtnText}>寫入</Text>
-                    </TouchableOpacity>
-                  )}
-                  <TouchableOpacity
-                    style={styles.sectionEyeBtn}
-                    onPress={() => setProgressBodyShown((shown) => !shown)}
-                    accessibilityLabel={progressBodyShown ? '收合完成進度' : '展開完成進度'}
-                  >
-                    <Ionicons
-                      name={progressBodyShown ? 'eye-outline' : 'eye-off-outline'}
-                      size={20}
-                      color={progressBodyShown ? AppTheme.accentSoft : AppTheme.textDim}
-                    />
-                  </TouchableOpacity>
-                </View>
-              </View>
-              {progressBodyShown && (
-                <View style={styles.progressControls}>
-                  <CodeStepper
-                    label="數量"
-                    value={progressNum}
-                    min={1}
-                    max={152}
-                    formatDisplay={(value) => value.toString()}
-                    onDelta={(delta) =>
-                      setProgressNum((value) => clampNum(value + delta, 1, 152))
-                    }
-                    onCommit={(value) => setProgressNum(clampNum(value, 1, 152))}
-                  />
-                  <CodeStepper
-                    label="總數"
-                    value={progressTotal}
-                    min={1}
-                    max={152}
-                    formatDisplay={(value) => value.toString()}
-                    onDelta={(delta) =>
-                      setProgressTotal((value) => clampNum(value + delta, 1, 152))
-                    }
-                    onCommit={(value) => setProgressTotal(clampNum(value, 1, 152))}
-                  />
-                </View>
-              )}
-            </View>
+            {presetEdit.newCategoryRow}
+            <View style={{ height: 16 }} />
 
           </View>
 
-          </ScrollView>
+          </Reanimated.ScrollView>
 
         {/* 底部固定輸入列：操作按鈕 + 輸入區 */}
         <View style={[styles.bottomDockedContainer, { paddingBottom: dockPadding }]}>
@@ -2779,7 +2644,6 @@ const styles = StyleSheet.create({
   flowBlock: {
     paddingTop: 4,
   },
-  tagCategoryBlock: { ...siteOptionGroup },
   fieldLabel: {
     fontSize: 14,
     fontWeight: '700',
@@ -2949,11 +2813,12 @@ const styles = StyleSheet.create({
   codeWriteBtnText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
   /** 標題列右側寫入：尺寸對齊 -10 小按鈕 */
   titleWriteBtn: {
-    // 次要按鈕（寫入／加入）：深灰底＋灰框＋黃字
+    // 次要按鈕（寫入／加入）：深灰底＋灰框＋黃字（和快速輸入一樣大小）
     backgroundColor: AppTheme.card,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
+    paddingHorizontal: 10,
+    minHeight: 34,
+    justifyContent: 'center',
+    borderRadius: 8,
     ...siteOptionBorder,
   },
   titleWriteBtnDisabled: { opacity: 0.45 },
@@ -3449,11 +3314,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: AppTheme.text,
     flex: 1,
-  },
-  titleRightActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
   },
   sectionEyeBtn: {
     paddingHorizontal: 6,
