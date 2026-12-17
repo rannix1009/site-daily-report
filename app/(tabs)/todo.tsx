@@ -54,6 +54,7 @@ import {
   sortCategories,
   type SitePresetCategory,
 } from '@/lib/sitePresets';
+import { appendFastInputPiece, loadTodoFastInputSpace, saveTodoFastInputSpace } from '@/lib/todoFastInput';
 import { formatYearMonthDay } from '@/lib/dateUtils';
 import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
@@ -817,6 +818,8 @@ export default function TodoScreen() {
   const [showFastInputModal, setShowFastInputModal] = useState(false);
   const [fastInputTarget, setFastInputTarget] = useState<TodoFastInputTarget>('todo');
   const [fastInputHistory, setFastInputHistory] = useState<string[]>([]);
+  /** 快速輸入：選項之間要不要自動加空格（預設開） */
+  const [fastInputSpaced, setFastInputSpaced] = useState(true);
   const [fastInputCategories, setFastInputCategories] = useState<SitePresetCategory[]>([]);
 
   // ====== 新增：接收 AI 總機傳來的參數 ======
@@ -1237,8 +1240,16 @@ export default function TodoScreen() {
   };
 
   const appendFastInputText = (value: string) => {
-    const nextValue = fastInputValue ? `${fastInputValue} ${value}` : value;
-    updateFastInputValue(nextValue);
+    updateFastInputValue(appendFastInputPiece(fastInputValue, value, fastInputSpaced));
+  };
+
+  useEffect(() => {
+    loadTodoFastInputSpace().then(setFastInputSpaced).catch(() => {});
+  }, []);
+
+  const changeFastInputSpaced = (spaced: boolean) => {
+    setFastInputSpaced(spaced);
+    saveTodoFastInputSpace(spaced).catch((error) => console.log('儲存快速輸入空格設定失敗', error));
   };
 
   const undoFastInput = () => {
@@ -1980,6 +1991,7 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
         onChange={updateFastInputValue}
         onUndo={undoFastInput}
         onClose={() => setShowFastInputModal(false)}
+        spacing={{ value: fastInputSpaced, onChange: changeFastInputSpaced }}
       >
         <FastInputPanel
           siteCategories={fastInputCategories}
