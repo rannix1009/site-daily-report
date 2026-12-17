@@ -1,0 +1,375 @@
+/*
+ * PDF 工具的背景引擎（在看不見的 WebView 裡執行）
+ * - pdf.js：讀取 PDF、把頁面畫成圖片（縮圖、預覽、標註底圖）
+ * - pdf-lib：合併、分割、刪除頁面後輸出新的 PDF
+ * - 標註只會蓋一層透明圖在頁面上面，原本的內容不會被修改
+ */
+(() => {
+  'use strict';
+  const assets = window.pdfToolsAssets;
+  const chunk = 192 * 1024;
+  const docs = new Map();
+  const idleReaders = [];
+  let resources, workerUrl, writerReady;
+  const FONT = '-apple-system, "PingFang TC", "Heiti TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+
+  const moduleUrl = source => URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+  function toBytes(base64) {
+    if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(base64);
+    const binary = atob(base64), array = new Uint8Array(binary.length);
+    for (let i = 0; i < array.length; i++) array[i] = binary.charCodeAt(i);
+    return array;
+  }
+  function toBase64(bytes) {
+    if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(text);
+  }
+  function resource(group, name) {
+    resources ||= JSON.parse(assets.resources);
+    const value = resources[group]?.[name];
+    if (typeof value !== 'string') throw new Error('找不到 PDF 的字型或顯示資源。');
+    return toBytes(value);
+  }
+  /* PDF.js 5.4 的同一份程式不能同時開兩個文件，所以每個檔案各用一份 */
+  async function reader() {
+    if (idleReaders.length) return idleReaders.pop();
+    const url = moduleUrl(assets.renderer);
+    try {
+      const runtime = await import(url);
+      workerUrl ||= moduleUrl(assets.worker);
+      runtime.GlobalWorkerOptions.workerSrc = workerUrl;
+      return runtime;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  function writer() {
+    writerReady ||= new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = moduleUrl(assets.writer);
+      script.onload = () => { URL.revokeObjectURL(script.src); resolve(window.PDFLib); };
+      script.onerror = () => { URL.revokeObjectURL(script.src); writerReady = null; reject(new Error('無法載入 PDF 輸出工具。')); };
+      document.head.append(script);
+    });
+    return writerReady;
+  }
+  function surface(width, height) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width));
+    canvas.height = Math.max(1, Math.round(height));
+    if (!canvas.getContext('2d')) throw new Error('手機記憶體不足，請關掉其他 App 後再試一次。');
+    return canvas;
+  }
+  function release(canvas) {
+    if (canvas) { canvas.width = 0; canvas.height = 0; }
+  }
+  /** 找 /Encrypt：只有找到時才用 pdf-lib 確認，避免每個檔案都多讀一次 */
+  function mentionsEncrypt(bytes) {
+    const word = [47, 69, 110, 99, 114, 121, 112, 116];
+    outer: for (let i = 0; i <= bytes.length - word.length; i++) {
+      if (bytes[i] !== 47) continue;
+      for (let j = 1; j < word.length; j++) if (bytes[i + j] !== word[j]) continue outer;
+      return true;
+    }
+    return false;
+  }
+  async function editable(doc) {
+    if (!doc.source) {
+      const PDFLib = await writer();
+      const source = await PDFLib.PDFDocument.load(doc.bytes, { ignoreEncryption: true, updateMetadata: false });
+      if (source.isEncrypted) throw new Error('「' + doc.name + '」有加密保護（禁止修改），只能預覽，不能合併、分割或匯出。');
+      doc.source = source;
+    }
+    return doc.source;
+  }
+
+  async function close({ key }) {
+    const doc = docs.get(key);
+    if (!doc) return null;
+    docs.delete(key);
+    try { await doc.task.destroy(); } catch { /* 已經關閉 */ }
+    idleReaders.push(doc.lib);
+    return null;
+  }
+
+  async function open({ key, name, data }) {
+    await close({ key });
+    const bytes = toBytes(data);
+    if (bytes.length < 5 || String.fromCharCode(...bytes.subarray(0, 5)) !== '%PDF-') {
+      let head = '';
+      for (let i = 0; i < Math.min(bytes.length, 1024); i++) head += String.fromCharCode(bytes[i]);
+      if (!head.includes('%PDF-')) throw new Error('「' + name + '」不是 PDF 檔。');
+    }
+    const lib = await reader();
+    const task = lib.getDocument({
+      data: bytes.slice(), isEvalSupported: false, useWorkerFetch: false, useSystemFonts: true,
+      CMapReaderFactory: class { async fetch({ name: file }) { return { cMapData: resource('cmaps', file + '.bcmap'), isCompressed: true }; } },
+      StandardFontDataFactory: class { async fetch({ filename }) { return resource('standard_fonts', filename); } },
+      WasmFactory: class { async fetch({ filename }) { return resource('wasm', filename); } },
+    });
+    let pdf;
+    try {
+      pdf = await task.promise;
+    } catch (error) {
+      try { await task.destroy(); } catch { /* 已經關閉 */ }
+      idleReaders.push(lib);
+      throw new Error(error?.name === 'PasswordException'
+        ? '「' + name + '」有設定開啟密碼，請先解除密碼再開啟。'
+        : '無法開啟「' + name + '」，請確認檔案完整。');
+    }
+    const doc = { key, name, bytes, pdf, task, lib, source: null };
+    docs.set(key, doc);
+    try {
+      if (mentionsEncrypt(bytes)) await editable(doc);
+      const pages = [];
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const view = page.getViewport({ scale: 1 });
+        pages.push([Math.round(view.width * 100) / 100, Math.round(view.height * 100) / 100]);
+        page.cleanup();
+      }
+      return { pages };
+    } catch (error) {
+      await close({ key });
+      throw error;
+    }
+  }
+
+  async function render({ key, page, width, max, quality }) {
+    const doc = docs.get(key);
+    if (!doc) throw new Error('檔案已經關閉，請重新開啟。');
+    const pdfPage = await doc.pdf.getPage(page);
+    const base = pdfPage.getViewport({ scale: 1 });
+    const scale = max ? max / Math.max(base.width, base.height) : width / base.width;
+    const viewport = pdfPage.getViewport({ scale });
+    const canvas = surface(viewport.width, viewport.height);
+    try {
+      // intent: 'print'：不等畫面更新（看不見的背景網頁不會更新畫面，用 display 會一直卡住）
+      await pdfPage.render({ canvas, viewport, background: 'white', intent: 'print' }).promise;
+      const url = canvas.toDataURL('image/jpeg', quality || 0.8);
+      return { data: url.slice(url.indexOf(',') + 1), w: canvas.width, h: canvas.height };
+    } finally {
+      release(canvas);
+      pdfPage.cleanup();
+    }
+  }
+
+  /* ---------- 標註：照「編輯相片」的畫法畫在透明圖上 ---------- */
+  function roundRect(ctx, x, y, w, h, r) {
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function dash(ctx, style, stroke) {
+    if (style === 'dashed') ctx.setLineDash([stroke * 3.2, stroke * 2.8]);
+    else if (style === 'dotted') { ctx.lineCap = 'round'; ctx.setLineDash([0.001, stroke * 2.6]); }
+  }
+  function line(ctx, a, b) {
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+  function wrap(ctx, text, width) {
+    const lines = [];
+    for (const paragraph of String(text).split('\n')) {
+      const tokens = paragraph.match(/[A-Za-z0-9.,:;!?'"()\-/%#@&+_~]+|\s+|[\s\S]/gu) || [''];
+      let current = '';
+      for (const token of tokens) {
+        const next = current + token;
+        if (!current || ctx.measureText(next).width <= width) { current = next; continue; }
+        if (current.trim()) lines.push(current.trimEnd());
+        current = /^\s+$/.test(token) ? '' : token;
+        while (current.length > 1 && ctx.measureText(current).width > width) {
+          let cut = current.length - 1;
+          while (cut > 1 && ctx.measureText(current.slice(0, cut)).width > width) cut--;
+          lines.push(current.slice(0, cut));
+          current = current.slice(cut);
+        }
+      }
+      lines.push(current.trimEnd());
+    }
+    return lines;
+  }
+  function drawMark(ctx, mark, W, H, k) {
+    const at = point => ({ x: point.x * W, y: point.y * H });
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = ctx.fillStyle = mark.color;
+    if (mark.kind === 'brush') {
+      const points = (mark.points || []).map(at);
+      if (!points.length) return;
+      const stroke = Math.max(1, mark.width * W);
+      ctx.globalAlpha = mark.marker ? 0.4 : 1;
+      ctx.lineWidth = stroke;
+      if (points.length === 1) {
+        ctx.beginPath();
+        ctx.arc(points[0].x, points[0].y, stroke / 2, 0, Math.PI * 2);
+        ctx.fill();
+        return;
+      }
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
+      ctx.stroke();
+      return;
+    }
+    if (mark.kind === 'arrow') {
+      const a = at(mark.a), b = at(mark.b), stroke = Math.max(1, mark.width * W);
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 0.05) return;
+      ctx.lineWidth = stroke;
+      ctx.save();
+      dash(ctx, mark.border, stroke);
+      line(ctx, a, b);
+      ctx.restore();
+      const angle = Math.atan2(b.y - a.y, b.x - a.x), head = Math.max(12 * k, stroke * 4);
+      for (const turn of [Math.PI * 0.82, -Math.PI * 0.82]) {
+        line(ctx, b, { x: b.x + Math.cos(angle + turn) * head, y: b.y + Math.sin(angle + turn) * head });
+      }
+      return;
+    }
+    if (mark.kind === 'rect' || mark.kind === 'circle') {
+      const a = at(mark.a), b = at(mark.b), stroke = Math.max(1, mark.width * W);
+      const left = Math.min(a.x, b.x), top = Math.min(a.y, b.y);
+      const w = Math.max(1, Math.abs(b.x - a.x)), h = Math.max(1, Math.abs(b.y - a.y));
+      const radius = mark.kind === 'circle' ? Math.min(w, h) / 2 : 2 * k;
+      if (mark.border === 'none') {
+        ctx.globalAlpha = 0.32;
+        roundRect(ctx, left, top, w, h, radius);
+        ctx.fill();
+        return;
+      }
+      const width = Math.min(stroke, w, h), inset = width / 2;
+      ctx.lineWidth = width;
+      dash(ctx, mark.border, width);
+      roundRect(ctx, left + inset, top + inset, w - width, h - width, radius - inset);
+      ctx.stroke();
+      return;
+    }
+    if (mark.kind === 'text') {
+      const p = at(mark.at), size = Math.max(1, mark.fontSize * H), frame = mark.border || 'none';
+      const pad = frame === 'none' ? 0 : size * 0.18, border = frame === 'none' ? 0 : Math.max(k, size * 0.07);
+      ctx.font = (mark.bold === false ? '400 ' : '700 ') + size + 'px ' + FONT;
+      const lines = wrap(ctx, mark.text || '', Math.max(size, W * 0.85 - 2 * (pad + border)));
+      const lineHeight = size * 1.25;
+      const textWidth = Math.max(0, ...lines.map(text => ctx.measureText(text).width));
+      if (border) {
+        ctx.save();
+        ctx.lineWidth = border;
+        dash(ctx, frame, border);
+        roundRect(ctx, p.x + border / 2, p.y + border / 2, textWidth + 2 * pad + border,
+          lines.length * lineHeight + 2 * pad + border, 4 * k);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.textBaseline = 'middle';
+      if (mark.shadow !== false) {
+        ctx.shadowColor = 'rgba(0,0,0,0.65)';
+        ctx.shadowOffsetY = k;
+        ctx.shadowBlur = 3 * k;
+      }
+      lines.forEach((text, i) => ctx.fillText(text, p.x + border + pad, p.y + border + pad + lineHeight * (i + 0.5)));
+    }
+  }
+  /** 把標註畫成透明 PNG，蓋在頁面上（頁面本身有旋轉時，圖也跟著轉回去） */
+  async function overlay(out, page, marks, base) {
+    const rotation = ((page.getRotation().angle % 360) + 360) % 360;
+    const box = page.getCropBox();
+    const turned = rotation === 90 || rotation === 270;
+    const viewW = turned ? box.height : box.width, viewH = turned ? box.width : box.height;
+    const scale = Math.min(4, 2000 / Math.max(viewW, viewH));
+    const visual = surface(viewW * scale, viewH * scale);
+    let target = visual;
+    try {
+      const ctx = visual.getContext('2d');
+      const k = visual.width / Math.max(1, base?.w || visual.width);
+      for (const mark of marks) {
+        ctx.save();
+        try { drawMark(ctx, mark, visual.width, visual.height, k); } finally { ctx.restore(); }
+      }
+      if (rotation) {
+        const w = turned ? visual.height : visual.width, h = turned ? visual.width : visual.height;
+        target = surface(w, h);
+        const turn = target.getContext('2d');
+        if (rotation === 90) turn.setTransform(0, -1, 1, 0, 0, h);
+        else if (rotation === 180) turn.setTransform(-1, 0, 0, -1, w, h);
+        else turn.setTransform(0, 1, -1, 0, w, 0);
+        turn.drawImage(visual, 0, 0);
+      }
+      const png = await out.embedPng(target.toDataURL('image/png'));
+      page.drawImage(png, { x: box.x, y: box.y, width: box.width, height: box.height });
+    } finally {
+      if (target !== visual) release(target);
+      release(visual);
+    }
+  }
+
+  async function build({ pages }) {
+    if (!Array.isArray(pages) || !pages.length) throw new Error('沒有可以輸出的頁面。');
+    const PDFLib = await writer();
+    const out = await PDFLib.PDFDocument.create();
+    const wanted = new Map();
+    for (const item of pages) {
+      const doc = docs.get(item.key);
+      if (!doc) throw new Error('檔案已經關閉，請重新開啟。');
+      if (!wanted.has(item.key)) wanted.set(item.key, { doc, indices: [] });
+      wanted.get(item.key).indices.push(item.page - 1);
+    }
+    const copied = new Map();
+    for (const [key, { doc, indices }] of wanted) {
+      const source = await editable(doc);
+      const unique = [...new Set(indices)];
+      const list = await out.copyPages(source, unique);
+      unique.forEach((index, i) => copied.set(key + '#' + index, list[i]));
+    }
+    for (const item of pages) {
+      const page = out.addPage(copied.get(item.key + '#' + (item.page - 1)));
+      if (Array.isArray(item.marks) && item.marks.length) await overlay(out, page, item.marks, item.base);
+    }
+    out.setProducer('工地管理 PDF 工具');
+    out.setCreator('工地管理');
+    const bytes = await out.save({ useObjectStreams: true });
+    return { data: toBase64(bytes), size: bytes.length };
+  }
+
+  const actions = { open, close, render, build };
+
+  /* ---------- 和 App 之間傳訊息（太大的資料切成小塊） ---------- */
+  function send(text) {
+    if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(text);
+    else parent.postMessage({ pdfToolsOut: text }, '*');
+  }
+  function reply(id, payload) {
+    const json = JSON.stringify(payload);
+    const total = Math.max(1, Math.ceil(json.length / chunk));
+    for (let index = 0; index < total; index++) {
+      send(JSON.stringify({ id, index, total, body: json.slice(index * chunk, (index + 1) * chunk) }));
+    }
+  }
+  const incoming = new Map();
+  window.pdfToolsIn = part => {
+    if (!part || typeof part.id !== 'string' || !(part.total >= 1) || !(part.index >= 0) || part.index >= part.total) return;
+    const transfer = incoming.get(part.id) || { count: 0, parts: new Array(part.total) };
+    if (transfer.parts[part.index] !== undefined) return;
+    transfer.parts[part.index] = part.body;
+    transfer.count++;
+    if (transfer.count < part.total) { incoming.set(part.id, transfer); return; }
+    incoming.delete(part.id);
+    let message;
+    try { message = JSON.parse(transfer.parts.join('')); } catch { reply(part.id, { error: '資料傳送失敗，請再試一次。' }); return; }
+    const action = actions[message.action];
+    Promise.resolve()
+      .then(() => { if (!action) throw new Error('不支援的操作'); return action(message.payload || {}); })
+      .then(value => reply(part.id, { value }),
+        error => reply(part.id, { error: error?.message || '處理失敗，請再試一次。' }));
+  };
+  addEventListener('message', event => {
+    if (event.data && event.data.pdfToolsIn) window.pdfToolsIn(event.data.pdfToolsIn);
+  });
+  send(JSON.stringify({ ready: true }));
+})();

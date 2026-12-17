@@ -508,7 +508,11 @@ type Props = {
   onCancel: () => void;
   onSave: (result: PhotoEditorResult) => void | Promise<void>;
   saveAsCopy?: boolean;
+  /** document：PDF 頁面標註用，不顯示浮水印、時間、裁剪 */
+  mode?: 'photo' | 'document';
 };
+
+const documentHiddenTools: Tool[] = ['watermark', 'time', 'crop'];
 
 export default function PhotoEditorModal({
   visible,
@@ -522,6 +526,7 @@ export default function PhotoEditorModal({
   onCancel,
   onSave,
   saveAsCopy,
+  mode = 'photo',
 }: Props) {
   const insets = useSafeAreaInsets();
   const toolbarPadding = useInputBottomPadding(Math.max(10, insets.bottom));
@@ -1417,7 +1422,7 @@ export default function PhotoEditorModal({
     }
   };
 
-  const tools: { id: Tool; icon: keyof typeof Ionicons.glyphMap; label: string }[] = [
+  const allTools: { id: Tool; icon: keyof typeof Ionicons.glyphMap; label: string }[] = [
     { id: 'select', icon: 'hand-left-outline', label: '移動' },
     { id: 'brush', icon: 'brush', label: '筆刷' },
     { id: 'rect', icon: 'square-outline', label: '矩形' },
@@ -1428,6 +1433,7 @@ export default function PhotoEditorModal({
     { id: 'time', icon: 'time-outline', label: '時間' },
     { id: 'crop', icon: 'crop', label: '裁剪' },
   ];
+  const tools = mode === 'document' ? allTools.filter(item => !documentHiddenTools.includes(item.id)) : allTools;
 
   const selected = tool === 'select' ? annos.find(a => a.id === selectedId) : undefined;
   const editingStamp = selected?.kind === 'watermark' ? selected : null;
@@ -1516,7 +1522,7 @@ export default function PhotoEditorModal({
               <Ionicons name="close" size={24} color={AppTheme.text} />
             </TouchableOpacity>
             <View style={{ alignItems: 'center' }}>
-              <Text style={styles.topTitle}>{textDraft ? '編輯文字' : '編輯照片'}</Text>
+              <Text style={styles.topTitle}>{textDraft ? '編輯文字' : mode === 'document' ? '標註頁面' : '編輯照片'}</Text>
               <Text style={styles.zoomHint}>{viewZoom.toFixed(1)}×{saveAsCopy ? ' · 另存副本' : ''}</Text>
             </View>
             <TouchableOpacity
