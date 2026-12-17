@@ -12,7 +12,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Slider from '@react-native-community/slider';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import * as Clipboard from 'expo-clipboard';
 import {
   requestPhotoLibraryWritePermissionAsync,
   savePhotoToLibraryAsync,
@@ -30,7 +29,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -43,6 +41,7 @@ import {
   useIosBottomInset,
 } from '@/components/ios/IosNavBar';
 import { EntryGrowingTextInput } from '@/components/site/EntryComposerSheet';
+import { InputDock } from '@/components/site/InputDock';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsModal';
 import { TimeSelectField, TimeWheelPickerModal } from '@/components/ui/time-wheel-picker';
@@ -533,6 +532,9 @@ export default function DailyReportScreen() {
   };
   const undoStackRef = useRef<UndoSnapshot[]>([]);
   const [canUndo, setCanUndo] = useState(false);
+  /** 按「復原」退回去的內容，可以按「下一動」再拿回來 */
+  const redoStackRef = useRef<UndoSnapshot[]>([]);
+  const [canRedo, setCanRedo] = useState(false);
   const typingUndoArmedRef = useRef(false);
   const applyingUndoRef = useRef(false);
   const uiStateRef = useRef({
@@ -551,6 +553,11 @@ export default function DailyReportScreen() {
 
   const pushUndo = useCallback(() => {
     if (applyingUndoRef.current) return;
+    // 有新的變更，之前復原掉的內容就不能再「下一動」拿回來
+    if (redoStackRef.current.length > 0) {
+      redoStackRef.current = [];
+      setCanRedo(false);
+    }
     const s = uiStateRef.current;
     const photos = photoItemsRef.current.map((p) => ({ ...p }));
     const last = undoStackRef.current[undoStackRef.current.length - 1];
@@ -578,26 +585,63 @@ export default function DailyReportScreen() {
     setCanUndo(true);
   }, []);
 
+  /** 目前畫面的內容（給復原／下一動互相交換用） */
+  const currentSnapshot = useCallback((): UndoSnapshot => ({
+    ...uiStateRef.current,
+    photos: photoItemsRef.current.map((p) => ({ ...p })),
+  }), []);
+
+  /** 把畫面換成某一步的內容（復原／下一動共用） */
+  const applySnapshot = useCallback((snapshot: UndoSnapshot) => {
+    applyingUndoRef.current = true;
+    typingUndoArmedRef.current = false;
+    setFloorWorkItem(snapshot.floorWorkItem);
+    setCurrentBuilding(snapshot.currentBuilding);
+    setFloorNumber(snapshot.floorNumber);
+    setPhotoItems(snapshot.photos.map((p) => ({ ...p })));
+    photoItemsRef.current = snapshot.photos;
+    // 清掉已不存在照片的浮水印任務
+    setWatermarkJobs((jobs) => jobs.filter((j) => snapshot.photos.some((p) => p.id === j.photoId)));
+    requestAnimationFrame(() => {
+      applyingUndoRef.current = false;
+    });
+  }, []);
+
   const handleUndo = useCallback(() => {
     const stack = undoStackRef.current;
     if (stack.length === 0) return;
     const prev = stack[stack.length - 1];
     undoStackRef.current = stack.slice(0, -1);
     setCanUndo(undoStackRef.current.length > 0);
+    redoStackRef.current = [...redoStackRef.current.slice(-29), currentSnapshot()];
+    setCanRedo(true);
+    applySnapshot(prev);
+  }, [applySnapshot, currentSnapshot]);
 
-    applyingUndoRef.current = true;
+  const handleRedo = useCallback(() => {
+    const stack = redoStackRef.current;
+    if (stack.length === 0) return;
+    const next = stack[stack.length - 1];
+    redoStackRef.current = stack.slice(0, -1);
+    setCanRedo(redoStackRef.current.length > 0);
+    undoStackRef.current = [...undoStackRef.current.slice(-29), currentSnapshot()];
+    setCanUndo(true);
+    applySnapshot(next);
+  }, [applySnapshot, currentSnapshot]);
+
+  /** 換行：工項名稱可以寫好幾行 */
+  const handleNewline = useCallback(() => {
+    pushUndo();
     typingUndoArmedRef.current = false;
-    setFloorWorkItem(prev.floorWorkItem);
-    setCurrentBuilding(prev.currentBuilding);
-    setFloorNumber(prev.floorNumber);
-    setPhotoItems(prev.photos.map((p) => ({ ...p })));
-    photoItemsRef.current = prev.photos;
-    // 清掉已不存在照片的浮水印任務
-    setWatermarkJobs((jobs) => jobs.filter((j) => prev.photos.some((p) => p.id === j.photoId)));
-    requestAnimationFrame(() => {
-      applyingUndoRef.current = false;
-    });
-  }, []);
+    setFloorWorkItem((prev) => `${prev}\n`);
+  }, [pushUndo]);
+
+  /** 貼上：剪貼簿的文字接在工項名稱最後面（照「選項之間加空格」的設定，可以按復原） */
+  const handlePasteText = (text: string) => {
+    pushUndo();
+    typingUndoArmedRef.current = false;
+    setFloorWorkItem((prev) => appendFastInputPiece(prev, text.trim(), workSpaced));
+  };
 
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [stampLayout, setStampLayout] = useState(defaultStampLayout);
@@ -1602,7 +1646,7 @@ export default function DailyReportScreen() {
           uri: await makeImageAttachment(uri, 'report'), width: photo.width, height: photo.height,
         }], { saveToAlbum: false, libraryPhotoId: photo.id, caption: photo.name });
         if (!imported) throw new Error('照片未能加入目前回報，請再試一次。');
-        setLibraryMessage('已加入目前回報。確認內容後即可提出回報。');
+        setLibraryMessage('已加入目前回報。確認內容後按「新增備忘錄」。');
       } catch (error) {
         setLibraryMessage(error instanceof Error ? error.message : '無法加入資料庫照片。');
       } finally {
@@ -1819,22 +1863,6 @@ export default function DailyReportScreen() {
     await AsyncStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(reportsArray));
   };
 
-  const addReportToVoiceMemo = async (report: {
-    reportDate: string;
-    projectName: string;
-    floorWorkItem: string;
-    floorNumber: string;
-    photoItems: { uri: string; text: string }[];
-  }, openAfterSave: boolean) => {
-    try {
-      await addCameraReportToVoiceLogs(report);
-      if (openAfterSave) router.push('/voice_log');
-    } catch (error) {
-      console.log('加入 AI 語音備忘錄失敗', error);
-      Alert.alert('加入失敗', '回報已完成，但暫時無法加入 AI 語音備忘錄，請稍後再試。');
-    }
-  };
-
   const anyProcessing =
     isImportingPhotos || photoItems.some((p) => p.status === 'processing') || watermarkJobs.length > 0;
   const readyCount = photoItems.filter((p) => p.status === 'ready').length;
@@ -1923,7 +1951,7 @@ export default function DailyReportScreen() {
       return;
     }
     if (anyProcessing) {
-      Alert.alert('請稍候', '仍有照片正在合成浮水印，完成後再送出');
+      Alert.alert('請稍候', '仍有照片正在合成浮水印，完成後再新增備忘錄');
       return;
     }
 
@@ -1942,7 +1970,7 @@ export default function DailyReportScreen() {
         processedPhotos.push({ uri: persistedUri, text: item.text });
       }
 
-      setSubmitProgress('儲存回報…');
+      setSubmitProgress('新增備忘錄…');
       const reportData = {
         reportDate,
         projectName,
@@ -1951,7 +1979,13 @@ export default function DailyReportScreen() {
         photoItems: processedPhotos,
         photoUri: processedPhotos.length > 0 ? processedPhotos[0].uri : null,
       };
-      await saveReport(reportData);
+      // 先加進 AI 語音備忘錄；失敗時畫面上的內容都還在，可以再按一次
+      const memo = await addCameraReportToVoiceLogs(reportData);
+      try {
+        await saveReport(reportData);
+      } catch (reportError) {
+        console.log('相機回報紀錄存檔失敗', reportError);
+      }
 
       // 相簿：僅補存「尚未寫入相簿」的成品，避免重複
       if (autoSaveCompositedPhotos && Platform.OS !== 'web') {
@@ -1971,9 +2005,13 @@ export default function DailyReportScreen() {
         }
       }
 
-      // 正式送出成功 → 清除草稿
+      // 備忘錄新增成功 → 清除草稿
       skipNextDraftSaveRef.current = true;
-      await clearCameraReportDraft();
+      try {
+        await clearCameraReportDraft();
+      } catch (draftError) {
+        console.log('清除相機回報草稿失敗', draftError);
+      }
       try {
         await cleanupUnreferencedManagedMediaFiles(
           photoItems.flatMap((photo) => [photo.rawUri, photo.uri]),
@@ -1983,6 +2021,8 @@ export default function DailyReportScreen() {
       }
       undoStackRef.current = [];
       setCanUndo(false);
+      redoStackRef.current = [];
+      setCanRedo(false);
       setPhotoItems([]);
       setWatermarkJobs([]);
       setFloorWorkItem(() => {
@@ -1992,32 +2032,14 @@ export default function DailyReportScreen() {
         }
         return floorText;
       });
-      Alert.alert(
-        '回報完成',
-        '這次回報會加入 AI 語音備忘錄。您可以留在此頁，或立即前往查看。',
-        [
-          {
-            text: '完成',
-            style: 'cancel',
-            onPress: () => {
-              void addReportToVoiceMemo(reportData, false);
-            },
-          },
-          {
-            text: '加入並查看',
-            onPress: () => {
-              void addReportToVoiceMemo(reportData, true);
-            },
-          },
-        ],
-        { cancelable: false },
-      );
+      // 直接打開 AI 語音備忘錄，並標出剛新增的這一筆
+      router.navigate({ pathname: '/voice_log', params: { highlightId: memo.id, memoId: '', fromCalendar: '' } });
       setTimeout(() => {
         skipNextDraftSaveRef.current = false;
       }, 2500);
     } catch (error) {
-      console.log('送出失敗', error);
-      Alert.alert('發生錯誤', '送出失敗，請稍後再試');
+      console.log('新增備忘錄失敗', error);
+      Alert.alert('新增失敗', '沒有新增備忘錄，照片和文字都還在，請稍後再按一次「新增備忘錄」。');
     } finally {
       isBusyRef.current = false;
       setIsSubmitting(false);
@@ -2167,6 +2189,61 @@ export default function DailyReportScreen() {
         defaultCollapsed
       />
 
+      {/* 日期下方：相簿匯入、僅存相簿、新增備忘錄（新增後直接跳到 AI 語音備忘錄） */}
+        <View style={styles.topActionRow}>
+          <TouchableOpacity
+            style={[
+              styles.topActionBtn,
+              { backgroundColor: AppTheme.card },
+              (isSubmitting || isSavingAlbum || isImportingPhotos) && styles.topActionDisabled,
+            ]}
+            onPress={pickFromLibrary}
+            disabled={isSubmitting || isSavingAlbum || isImportingPhotos}
+            accessibilityRole="button"
+            accessibilityLabel="相簿匯入"
+          >
+            {isImportingPhotos ? (
+              <ActivityIndicator size="small" color={AppTheme.accentSoft} style={{ marginRight: 4 }} />
+            ) : (
+              <Ionicons name="images" size={16} color={AppTheme.accentSoft} style={{ marginRight: 4 }} />
+            )}
+            <Text
+              style={[styles.topActionText, { color: AppTheme.accentSoft }]}
+              numberOfLines={1}
+            >
+              {isImportingPhotos ? (importProgress || '準備照片…') : '相簿匯入'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.topActionBtn, { backgroundColor: AppTheme.card },
+              (isSavingAlbum || isSubmitting || isImportingPhotos) && styles.topActionDisabled]}
+            onPress={handleJustSavePhotos}
+            disabled={isSavingAlbum || isSubmitting || isImportingPhotos}
+            accessibilityRole="button"
+            accessibilityLabel="僅存相簿"
+          >
+            <Ionicons name="save-outline" size={16} color={AppTheme.accentSoft} style={{ marginRight: 4 }} />
+            <Text style={[styles.topActionText, { color: AppTheme.accentSoft }]} numberOfLines={1}>
+              {isSavingAlbum ? (submitProgress || '儲存中…') : '僅存相簿'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.topActionBtn, AppStyles.primaryButton, isImportingPhotos && styles.topActionDisabled]}
+            onPress={handleSubmit}
+            disabled={isSubmitting || isImportingPhotos}
+            accessibilityRole="button"
+            accessibilityLabel="新增備忘錄"
+            accessibilityHint="把照片和工項名稱加進 AI 語音備忘錄，然後打開那一頁"
+          >
+            <Ionicons name="add-circle" size={17} color={AppTheme.textOnPrimary} style={{ marginRight: 4 }} />
+            <Text style={[styles.topActionText, AppStyles.primaryButtonText, { fontWeight: '700' }]} numberOfLines={1}>
+              {isSubmitting ? (submitProgress || '處理中…') : '新增備忘錄'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         
         {/* 主流程：基本資訊 → 快速標籤 → 照片 → 送出 */}
@@ -2188,155 +2265,38 @@ export default function DailyReportScreen() {
 
           </Reanimated.ScrollView>
 
-        {/* 底部固定輸入列：操作按鈕 + 輸入區 */}
-        <View style={[styles.bottomDockedContainer, { paddingBottom: dockPadding }]}>
-
-          <View style={styles.dockedActionRow}>
-            <TouchableOpacity
-              style={[
-                styles.dockedActionBtn,
-                { backgroundColor: AppTheme.card },
-                isImportingPhotos && styles.dockedCameraBtnDisabled,
-              ]}
-              onPress={pickFromLibrary}
-              disabled={isSubmitting || isSavingAlbum || isImportingPhotos}
-            >
-              {isImportingPhotos ? (
-                <ActivityIndicator size="small" color={AppTheme.accentSoft} style={{ marginRight: 4 }} />
-              ) : (
-                <Ionicons name="images" size={16} color={AppTheme.accentSoft} style={{ marginRight: 4 }} />
-              )}
-              <Text
-                style={[styles.dockedActionBtnText, { color: AppTheme.accentSoft }]}
-                numberOfLines={1}
-              >
-                {isImportingPhotos ? (importProgress || '準備照片…') : '相簿匯入'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.dockedActionBtn, { backgroundColor: AppTheme.card }]}
-              onPress={handleJustSavePhotos}
-              disabled={isSavingAlbum || isSubmitting || isImportingPhotos}
-            >
-              <Ionicons name="save-outline" size={16} color={AppTheme.accentSoft} style={{ marginRight: 4 }} />
-              <Text style={[styles.dockedActionBtnText, { color: AppTheme.accentSoft }]} numberOfLines={1}>
-                {isSavingAlbum ? (submitProgress || '儲存中…') : '僅存相簿'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.dockedActionBtn, AppStyles.primaryButton]}
-              onPress={handleSubmit}
-              disabled={isSubmitting || isImportingPhotos}
-            >
-              <Ionicons name="paper-plane" size={16} color={AppTheme.textOnPrimary} style={{ marginRight: 4 }} />
-              <Text style={[styles.dockedActionBtnText, AppStyles.primaryButtonText, { fontWeight: '700' }]} numberOfLines={1}>
-                {isSubmitting ? (submitProgress || '處理中…') : '提出回報'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.dockedUtilityRow}>
-            <TouchableOpacity
-              style={[styles.pasteDockBtn, (!floorWorkItem || isSubmitting) && styles.undoDockBtnDisabled]}
-              onPress={async () => {
-                if (floorWorkItem) {
-                  await Clipboard.setStringAsync(floorWorkItem);
-                }
-              }}
-              disabled={isSubmitting || !floorWorkItem}
-              accessibilityLabel="複製"
-            >
-              <Ionicons
-                name="copy-outline"
-                size={20}
-                color={floorWorkItem && !isSubmitting ? AppTheme.accentSoft : AppTheme.textDim}
-              />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.pasteDockBtn}
-              onPress={async () => {
-                const text = await Clipboard.getStringAsync();
-                if (text) {
-                  pushUndo();
-                  setFloorWorkItem((prev) => prev + text);
-                }
-              }}
-              disabled={isSubmitting}
-              accessibilityLabel="貼上"
-            >
-              <Ionicons name="clipboard-outline" size={20} color={AppTheme.accentSoft} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.undoDockBtn, (!canUndo || isSubmitting) && styles.undoDockBtnDisabled]}
-              onPress={handleUndo}
-              disabled={!canUndo || isSubmitting}
-              accessibilityLabel="復原上一步"
-            >
-              <Ionicons
-                name="arrow-undo"
-                size={20}
-                color={canUndo && !isSubmitting ? AppTheme.accentSoft : AppTheme.textDim}
-              />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.dockedCameraBtn,
-                (isSubmitting || isSavingAlbum || isImportingPhotos) && styles.dockedCameraBtnDisabled,
-              ]}
-              onPress={takePhoto}
-              disabled={isSubmitting || isSavingAlbum || isImportingPhotos}
-              accessibilityLabel="相機拍照"
-            >
-              <Ionicons name="camera" size={24} color={AppTheme.accentSoft} style={{ marginLeft: 1 }} />
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.dockedInputRow}>
-            <View style={styles.dockedInputWrapper}>
-              <TextInput
-                style={styles.dockedInput}
-                placeholder="工項名稱..."
-                placeholderTextColor={AppTheme.textDim}
-                value={floorWorkItem}
-                onChangeText={(t) => {
-                  if (!typingUndoArmedRef.current && t !== floorWorkItem) {
-                    pushUndo();
-                    typingUndoArmedRef.current = true;
-                  }
-                  setFloorWorkItem(t);
-                }}
-                onBlur={() => {
-                  typingUndoArmedRef.current = false;
-                }}
-                multiline={false}
-                returnKeyType="done"
-                editable={!isSubmitting}
-                maxLength={500}
-                accessibilityLabel="工項名稱"
-              />
-              {floorWorkItem.length > 0 && (
-                <TouchableOpacity
-                  onPress={() => {
-                    pushUndo();
-                    setFloorWorkItem('');
-                    typingUndoArmedRef.current = false;
-                  }}
-                  disabled={isSubmitting}
-                  hitSlop={8}
-                  style={styles.dockedInputClearButton}
-                  accessibilityLabel="清除工項名稱"
-                >
-                  <Ionicons name="close-circle" size={19} color={AppTheme.textMuted} />
-                </TouchableOpacity>
-              )}
-            </View>
-          </View>
-        </View>
+        {/* 底部輸入列：和「快速輸入」共用同一個元件，最右邊是拍照 */}
+        <InputDock
+          value={floorWorkItem}
+          onChangeText={(t) => {
+            if (!typingUndoArmedRef.current && t !== floorWorkItem) {
+              pushUndo();
+              typingUndoArmedRef.current = true;
+            }
+            setFloorWorkItem(t);
+          }}
+          onClear={() => {
+            typingUndoArmedRef.current = false;
+          }}
+          onBlur={() => {
+            typingUndoArmedRef.current = false;
+          }}
+          placeholder="工項名稱..."
+          inputAccessibilityLabel="工項名稱"
+          maxLength={500}
+          onNewline={handleNewline}
+          onUndo={handleUndo}
+          canUndo={canUndo}
+          onRedo={handleRedo}
+          canRedo={canRedo}
+          onPasteText={handlePasteText}
+          primary={{
+            icon: 'camera', label: '拍照', accessibilityLabel: '相機拍照', onPress: takePhoto,
+            disabled: isSavingAlbum || isImportingPhotos,
+          }}
+          paddingBottom={dockPadding}
+          busy={isSubmitting}
+        />
       </KeyboardAvoidingView>
 
       {timePickerTitle !== null && (
@@ -2886,115 +2846,29 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  bottomDockedContainer: {
-    flexDirection: 'column',
-    paddingHorizontal: AppTheme.layout.screenPadding,
-    paddingTop: 7,
-    gap: 6,
-    backgroundColor: AppTheme.bg,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: AppTheme.border,
-  },
-  dockedActionRow: {
+  topActionRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     gap: 8,
+    paddingHorizontal: AppTheme.layout.screenPadding,
+    paddingTop: 4,
+    paddingBottom: 8,
   },
-  dockedActionBtn: {
+  topActionBtn: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
-    borderRadius: 8,
-    ...siteOptionBorder,
-  },
-  dockedActionBtnText: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  dockedUtilityRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  dockedInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  dockedInputWrapper: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: AppTheme.card,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-    paddingHorizontal: 14,
-    height: 48,
-  },
-  dockedInput: {
-    flex: 1,
-    height: 46,
-    color: AppTheme.accentSoft,
-    fontSize: 16,
-    lineHeight: 21,
-    paddingVertical: Platform.OS === 'ios' ? 12 : 10,
-  },
-  dockedInputClearButton: {
-    width: 32,
     height: 44,
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-  },
-  pasteDockBtn: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minWidth: 44,
-    height: 44,
+    paddingHorizontal: 4,
     borderRadius: 12,
-    backgroundColor: AppTheme.card,
-    paddingHorizontal: 6,
     ...siteOptionBorder,
   },
-  pasteDockBtnText: {
-    color: AppTheme.white,
-    fontSize: 12,
+  topActionText: {
+    fontSize: 14,
     fontWeight: '700',
-    marginTop: 1,
   },
-  undoDockBtn: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minWidth: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: AppTheme.card,
-    paddingHorizontal: 6,
-    ...siteOptionBorder,
-  },
-  undoDockBtnDisabled: {
-    opacity: 0.55,
-  },
-  undoDockBtnText: {
-    color: AppTheme.white,
-    fontSize: 12,
-    fontWeight: '700',
-    marginTop: 1,
-  },
-  dockedCameraBtn: {
-    flex: 1,
-    backgroundColor: AppTheme.card,
-    minWidth: 44,
-    height: 44,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-    ...siteOptionBorder,
-  },
-  dockedCameraBtnDisabled: {
+  topActionDisabled: {
     opacity: 0.5,
   },
 

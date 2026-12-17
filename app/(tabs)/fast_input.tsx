@@ -1,9 +1,8 @@
-import { siteOptionBorder } from '@/components/site/siteOptionBorders';
 import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 /**
  * 快速輸入：和【相機回報】共用工地詞庫，項目的排序、新增選項、刪除都直接在畫面上做。
  * 右上角設定：日期的連接符號、固定排在最前面的項目。
- * 底部：上排為換行／復原／下一動／複製／貼上／發送，下排為輸入框；發送只會送出輸入框裡的文字。
+ * 底部：共用的輸入列（components/site/InputDock），最右邊的「發送」只會送出輸入框裡的文字。
  */
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -16,10 +15,6 @@ import {
   KeyboardAvoidingView,
   Linking,
   Platform,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
 } from 'react-native';
 import {
   IosNavBar,
@@ -29,9 +24,8 @@ import {
 } from '@/components/ios/IosNavBar';
 import { FastInputPanel } from '@/components/FastInputPanel';
 import { FastInputSettingsSheet } from '@/components/FastInputSettingsSheet';
-import { ClearableTextInput } from '@/components/ClearableTextInput';
+import { InputDock } from '@/components/site/InputDock';
 import { useLocalToday } from '@/hooks/use-local-today';
-import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import { PROJECT_NAME_KEY, loadSiteInputPrefs } from '@/lib/siteInputPrefs';
 import {
@@ -258,50 +252,6 @@ export default function FastInputScreen() {
     setTextContent(next.text);
   }, [layout.pinned, pushUndo, spaced]);
 
-  /** 按「複製」後，按鈕短暫顯示「已複製」 */
-  const [copied, setCopied] = useState(false);
-  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-  }, []);
-
-  const handleCopy = useCallback(async () => {
-    const body = textContentRef.current.trim();
-    if (!body) return;
-    try {
-      const ok = await Clipboard.setStringAsync(body);
-      if (ok === false) throw new Error('clipboard write refused');
-      setCopied(true);
-      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = setTimeout(() => setCopied(false), 1500);
-    } catch {
-      Alert.alert('複製失敗', '無法複製到剪貼簿，請再試一次。');
-    }
-  }, []);
-
-  /**
-   * 貼上：剪貼簿的文字接在輸入框最後面（照「選項之間加空格」的設定，可以按復原）。
-   * iPhone 讀剪貼簿時，系統可能會先問「允許貼上？」。
-   */
-  const handlePasteFromClipboard = useCallback(async () => {
-    try {
-      const text = await Clipboard.getStringAsync();
-      if (text.trim()) {
-        handleAppend(text);
-        return;
-      }
-      // iPhone 選了「不允許貼上」時讀到的是空的，但剪貼簿其實有文字
-      const blocked = text === '' && Platform.OS === 'ios' && (await Clipboard.hasStringAsync());
-      if (blocked) {
-        Alert.alert('沒有貼上', '剛才選了「不允許貼上」。\n想貼上的話，請再按一次「貼上」，然後選「允許貼上」。');
-      } else {
-        Alert.alert('剪貼簿沒有文字', '請先在其他地方複製文字，再回來按「貼上」。');
-      }
-    } catch {
-      Alert.alert('貼上失敗', '無法讀取剪貼簿，請再試一次。');
-    }
-  }, [handleAppend]);
-
   const handleCopyToLine = async () => {
     const body = textContent.trim();
     if (!body) {
@@ -354,55 +304,31 @@ export default function FastInputScreen() {
         onDateCollapsedChange={(dateCollapsed) => updateLayout({ ...layout, dateCollapsed })}
       />
 
-        <View style={[styles.bottomDockedContainer, { paddingBottom: dockPadding }]}>
-          {/* 輸入框上方的工具列：換行、復原、下一動、複製、貼上，最右邊是發送（六格一樣寬） */}
-          <View style={styles.dockToolbar}>
-            <DockToolButton icon="return-down-back" label="換行" accessibilityLabel="換行" onPress={handleNewline} />
-            <DockToolButton icon="arrow-undo" label="復原" accessibilityLabel="復原上一步" onPress={handleUndo} disabled={!canUndo} />
-            <DockToolButton icon="arrow-redo" label="下一動" accessibilityLabel="下一動，拿回剛才復原掉的內容" onPress={handleRedo} disabled={!canRedo} />
-            <DockToolButton
-              icon={copied ? 'checkmark-circle' : 'copy-outline'}
-              label={copied ? '已複製' : '複製'}
-              accessibilityLabel={copied ? '已複製' : '複製輸入框的文字'}
-              onPress={handleCopy}
-              disabled={!textContent.trim()}
-            />
-            {/* 不用 iOS 系統的貼上按鈕：它在這個 App 裡顯示不出來、按了也沒反應 */}
-            <DockToolButton icon="clipboard-outline" label="貼上" accessibilityLabel="貼上剪貼簿的文字" onPress={handlePasteFromClipboard} />
-
-            <TouchableOpacity
-              style={styles.sendButton}
-              onPress={handleCopyToLine}
-              accessibilityRole="button"
-              accessibilityLabel="發送"
-              accessibilityHint="複製輸入框的文字並打開 LINE"
-              hitSlop={4}
-            >
-              <Ionicons name="send" size={19} color={AppTheme.textOnPrimary} />
-              <Text style={styles.sendButtonText}>發送</Text>
-            </TouchableOpacity>
-          </View>
-          <View style={styles.dockedInputWrapper}>
-            <ClearableTextInput
-              style={styles.dockedInput}
-              value={textContent}
-              onChangeText={(txt) => {
-                // 跟畫面上的內容一樣（例如剛按復原／下一動），不算新的輸入
-                if (txt === textContentRef.current) return;
-                pushUndo();
-                if (!txt) partsRef.current = [];
-                textContentRef.current = txt;
-                setTextContent(txt);
-              }}
-              placeholder="預覽結果..."
-              placeholderTextColor={AppTheme.textDim}
-              multiline
-              centerClearButton
-              // 網頁版的輸入框不會自己長高：依行數決定高度（最多 5 行），手機版會自動長高
-              {...(Platform.OS === 'web' ? { rows: Math.min(5, textContent.split('\n').length) } : null)}
-            />
-          </View>
-        </View>
+        {/* 底部輸入列：和「相機回報」共用同一個元件，按鈕一模一樣 */}
+        <InputDock
+          value={textContent}
+          onChangeText={(txt) => {
+            // 跟畫面上的內容一樣（例如剛按復原／下一動），不算新的輸入
+            if (txt === textContentRef.current) return;
+            pushUndo();
+            if (!txt) partsRef.current = [];
+            textContentRef.current = txt;
+            setTextContent(txt);
+          }}
+          placeholder="預覽結果..."
+          inputAccessibilityLabel="快速輸入的內容"
+          onNewline={handleNewline}
+          onUndo={handleUndo}
+          canUndo={canUndo}
+          onRedo={handleRedo}
+          canRedo={canRedo}
+          onPasteText={handleAppend}
+          primary={{
+            icon: 'send', label: '發送', accessibilityLabel: '發送',
+            accessibilityHint: '複製輸入框的文字並打開 LINE', onPress: handleCopyToLine,
+          }}
+          paddingBottom={dockPadding}
+        />
       </KeyboardAvoidingView>
 
       {showSettings && (
@@ -419,99 +345,3 @@ export default function FastInputScreen() {
   );
 }
 
-/** 輸入框上方的小按鈕（上面圖示、下面文字，六格一樣寬） */
-function DockToolButton({ icon, label, accessibilityLabel, onPress, disabled = false }: {
-  icon: React.ComponentProps<typeof Ionicons>['name'];
-  label: string;
-  accessibilityLabel: string;
-  onPress: () => void;
-  disabled?: boolean;
-}) {
-  const color = disabled ? AppTheme.textDim : AppTheme.accentSoft;
-  return (
-    <TouchableOpacity
-      style={[styles.dockToolBtn, disabled && styles.dockToolBtnDisabled]}
-      onPress={onPress}
-      disabled={disabled}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled }}
-      hitSlop={4}
-    >
-      <Ionicons name={icon} size={19} color={color} />
-      <Text style={[styles.dockToolBtnText, { color }]} numberOfLines={1}>{label}</Text>
-    </TouchableOpacity>
-  );
-}
-
-const styles = StyleSheet.create({
-  bottomDockedContainer: {
-    paddingHorizontal: AppTheme.layout.screenPadding,
-    paddingTop: 8,
-    gap: 8,
-    backgroundColor: AppTheme.bg,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: AppTheme.border,
-  },
-  dockToolbar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  dockToolBtn: {
-    flex: 1,
-    minWidth: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-    height: 52,
-    paddingHorizontal: 2,
-    borderRadius: 12,
-    backgroundColor: AppTheme.card,
-    ...siteOptionBorder,
-  },
-  dockToolBtnDisabled: {
-    opacity: 0.55,
-  },
-  dockToolBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  dockedInputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: AppTheme.card,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: AppTheme.border,
-    paddingLeft: 14,
-    minHeight: 44,
-  },
-  dockedInput: {
-    flex: 1,
-    color: AppTheme.accentSoft,
-    fontSize: 16,
-    paddingVertical: 10,
-    paddingTop: Platform.OS === 'ios' ? 12 : 10,
-    // 文字很多時在框裡捲動，不會長高蓋住上面的按鈕
-    maxHeight: 118,
-  },
-  sendButton: {
-    ...AppStyles.roundAction,
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-    width: undefined,
-    height: 52,
-    borderRadius: 12,
-    // 跟其他按鈕一樣的框線和內距，六格才會一樣寬
-    borderWidth: 1,
-    borderColor: AppTheme.primaryFill,
-    paddingHorizontal: 2,
-  },
-  sendButtonText: {
-    color: AppTheme.textOnPrimary,
-    fontSize: 12,
-    fontWeight: '800',
-  },
-});

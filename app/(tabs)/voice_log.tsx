@@ -76,6 +76,7 @@ import {
 } from '@/lib/photoEditorStorage';
 import type { PhotoEditorResult } from '@/lib/photoEditorTypes';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { JournalEditor } from '@/components/journal/JournalEditor';
 import { JournalList } from '@/components/journal/JournalList';
 import { useLocalToday } from '@/hooks/use-local-today';
@@ -153,10 +154,29 @@ function VisiblePhotoStrip({children}: {children: React.ReactNode}) {
   return ready ? <>{children}</> : <View style={{height:78}} />;
 }
 
+/** 剛新增的備忘錄：卡片外框亮起來一下（和待辦事項的新增效果一樣） */
+function MemoHighlight({ active }: { active: boolean }) {
+  const opacity = useSharedValue(0);
+  useEffect(() => {
+    opacity.set(withTiming(active ? 1 : 0, {
+      duration: active ? 180 : 420,
+      easing: Easing.bezier(0.23, 1, 0.32, 1),
+      reduceMotion: ReduceMotion.System,
+    }));
+  }, [active, opacity]);
+  const style = useAnimatedStyle(() => ({ opacity: opacity.get() }));
+  return <Animated.View pointerEvents="none" style={[styles.memoHighlight, style]} />;
+}
+
+/** 標示多久（毫秒） */
+const MEMO_HIGHLIGHT_MS = 3000;
+
 export default function VoiceLogScreen() {
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const router = useRouter();
-  const { memoId, fromCalendar, aiAutoFill } = useLocalSearchParams<{ memoId?: string; fromCalendar?: string; aiAutoFill?: string }>();
+  const { memoId, fromCalendar, aiAutoFill, highlightId } = useLocalSearchParams<{
+    memoId?: string; fromCalendar?: string; aiAutoFill?: string; highlightId?: string;
+  }>();
   const focusedMemoId = typeof memoId === 'string' && memoId ? memoId : null;
   const [hasCheckedLogs, setHasCheckedLogs] = useState(false);
   const { selectedModel, userVocabulary } = useGlobalContext();
@@ -1261,6 +1281,45 @@ export default function VoiceLogScreen() {
     if (focusedMemoId) setExpandedIds((current) => new Set(current).add(focusedMemoId));
   }, [focusedMemoId]));
 
+  // 從「相機回報」按「新增備忘錄」過來：展開剛新增的那一筆、捲過去，外框亮起來幾秒
+  const memoListRef = useRef<FlatList<VoiceLog>>(null);
+  const [highlightedMemoId, setHighlightedMemoId] = useState<string | null>(null);
+  const handledHighlightRef = useRef<string | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+  }, []);
+  useEffect(() => {
+    const id = typeof highlightId === 'string' ? highlightId : '';
+    if (!id || handledHighlightRef.current === id || !logs.some((log) => log.id === id)) return;
+    handledHighlightRef.current = id;
+    setMemoView('single');
+    // 篩選條件把它藏起來的話，先清掉篩選，才看得到
+    if (!filteredLogs.some((log) => log.id === id)) {
+      setFilterTag('全部');
+      setFilterVendor(null);
+      setSelectedFilterDate(null);
+      setSearchQuery('');
+    }
+    setExpandedIds((current) => new Set(current).add(id));
+    setHighlightedMemoId(id);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedMemoId((current) => current === id ? null : current);
+      highlightTimerRef.current = null;
+    }, MEMO_HIGHLIGHT_MS);
+    router.setParams({ highlightId: '' });
+  }, [filteredLogs, highlightId, logs, router]);
+  const highlightIndex = highlightedMemoId && memoView === 'single'
+    ? filteredLogs.findIndex((log) => log.id === highlightedMemoId) : -1;
+  useEffect(() => {
+    if (highlightIndex < 0) return;
+    const frame = requestAnimationFrame(() => {
+      memoListRef.current?.scrollToIndex({ index: highlightIndex, animated: true, viewPosition: 0.1 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [highlightIndex]);
+
   const allVisibleLogsExpanded = filteredLogs.length > 0
     && filteredLogs.every((log) => expandedIds.has(log.id));
   const allVisibleLogsCollapsed = filteredLogs.every((log) => !expandedIds.has(log.id));
@@ -1327,6 +1386,7 @@ export default function VoiceLogScreen() {
 
     return (
       <View style={styles.logCard}>
+        <MemoHighlight active={highlightedMemoId === item.id} />
         <TouchableOpacity
           style={styles.logHeader}
           onPress={() => toggleExpand(item.id)}
@@ -1671,8 +1731,16 @@ export default function VoiceLogScreen() {
           />
         ) : (
           <FlatList
+            ref={memoListRef}
             key={focusedMemoId ?? 'all'}
             data={filteredLogs}
+            onScrollToIndexFailed={(info) => {
+              // 還沒畫到那一筆：先依平均高度捲到附近，再捲一次到準確位置
+              memoListRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true });
+              setTimeout(() => {
+                memoListRef.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.1 });
+              }, 300);
+            }}
             onViewableItemsChanged={onVisibleCardsChange}
             initialNumToRender={5}
             maxToRenderPerBatch={4}
@@ -2022,6 +2090,17 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     borderColor: AppTheme.border,
+  },
+  memoHighlight: {
+    position: 'absolute',
+    top: -1,
+    right: -1,
+    bottom: -1,
+    left: -1,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: AppTheme.accent,
+    backgroundColor: colorWithAlpha(AppTheme.accent, 0.16),
   },
   logHeader: {
     minHeight: AppTheme.control.minimumHitSize,

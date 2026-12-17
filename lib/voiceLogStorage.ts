@@ -199,7 +199,14 @@ const parseReportTimestamp = (reportDate: string) => {
 };
 
 export const compactCameraReportText = (value: string) => {
-  const workItemLine = String(value || '')
+  // 現在的格式就是「工項：…」開頭；工項可以有好幾行（相機回報有「換行」），整段保留
+  const text = String(value || '').trim();
+  if (/^工項[：:]/.test(text)) {
+    const workItem = text.replace(/^工項[：:]\s*/, '').trim();
+    return `工項：${workItem || '未填寫'}`;
+  }
+  // 舊格式（好幾行資訊）：只留下「工項」那一行
+  const workItemLine = text
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find((line) => /^工項[：:]/.test(line));
