@@ -100,6 +100,8 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
   const [undo, setUndo] = useState<Draft | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  /** 名稱或內文正在輸入（鍵盤打開）時，工具列多一顆「收起鍵盤」 */
+  const [typing, setTyping] = useState(false);
 
   const bodyInput = useRef<TextInput>(null);
   const cursor = useRef<number | null>(null);
@@ -371,6 +373,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
     <View style={styles.head}>
       <TextInput accessibilityLabel="備忘錄名稱" style={styles.title} value={title} onChangeText={setTitle}
         placeholder={defaultJournalTitle(date)} placeholderTextColor={AppTheme.textDim} maxLength={40}
+        onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
         returnKeyType="next" onSubmitEditing={() => bodyInput.current?.focus()} />
       <View style={styles.meta}>
         <Pressable onPress={() => { Keyboard.dismiss(); setCalendarOpen(true); }} accessibilityRole="button"
@@ -400,6 +403,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
       scrollEnabled textAlignVertical="top" maxLength={MEMO_JOURNAL_MAX_LENGTH}
       placeholder={'今天發生了什麼事？\n\n直接在這裡打字，或按下方「語音輸入」用說的。\n想到什麼就寫什麼，寫完可以請 AI 幫你整理。'}
       placeholderTextColor={AppTheme.textDim}
+      onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
       onChangeText={text => { setBody(text); if (undo && text !== body) setUndo(null); }}
       onSelectionChange={event => { cursor.current = event.nativeEvent.selection.start; }} />
 
@@ -429,6 +433,9 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
       <ToolButton icon="document-text-outline" label="生成日誌" disabled={status !== 'idle'} onPress={() => void makeReport()} />
       <ToolButton icon="ellipsis-horizontal" label="更多" disabled={status !== 'idle'}
         onPress={() => { Keyboard.dismiss(); setMenuOpen(true); }} />
+      {/* 鍵盤打開時，緊貼在鍵盤上方的最右邊，按了就收起鍵盤（打的字都會自動儲存） */}
+      {(keyboardVisible || typing) && <ToolButton icon="chevron-down-circle-outline" label="收起鍵盤"
+        onPress={() => Keyboard.dismiss()} />}
     </View>
 
     {aiResult && <View style={styles.layer}>

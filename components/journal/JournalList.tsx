@@ -9,7 +9,7 @@ import {
 
 const DOCK_HEIGHT = 76;
 
-/** 「整篇備忘錄」的清單：搜尋、一篇一張卡片，下面是「寫今天的備忘錄」 */
+/** 「整篇備忘錄」的清單：搜尋、一篇一張卡片，下面只有一顆「建立新的備忘錄」（今天那篇從清單點開） */
 export function JournalList({ journals, loaded, today, bottomInset, onOpen, onCreate }: {
   journals: MemoJournal[];
   loaded: boolean;
@@ -22,25 +22,13 @@ export function JournalList({ journals, loaded, today, bottomInset, onOpen, onCr
 }) {
   const [query, setQuery] = useState('');
   const shown = useMemo(() => searchJournals(journals, query), [journals, query]);
-  const todays = journals.find(journal => journal.date === today);
 
   const dock = <View style={[styles.dock, { paddingBottom: bottomInset }]}>
-    {todays ? <>
-      <Pressable onPress={() => onOpen(todays)} accessibilityRole="button" accessibilityLabel="繼續寫今天的備忘錄"
-        style={({ pressed }) => [styles.primary, pressed && styles.pressed]}>
-        <Ionicons name="create-outline" size={21} color={AppTheme.textOnPrimary} />
-        <Text style={styles.primaryText}>繼續寫今天的備忘錄</Text>
-      </Pressable>
-      <Pressable onPress={onCreate} accessibilityRole="button" accessibilityLabel="另外寫一篇新的備忘錄"
-        style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}>
-        <Ionicons name="add" size={20} color={AppTheme.accentSoft} />
-        <Text style={styles.secondaryText}>新的一篇</Text>
-      </Pressable>
-    </> : <Pressable onPress={onCreate} accessibilityRole="button" accessibilityLabel="寫今天的備忘錄"
+    <Pressable onPress={onCreate} accessibilityRole="button" accessibilityLabel="建立新的備忘錄"
       style={({ pressed }) => [styles.primary, pressed && styles.pressed]}>
       <Ionicons name="add" size={22} color={AppTheme.textOnPrimary} />
-      <Text style={styles.primaryText}>寫今天的備忘錄</Text>
-    </Pressable>}
+      <Text style={styles.primaryText}>建立新的備忘錄</Text>
+    </Pressable>
   </View>;
 
   if (!loaded) return <View style={styles.center}><ActivityIndicator color={AppTheme.accentSoft} /></View>;
@@ -137,10 +125,5 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.primaryFill,
   },
   primaryText: { color: AppTheme.textOnPrimary, fontSize: 16, fontWeight: '700' },
-  secondary: {
-    minHeight: 52, paddingHorizontal: 14, borderRadius: 14, flexDirection: 'row', gap: 4, alignItems: 'center',
-    justifyContent: 'center', backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft,
-  },
-  secondaryText: { color: AppTheme.accentSoft, fontSize: 15, fontWeight: '700' },
   pressed: { opacity: 0.75 },
 });
