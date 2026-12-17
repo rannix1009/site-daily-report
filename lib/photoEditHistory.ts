@@ -1,4 +1,8 @@
-export type PhotoSnapshot<T> = { uri: string; width: number; height: number; annotations: T[] };
+/** region：裁剪後留下的範圍，以一開始那張圖為準（0～1）；沒裁剪時沒有 */
+export type PhotoSnapshot<T> = {
+  uri: string; width: number; height: number; annotations: T[];
+  region?: { x: number; y: number; w: number; h: number };
+};
 type PhotoHistory<T> = { current: PhotoSnapshot<T>; past: PhotoSnapshot<T>[]; future: PhotoSnapshot<T>[] };
 
 export function openPhotoHistory<T>(current: PhotoSnapshot<T>): PhotoHistory<T> {

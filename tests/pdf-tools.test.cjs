@@ -66,3 +66,11 @@ test('size limits are explained in Chinese', () => {
   assert.equal(tools.formatPdfSize(2.5 * 1024 * 1024), '2.5 MB');
   assert.equal(tools.formatPdfSize(300), '1 KB');
 });
+
+test('PDF 裁剪：再裁一次時換算回整頁', () => {
+  assert.equal(tools.composePdfCrop(undefined, undefined), undefined);
+  assert.deepEqual(tools.composePdfCrop(undefined, { x: 0.1, y: 0.2, w: 0.5, h: 0.5 }), { x: 0.1, y: 0.2, w: 0.5, h: 0.5 });
+  assert.deepEqual(tools.composePdfCrop({ x: 0.2, y: 0.2, w: 0.5, h: 0.4 }, undefined), { x: 0.2, y: 0.2, w: 0.5, h: 0.4 });
+  assert.deepEqual(plain(tools.composePdfCrop({ x: 0.2, y: 0.2, w: 0.5, h: 0.4 }, { x: 0.5, y: 0.5, w: 0.5, h: 0.5 })),
+    { x: 0.45, y: 0.4, w: 0.25, h: 0.2 });
+});

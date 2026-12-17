@@ -251,6 +251,50 @@
       ctx.stroke();
       return;
     }
+    if (mark.kind === 'stamp') {
+      // 時間印章：照「編輯相片」PhotoStamp 的大小、留白、圓角和位置
+      const text = String(mark.text || '');
+      if (!text.trim()) return;
+      const size = Math.max(1, Math.min(W * 0.24, mark.size * H));
+      const padX = size * 0.55, padY = size * 0.35, radius = size * 0.4, lineHeight = size * 1.32;
+      const anchor = mark.anchor || '';
+      const left = !anchor || /left$/.test(anchor), right = /right$/.test(anchor), top = !anchor || /^top/.test(anchor);
+      const edgeX = anchor ? W * 0.03 : 0, edgeY = anchor ? H * 0.03 : 0;
+      const retro = mark.style === 'retro';
+      ctx.font = '800 ' + size + 'px ' + (retro ? 'Courier, "Courier New", monospace' : FONT);
+      if (retro && 'letterSpacing' in ctx) ctx.letterSpacing = size * 0.055 + 'px';
+      const lines = wrap(ctx, text, Math.max(size, W - 2 * edgeX - 2 * padX));
+      const boxW = Math.max(0, ...lines.map(item => ctx.measureText(item).width)) + 2 * padX;
+      const boxH = lines.length * lineHeight + 2 * padY;
+      const x = (left ? edgeX : right ? W - edgeX - boxW : (W - boxW) / 2) + ((mark.at && mark.at.x) || 0) * W;
+      const y = (top ? edgeY : H - edgeY - boxH) + ((mark.at && mark.at.y) || 0) * H;
+      if (mark.background && !/,\s*0\)$/.test(mark.background)) {
+        ctx.fillStyle = mark.background;
+        roundRect(ctx, x, y, boxW, boxH, radius);
+        ctx.fill();
+      }
+      ctx.save();
+      ctx.fillStyle = mark.ink;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = right ? 'right' : left ? 'left' : 'center';
+      if (retro || mark.style === 'plain') {
+        ctx.shadowColor = retro ? '#652200' : '#000';
+        ctx.shadowOffsetY = k;
+        ctx.shadowBlur = retro ? size * 0.2 : 3 * k;
+      }
+      const textX = right ? x + boxW - padX : left ? x + padX : x + boxW / 2;
+      lines.forEach((item, i) => ctx.fillText(item, textX, y + padY + lineHeight * (i + 0.5)));
+      ctx.restore();
+      if (mark.border && mark.border !== 'none') {
+        const border = Math.max(k, size * 0.075);
+        ctx.strokeStyle = mark.ink;
+        ctx.lineWidth = border;
+        dash(ctx, mark.border, border);
+        roundRect(ctx, x + border / 2, y + border / 2, boxW - border, boxH - border, radius - border / 2);
+        ctx.stroke();
+      }
+      return;
+    }
     if (mark.kind === 'text') {
       const p = at(mark.at), size = Math.max(1, mark.fontSize * H), frame = mark.border || 'none';
       const pad = frame === 'none' ? 0 : size * 0.18, border = frame === 'none' ? 0 : Math.max(k, size * 0.07);
@@ -309,6 +353,27 @@
     }
   }
 
+  /**
+   * 裁剪：只改頁面的「顯示範圍」（CropBox），原本的內容全部還在。
+   * crop 是使用者看到的樣子（已經轉正）裡的範圍，要換算回頁面本身的座標。
+   */
+  function cropPage(page, crop) {
+    if (!crop || !(crop.w > 0) || !(crop.h > 0)) return;
+    const rotation = ((page.getRotation().angle % 360) + 360) % 360;
+    const box = page.getCropBox();
+    const x0 = box.x, y0 = box.y, x1 = box.x + box.width, y1 = box.y + box.height, W = box.width, H = box.height;
+    const place = (nx, ny) => rotation === 90 ? [x0 + ny * W, y0 + nx * H]
+      : rotation === 180 ? [x1 - nx * W, y0 + ny * H]
+        : rotation === 270 ? [x1 - ny * W, y1 - nx * H]
+          : [x0 + nx * W, y1 - ny * H];
+    const clamp = value => Math.max(0, Math.min(1, value));
+    const a = place(clamp(crop.x), clamp(crop.y)), b = place(clamp(crop.x + crop.w), clamp(crop.y + crop.h));
+    const left = Math.min(a[0], b[0]), bottom = Math.min(a[1], b[1]);
+    const width = Math.abs(a[0] - b[0]), height = Math.abs(a[1] - b[1]);
+    if (width < 1 || height < 1) return;
+    page.setCropBox(left, bottom, width, height);
+  }
+
   async function build({ pages }) {
     if (!Array.isArray(pages) || !pages.length) throw new Error('沒有可以輸出的頁面。');
     const PDFLib = await writer();
@@ -329,6 +394,7 @@
     }
     for (const item of pages) {
       const page = out.addPage(copied.get(item.key + '#' + (item.page - 1)));
+      cropPage(page, item.crop);
       if (Array.isArray(item.marks) && item.marks.length) await overlay(out, page, item.marks, item.base);
     }
     out.setProducer('工地管理 PDF 工具');

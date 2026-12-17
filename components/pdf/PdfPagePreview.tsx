@@ -8,7 +8,7 @@ import { PdfDockButton } from './PdfDockButton';
 
 /** 點縮圖後的全螢幕預覽：可以兩指放大，下方有上一頁、標註、刪除、下一頁 */
 export function PdfPagePreview({
-  page, total, fileName, image, marked, onClose, onPrev, onNext, onAnnotate, onDelete,
+  page, total, fileName, image, marked, cropped, ratio, onReset, onClose, onPrev, onNext, onAnnotate, onDelete,
 }: {
   page: PdfToolPage;
   total: number;
@@ -16,6 +16,11 @@ export function PdfPagePreview({
   /** 已經畫好的頁面圖片；還在畫時是 null */
   image: string | null;
   marked: boolean;
+  cropped: boolean;
+  /** 頁面寬÷高（裁剪過就是裁好的比例） */
+  ratio: number;
+  /** 拿掉標註和裁剪 */
+  onReset: () => void;
   onClose: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -24,7 +29,6 @@ export function PdfPagePreview({
 }) {
   const insets = useSafeAreaInsets();
   const [box, setBox] = useState({ w: 0, h: 0 });
-  const ratio = page.w / Math.max(1, page.h);
   const fit = box.w && box.h ? (box.w / box.h > ratio
     ? { width: box.h * ratio, height: box.h } : { width: box.w, height: box.w / ratio }) : null;
 
@@ -39,9 +43,14 @@ export function PdfPagePreview({
       </View>
       <View style={styles.close} />
     </View>
-    {marked && <View style={styles.markedBar}>
-      <Ionicons name="brush" size={14} color={AppTheme.accentSoft} />
-      <Text style={styles.markedText}>這頁有標註，匯出時會蓋在頁面上（原本的內容不會被改）</Text>
+    {(marked || cropped) && <View style={styles.markedBar}>
+      <Ionicons name={cropped ? 'crop' : 'brush'} size={14} color={AppTheme.accentSoft} />
+      <Text style={styles.markedText}>
+        {marked && cropped ? '這頁有標註和裁剪' : cropped ? '這頁有裁剪' : '這頁有標註'}，匯出時才會套用（原本的內容不會被改）
+      </Text>
+      <Pressable onPress={onReset} accessibilityRole="button" accessibilityLabel="還原這一頁" hitSlop={8}>
+        <Text style={styles.resetText}>還原</Text>
+      </Pressable>
     </View>}
     <View style={styles.stage} onLayout={({ nativeEvent: { layout } }) => setBox({ w: layout.width - 24, h: layout.height - 24 })}>
       {fit && <ScrollView style={styles.fill} contentContainerStyle={styles.center} maximumZoomScale={4} minimumZoomScale={1}
@@ -73,7 +82,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 6, marginHorizontal: 16, paddingHorizontal: 10, paddingVertical: 6,
     borderRadius: 8, backgroundColor: AppTheme.accentMuted,
   },
-  markedText: { color: AppTheme.accentSoft, fontSize: 12, flexShrink: 1 },
+  markedText: { color: AppTheme.accentSoft, fontSize: 12, flex: 1 },
+  resetText: { color: AppTheme.text, fontSize: 13, fontWeight: '700', textDecorationLine: 'underline' },
   stage: { flex: 1, padding: 12 },
   fill: { flex: 1 },
   center: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },

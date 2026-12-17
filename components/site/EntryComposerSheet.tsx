@@ -5,7 +5,7 @@ import {
   ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type TextInputProps,
 } from 'react-native';
-import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
+import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppStyles } from '@/constants/app-styles';
@@ -120,6 +120,7 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
   const { height: windowHeight } = useWindowDimensions();
   const { top: topInset } = useSafeAreaInsets();
   const keyboard = useReanimatedKeyboardAnimation();
+  const keyboardVisible = useKeyboardState(state => state.isVisible);
   const bottomPadding = useInputBottomPadding(Math.max(props.bottomInset, 12));
   const busy = Boolean(props.busyMessage);
   const editingLocked = busy || props.recording;
@@ -253,8 +254,17 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
           </ScrollView>
         </View>
       )}
-      <View style={styles.settings}>
-        <Text style={styles.sectionTitle}>建立方式</Text>
+      {props.children}
+    </>
+  );
+  const needsAi = props.mode === 'ai' && !props.aiReady;
+  const actionLabel = needsAi ? '開始 AI 整理' : props.submitLabel;
+  const submitDisabled = editingLocked || props.submitBlocked || !props.value.trim();
+  // 建立方式放在最下面、緊貼著送出按鈕：先選方式，再按按鈕。
+  const footer = (
+    <View style={[styles.footer, { paddingBottom: bottomPadding }]}>
+      <View style={styles.modeLine}>
+        <Text style={styles.modeLabel}>建立方式</Text>
         <View style={styles.modeRow} accessibilityRole="radiogroup" accessibilityLabel="建立方式">
           {([
             ['direct', '直接建立', 'create-outline'],
@@ -266,24 +276,17 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
                 aria-checked={checked} aria-disabled={editingLocked}
                 disabled={editingLocked} onPress={() => props.onModeChange(mode)}
                 style={({ pressed }) => [styles.mode, checked && styles.modeSelected, pressed && styles.pressed]}>
-                <Ionicons name={icon} size={17} color={checked ? AppTheme.accentSoft : AppTheme.textMuted} />
+                <Ionicons name={icon} size={16} color={checked ? AppTheme.accentSoft : AppTheme.textMuted} />
                 <Text style={[styles.modeText, checked && styles.filledDraft]}>{label}</Text>
               </Pressable>
             );
           })}
         </View>
-        <Text style={styles.hint}>
-          {props.mode === 'ai' ? props.aiHint : '照原文儲存。語音會先轉成文字供你確認。'}
-        </Text>
       </View>
-      {props.children}
-    </>
-  );
-  const needsAi = props.mode === 'ai' && !props.aiReady;
-  const actionLabel = needsAi ? '開始 AI 整理' : props.submitLabel;
-  const submitDisabled = editingLocked || props.submitBlocked || !props.value.trim();
-  const footer = (
-    <View style={[styles.footer, { paddingBottom: bottomPadding }]}>
+      {/* 打字時鍵盤已經佔掉很多空間，先把說明收起來 */}
+      {!keyboardVisible && <Text style={styles.hint} numberOfLines={2}>
+        {props.mode === 'ai' ? props.aiHint : '照原文儲存。語音會先轉成文字供你確認。'}
+      </Text>}
       <Pressable accessibilityRole="button" accessibilityLabel={actionLabel}
         aria-disabled={submitDisabled} disabled={submitDisabled}
         onPress={() => runKeyboardAction(props.onSubmit)}
@@ -415,13 +418,14 @@ const styles = StyleSheet.create({
   photoItem: { paddingTop: 3, paddingRight: 3 },
   photo: { width: 64, height: 64, borderRadius: 8, backgroundColor: AppTheme.bg },
   removePhoto: { position: 'absolute', top: 3, right: 3, backgroundColor: AppTheme.overlay, borderRadius: 12, padding: 3 },
-  settings: { gap: 7 },
-  modeRow: { flexDirection: 'row', padding: 3, gap: 4, borderRadius: 12, backgroundColor: AppTheme.bg },
-  mode: { flex: 1, minHeight: 40, borderRadius: 10, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center' },
+  modeLine: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  modeLabel: { color: AppTheme.textSecondary, fontSize: 13, fontWeight: '700' },
+  modeRow: { flex: 1, flexDirection: 'row', padding: 3, gap: 4, borderRadius: 12, backgroundColor: AppTheme.bg },
+  mode: { flex: 1, minHeight: 38, borderRadius: 10, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center' },
   modeSelected: AppStyles.chipSelected,
   modeText: { color: AppTheme.textSecondary, fontWeight: '700', fontSize: 14 },
   hint: { color: AppTheme.textMuted, fontSize: 12, lineHeight: 17 },
-  footer: { paddingTop: 8, paddingHorizontal: 16, backgroundColor: AppTheme.surface, borderTopWidth: 1, borderColor: AppTheme.borderMuted },
+  footer: { gap: 8, paddingTop: 10, paddingHorizontal: 16, backgroundColor: AppTheme.surface, borderTopWidth: 1, borderColor: AppTheme.borderMuted },
   submit: { minHeight: 47, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: AppTheme.primaryFill },
   submitText: { color: AppTheme.textOnPrimary, fontSize: 15, fontWeight: '700' },
   choiceGroup: { gap: 6 },

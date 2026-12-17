@@ -109,3 +109,13 @@ export function pdfLimitProblem(current: PdfToolFile[], adding: { name: string; 
   if (total > PDF_TOOL_TOTAL_LIMIT) return '全部檔案加起來超過 80 MB，請分批處理。';
   return null;
 }
+
+/** 裁剪範圍：以使用者看到的頁面（已轉正）為準，0～1 */
+export type PdfCropRegion = { x: number; y: number; w: number; h: number };
+
+/** 已經裁過的頁面再裁一次：inner 是以裁好的那張為準，換算回整頁 */
+export function composePdfCrop(outer: PdfCropRegion | undefined, inner: PdfCropRegion | undefined): PdfCropRegion | undefined {
+  if (!inner) return outer;
+  if (!outer) return inner;
+  return { x: outer.x + inner.x * outer.w, y: outer.y + inner.y * outer.h, w: inner.w * outer.w, h: inner.h * outer.h };
+}

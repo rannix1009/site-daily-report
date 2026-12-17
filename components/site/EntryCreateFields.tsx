@@ -24,7 +24,7 @@ type Props = {
   dateLabel?: string;
   /** A deadline is optional; an event date always has a value. */
   dateClearable?: boolean;
-  /** A memo's 發生時間, shown under the date; null means the time it is saved. */
+  /** A memo's 發生時間, shown under the date; null means no time (the default). */
   time?: { value: string | null; onChange: (value: string | null) => void };
   /** A memo's 相關廠商, shown after the tags. */
   vendors?: EntryVendorFieldProps;
@@ -52,7 +52,7 @@ export function EntryCreateFields({
       </Pressable>}
       <ReportDateStrip selectedDate={due} collapsible defaultCollapsed collapsedCaption={dateLabel}
         onSelectDate={date => setDue(dateClearable && due === date ? null : date)} footerText="" />
-      {time ? <EntryTimeField value={time.value} onChange={time.onChange} emptyMeansNow /> : null}
+      {time ? <EntryTimeField value={time.value} onChange={time.onChange} /> : null}
     </>,
     note: <>
       <View style={styles.row}>

@@ -44,6 +44,8 @@ import {
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { TimeWheelPickerModal } from '@/components/ui/time-wheel-picker';
 import { FormTemplateLibrary } from '@/components/FormTemplateLibrary';
+import { takeDailyReportHandoff } from '@/lib/dailyReportHandoff';
+import { builtInForms, loadFormTemplateRows } from '@/lib/formTemplateList';
 import PdfTemplateWorkspace, { type PdfTemplateSelection } from '@/components/PdfTemplateWorkspace';
 import { useLocalToday } from '@/hooks/use-local-today';
 import {
@@ -1920,7 +1922,22 @@ export default function FormsScreen() {
   const [useDate, setUseDate] = useState(getLocalDateString(today));
   const [dailyReportDate, setDailyReportDate] = useState(getLocalDateString(today));
   const localToday = useLocalToday();
-  useFocusEffect(useCallback(() => { setActiveView('list'); }, []));
+  // 從「整篇備忘錄」按「生成工作日誌」過來：直接打開工作日誌的 AI 填入，內容已經放好。
+  const pendingReportDateRef = useRef<string | null>(null);
+  useFocusEffect(useCallback(() => {
+    const handoff = takeDailyReportHandoff();
+    if (!handoff) { setActiveView('list'); return; }
+    dailyReportWebViewReadyRef.current = false;
+    pendingReportDateRef.current = handoff.date;
+    setBuiltInTitle(builtInForms.dailyReport.name);
+    void loadFormTemplateRows().then(rows => {
+      const row = rows.find(item => item.kind === 'builtIn' && item.id === 'dailyReport');
+      if (row) setBuiltInTitle(row.name);
+    }).catch(() => {});
+    setDailyAiText(handoff.text.slice(0, 6000));
+    setDailyAiModalVisible(true);
+    setActiveView('dailyReport');
+  }, []));
   useFocusEffect(useCallback(() => { setUseDate(localToday); }, [localToday]));
   const [dailyFastTargetId, setDailyFastTargetId] = useState<string | null>(null);
   const [dailyFastText, setDailyFastText] = useState('');
@@ -2006,12 +2023,17 @@ export default function FormsScreen() {
         if (cancelled) return;
         dailyReportSnapshotLoadedRef.current = true;
         if (!dailyReportWebViewReadyRef.current) return;
-        if (dailyReportSnapshotRef.current) void restoreDailyReportIntoWebView();
-        else requestCurrentDailyReportFromWebView();
+        if (dailyReportSnapshotRef.current) void restoreDailyReportIntoWebView().then(applyPendingReportDate);
+        else {
+          requestCurrentDailyReportFromWebView();
+          applyPendingReportDate();
+        }
       });
     return () => {
       cancelled = true;
     };
+    // 只在第一次讀取工作日誌備份時執行；applyPendingReportDate 只讀 ref，不需要重跑。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -2031,6 +2053,19 @@ export default function FormsScreen() {
     dailyReportWebViewRef.current?.injectJavaScript(
       `window.setReportDateFromNative(${JSON.stringify(date)}); true;`
     );
+  };
+  /** 從備忘錄帶過來的日期：等工作日誌讀完舊資料再設定，才不會被蓋掉 */
+  function applyPendingReportDate() {
+    const date = pendingReportDateRef.current;
+    if (!date) return;
+    pendingReportDateRef.current = null;
+    handleDailyReportDate(date);
+  }
+  /** 工作日誌畫面還在載入時，先等它好（最多 10 秒） */
+  const waitForDailyReport = async () => {
+    for (let i = 0; i < 50 && !dailyReportWebViewReadyRef.current; i++) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
   };
 
   const appendDailyFastText = (text: string) => {
@@ -2300,6 +2335,7 @@ export default function FormsScreen() {
   const completeDailyAiAnalysis = async (sourceText: string, controller: AbortController) => {
     setDailyAiProcessingMessage('AI 正在整理工作項目...');
     const rows = await requestDailyAiRows(sourceText, controller.signal);
+    await waitForDailyReport();
     applyDailyAiRows(rows);
     setDailyAiText('');
     setDailyAiModalVisible(false);
@@ -2648,8 +2684,11 @@ export default function FormsScreen() {
             onLoadEnd={() => {
               dailyReportWebViewReadyRef.current = true;
               if (!dailyReportSnapshotLoadedRef.current) return;
-              if (dailyReportSnapshotRef.current) void restoreDailyReportIntoWebView();
-              else requestCurrentDailyReportFromWebView();
+              if (dailyReportSnapshotRef.current) void restoreDailyReportIntoWebView().then(applyPendingReportDate);
+              else {
+                requestCurrentDailyReportFromWebView();
+                applyPendingReportDate();
+              }
             }}
             // 接收來自 WebView 的 JS PostMessage
             onMessage={async (event) => {

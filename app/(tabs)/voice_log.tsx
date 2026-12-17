@@ -16,7 +16,7 @@ import { ENTRY_COMPOSER_DOCK_HEIGHT, EntryComposerSheet, type EntryComposerHandl
 import { EntryCreateFields } from '@/components/site/EntryCreateFields';
 import { VendorFilterSheet } from '@/components/site/EntryVendorField';
 import {
-  checkVendorName, findTimeInText, findVendorsInText, formatMemoTime, isMemoTime, MEMO_VENDOR_DEFAULTS,
+  checkVendorName, findTimeInText, findVendorsInText, isMemoTime, MEMO_VENDOR_DEFAULTS,
   normalizeVendorList, replaceTimestampTime,
 } from '@/lib/memoDetails';
 import { EntryFastInputModal } from '@/components/site/EntryFastInputModal';
@@ -38,6 +38,7 @@ import {
   FlatList,
   Keyboard,
   Platform,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -75,6 +76,13 @@ import {
 } from '@/lib/photoEditorStorage';
 import type { PhotoEditorResult } from '@/lib/photoEditorTypes';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { JournalEditor } from '@/components/journal/JournalEditor';
+import { JournalList } from '@/components/journal/JournalList';
+import { useLocalToday } from '@/hooks/use-local-today';
+import { handOffToDailyReport } from '@/lib/dailyReportHandoff';
+import { loadMemoJournals } from '@/lib/memoJournalStorage';
+import type { MemoJournal } from '@/lib/memoJournalText';
+
 import {
   compactCameraReportText,
   compactMaterialIssueText,
@@ -83,6 +91,10 @@ import {
   VOICE_LOGS_STORAGE_KEY,
   type VoiceLogRecord,
 } from '@/lib/voiceLogStorage';
+
+/** 上方切換：一則一則的備忘錄，或一整篇的備忘錄；記住上次用哪一種 */
+type MemoView = 'single' | 'journal';
+const MEMO_VIEW_KEY = '@voice_log_view';
 
 const TAGS_STORAGE_KEY = '@voice_log_tags';
 const TAG_COLORS_STORAGE_KEY = '@voice_log_tag_colors';
@@ -149,6 +161,40 @@ export default function VoiceLogScreen() {
   const [hasCheckedLogs, setHasCheckedLogs] = useState(false);
   const { selectedModel, userVocabulary } = useGlobalContext();
   const { bottom: safeBottomInset } = useSafeAreaInsets();
+  const today = useLocalToday();
+  const [memoView, setMemoView] = useState<MemoView>('single');
+  const [journals, setJournals] = useState<MemoJournal[]>([]);
+  const [journalsLoaded, setJournalsLoaded] = useState(false);
+  const [openJournal, setOpenJournal] = useState<MemoJournal | null>(null);
+  // 從待辦、日曆或 AI 總機帶單則備忘錄過來時，一定顯示單則備忘錄
+  const forceSingle = Boolean(focusedMemoId || (typeof aiAutoFill === 'string' && aiAutoFill));
+  useEffect(() => {
+    if (forceSingle) { setMemoView('single'); return; }
+    AsyncStorage.getItem(MEMO_VIEW_KEY).then(value => { if (value === 'journal') setMemoView('journal'); }).catch(() => {});
+  }, [forceSingle]);
+  const changeMemoView = (next: MemoView) => {
+    setMemoView(next);
+    void AsyncStorage.setItem(MEMO_VIEW_KEY, next).catch(() => {});
+  };
+  useEffect(() => {
+    if (memoView !== 'journal') return;
+    let active = true;
+    loadMemoJournals().then(list => { if (active) setJournals(list); })
+      .catch(error => console.warn('讀取整篇備忘錄失敗', error))
+      .finally(() => { if (active) setJournalsLoaded(true); });
+    return () => { active = false; };
+  }, [memoView]);
+  const createJournal = () => {
+    const now = Date.now();
+    setOpenJournal({ id: 'journal-' + now, title: '', date: today, body: '', createdAt: now, updatedAt: now });
+  };
+  const journalSaved = useCallback((list: MemoJournal[]) => setJournals(list), []);
+  const closeJournal = useCallback(() => setOpenJournal(null), []);
+  const journalToReport = useCallback((journal: MemoJournal) => {
+    handOffToDailyReport({ text: journal.body.trim(), date: journal.date });
+    setOpenJournal(null);
+    router.navigate('/forms');
+  }, [router]);
   const bottomInset = Math.max(safeBottomInset, AppTheme.spacing.sm) + AppTheme.spacing.xs;
   const [logs, setLogs] = useState<VoiceLog[]>([]);
   const logsRef = useRef<VoiceLog[]>([]);
@@ -1004,13 +1050,13 @@ export default function VoiceLogScreen() {
     if (!text || isProcessing || isRecording) return;
     const suggestedTag = suggestTagFromText(text);
     const now = Date.now();
-    // 日期與發生時間是事件發生的時候；沒選時間就記錄儲存當下的時間。
-    const eventTime = newMemoTime ?? formatMemoTime(new Date(now));
+    // 日期與發生時間是事件發生的時候；預設不設定時間，只有選了才記錄。
+    const eventTime = newMemoTime;
     const day = newMemoDate ? replaceTimestampDate(now, newMemoDate) : now;
     const newLog: VoiceLog = {
       id: now.toString(),
-      timestamp: replaceTimestampTime(day, eventTime),
-      eventTime,
+      timestamp: eventTime ? replaceTimestampTime(day, eventTime) : day,
+      eventTime: eventTime ?? undefined,
       vendors: selectedVendors.length > 0 ? [...selectedVendors] : undefined,
       originalText: creationMode === 'ai' && aiDraftReady
         ? draftOriginalText.trim() || text
@@ -1442,7 +1488,7 @@ export default function VoiceLogScreen() {
         <IosNavBar
           title="AI 語音備忘錄"
           showBorder={false}
-          right={(
+          right={memoView === 'journal' ? undefined : (
             <IosNavIconButton
               onPress={() => setShowTagManager(true)}
               accessibilityLabel="管理備忘錄標籤顏色"
@@ -1452,6 +1498,23 @@ export default function VoiceLogScreen() {
           )}
         />
 
+        <View style={styles.memoViewRow} accessibilityRole="tablist">
+          {([
+            ['single', '單則備忘錄', 'list-outline'],
+            ['journal', '整篇備忘錄', 'document-text-outline'],
+          ] as const).map(([value, label, icon]) => {
+            const active = memoView === value;
+            return <Pressable key={value} accessibilityRole="tab" accessibilityLabel={label} aria-selected={active}
+              onPress={() => changeMemoView(value)}
+              style={({ pressed }) => [styles.memoViewTab, active && styles.memoViewTabActive, pressed && { opacity: 0.75 }]}>
+              <Ionicons name={icon} size={16} color={active ? AppTheme.selectedText : AppTheme.textMuted} />
+              <Text style={[styles.memoViewText, active && styles.memoViewTextActive]}>{label}</Text>
+            </Pressable>;
+          })}
+        </View>
+
+        {memoView === 'journal' ? <JournalList journals={journals} loaded={journalsLoaded} today={today}
+          bottomInset={bottomInset} onOpen={setOpenJournal} onCreate={createJournal} /> : <>
         {focusedMemoId && (
           <View style={styles.sourceMemoBar}>
             <Text style={styles.sourceMemoTitle}>{fromCalendar === '1' ? '日曆備忘錄' : '來源備忘錄'}</Text>
@@ -1681,6 +1744,7 @@ export default function VoiceLogScreen() {
               selected: selectedInputTags.includes(tag), onPress: () => toggleInputTag(tag),
             }))} />
         </EntryComposerSheet>
+        </>}
       </View>
 
       {editDraft && <EntryEditSheet visible title="編輯備忘錄" saving={editBusy}
@@ -1786,6 +1850,8 @@ export default function VoiceLogScreen() {
         onCancel={() => setPhotoEditorTarget(null)}
         onSave={handleVoicePhotoEditorSave}
       />
+      {openJournal && <JournalEditor key={openJournal.id} journal={openJournal} onClose={closeJournal}
+        onSaved={journalSaved} onMakeReport={journalToReport} />}
     </IosScreen>
   );
 }
@@ -1817,6 +1883,17 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: AppTheme.bg,
   },
+  memoViewRow: {
+    flexDirection: 'row', gap: 4, padding: 3, marginHorizontal: 16, marginTop: 2, marginBottom: 8,
+    borderRadius: 12, backgroundColor: AppTheme.inset,
+  },
+  memoViewTab: {
+    flex: 1, minHeight: 40, borderRadius: 10, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: 'transparent',
+  },
+  memoViewTabActive: AppStyles.chipSelected,
+  memoViewText: { color: AppTheme.textMuted, fontSize: 14, fontWeight: '700' },
+  memoViewTextActive: { color: AppTheme.selectedText },
   screenBody: {
     flex: 1,
   },

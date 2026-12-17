@@ -49,7 +49,10 @@ export type PhotoEditorResult = {
   width: number;
   height: number;
   annotations: PhotoEditorAnnotation[];
+  /** 有裁剪時：留下的範圍，以打開編輯器時那張圖為準（0～1） */
+  crop?: PhotoCropRegion;
 };
+export type PhotoCropRegion = { x: number; y: number; w: number; h: number };
 
 type Tool =
   | 'select'
@@ -508,11 +511,11 @@ type Props = {
   onCancel: () => void;
   onSave: (result: PhotoEditorResult) => void | Promise<void>;
   saveAsCopy?: boolean;
-  /** document：PDF 頁面標註用，不顯示浮水印、時間、裁剪 */
+  /** document：PDF 頁面標註用，不顯示浮水印（照片回報文字） */
   mode?: 'photo' | 'document';
 };
 
-const documentHiddenTools: Tool[] = ['watermark', 'time', 'crop'];
+const documentHiddenTools: Tool[] = ['watermark'];
 
 export default function PhotoEditorModal({
   visible,
@@ -1371,8 +1374,13 @@ export default function PhotoEditorModal({
         if (annotation.kind === 'watermark' && annotation.anchor) return annotation;
         return { ...annotation, at: remap(annotation.at), fontSize: annotation.fontSize * imgH / cropHeight };
       });
+      const region = photo.region ?? { x: 0, y: 0, w: 1, h: 1 };
       setHistory(previous => recordPhotoEdit(previous, {
         uri: result.uri, width: result.width, height: result.height, annotations,
+        region: {
+          x: region.x + originX / imgW * region.w, y: region.y + originY / imgH * region.h,
+          w: cropWidth / imgW * region.w, h: cropHeight / imgH * region.h,
+        },
       }));
       setSelectedId(null);
       cropRef.current = fullCropBox;
@@ -1408,6 +1416,7 @@ export default function PhotoEditorModal({
         width: flat.width,
         height: flat.height,
         annotations: JSON.parse(JSON.stringify(annos)) as PhotoEditorAnnotation[],
+        ...(photo.region ? { crop: { ...photo.region } } : {}),
       });
     } catch (e) {
       if (operation.current === job) {
@@ -1939,7 +1948,7 @@ export default function PhotoEditorModal({
               {tool === 'arrow' && '拖出箭頭 · 完成後可用「移動」調整'}
               {tool === 'text' && '點位置輸入文字 · 放置後用手形拖曳調整'}
               {tool === 'watermark' && '點照片放入浮水印'}
-              {tool === 'time' && '點照片放入時間'}
+              {tool === 'time' && (mode === 'document' ? '點頁面放入時間' : '點照片放入時間')}
               {tool === 'crop' && '拖動邊框調整範圍，再點右上角勾號。'}
             </Text>}
           </View>)}

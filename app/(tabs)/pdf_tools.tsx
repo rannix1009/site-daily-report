@@ -9,12 +9,13 @@ import { PdfDockButton } from '@/components/pdf/PdfDockButton';
 import { PdfEngine, type PdfEngineHandle } from '@/components/pdf/PdfEngine';
 import { PdfPagePreview } from '@/components/pdf/PdfPagePreview';
 import { PdfSplitSheet } from '@/components/pdf/PdfSplitSheet';
-import PhotoEditorModal, { type PhotoEditorAnnotation } from '@/components/photo/PhotoEditorModal';
+import PhotoEditorModal, { type PhotoEditorAnnotation, type PhotoEditorResult } from '@/components/photo/PhotoEditorModal';
 import { AppTheme } from '@/constants/app-theme';
 import { useAppWindowDimensions } from '@/hooks/use-app-window-dimensions';
+import { normalizeStampOpacity, stampColors, stampDisplayText, type StampAppearance } from '@/lib/photoStampPrefs';
 import {
-  formatPdfSize, listPdfPages, mergedPdfName, movePdfFile, PDF_TOOL_PAGE_LIMIT, pdfLimitProblem, pdfPageRanges,
-  removePdfPages, splitPdfName, type PdfToolFile, type PdfToolPage,
+  composePdfCrop, formatPdfSize, listPdfPages, mergedPdfName, movePdfFile, PDF_TOOL_PAGE_LIMIT, pdfLimitProblem, pdfPageRanges,
+  removePdfPages, splitPdfName, type PdfCropRegion, type PdfToolFile, type PdfToolPage,
 } from '@/lib/pdfTools';
 import { pickPdfFiles, savePageImage, savePdf, sharePdf, type SavedPdf } from '@/lib/pdfToolFiles';
 
@@ -22,7 +23,33 @@ import { pickPdfFiles, savePageImage, savePdf, sharePdf, type SavedPdf } from '@
  * PDF 工具：預覽、合併、分割、刪除頁面、標註
  * 原本的檔案不會被修改：所有動作都是做出一份新的 PDF。
  */
-type PageMarks = { list: PhotoEditorAnnotation[]; base: { w: number; h: number }; preview: string };
+type PageMarks = {
+  list: PhotoEditorAnnotation[];
+  /** 標註時那張頁面圖的大小（有裁剪就是裁好的大小） */
+  base: { w: number; h: number };
+  /** 畫上標註後的樣子，給縮圖和預覽用 */
+  preview: string;
+  /** 裁剪範圍；匯出時只改頁面的顯示範圍，原本的內容還在 */
+  crop?: PdfCropRegion;
+  /** 裁好的頁面圖，下次標註從這張開始 */
+  source?: string;
+};
+type StampAnnotation = Extract<PhotoEditorAnnotation, { kind: 'watermark' }>;
+
+/** 時間印章交給 PDF 引擎畫：先把顏色、底色、顯示文字算好 */
+function stampForEngine(mark: StampAnnotation) {
+  const appearance: StampAppearance = {
+    style: mark.appearance ?? 'dark', size: mark.fontSize, opacity: normalizeStampOpacity(mark.opacity),
+    border: mark.border, ink: mark.ink, backdrop: mark.backdrop,
+  };
+  const colors = stampColors(appearance);
+  const ink = appearance.ink ?? (appearance.style === 'dark' || appearance.style === 'plain' ? mark.color : undefined) ?? colors.ink;
+  return {
+    kind: 'stamp', text: stampDisplayText(mark.text, appearance.style), anchor: mark.anchor, at: mark.at,
+    size: appearance.size, style: appearance.style, background: colors.background, ink, border: appearance.border ?? 'none',
+  };
+}
+const marksForEngine = (list?: PhotoEditorAnnotation[]) => list?.map(mark => mark.kind === 'watermark' ? stampForEngine(mark) : mark);
 type Output = SavedPdf & { id: string; pages: string };
 
 const GAP = 10;
@@ -70,7 +97,10 @@ function PdfToolsWorkspace() {
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<{ id: string; uri: string } | null>(null);
   const previewCache = useRef(new Map<string, string>());
-  const [editing, setEditing] = useState<{ id: string; uri: string; w: number; h: number } | null>(null);
+  // list：打開編輯器時的標註。要固定住，不然背景畫好縮圖時，編輯器會被重設、畫的東西不見
+  const [editing, setEditing] = useState<{
+    id: string; uri: string; w: number; h: number; list: PhotoEditorAnnotation[];
+  } | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
 
   const pages = useMemo(() => listPdfPages(files), [files]);
@@ -207,7 +237,10 @@ function PdfToolsWorkspace() {
   /* ---------- 輸出新的 PDF ---------- */
   const build = useCallback(async (list: PdfToolPage[], name: string): Promise<SavedPdf> => {
     const result = await engine.current!.call<{ data: string; size: number }>('build', {
-      pages: list.map(page => ({ key: page.key, page: page.page, marks: marks[page.id]?.list, base: marks[page.id]?.base })),
+      pages: list.map(page => ({
+        key: page.key, page: page.page, marks: marksForEngine(marks[page.id]?.list), base: marks[page.id]?.base,
+        crop: marks[page.id]?.crop,
+      })),
     });
     return savePdf(result.data, name, result.size);
   }, [marks]);
@@ -265,26 +298,51 @@ function PdfToolsWorkspace() {
 
   /* ---------- 標註 ---------- */
   const annotate = useCallback(async (page: PdfToolPage) => {
+    // 裁剪過的頁面：從裁好的那張繼續標註
+    const saved = marks[page.id];
+    if (saved?.source) {
+      setEditing({ id: page.id, uri: saved.source, w: saved.base.w, h: saved.base.h, list: saved.list });
+      return;
+    }
     setBusy('正在準備頁面…');
     try {
       const result = await engine.current!.call<{ data: string; w: number; h: number }>('render', {
         key: page.key, page: page.page, max: 1600, quality: 0.9,
       });
-      setEditing({ id: page.id, uri: savePageImage(result.data), w: result.w, h: result.h });
+      setEditing({ id: page.id, uri: savePageImage(result.data), w: result.w, h: result.h, list: saved?.list ?? [] });
     } catch (error) {
       notify('無法開啟標註', errorText(error));
     } finally { setBusy(null); }
-  }, []);
-  const saveMarks = useCallback((id: string, base: { w: number; h: number }, list: PhotoEditorAnnotation[], preview: string) => {
+  }, [marks]);
+  const saveMarks = useCallback((id: string, result: PhotoEditorResult) => {
     setMarks(previous => {
       const next = { ...previous };
-      if (list.length) next[id] = { list, base, preview };
-      else delete next[id];
+      const crop = composePdfCrop(previous[id]?.crop, result.crop);
+      if (result.annotations.length || crop) {
+        next[id] = {
+          list: result.annotations, base: { w: result.width, h: result.height }, preview: result.uri,
+          crop, source: crop ? result.baseUri : undefined,
+        };
+      } else delete next[id];
       return next;
     });
     previewCache.current.delete(id);
     setEditing(null);
   }, []);
+  /** 拿掉這頁的標註和裁剪，回到原本的樣子 */
+  const resetPage = useCallback(async (id: string) => {
+    if (!(await confirm('還原這一頁？', '會拿掉這頁的標註和裁剪，回到原本的樣子。', '還原'))) return;
+    setMarks(previous => {
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+    previewCache.current.delete(id);
+  }, []);
+  const ratioOf = (page: PdfToolPage) => {
+    const base = marks[page.id]?.base;
+    return base ? base.w / Math.max(1, base.h) : page.w / Math.max(1, page.h);
+  };
 
   /* ---------- 離開 ---------- */
   const leave = useCallback(async () => {
@@ -388,7 +446,7 @@ function PdfToolsWorkspace() {
           ['git-merge-outline', '合併：一次選好幾個 PDF，照順序合成一個'],
           ['cut-outline', '分割：把選取的頁另存新檔，或每頁各存一個'],
           ['trash-outline', '刪除不要的頁面'],
-          ['brush-outline', '標註：筆刷、圖形、箭頭、文字（和「編輯相片」一樣）'],
+          ['brush-outline', '標註：筆刷、圖形、箭頭、文字、時間、裁剪（和「編輯相片」一樣）'],
         ].map(([icon, text]) => <View key={text} style={styles.featureRow}>
           <Ionicons name={icon as React.ComponentProps<typeof Ionicons>['name']} size={18} color={AppTheme.accentSoft} />
           <Text style={styles.featureText}>{text}</Text>
@@ -411,7 +469,7 @@ function PdfToolsWorkspace() {
       ListFooterComponent={footer}
       initialNumToRender={18}
       windowSize={7}
-      renderItem={({ item }) => <PageTile page={item} width={tileWidth} image={marks[item.id]?.preview ?? thumbs[item.id]}
+      renderItem={({ item }) => <PageTile page={item} ratio={ratioOf(item)} width={tileWidth} image={marks[item.id]?.preview ?? thumbs[item.id]}
         failed={thumbFailed.current.has(item.id)} marked={!!marks[item.id]} selected={selected.has(item.id)}
         fileColor={multipleFiles ? fileColors[item.fileIndex % fileColors.length] : undefined}
         onOpen={() => setPreviewId(item.id)} onToggle={() => toggle(item.id)} />}
@@ -432,7 +490,8 @@ function PdfToolsWorkspace() {
     </View>}
     {previewPage && <PdfPagePreview page={previewPage} total={pages.length} fileName={fileName(previewPage.key)}
       image={previewImage?.id === previewPage.id ? previewImage.uri : thumbs[previewPage.id] ?? null}
-      marked={!!marks[previewPage.id]}
+      marked={!!marks[previewPage.id]?.list.length} cropped={!!marks[previewPage.id]?.crop}
+      ratio={ratioOf(previewPage)} onReset={() => void resetPage(previewPage.id)}
       onClose={() => setPreviewId(null)}
       onPrev={() => { const page = pages[previewPage.number - 2]; if (page) setPreviewId(page.id); }}
       onNext={() => { const page = pages[previewPage.number]; if (page) setPreviewId(page.id); }}
@@ -442,9 +501,9 @@ function PdfToolsWorkspace() {
       selectedLabel={pdfPageRanges(selectedPages.map(page => page.number))} total={pages.length}
       onSelected={() => void splitSelected()} onEach={() => void splitEach()} onClose={() => setSplitOpen(false)} />
     {editing && <PhotoEditorModal visible mode="document" uri={editing.uri} width={editing.w} height={editing.h}
-      initialAnnotations={marks[editing.id]?.list ?? []}
+      initialAnnotations={editing.list}
       onCancel={() => setEditing(null)}
-      onSave={result => saveMarks(editing.id, { w: editing.w, h: editing.h }, result.annotations, result.uri)} />}
+      onSave={result => saveMarks(editing.id, result)} />}
     {busy && <View style={styles.busy} accessibilityLiveRegion="polite">
       <View style={styles.busyCard}>
         <ActivityIndicator size="large" color={AppTheme.accentSoft} />
@@ -454,12 +513,11 @@ function PdfToolsWorkspace() {
   </IosScreen>;
 }
 
-function PageTile({ page, width, image, failed, marked, selected, fileColor, onOpen, onToggle }: {
-  page: PdfToolPage; width: number; image?: string; failed: boolean; marked: boolean; selected: boolean;
+function PageTile({ page, ratio, width, image, failed, marked, selected, fileColor, onOpen, onToggle }: {
+  page: PdfToolPage; ratio: number; width: number; image?: string; failed: boolean; marked: boolean; selected: boolean;
   fileColor?: string; onOpen: () => void; onToggle: () => void;
 }) {
   const height = Math.round(width * 1.3);
-  const ratio = page.w / Math.max(1, page.h);
   const inner = ratio > width / height ? { width: width - 8, height: (width - 8) / ratio } : { width: (height - 8) * ratio, height: height - 8 };
   return <View style={{ width }}>
     <Pressable onPress={onOpen} onLongPress={onToggle} accessibilityRole="button"
