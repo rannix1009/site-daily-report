@@ -1631,26 +1631,32 @@ const buildEntryExitFormHtml = (data: EntryExitFormData) => {
     `;
 };
 
+/**
+ * 時間滾輪：打開時直接停在目前的值。
+ * iPhone 上程式捲動滾輪也會送出「滑動結束」，所以只有滾輪停的位置真的換了才改值，
+ * 避免程式捲動回頭把值蓋掉（例如結束時間被改成開始時間）。
+ */
 const WheelPicker = ({ data, value, onChange }: { data: string[], value: string, onChange: (v: string) => void }) => {
   const itemHeight = 44;
   const listRef = React.useRef<FlatList<string>>(null);
-  const paddedData = ['', '', ...data, '', ''];
-  
+  const paddedData = React.useMemo(() => ['', '', ...data, '', ''], [data]);
+  const [initialIndex] = React.useState(() => Math.max(0, data.indexOf(value)));
+  /** 滾輪現在停在第幾個 */
+  const shownIndex = React.useRef(initialIndex);
+
+  // 值從外面改變（不是滑動造成的）才把滾輪捲過去
   React.useEffect(() => {
     const idx = data.indexOf(value);
-    if (idx !== -1 && listRef.current) {
-      setTimeout(() => {
-        listRef.current?.scrollToOffset({ offset: idx * itemHeight, animated: false });
-      }, 100);
-    }
+    if (idx < 0 || idx === shownIndex.current) return;
+    shownIndex.current = idx;
+    listRef.current?.scrollToOffset({ offset: idx * itemHeight, animated: false });
   }, [value, data]);
 
-  const handleScroll = (e: any) => {
-    const y = e.nativeEvent.contentOffset.y;
-    const index = Math.round(y / itemHeight);
-    if (data[index] && data[index] !== value) {
-      onChange(data[index]);
-    }
+  const handleScroll = (e: { nativeEvent: { contentOffset: { y: number } } }) => {
+    const index = Math.min(data.length - 1, Math.max(0, Math.round(e.nativeEvent.contentOffset.y / itemHeight)));
+    if (index === shownIndex.current) return;
+    shownIndex.current = index;
+    onChange(data[index]);
   };
   
   return (
@@ -1662,7 +1668,10 @@ const WheelPicker = ({ data, value, onChange }: { data: string[], value: string,
         showsVerticalScrollIndicator={false}
         snapToInterval={itemHeight}
         decelerationRate="fast"
+        initialScrollIndex={initialIndex}
+        initialNumToRender={paddedData.length}
         onMomentumScrollEnd={handleScroll}
+        onScrollEndDrag={handleScroll}
         getItemLayout={(_, index) => ({ length: itemHeight, offset: itemHeight * index, index })}
         renderItem={({ item }) => (
           <View style={{ height: itemHeight, justifyContent: 'center', alignItems: 'center' }}>
@@ -1688,15 +1697,10 @@ const TimePickerModal = ({
   initialTime?: string;
   title?: string;
 }) => {
-  const [tempHour, setTempHour] = React.useState(initialTime.split(':')[0]);
-  const [tempMinute, setTempMinute] = React.useState(initialTime.split(':')[1]);
-  
-  React.useEffect(() => {
-    if (visible) {
-      setTempHour(initialTime.split(':')[0]);
-      setTempMinute(initialTime.split(':')[1]);
-    }
-  }, [visible, initialTime]);
+  // 每次打開都重新建立（見 DateTimePickerBlock），一開始就是正確的時間
+  const [initialHour = '09', initialMinute = '00'] = initialTime.split(':');
+  const [tempHour, setTempHour] = React.useState(initialHour.padStart(2, '0'));
+  const [tempMinute, setTempMinute] = React.useState(initialMinute.padStart(2, '0'));
 
   const hours = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
   const minutes = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
@@ -1761,16 +1765,19 @@ const DateTimePickerBlock = ({
         </View>
       </View>
 
-      <TimePickerModal
-        visible={pickerTarget !== null}
-        title={pickerTarget === 'start' ? '選擇開始時間' : '選擇結束時間'}
-        initialTime={pickerTarget === 'start' ? startTime : endTime}
-        onClose={() => setPickerTarget(null)}
-        onSelect={(t) => {
-          if (pickerTarget === 'start') setStartTime(t);
-          else setEndTime(t);
-        }}
-      />
+      {pickerTarget !== null && (
+        <TimePickerModal
+          key={pickerTarget}
+          visible
+          title={pickerTarget === 'start' ? '選擇開始時間' : '選擇結束時間'}
+          initialTime={pickerTarget === 'start' ? startTime : endTime}
+          onClose={() => setPickerTarget(null)}
+          onSelect={(t) => {
+            if (pickerTarget === 'start') setStartTime(t);
+            else setEndTime(t);
+          }}
+        />
+      )}
     </View>
   );
 };
