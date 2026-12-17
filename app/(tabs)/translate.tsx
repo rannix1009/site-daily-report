@@ -890,6 +890,12 @@ ${vocabPrompt}
                 <ClearableTextInput
                   style={[styles.textInputFull, { maxHeight: 120 }]}
                   multiline={true}
+                  // 和快速輸入、相機回報的輸入列一樣：叉叉一律在上下正中間
+                  centerClearButton
+                  // 網頁版的輸入框不會自己長高：依行數決定高度（最多 5 行），手機版會自動長高
+                  {...(Platform.OS === 'web'
+                    ? { rows: Math.min(5, Math.max(1, (activeSpeaker === 'engineer' ? engineerInput : workerInput).split('\n').length)) }
+                    : null)}
                   placeholder={activeSpeaker === 'engineer' ? "輸入中文指令..." : langConfig.placeholder}
                   placeholderTextColor={AppTheme.textDim}
                   value={activeSpeaker === 'engineer' ? engineerInput : workerInput}

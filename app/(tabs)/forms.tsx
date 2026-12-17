@@ -1782,22 +1782,16 @@ const PresetInput = ({
           ))}
         </View>
       )}
-      <View style={{ position: 'relative', justifyContent: 'center' }}>
-        <TextInput
-          style={[styles.input, multiline && styles.multilineInput, { paddingRight: 40 }]}
-          placeholder={placeholder}
-          placeholderTextColor={AppTheme.textMuted}
-          value={value}
-          onChangeText={onChange}
-          multiline={multiline}
-          keyboardType={keyboardType}
-        />
-        {value ? (
-          <TouchableOpacity onPress={() => onChange('')} style={{ position: 'absolute', right: 12 }}>
-            <Ionicons name="close-circle" size={20} color={AppTheme.textMuted} />
-          </TouchableOpacity>
-        ) : null}
-      </View>
+      {/* 共用的清除叉叉：單行放正中間，多行和第一行字對齊 */}
+      <ClearableTextInput
+        style={[styles.input, multiline && styles.multilineInput]}
+        placeholder={placeholder}
+        placeholderTextColor={AppTheme.textMuted}
+        value={value}
+        onChangeText={onChange}
+        multiline={multiline}
+        keyboardType={keyboardType}
+      />
     </View>
   );
 };
@@ -1868,20 +1862,13 @@ const GateSelector = ({
           </View>
         ) : null}
       </View>
-      <View style={{ position: 'relative', justifyContent: 'center', marginTop: 8 }}>
-        <TextInput
-          style={[styles.input, { paddingRight: 40 }]}
-          placeholder="或輸入自訂大門（如：A2）"
-          placeholderTextColor={AppTheme.textMuted}
-          value={isPreset ? '' : value}
-          onChangeText={onChange}
-        />
-        {(!isPreset && value) ? (
-          <TouchableOpacity onPress={() => onChange('')} style={{ position: 'absolute', right: 12 }}>
-            <Ionicons name="close-circle" size={20} color={AppTheme.textMuted} />
-          </TouchableOpacity>
-        ) : null}
-      </View>
+      <ClearableTextInput
+        style={[styles.input, { marginTop: 8 }]}
+        placeholder="或輸入自訂大門（如：A2）"
+        placeholderTextColor={AppTheme.textMuted}
+        value={isPreset ? '' : value}
+        onChangeText={onChange}
+      />
     </View>
   );
 };
