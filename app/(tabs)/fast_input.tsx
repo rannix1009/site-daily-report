@@ -302,6 +302,7 @@ export default function FastInputScreen() {
         onSelectDate={setReportDate}
         projectName={projectName}
         onSelectProject={setProjectName}
+        projectWritesText
         defaultFloor={defaultFloor}
         editable
         dateSeparator={layout.dateSeparator}

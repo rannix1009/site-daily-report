@@ -41,12 +41,12 @@ function sampleOf(category: SitePresetCategory): string {
   return category.items[0] ?? category.title;
 }
 
-/** 排列設定裡的項目：日期 + 會寫進文字的分類（工地名稱放在第一行，不參與；MJ／PMJ 在快速輸入不顯示） */
+/** 排列設定裡的項目：日期 + 會寫進文字的分類（專案名稱點了也會寫入，可以固定位置；MJ／PMJ 在快速輸入不顯示） */
 export function fastInputLayoutItems(categories: SitePresetCategory[], separator: string): LayoutItem[] {
   return [
     { id: DATE_SOURCE, title: '日期', color: AppTheme.accentSoft, sample: formatFastInputDate(getLocalDateString(new Date()), separator) },
     ...sortCategories(categories)
-      .filter((c) => !isEmbedTypeCategory(c) && c.role !== 'project')
+      .filter((c) => !isEmbedTypeCategory(c))
       .map((c) => ({ id: c.id, title: c.title, color: c.color || AppTheme.accentSoft, sample: sampleOf(c) })),
   ];
 }

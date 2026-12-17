@@ -172,6 +172,8 @@ export type FastInputPanelProps = {
   onSelectDate?: (iso: string) => void;
   projectName: string;
   onSelectProject: (name: string) => void;
+  /** 點專案名稱時也把名稱寫進文字（快速輸入頁用；其他頁只會選取） */
+  projectWritesText?: boolean;
   onToggleCategory?: (catId: string) => void;
   /** 更新詞庫分類（加入／刪除選項、排序、刪除項目） */
   onUpdateCategories?: (next: SitePresetCategory[]) => void;
@@ -194,6 +196,7 @@ export function FastInputPanel({
   onSelectDate,
   projectName,
   onSelectProject,
+  projectWritesText = false,
   onToggleCategory,
   onUpdateCategories,
   defaultFloor = '12',
@@ -381,7 +384,10 @@ export function FastInputPanel({
     if (cat.role === 'project') return (
       <View style={styles.chipRow}>
         {projectPresets.length === 0 ? <Text style={styles.floorHint}>尚無選項，在名稱右邊輸入後按 ＋ 加入</Text>
-          : projectPresets.map((name) => chip(name, projectName === name, () => onSelectProject(name), openEditor))}
+          : projectPresets.map((name) => chip(name, projectName === name, () => {
+            onSelectProject(name);
+            if (projectWritesText) write(name, cat.id);
+          }, openEditor))}
       </View>
     );
     if (cat.role === 'building') return (
