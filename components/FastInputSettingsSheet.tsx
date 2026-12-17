@@ -34,6 +34,7 @@ function sampleOf(category: SitePresetCategory): string {
   if (category.kind === 'floor') return '12F';
   if (category.kind === 'materialCode') return 'M001';
   if (category.kind === 'progress') return '3/10完成30%';
+  if (category.kind === 'percent') return '50%';
   if (category.kind === 'time') {
     const now = new Date();
     return `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;

@@ -1,12 +1,10 @@
-import { siteOptionControl } from '@/components/site/siteOptionBorders';
-import { PresetItemKindPicker, SitePresetItemFields } from '@/components/site/SitePresetItemFields';
 import { SpacingSwitchRow } from '@/components/site/SpacingSwitchRow';
 import { AppSwitch } from '@/components/ui/app-switch';
-import { createPresetItemSystem, presetItemKindLabels, type PresetItemSystem } from '@/lib/sitePresetItem';
 import { findPresetDropPosition, type DragRowPosition, type DropPosition } from '@/lib/sitePresetOrder';
 /**
- * 預設值設定 Modal（相機回報／快速輸入共用）
- * A 常用偏好｜B 詞庫（改名／排序／隱藏／自訂分類）
+ * 預設值設定 Modal（相機回報用）：各頁的額外設定（照片浮水印、顯示格式）＋常用偏好（專案、棟別、樓層…）。
+ * 項目和選項的新增、修改、刪除、排序都直接在相機回報的畫面上做，這裡不再有「工地詞庫」。
+ * 這個檔案也提供共用的 DraggableSettingsRow（長按拖曳排序的列）。
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -43,43 +41,14 @@ import Animated, {
 import type { SiteInputPrefs } from '@/lib/siteInputPrefs';
 import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
-import {
-  createCustomCategory,
-  normalizeEmbedTypeCode,
-  sortCategories,
-  supportsPresetItemSystems,
-  type SitePresetCategory,
-} from '@/lib/sitePresets';
+import { sortCategories, type SitePresetCategory } from '@/lib/sitePresets';
 
 type SettingsScrollRef = ReturnType<typeof useAnimatedRef<Animated.ScrollView>>;
 type EditableCategory = SitePresetCategory & { itemKeys: string[] };
 type DropIndicator = { index: number; after: boolean } | null;
 
-const CATEGORY_ROW_ESTIMATED_HEIGHT = 52;
-const PRESET_ITEM_ROW_HEIGHT = 42;
 const rowTransition = LinearTransition.duration(155).easing(Easing.out(Easing.cubic));
 const rowSettle = { duration: 120, easing: Easing.out(Easing.cubic) };
-
-function moveArrayItem<T>(items: T[], from: number, to: number): T[] {
-  if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) {
-    return items;
-  }
-  const next = [...items];
-  const [moved] = next.splice(from, 1);
-  next.splice(to, 0, moved);
-  return next;
-}
-
-function moveCategoryTo(
-  categories: EditableCategory[],
-  from: number,
-  to: number
-): EditableCategory[] {
-  return moveArrayItem(sortCategories(categories), from, to).map((category, index) => ({
-    ...category,
-    order: index,
-  }));
-}
 
 function removeEditableItem(category: EditableCategory, index: number): EditableCategory {
   return {
@@ -94,10 +63,6 @@ function removeEditableItem(category: EditableCategory, index: number): Editable
  * 長按把手才啟動，拖曳座標與邊緣自動捲動皆留在 UI thread。
  * React 只在開始／結束各更新一次，放手時才真正交換陣列位置。
  */
-/** 不是選項清單的系統項目（只能改名、排序） */
-const CONTROL_LABELS: Record<string, string> = {
-  floor: '樓層控件', materialCode: '材料編號控件', time: '時間控件', progress: '完成進度控件',
-};
 
 export function DraggableSettingsRow({
   index,
@@ -351,17 +316,6 @@ export function DraggableSettingsRow({
   );
 }
 
-function isEmbedTypeCat(c: SitePresetCategory): boolean {
-  return (
-    c.role === 'embedType' ||
-    c.role === 'mjType' ||
-    c.role === 'pmjType' ||
-    c.id === 'embedType' ||
-    c.id === 'mjType' ||
-    c.id === 'pmjType'
-  );
-}
-
 export type SitePresetsSettingsModalProps = {
   visible: boolean;
   onClose: () => void;
@@ -395,22 +349,10 @@ export function SitePresetsSettingsModal({
   const [prefs, setPrefs] = useState<SiteInputPrefs>(initialPrefs);
   const [savePhotos, setSavePhotos] = useState(initialAutoSaveCompositedPhotos);
   const [spaced, setSpaced] = useState(initialSpaced);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [newItems, setNewItems] = useState<Record<string, string>>({});
-  const [newItemSystems, setNewItemSystems] = useState<Record<string, PresetItemSystem | null>>({});
-  const [editingItemKey, setEditingItemKey] = useState<string | null>(null);
-  const [newCatTitle, setNewCatTitle] = useState('');
   const [newBuilding, setNewBuilding] = useState('');
-  /** 工地詞庫區塊是否展開（每次打開設定都先展開） */
-  const [libraryOpen, setLibraryOpen] = useState(true);
   const [listDragging, setListDragging] = useState(false);
   const settingsScrollRef = useAnimatedRef<Animated.ScrollView>();
   const settingsScrollOffset = useSharedValue(0);
-  const settingsContentHeight = useSharedValue(0);
-  const itemPositions = useSharedValue<DragRowPosition[]>([]);
-  const categoryPositions = useSharedValue<DragRowPosition[]>([]);
-  const categoryDropIndicator = useSharedValue<DropIndicator>(null);
-  const itemDropIndicator = useSharedValue<DropIndicator>(null);
 
   const settingsScrollHandler = useAnimatedScrollHandler({
     onScroll: (event) => {
@@ -449,20 +391,9 @@ export function SitePresetsSettingsModal({
     setPrefs({ ...initialPrefs });
     setSavePhotos(initialAutoSaveCompositedPhotos);
     setSpaced(initialSpaced);
-    setExpandedId(null);
-    setNewItems({});
-    setNewItemSystems({});
-    setEditingItemKey(null);
-    setNewCatTitle('');
     setNewBuilding('');
-    setLibraryOpen(true);
     setListDragging(false);
     settingsScrollOffset.value = 0;
-    settingsContentHeight.value = 0;
-    itemPositions.value = [];
-    categoryPositions.value = [];
-    categoryDropIndicator.value = null;
-    itemDropIndicator.value = null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
@@ -527,42 +458,6 @@ export function SitePresetsSettingsModal({
     ]);
   };
 
-  const updateCat =(id: string, patch: Partial<SitePresetCategory>) => {
-    setLocalCats((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
-  };
-
-  const addItem = (id: string) => {
-    const raw = (newItems[id] || '').trim();
-    if (!raw) return;
-    const category = localCats.find((entry) => entry.id === id);
-    if (!category) return;
-    const text = isEmbedTypeCat(category) ? normalizeEmbedTypeCode(raw) : raw;
-    if (!text) return;
-    if (category.items.includes(text)) {
-      Alert.alert('已經有同名項目', '請改用其他名稱。');
-      return;
-    }
-    const system = supportsPresetItemSystems(category) ? newItemSystems[id] ?? null : null;
-    const key = String(nextItemKey.current++);
-    setLocalCats((prev) =>
-      prev.map((c) => {
-        if (c.id !== id) return c;
-        if (c.items.includes(text)) return c;
-        return { ...c, items: [...c.items, text], itemKeys: [...c.itemKeys, key],
-          itemSystems: system || c.itemSystems ? [...c.items.map((_, i) => c.itemSystems?.[i] ?? null), system] : undefined };
-      })
-    );
-    setNewItems((prev) => ({ ...prev, [id]: '' }));
-    setNewItemSystems((prev) => ({ ...prev, [id]: null }));
-  };
-
-  const updateItemSystem = (id: string, key: string, system: PresetItemSystem | null) => {
-    setLocalCats((previous) => previous.map((category) => category.id === id ? {
-      ...category,
-      itemSystems: category.itemKeys.map((itemKey, index) => itemKey === key ? system : category.itemSystems?.[index] ?? null),
-    } : category));
-  };
-
   const removeItem = (id: string, idx: number) => {
     setLocalCats((prev) =>
       prev.map((c) => {
@@ -574,123 +469,6 @@ export function SitePresetsSettingsModal({
         return removeEditableItem(c, idx);
       })
     );
-  };
-
-  /** 編輯子項目文字（即時寫入列表） */
-  const updateItem = (catId: string, idx: number, text: string) => {
-    setLocalCats((prev) =>
-      prev.map((c) => {
-        if (c.id !== catId) return c;
-        if (c.items[idx] === text) return c;
-        return { ...c, items: c.items.map((it, i) => (i === idx ? text : it)) };
-      })
-    );
-  };
-
-  /** 埋件分類 placeholder 提示獨立清單 */
-  const itemPlaceholderFor = (cat: SitePresetCategory) => {
-    if (cat.role === 'mjType' || cat.id === 'mjType') return '代碼（如 01、80A，勿含 MJ-）';
-    if (cat.role === 'pmjType' || cat.id === 'pmjType') return '代碼（如 01、80A，勿含 PMJ-）';
-    return '選項名稱';
-  };
-
-  /**
-   * 失焦／完成編輯時：
-   * - 去掉前後空白
-   * - 空白則刪除該選項
-   * - 與同分類其他選項重複則刪除此列（保留較早那筆）
-   * - 若改到目前預設棟別名稱則同步 prefs
-   */
-  const commitItemEdit = (catId: string, idx: number) => {
-    const cat = localCats.find((c) => c.id === catId);
-    if (!cat || idx < 0 || idx >= cat.items.length) return;
-    const oldVal = cat.items[idx];
-    let raw = (oldVal || '').trim();
-    if (isEmbedTypeCat(cat)) {
-      raw = normalizeEmbedTypeCode(raw);
-    }
-
-    if (!raw) {
-      if (cat.role === 'building' && prefs.preferredBuilding === oldVal) {
-        setPrefs((p) => ({ ...p, preferredBuilding: '' }));
-      }
-      setLocalCats((prev) =>
-        prev.map((c) => (c.id === catId ? removeEditableItem(c, idx) : c))
-      );
-      return;
-    }
-
-    const dupIdx = cat.items.findIndex((it, i) => i !== idx && it.trim() === raw);
-    if (dupIdx >= 0) {
-      if (cat.role === 'building' && (prefs.preferredBuilding === oldVal || prefs.preferredBuilding === raw)) {
-        setPrefs((p) => ({ ...p, preferredBuilding: raw }));
-      }
-      setLocalCats((prev) =>
-        prev.map((c) => (c.id === catId ? removeEditableItem(c, idx) : c))
-      );
-      return;
-    }
-
-    if (raw !== oldVal) {
-      if (cat.role === 'building' && prefs.preferredBuilding === oldVal) {
-        setPrefs((p) => ({ ...p, preferredBuilding: raw }));
-      }
-      setLocalCats((prev) =>
-        prev.map((c) =>
-          c.id === catId ? { ...c, items: c.items.map((it, i) => (i === idx ? raw : it)) } : c
-        )
-      );
-    }
-  };
-
-  const handleMove = useCallback((from: number, to: number) => {
-    setLocalCats((previous) => moveCategoryTo(previous, from, to));
-  }, []);
-
-  const handleMoveItem = useCallback((catId: string, from: number, to: number) => {
-    setLocalCats((prev) =>
-      prev.map((c) => {
-        if (c.id !== catId) return c;
-        return {
-          ...c, items: moveArrayItem(c.items, from, to), itemKeys: moveArrayItem(c.itemKeys, from, to),
-          itemSystems: c.itemSystems ? moveArrayItem(c.itemSystems, from, to) : undefined,
-        };
-      })
-    );
-  }, []);
-
-  const handleDeleteCat = (cat: SitePresetCategory) => {
-    if (cat.system) {
-      Alert.alert('系統分類', '系統分類不可刪除。顯示／收合請在「快速輸入」或「相機回報」各標題右側操作。');
-      return;
-    }
-    Alert.alert('刪除分類', `確定刪除「${cat.title}」與其中所有選項？`, [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '刪除',
-        style: 'destructive',
-        onPress: () => setLocalCats((prev) => prev.filter((c) => c.id !== cat.id)),
-      },
-    ]);
-  };
-
-  const handleAddCustom = () => {
-    const title = newCatTitle.trim();
-    if (!title) {
-      Alert.alert('請輸入分類名稱', '例如：施工方法、方位');
-      return;
-    }
-    const cat = { ...createCustomCategory(title), itemKeys: [] };
-    setLocalCats((prev) => sortCategories([...prev, cat]));
-    setNewCatTitle('');
-    expandCategory(cat.id);
-  };
-
-  const expandCategory = (id: string | null) => {
-    if (id === expandedId) return;
-    itemPositions.value = [];
-    setEditingItemKey(null);
-    setExpandedId(id);
   };
 
   const handleSave = async () => {
@@ -732,8 +510,6 @@ export function SitePresetsSettingsModal({
     }
   };
 
-  const sorted = sortCategories(localCats);
-
   return (
     <Modal
       visible={visible}
@@ -769,9 +545,6 @@ export function SitePresetsSettingsModal({
               onLayout={scrollInputIntoView}
               onScroll={settingsScrollHandler}
               scrollEventThrottle={16}
-              onContentSizeChange={(_, height) => {
-                settingsContentHeight.value = height;
-              }}
             >
               {extraSettings?.(handleDragActiveChange)}
               <Text style={styles.settingsSectionLabel}>常用偏好</Text>
@@ -946,255 +719,6 @@ export function SitePresetsSettingsModal({
                 <SpacingSwitchRow value={spaced} onChange={setSpaced} style={styles.settingsSpacingRow} />
               )}
 
-              <TouchableOpacity
-                style={styles.settingsSectionHeader}
-                onPress={() => {
-                  categoryPositions.value = [];
-                  itemPositions.value = [];
-                  setLibraryOpen((open) => !open);
-                }}
-                accessibilityRole="button"
-                accessibilityState={{ expanded: libraryOpen }}
-                accessibilityLabel={(libraryOpen ? '收起' : '展開') + '工地詞庫'}
-              >
-                <Text style={[styles.settingsSectionLabel, styles.settingsSectionHeaderText]}>工地詞庫（全站共用）</Text>
-                <Text style={styles.settingsCollapseText}>{libraryOpen ? '收起' : '展開'}</Text>
-                <Ionicons name={libraryOpen ? 'chevron-up' : 'chevron-down'} size={18} color={AppTheme.accentSoft} />
-              </TouchableOpacity>
-              {libraryOpen && <>
-              <Text style={styles.settingsSectionHint}>
-                長按左側把手，再上下拖曳。展開分類後，也能排列其中的選項。
-              </Text>
-
-              {sorted.map((cat, index) => {
-                if (cat.kind !== 'preset') {
-                  return (
-                    <DraggableSettingsRow
-                      key={cat.id}
-                      index={index}
-                      count={sorted.length}
-                      estimatedRowHeight={CATEGORY_ROW_ESTIMATED_HEIGHT}
-                      positions={categoryPositions}
-                      dropIndicator={categoryDropIndicator}
-                      scrollRef={settingsScrollRef}
-                      scrollOffset={settingsScrollOffset}
-                      scrollContentHeight={settingsContentHeight}
-                      onMove={handleMove}
-                      onDragActiveChange={handleDragActiveChange}
-                      moveLabel={`分類 ${cat.title}`}
-                      containerStyle={styles.categoryBlock}
-                      rowStyle={styles.settingsGroupRow}
-                      handleStyle={styles.categoryDragHandle}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <TextInput
-                          style={styles.settingsTitleInput}
-                          value={cat.title}
-                          onChangeText={(t) => updateCat(cat.id, { title: t })}
-                          placeholder="分類名稱"
-                          placeholderTextColor={AppTheme.textMuted}
-                          onFocus={scrollInputIntoView}
-                        />
-                        <Text style={styles.settingsGroupCount} numberOfLines={1}>
-                          {CONTROL_LABELS[cat.kind] ?? '控件'} · 系統
-                        </Text>
-                      </View>
-                    </DraggableSettingsRow>
-                  );
-                }
-
-                const isExpanded = expandedId === cat.id;
-                const newSystem = newItemSystems[cat.id];
-                return (
-                  <DraggableSettingsRow
-                    key={cat.id}
-                    index={index}
-                    count={sorted.length}
-                    estimatedRowHeight={CATEGORY_ROW_ESTIMATED_HEIGHT}
-                    positions={categoryPositions}
-                    dropIndicator={categoryDropIndicator}
-                    scrollRef={settingsScrollRef}
-                    scrollOffset={settingsScrollOffset}
-                    scrollContentHeight={settingsContentHeight}
-                    onMove={handleMove}
-                    onDragActiveChange={handleDragActiveChange}
-                    moveLabel={`分類 ${cat.title}`}
-                    containerStyle={styles.categoryBlock}
-                    rowStyle={styles.settingsGroupRow}
-                    handleStyle={styles.categoryDragHandle}
-                    below={
-                      isExpanded ? (
-                        <View style={styles.settingsGroupBody}>
-                          <Text style={styles.settingsDragHint}>長按把手可調整選項順序</Text>
-                          {cat.items.map((item, idx) => {
-                            const itemKey = cat.itemKeys[idx];
-                            const system = cat.itemSystems?.[idx] ?? null;
-                            const editSystem = (next: PresetItemSystem | null) => updateItemSystem(cat.id, itemKey, next);
-                            return (
-                            <DraggableSettingsRow
-                              key={cat.itemKeys[idx]}
-                              index={idx}
-                              count={cat.items.length}
-                              estimatedRowHeight={PRESET_ITEM_ROW_HEIGHT}
-                              positions={itemPositions}
-                              dropIndicator={itemDropIndicator}
-                              scrollRef={settingsScrollRef}
-                              scrollOffset={settingsScrollOffset}
-                              scrollContentHeight={settingsContentHeight}
-                              onMove={(from, to) => handleMoveItem(cat.id, from, to)}
-                              onDragActiveChange={handleDragActiveChange}
-                              moveLabel={`選項 ${item || idx + 1}`}
-                              rowStyle={styles.settingsItemRow}
-                              handleStyle={styles.settingsItemDragHandle}
-                              below={editingItemKey === itemKey ? <View style={styles.itemSystemFields}>
-                                <PresetItemKindPicker value={system?.kind ?? 'text'} onChange={(kind) => {
-                                  if (kind !== (system?.kind ?? 'text')) editSystem(createPresetItemSystem(kind));
-                                }} />
-                                {system && <SitePresetItemFields value={system} onChange={editSystem} onFocus={scrollInputIntoView} />}
-                              </View> : undefined}
-                            >
-                              <TextInput
-                                style={styles.settingsItemInput}
-                                value={item}
-                                onChangeText={(t) => updateItem(cat.id, idx, t)}
-                                onBlur={() => commitItemEdit(cat.id, idx)}
-                                onSubmitEditing={() => {
-                                  Keyboard.dismiss();
-                                  commitItemEdit(cat.id, idx);
-                                }}
-                                placeholder={itemPlaceholderFor(cat)}
-                                placeholderTextColor={AppTheme.textMuted}
-                                returnKeyType="done"
-                                onFocus={scrollInputIntoView}
-                                accessibilityLabel={`編輯選項 ${item || ''}`}
-                                autoCapitalize={isEmbedTypeCat(cat) ? 'characters' : 'sentences'}
-                              />
-                              {supportsPresetItemSystems(cat) && <TouchableOpacity
-                                accessibilityRole="button" accessibilityLabel={`設定 ${item} 的類型`}
-                                accessibilityState={{ expanded: editingItemKey === itemKey }}
-                                onPress={() => setEditingItemKey(editingItemKey === itemKey ? null : itemKey)}
-                                style={styles.settingsIconBtn}>
-                                <Text style={styles.itemKindLabel}>{presetItemKindLabels[system?.kind ?? 'text']}</Text>
-                              </TouchableOpacity>}
-                              <TouchableOpacity
-                                onPress={() => removeItem(cat.id, idx)}
-                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                style={styles.settingsIconBtn}
-                                accessibilityLabel={`刪除 ${item || '選項'}`}
-                              >
-                                <Ionicons name="close-circle" size={20} color={AppTheme.danger} />
-                              </TouchableOpacity>
-                            </DraggableSettingsRow>
-                            );
-                          })}
-                          {cat.items.length === 0 && (
-                            <Text style={styles.settingsEmptyHint}>還沒有選項，新增一個吧</Text>
-                          )}
-                          {supportsPresetItemSystems(cat) && <View style={styles.itemSystemFields}>
-                            <Text style={styles.settingsFieldLabel}>新增項目的類型</Text>
-                            <PresetItemKindPicker value={newSystem?.kind ?? 'text'} onChange={(kind) => {
-                              if (kind !== (newSystem?.kind ?? 'text')) {
-                                setNewItemSystems((previous) => ({ ...previous, [cat.id]: createPresetItemSystem(kind) }));
-                              }
-                            }} />
-                            {newSystem && <>
-                              <Text style={styles.settingsDragHint}>預設值可留空，使用時再填。</Text>
-                              <SitePresetItemFields value={newSystem} onFocus={scrollInputIntoView}
-                                onChange={(value) => setNewItemSystems((previous) => ({ ...previous, [cat.id]: value }))} />
-                            </>}
-                          </View>}
-                          <View style={styles.settingsAddRow}>
-                            <TextInput
-                              style={[styles.settingsInput, { flex: 1, marginBottom: 0 }]}
-                              value={newItems[cat.id] || ''}
-                              onChangeText={(val) =>
-                                setNewItems((prev) => ({ ...prev, [cat.id]: val }))
-                              }
-                              placeholder={
-                                isEmbedTypeCat(cat)
-                                  ? `新增${cat.title.replace(/\s*埋件編號\s*$/, '')}代碼`
-                                  : `新增${cat.title}選項`
-                              }
-                              placeholderTextColor={AppTheme.textMuted}
-                              onSubmitEditing={() => addItem(cat.id)}
-                              returnKeyType="done"
-                              onFocus={scrollInputIntoView}
-                              autoCapitalize={isEmbedTypeCat(cat) ? 'characters' : 'sentences'}
-                            />
-                            <TouchableOpacity
-                              style={styles.settingsAddBtn}
-                              accessibilityRole="button" accessibilityLabel={`新增${cat.title}項目`}
-                              onPress={() => addItem(cat.id)}
-                            >
-                              <Ionicons name="add" size={22} color={AppTheme.accent} />
-                            </TouchableOpacity>
-                          </View>
-                        </View>
-                      ) : null
-                    }
-                  >
-                      <View style={{ flex: 1 }}>
-                        <TextInput
-                          style={styles.settingsTitleInput}
-                          value={cat.title}
-                          onChangeText={(t) => updateCat(cat.id, { title: t })}
-                          placeholder="分類名稱"
-                          placeholderTextColor={AppTheme.textMuted}
-                          onFocus={() => {
-                            expandCategory(cat.id);
-                            scrollInputIntoView();
-                          }}
-                        />
-                        <Text style={styles.settingsGroupCount} numberOfLines={1}>
-                          {cat.items.length} 個選項
-                          {cat.system ? ' · 系統' : ' · 自訂'}
-                          {cat.visible === false ? ' · 主畫面已收合' : ''}
-                        </Text>
-                      </View>
-                      {!cat.system && (
-                        <TouchableOpacity
-                          onPress={() => handleDeleteCat(cat)}
-                          style={styles.settingsIconBtn}
-                        >
-                          <Ionicons name="trash-outline" size={20} color={AppTheme.danger} />
-                        </TouchableOpacity>
-                      )}
-                      <TouchableOpacity
-                        accessibilityRole="button"
-                        accessibilityLabel={(isExpanded ? '收合' : '展開') + cat.title + '選項'}
-                        onPress={() => expandCategory(isExpanded ? null : cat.id)}
-                        style={styles.settingsIconBtn}
-                      >
-                        <Ionicons
-                          name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                          size={20}
-                          color={AppTheme.textMuted}
-                        />
-                      </TouchableOpacity>
-                  </DraggableSettingsRow>
-                );
-              })}
-
-              <View style={styles.settingsAddCatBox}>
-                <Text style={styles.settingsFieldLabel}>新增自訂分類</Text>
-                <View style={styles.settingsAddRow}>
-                  <TextInput
-                    style={[styles.settingsInput, { flex: 1, marginBottom: 0 }]}
-                    value={newCatTitle}
-                    onChangeText={setNewCatTitle}
-                    placeholder="例如：方位、施工方法"
-                    placeholderTextColor={AppTheme.textMuted}
-                    returnKeyType="done"
-                    onSubmitEditing={handleAddCustom}
-                    onFocus={scrollInputIntoView}
-                  />
-                  <TouchableOpacity style={styles.settingsAddBtn} onPress={handleAddCustom}
-                    accessibilityRole="button" accessibilityLabel="新增自訂分類">
-                    <Ionicons name="add" size={22} color={AppTheme.accent} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-              </>}
             </Animated.ScrollView>
 
             <View style={styles.settingsModalFooter}>
@@ -1337,9 +861,6 @@ const styles = StyleSheet.create({
   },
   settingsTextAddText: { ...AppStyles.secondaryButtonText, fontSize: 14, fontWeight: '700' },
   settingsFieldHint: { color: AppTheme.textMuted, fontSize: 12, lineHeight: 17, marginTop: 6 },
-  settingsSectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 40, marginTop: 14 },
-  settingsSectionHeaderText: { flex: 1, marginTop: 0, marginBottom: 0 },
-  settingsCollapseText: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '600' },
   settingsChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   settingsChip: {
     paddingHorizontal: 12,
@@ -1364,14 +885,6 @@ const styles = StyleSheet.create({
   settingsSpacingRow: { backgroundColor: AppTheme.card, borderWidth: 0, borderRadius: 12, paddingVertical: 9 },
   settingsToggleSub: { color: AppTheme.textMuted, fontSize: 12, marginTop: 1 },
   settingsGroupBlock: { backgroundColor: AppTheme.card, padding: 10, borderRadius: 12, marginBottom: 8 },
-  // 工地詞庫的分類列：縮小上下留白，一列約 46 高
-  categoryBlock: { backgroundColor: AppTheme.card, paddingHorizontal: 6, paddingVertical: 4, borderRadius: 10, marginBottom: 6 },
-  categoryDragHandle: { width: 32, minHeight: 36, marginRight: 4 },
-  settingsGroupRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  settingsGroupCount: { color: AppTheme.textMuted, fontSize: 12, paddingHorizontal: 6 },
   settingsDragHandle: {
     width: 38,
     minHeight: 44,
@@ -1380,64 +893,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: AppTheme.accentMuted,
     borderRadius: 10,
-  },
-  settingsTitleInput: {
-    borderRadius: 6,
-    color: AppTheme.text,
-    fontSize: 15,
-    fontWeight: '700',
-    paddingVertical: 2,
-    paddingHorizontal: 6,
-  },
-  settingsIconBtn: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 5 },
-  settingsAddCatBox: {
-    marginTop: 10,
-    padding: 10,
-    borderRadius: 12,
-    backgroundColor: AppTheme.card,
-  },
-  settingsGroupBody: { paddingTop: 2, paddingBottom: 6, paddingLeft: 2 },
-  settingsDragHint: {
-    color: AppTheme.textMuted,
-    fontSize: 12,
-    paddingTop: 2,
-    paddingBottom: 4,
-    paddingLeft: 4,
-  },
-  settingsItemRow: {
-    ...siteOptionControl,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginBottom: 4,
-  },
-  settingsItemDragHandle: {
-    width: 30,
-    minHeight: 32,
-    marginRight: 2,
-    backgroundColor: AppTheme.accentMuted,
-  },
-  settingsItemInput: {
-    flex: 1,
-    color: AppTheme.text,
-    fontSize: 14,
-    fontWeight: '500',
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    marginRight: 4,
-    borderRadius: 8,
-  },
-  settingsEmptyHint: { color: AppTheme.textMuted, fontSize: 13, paddingVertical: 8 },
-  itemSystemFields: { gap: 6, paddingHorizontal: 5, paddingVertical: 6 },
-  itemKindLabel: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
-  settingsAddRow: { flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 8 },
-  settingsAddBtn: {
-    ...AppStyles.secondaryButton,
-    width: 42,
-    height: 42,
-    borderRadius: 10,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
 
   modalCancelBtn: {

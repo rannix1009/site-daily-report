@@ -14,8 +14,13 @@ import { DraggableSettingsRow } from '@/components/site/SitePresetsSettingsModal
 import { siteOptionBorder, siteOptionGroup } from '@/components/site/siteOptionBorders';
 import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
-import { createCustomCategory, isRequiredCategory, sortCategories, type SitePresetCategory } from '@/lib/sitePresets';
+import {
+  createCustomCategory, isRequiredCategory, normalizePercentItem, sortCategories, sortPercentItems, type SitePresetCategory,
+} from '@/lib/sitePresets';
 import type { DragRowPosition } from '@/lib/sitePresetOrder';
+
+/** 百分比只能打數字：iPhone 用有「完成」鍵的數字鍵盤 */
+const NUMBER_KEYBOARD = Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'decimal-pad';
 
 /** 刪除前確認（網頁版 Alert 沒有按鈕，改用瀏覽器的確認視窗） */
 export function confirmAction(title: string, message: string, action: string, onConfirm: () => void) {
@@ -97,13 +102,19 @@ export function useSitePresetEditing({
   }, [shownCategories, siteCategories, update]);
 
   const addItem = (cat: SitePresetCategory) => {
-    const text = (drafts[cat.id] || '').trim();
-    if (!text) return;
-    if (cat.items.includes(text)) {
-      notify('已經有這個選項', `「${cat.title}」裡已經有「${text}」了。`);
+    const raw = (drafts[cat.id] || '').trim();
+    if (!raw) return;
+    const percent = cat.kind === 'percent';
+    const text = percent ? normalizePercentItem(raw) : raw;
+    if (text === null) {
+      notify('請輸入 0～100 的數字', '例如 30 或 12.5，不用打 %。');
       return;
     }
-    update(siteCategories.map((c) => c.id !== cat.id ? c : {
+    if (cat.items.includes(text)) {
+      notify('已經有這個選項', `「${cat.title}」裡已經有「${percent ? text + '%' : text}」了。`);
+      return;
+    }
+    update(siteCategories.map((c) => c.id !== cat.id ? c : percent ? { ...c, items: sortPercentItems([...c.items, text]) } : {
       ...c, items: [...c.items, text],
       itemSystems: c.itemSystems ? [...c.items.map((_, i) => c.itemSystems?.[i] ?? null), null] : undefined,
     }));
@@ -126,12 +137,14 @@ export function useSitePresetEditing({
     const items = [...cat.items];
     let problem = '';
     let renamedProject: string | null = null;
+    const percent = cat.kind === 'percent';
     for (const [key, text] of Object.entries(pending)) {
       const index = Number(key);
-      const value = text.trim();
       const original = cat.items[index];
+      if (!text.trim()) { problem = '選項不能是空白的，已改回原本的文字。要刪除選項，請按右邊的垃圾桶。'; continue; }
+      const value = percent ? normalizePercentItem(text) : text.trim();
+      if (value === null) { problem = '請輸入 0～100 的數字（例如 30），已改回原本的 %數。'; continue; }
       if (original === undefined || value === original) continue;
-      if (!value) { problem = '選項不能是空白的，已改回原本的文字。要刪除選項，請按右邊的垃圾桶。'; continue; }
       if (items.some((other, i) => i !== index && other === value)) {
         problem = `「${cat.title}」裡已經有「${value}」了，已改回原本的文字。`;
         continue;
@@ -143,8 +156,10 @@ export function useSitePresetEditing({
     const changed = removeIndex !== undefined || items.some((item, i) => item !== cat.items[i]);
     if (changed) {
       const keep = (_: unknown, i: number) => i !== removeIndex;
+      const kept = items.filter(keep);
       update(siteCategories.map((c) => c.id !== cat.id ? c : {
-        ...c, items: items.filter(keep), itemSystems: systems?.filter(keep),
+        // 百分比改完數字後依大小重新排好
+        ...c, items: percent ? sortPercentItems(kept) : kept, itemSystems: systems?.filter(keep),
       }));
     }
     if (renamedProject) onSelectProject(renamedProject);
@@ -209,7 +224,8 @@ export function useSitePresetEditing({
   };
 
   /** 這個項目現在是不是在「修改／刪除選項」畫面 */
-  const isEditingItems = (cat: SitePresetCategory) => editable && editingId === cat.id && cat.kind === 'preset';
+  const isEditingItems = (cat: SitePresetCategory) =>
+    editable && editingId === cat.id && (cat.kind === 'preset' || cat.kind === 'percent');
 
   /** 長按選項時打開修改畫面（不可編輯時沒有） */
   const editorOpener = (cat: SitePresetCategory) => (editable ? () => startEditing(cat) : undefined);
@@ -248,7 +264,9 @@ export function useSitePresetEditing({
           <TextInput style={[styles.addInput, styles.editInput]} value={itemDraftsRef.current[index] ?? item}
             onChangeText={(text) => setItemDraft(index, text)} onBlur={() => saveItems(cat)}
             onSubmitEditing={() => saveItems(cat)} returnKeyType="done" maxLength={40} selectTextOnFocus={false}
+            keyboardType={cat.kind === 'percent' ? NUMBER_KEYBOARD : 'default'}
             accessibilityLabel={`修改選項 ${item}`} />
+          {cat.kind === 'percent' && <Text style={styles.percentSign}>%</Text>}
           <TouchableOpacity style={styles.iconBtn} onPress={() => removeItem(cat, index)} accessibilityRole="button"
             accessibilityLabel={`刪除選項 ${item}`}>
             <Ionicons name="trash-outline" size={17} color={AppTheme.danger} />
@@ -278,9 +296,10 @@ export function useSitePresetEditing({
    */
   const header = (cat: SitePresetCategory, shown: boolean, actions?: ReactNode,
     options?: { addable?: boolean; removable?: boolean }) => {
-    const addable = editable && (options?.addable ?? cat.kind === 'preset');
+    const addable = editable && (options?.addable ?? (cat.kind === 'preset' || cat.kind === 'percent'));
     const removable = editable && (options?.removable ?? !isRequiredCategory(cat));
     const draft = drafts[cat.id] || '';
+    const percent = cat.kind === 'percent';
     return (
       <>
         <Text style={[styles.title, addable ? styles.titleFit : styles.titleGrow]} numberOfLines={1}>
@@ -288,10 +307,12 @@ export function useSitePresetEditing({
         </Text>
         {addable && (
           <View style={styles.addBox}>
-            <TextInput style={styles.addInput} value={draft} placeholder="新增選項" placeholderTextColor={AppTheme.textDim}
+            <TextInput style={styles.addInput} value={draft} placeholder={percent ? '加入 %數' : '新增選項'}
+              placeholderTextColor={AppTheme.textDim}
               onChangeText={(text) => setDrafts((prev) => ({ ...prev, [cat.id]: text }))}
-              onSubmitEditing={() => addItem(cat)} submitBehavior="submit" returnKeyType="done" maxLength={40}
-              accessibilityLabel={`在${cat.title}新增選項`} />
+              onSubmitEditing={() => addItem(cat)} submitBehavior="submit" returnKeyType="done" maxLength={percent ? 6 : 40}
+              keyboardType={percent ? NUMBER_KEYBOARD : 'default'}
+              accessibilityLabel={percent ? `在${cat.title}加入常用 %數` : `在${cat.title}新增選項`} />
             <TouchableOpacity style={[styles.addBtn, !draft.trim() && styles.disabled]} disabled={!draft.trim()}
               onPress={() => addItem(cat)} accessibilityRole="button" accessibilityLabel={`加入到${cat.title}`}>
               <Ionicons name="add" size={18} color={AppTheme.accent} />
@@ -406,6 +427,7 @@ const styles = StyleSheet.create({
   editRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   editNumber: { width: 18, textAlign: 'right', color: AppTheme.textDim, fontSize: 12, fontVariant: ['tabular-nums'] },
   editInput: { height: 38, fontSize: 14, backgroundColor: AppTheme.card },
+  percentSign: { color: AppTheme.textSecondary, fontSize: 14, fontWeight: '700' },
   undoRow: {
     flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8,
     backgroundColor: AppTheme.card,

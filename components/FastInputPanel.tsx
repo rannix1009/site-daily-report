@@ -1,6 +1,7 @@
 import { SitePresetItemChoices } from '@/components/site/SitePresetItemFields';
 import { siteOptionBorder, siteOptionControl } from '@/components/site/siteOptionBorders';
 import { notify, useSitePresetEditing } from '@/components/site/useSitePresetEditing';
+import { PERCENT_DEFAULT, PercentControl, percentText } from '@/components/site/PercentControl';
 /**
  * 快速輸入：與【相機回報】共用月曆、工地詞庫（全站共用的項目與選項）
  * 底部改為拼湊文字 + 複製／傳 LINE（無拍照）
@@ -241,6 +242,8 @@ export function FastInputPanel({
   const [unitEnd, setUnitEnd] = useState(1);
   const [progressNum, setProgressNum] = useState(1);
   const [progressTotal, setProgressTotal] = useState(PROGRESS_MAX);
+  /** 百分比目前的 %數（滑桿、±5、±10） */
+  const [percentValue, setPercentValue] = useState(PERCENT_DEFAULT);
   const [timeHour, setTimeHour] = useState(() => new Date().getHours());
   const [timeMinute, setTimeMinute] = useState(() => new Date().getMinutes());
   /** 正在用滾輪選哪個時間項目（項目名稱；null = 沒打開） */
@@ -361,6 +364,9 @@ export function FastInputPanel({
       }} />;
     if (cat.kind === 'progress') return <TitleButton label="寫入" accessibilityLabel={`寫入${cat.title}`}
       onPress={() => writeProgress(cat.id)} />;
+    if (cat.kind === 'percent') return <TitleButton label="寫入"
+      accessibilityLabel={`寫入${cat.title} ${percentText(percentValue)}`}
+      onPress={() => write(percentText(percentValue), cat.id)} />;
     if (cat.kind === 'time') return <>
       <TitleButton label="現在時間" onPress={() => writeNow(cat.id)} accessibilityLabel="寫入現在時間" />
       <TitleButton label="寫入" accessibilityLabel={`寫入${cat.title} ${timeText(timeHour, timeMinute)}`}
@@ -426,6 +432,13 @@ export function FastInputPanel({
         <CodeStepper label="總數" value={progressTotal} min={1} max={PROGRESS_MAX} formatDisplay={(n) => n.toString()}
           onDelta={(d) => setProgressTotal((v) => clampNum(v + d, 1, PROGRESS_MAX))} onCommit={setProgressTotal} />
       </>
+    );
+    if (cat.kind === 'percent') return (
+      <PercentControl value={percentValue} onChange={setPercentValue} presets={cat.items} onEditPresets={openEditor}
+        onPick={(item) => {
+          setPercentValue(Number(item));
+          write(percentText(item), cat.id);
+        }} />
     );
     if (cat.kind === 'materialCode') return (
       <>

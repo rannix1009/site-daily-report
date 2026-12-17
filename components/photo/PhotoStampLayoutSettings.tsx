@@ -9,21 +9,32 @@ import Animated, {
 import { PhotoStamp } from '@/components/photo/PhotoStamp';
 import { AppTheme as c } from '@/constants/app-theme';
 import {
-  buildStampText, getStampLines, moveStampField, stampFields, stampLayoutFromLines, stampPositionAt,
-  stampPositionList, stampPositions, toggleStampField,
+  addStampItemField, buildStampText, getStampLines, isItemStampField, moveStampField, removeStampItemField,
+  stampFields, stampItemCategoryId, stampItemField, stampLayoutFromLines, stampPositionAt, stampPositionList,
+  stampPositions, toggleStampField,
   type StampAppearance, type StampDropTarget, type StampField, type StampLayout, type StampPosition,
 } from '@/lib/photoStampPrefs';
+import { isEmbedTypeCategory, sortCategories, type SitePresetCategory } from '@/lib/sitePresets';
 
 const previewHeight = 138;
 const settle = { duration: 140, easing: Easing.out(Easing.cubic) };
 const reorderTransition = LinearTransition.duration(165).easing(Easing.out(Easing.cubic));
-const sample = { date: '日期', project: '專案名稱', building: 'C1 棟', caption: '工項說明' };
+const baseSample: Record<keyof typeof stampFields, string> = {
+  date: '日期', project: '專案名稱', building: 'C1 棟', caption: '工項說明',
+};
 
 type Rect = { x: number; y: number; w: number; h: number };
 /** kind：0 不顯示、1 行內插入的直線、2 兩行之間的橫線、3 最下方「另起一行」框 */
 type DropIndicator = { kind: 0 | 1 | 2 | 3; x: number; y: number; w: number; h: number };
 type DropResult = { target: StampDropTarget | null; indicator: DropIndicator };
 const noIndicator: DropIndicator = { kind: 0, x: 0, y: 0, w: 0, h: 0 };
+const noRect: Rect = { x: 0, y: 0, w: 0, h: 0 };
+
+/** 可以加進顯示格式的項目：專案名稱、棟別本來就有卡片，舊的 MJ／PMJ 不算 */
+export function stampItemCandidates(categories: SitePresetCategory[]) {
+  return sortCategories(categories).filter((category) =>
+    category.role !== 'project' && category.role !== 'building' && !isEmbedTypeCategory(category));
+}
 
 function StampDropGuide({ position, active }: {
   position: StampPosition;
@@ -101,54 +112,56 @@ function findStampDrop(
   return { target: { line, index }, indicator: { kind: 1, x, y: row.y + anchor.y, w: 3, h: anchor.h } };
 }
 
+/** 拖曳時跟著手指走的卡片（真正的卡片留在原位變淡，不會被移動或重排，iPhone 才不會把拖曳中斷） */
+type Ghost = { rect: Rect; dx: number; dy: number; visible: boolean };
+
 function StampFieldCard({
-  field, line, lines, hidden, lifted, rows, cards, zone, boardWidth, indicator, onBegin, onFinish, onToggle,
+  field, label, line, lines, hidden, removable, rows, cards, zone, boardWidth, indicator, ghost,
+  onBegin, onFinish, onToggle, onRemove,
 }: {
   field: StampField;
+  label: string;
   line: number;
   lines: StampField[][];
   hidden: boolean;
-  lifted: boolean;
+  removable: boolean;
   rows: SharedValue<Rect[]>;
   cards: SharedValue<Partial<Record<StampField, Rect>>>;
   zone: SharedValue<Rect | null>;
   boardWidth: SharedValue<number>;
   indicator: SharedValue<DropIndicator>;
+  ghost: SharedValue<Ghost>;
   onBegin: (field: StampField) => void;
   onFinish: (field: StampField, target: StampDropTarget | null) => void;
   onToggle: (field: StampField) => void;
+  onRemove: (field: StampField) => void;
 }) {
-  const offsetX = useSharedValue(0);
-  const offsetY = useSharedValue(0);
   const active = useSharedValue(false);
   const start = useSharedValue({ x: 0, y: 0, absoluteX: 0, absoluteY: 0 });
   const target = useSharedValue<StampDropTarget | null>(null);
-  const label = stampFields[field];
-  const arrangement = JSON.stringify(lines);
-
-  // 排列一改變，React 會把卡片排到新位置；同一次畫面更新把拖曳位移歸零，卡片就不會跳回原位
-  useLayoutEffect(() => {
-    offsetX.value = 0;
-    offsetY.value = 0;
-  }, [arrangement, offsetX, offsetY]);
 
   const gesture = useMemo(() => Gesture.Pan()
-    .activateAfterLongPress(160)
+    .activateAfterLongPress(180)
     .maxPointers(1)
     .onBegin((event) => {
       start.value = { x: event.x, y: event.y, absoluteX: event.absoluteX, absoluteY: event.absoluteY };
     })
     .onStart(() => {
+      const row = rows.value[line];
+      const card = cards.value[field];
       active.value = true;
       target.value = null;
+      ghost.value = {
+        rect: row && card ? { x: row.x + card.x, y: row.y + card.y, w: card.w, h: card.h } : noRect,
+        dx: 0, dy: 0, visible: Boolean(row && card),
+      };
       runOnJS(onBegin)(field);
     })
     .onUpdate((event) => {
       if (!active.value) return;
       const dx = event.absoluteX - start.value.absoluteX;
       const dy = event.absoluteY - start.value.absoluteY;
-      offsetX.value = dx;
-      offsetY.value = dy;
+      ghost.value = { ...ghost.value, dx, dy };
       const row = rows.value[line];
       const card = cards.value[field];
       if (!row || !card) return;
@@ -166,16 +179,11 @@ function StampFieldCard({
       const dropped = target.value;
       target.value = null;
       indicator.value = noIndicator;
-      if (!dropped) {
-        offsetX.value = withTiming(0, settle);
-        offsetY.value = withTiming(0, settle);
-      }
+      ghost.value = { ...ghost.value, visible: false };
       runOnJS(onFinish)(field, dropped);
-    }), [active, boardWidth, cards, field, indicator, line, lines, offsetX, offsetY, onBegin, onFinish, rows, start, target, zone]);
+    }), [active, boardWidth, cards, field, ghost, indicator, line, lines, onBegin, onFinish, rows, start, target, zone]);
 
-  const motion = useAnimatedStyle(() => ({
-    transform: [{ translateX: offsetX.value }, { translateY: offsetY.value }, { scale: active.value ? 1.05 : 1 }],
-  }));
+  const dimmed = useAnimatedStyle(() => ({ opacity: active.value ? 0.35 : 1 }));
 
   const moveActions = [
     ...(line > 0 ? [{ name: 'moveUp', label: '移到上一行' }] : []),
@@ -184,11 +192,11 @@ function StampFieldCard({
 
   return (
     <Animated.View
-      layout={lifted ? undefined : reorderTransition}
+      layout={reorderTransition}
       onLayout={({ nativeEvent: { layout } }) => {
         cards.value = { ...cards.value, [field]: { x: layout.x, y: layout.y, w: layout.width, h: layout.height } };
       }}
-      style={[styles.cardSlot, lifted && styles.cardSlotLifted]}
+      style={styles.cardSlot}
     >
       <GestureDetector gesture={gesture}>
         <Animated.View
@@ -203,7 +211,7 @@ function StampFieldCard({
               onFinish(field, line < lines.length - 1 ? { line: line + 1, index: 0 } : { newLine: lines.length });
             }
           }}
-          style={[styles.fieldCard, hidden && styles.fieldCardHidden, lifted && styles.fieldCardLifted, motion]}
+          style={[styles.fieldCard, removable && styles.fieldCardItem, hidden && styles.fieldCardHidden, dimmed]}
         >
           <Ionicons name="reorder-two" size={16} color={hidden ? c.textDim : c.accentSoft} />
           <Text style={[styles.fieldText, hidden && styles.fieldTextHidden]} numberOfLines={1}>{label}</Text>
@@ -212,19 +220,31 @@ function StampFieldCard({
             hitSlop={6}
             accessibilityRole="button"
             accessibilityLabel={hidden ? `顯示${label}` : `隱藏${label}`}
-            style={styles.eyeButton}
+            style={styles.iconButton}
           >
             <Ionicons name={hidden ? 'eye-off-outline' : 'eye-outline'} size={18} color={hidden ? c.textDim : c.accentSoft} />
           </Pressable>
+          {removable && (
+            <Pressable
+              onPress={() => onRemove(field)}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={`從顯示格式拿掉${label}`}
+              style={styles.iconButton}
+            >
+              <Ionicons name="close-circle" size={18} color={c.textMuted} />
+            </Pressable>
+          )}
         </Animated.View>
       </GestureDetector>
     </Animated.View>
   );
 }
 
-/** 浮水印欄位卡片區：每一列＝照片上的一行，按住卡片拖曳排列，點眼睛隱藏 */
-function StampFieldBoard({ layout, change, onDragActiveChange }: {
+/** 浮水印欄位卡片區：每一列＝照片上的一行，按住卡片拖曳排列，點眼睛隱藏，自己加的項目可以按 ⊗ 拿掉 */
+function StampFieldBoard({ layout, labelOf, change, onDragActiveChange }: {
   layout: StampLayout;
+  labelOf: (field: StampField) => string;
   change: (value: StampLayout) => void;
   onDragActiveChange: (active: boolean) => void;
 }) {
@@ -235,7 +255,15 @@ function StampFieldBoard({ layout, change, onDragActiveChange }: {
   const zone = useSharedValue<Rect | null>(null);
   const boardWidth = useSharedValue(0);
   const indicator = useSharedValue<DropIndicator>(noIndicator);
+  const ghost = useSharedValue<Ghost>({ rect: noRect, dx: 0, dy: 0, visible: false });
+  /** 正在拖曳哪張卡片（只用來顯示浮起來那張卡片的文字） */
   const [dragging, setDragging] = useState<StampField | null>(null);
+
+  // 卡片換到別的位置後，量到的位置要重新量
+  const arrangement = JSON.stringify(lines);
+  useLayoutEffect(() => {
+    rows.value = rows.value.slice(0, lines.length);
+  }, [arrangement, lines.length, rows]);
 
   const begin = useCallback((field: StampField) => {
     setDragging(field);
@@ -254,6 +282,9 @@ function StampFieldBoard({ layout, change, onDragActiveChange }: {
   }, [change, layout, lines, onDragActiveChange]);
 
   const toggle = useCallback((field: StampField) => change(toggleStampField(layout, field)), [change, layout]);
+  const remove = useCallback((field: StampField) => {
+    if (isItemStampField(field)) change(removeStampItemField(layout, field));
+  }, [change, layout]);
 
   const markerStyle = useAnimatedStyle(() => {
     const value = indicator.value;
@@ -265,13 +296,26 @@ function StampFieldBoard({ layout, change, onDragActiveChange }: {
   const zoneStyle = useAnimatedStyle(() => indicator.value.kind === 3
     ? { borderColor: c.accentSoft, backgroundColor: c.accentMuted }
     : { borderColor: c.borderMuted, backgroundColor: 'transparent' });
+  const ghostStyle = useAnimatedStyle(() => {
+    const value = ghost.value;
+    return {
+      opacity: value.visible ? 1 : 0,
+      width: value.rect.w,
+      height: value.rect.h,
+      transform: [
+        { translateX: value.rect.x + value.dx },
+        { translateY: value.rect.y + value.dy },
+        { scale: 1.05 },
+      ],
+    };
+  });
 
   return (
     <View style={styles.board} onLayout={({ nativeEvent }) => { boardWidth.value = nativeEvent.layout.width; }}>
       {lines.map((line, lineIndex) => (
         <View
           key={lineIndex}
-          style={[styles.line, dragging && line.includes(dragging) && styles.lineLifted]}
+          style={styles.line}
           onLayout={({ nativeEvent: { layout: box } }) => {
             const next = [...rows.value];
             next[lineIndex] = { x: box.x, y: box.y, w: box.width, h: box.height };
@@ -285,18 +329,21 @@ function StampFieldBoard({ layout, change, onDragActiveChange }: {
             <StampFieldCard
               key={field}
               field={field}
+              label={labelOf(field)}
               line={lineIndex}
               lines={lines}
               hidden={hidden.includes(field)}
-              lifted={dragging === field}
+              removable={isItemStampField(field)}
               rows={rows}
               cards={cards}
               zone={zone}
               boardWidth={boardWidth}
               indicator={indicator}
+              ghost={ghost}
               onBegin={begin}
               onFinish={finish}
               onToggle={toggle}
+              onRemove={remove}
             />
           ))}
         </View>
@@ -312,13 +359,21 @@ function StampFieldBoard({ layout, change, onDragActiveChange }: {
         <Text style={styles.newLineText}>拖到這裡＝另起一行</Text>
       </Animated.View>
       <Animated.View pointerEvents="none" style={[styles.marker, markerStyle]} />
+      <Animated.View pointerEvents="none" style={[styles.ghost, ghostStyle]}>
+        <View style={[styles.fieldCard, styles.fieldCardLifted]}>
+          <Ionicons name="reorder-two" size={16} color={c.accentSoft} />
+          <Text style={styles.fieldText} numberOfLines={1}>{dragging ? labelOf(dragging) : ''}</Text>
+        </View>
+      </Animated.View>
     </View>
   );
 }
 
-export function PhotoStampLayoutSettings({ layout, appearance, change, onDragActiveChange }: {
+export function PhotoStampLayoutSettings({ layout, appearance, categories, change, onDragActiveChange }: {
   layout: StampLayout;
   appearance: StampAppearance;
+  /** 全站的項目（用來加入「其他項目」卡片） */
+  categories: SitePresetCategory[];
   change: (value: StampLayout) => void;
   onDragActiveChange: (active: boolean) => void;
 }) {
@@ -329,6 +384,18 @@ export function PhotoStampLayoutSettings({ layout, appearance, change, onDragAct
   const offsetY = useSharedValue(0);
   const dragStart = useSharedValue({ x: 0, y: 0, fingerX: 0, fingerY: 0, left: 0, top: 0 });
   const destination = useSharedValue<StampPosition | null>(null);
+
+  const candidates = useMemo(() => stampItemCandidates(categories), [categories]);
+  const titleById = useMemo(() => new Map(candidates.map((category) => [category.id, category.title])), [candidates]);
+  const labelOf = useCallback((field: StampField) => isItemStampField(field)
+    ? titleById.get(stampItemCategoryId(field)) ?? '已刪除的項目'
+    : stampFields[field], [titleById]);
+  const addable = candidates.filter((category) => !layout.order.includes(stampItemField(category.id)));
+  const sample = useMemo(() => {
+    const values: Partial<Record<StampField, string>> = { ...baseSample };
+    for (const field of layout.order) if (isItemStampField(field)) values[field] = labelOf(field);
+    return values;
+  }, [labelOf, layout.order]);
   const previewText = buildStampText(layout, sample);
 
   useLayoutEffect(() => {
@@ -407,7 +474,7 @@ export function PhotoStampLayoutSettings({ layout, appearance, change, onDragAct
           {stampPositionList.map((position) => <StampDropGuide key={position} position={position} active={destination} />)}
         </View>
         {!previewText && (
-          <Text style={styles.emptyPreview}>四個欄位都隱藏了，照片不會加上浮水印</Text>
+          <Text style={styles.emptyPreview}>所有欄位都隱藏了，照片不會加上浮水印</Text>
         )}
         <PhotoStamp width={previewWidth} height={previewHeight} anchor={layout.position}
           appearance={{ ...appearance, size: Math.max(0.071, appearance.size) }}
@@ -434,9 +501,33 @@ export function PhotoStampLayoutSettings({ layout, appearance, change, onDragAct
 
       <Text style={styles.label}>顯示格式</Text>
       <Text style={styles.hint}>
-        按住卡片拖曳排列：同一列的卡片印在同一行。點眼睛可隱藏，隱藏的欄位不會印在照片上。
+        按住卡片約半秒，等卡片浮起來再拖曳排列：同一列的卡片印在同一行。點眼睛可隱藏，隱藏的欄位不會印在照片上。
       </Text>
-      <StampFieldBoard layout={layout} change={change} onDragActiveChange={onDragActiveChange} />
+      <StampFieldBoard layout={layout} labelOf={labelOf} change={change} onDragActiveChange={onDragActiveChange} />
+
+      <Text style={[styles.label, styles.addLabel]}>加入其他項目</Text>
+      <Text style={styles.hint}>
+        點一下加入卡片。加入後，工項說明裡屬於這個項目的文字（例如 12F、14:30、50%）會改印在這張卡片的位置；按 ⊗ 可拿掉。
+      </Text>
+      {addable.length ? (
+        <View style={styles.addRow}>
+          {addable.map((category) => (
+            <Pressable
+              key={category.id}
+              onPress={() => change(addStampItemField(layout, stampItemField(category.id)))}
+              accessibilityRole="button"
+              accessibilityLabel={`把${category.title}加入顯示格式`}
+              style={({ pressed }) => [styles.addChip, category.color ? { borderColor: category.color } : null,
+                pressed && styles.addChipPressed]}
+            >
+              <Ionicons name="add" size={15} color={c.accent} />
+              <Text style={styles.addChipText} numberOfLines={1}>{category.title}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : (
+        <Text style={styles.hint}>所有項目都已經加入了。</Text>
+      )}
     </View>
   );
 }
@@ -445,6 +536,7 @@ const styles = StyleSheet.create({
   card: { padding: 10, gap: 7, backgroundColor: c.card, borderRadius: 12, marginBottom: 8 },
   heading: { color: c.text, fontSize: 17, fontWeight: '700' },
   label: { color: c.text, fontSize: 14, fontWeight: '600' },
+  addLabel: { marginTop: 6 },
   hint: { color: c.textMuted, fontSize: 13, lineHeight: 18 },
   positionLabel: { color: c.accentSoft, fontSize: 12, textAlign: 'center' },
   sample: { height: previewHeight, overflow: 'hidden', borderRadius: 8, backgroundColor: c.elevated },
@@ -460,25 +552,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row', flexWrap: 'wrap', gap: 6, minHeight: 46, padding: 5, paddingLeft: 26,
     borderRadius: 10, borderWidth: 1, borderColor: c.border, backgroundColor: c.inset,
   },
-  lineLifted: { zIndex: 10 },
   lineNumber: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 24, alignItems: 'center', justifyContent: 'center' },
   lineNumberText: { color: c.textMuted, fontSize: 12, fontWeight: '700' },
   cardSlot: { maxWidth: '100%' },
-  cardSlotLifted: { zIndex: 10 },
   fieldCard: {
     flexDirection: 'row', alignItems: 'center', gap: 4, height: 34, paddingLeft: 6, paddingRight: 2,
     borderRadius: 8, borderWidth: 1, borderColor: c.borderMuted, backgroundColor: c.card,
   },
+  /** 自己加入的項目卡片：淡淡的黃框，和基本的四張區分 */
+  fieldCardItem: { borderColor: c.accentMuted },
   fieldCardHidden: { backgroundColor: c.bg, borderStyle: 'dashed' },
-  fieldCardLifted: { borderColor: c.accentSoft, backgroundColor: c.elevated, boxShadow: c.shadow.floating },
+  fieldCardLifted: { flex: 1, borderColor: c.accentSoft, backgroundColor: c.elevated, boxShadow: c.shadow.floating },
   fieldText: { color: c.text, fontSize: 14, fontWeight: '600', flexShrink: 1 },
   fieldTextHidden: { color: c.textDim, textDecorationLine: 'line-through' },
-  eyeButton: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
+  iconButton: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
   newLineZone: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, height: 40,
     borderRadius: 10, borderWidth: 1, borderStyle: 'dashed',
   },
   newLineText: { color: c.textMuted, fontSize: 13 },
-  // 拖曳中那一列會浮到最上層，插入線要再高一層才不會被蓋住
   marker: { position: 'absolute', zIndex: 20, borderRadius: 2, backgroundColor: c.accent },
+  /** 浮起來的卡片：放在卡片區最後面，本來就疊在最上層，不用改 zIndex */
+  ghost: { position: 'absolute', left: 0, top: 0 },
+  addRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  addChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 34, paddingLeft: 6, paddingRight: 10,
+    borderRadius: 8, borderWidth: 1, borderColor: c.borderMuted, backgroundColor: c.inset,
+  },
+  addChipPressed: { opacity: 0.6 },
+  addChipText: { color: c.text, fontSize: 13, fontWeight: '600' },
 });

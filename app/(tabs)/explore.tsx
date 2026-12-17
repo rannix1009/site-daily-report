@@ -1,8 +1,11 @@
 import { SitePresetItemChoices } from '@/components/site/SitePresetItemFields';
-import { siteOptionBorder, siteOptionGroup, siteOptionControl } from '@/components/site/siteOptionBorders';
+import { siteOptionBorder, siteOptionControl } from '@/components/site/siteOptionBorders';
 import { PhotoStamp } from '@/components/photo/PhotoStamp';
 import { PhotoStampLayoutSettings } from '@/components/photo/PhotoStampLayoutSettings';
-import { buildStampText, defaultStampAppearance, defaultStampLayout, loadStampAppearance, loadStampLayout, saveStampLayout } from '@/lib/photoStampPrefs';
+import {
+  buildStampText, defaultStampAppearance, defaultStampLayout, loadStampAppearance, loadStampLayout, pruneStampLayout,
+  saveStampLayout, splitStampItemFields,
+} from '@/lib/photoStampPrefs';
 import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -73,19 +76,15 @@ import {
   REMEMBER_FLOOR_KEY,
 } from '@/lib/siteInputPrefs';
 import {
-  addEmbedTypeCode,
   categoryIsShown,
-  formatEmbedType,
   sortCategories,
   getBuildingItemsAll,
-  getEmbedTypeCategory,
-  getEmbedTypeCodes,
   getProjectItemsAll,
   loadSitePresets,
-  removeEmbedTypeCode,
   saveSitePresets,
   type SitePresetCategory,
 } from '@/lib/sitePresets';
+import { PERCENT_DEFAULT, PercentControl, percentText } from '@/components/site/PercentControl';
 import {
   clampNum,
   MaterialCodeKind,
@@ -119,8 +118,6 @@ const FLOOR_RANGE_TOKEN_RE = /\b\d{1,3}F(?:~\d{1,3}F)?\b/g;
 const LEADING_FLOOR_TOKEN_RE = /^\s*\d{1,3}F(?:~\d{1,3}F)?/;
 const FLOOR_MAX = 50;
 const UNIT_SEQ_MAX = 50;
-
-type EmbedFormPrefix = 'MJ' | 'PMJ';
 
 /** 材料編號類型 */
 
@@ -500,8 +497,8 @@ export default function DailyReportScreen() {
       ? withoutLeading.replace(FLOOR_RANGE_TOKEN_RE, ' ').replace(/\s+/g, ' ').trim()
       : withoutLeading.trim();
   };
-  const [customMjCode, setCustomMjCode] = useState('');
-  const [customPmjCode, setCustomPmjCode] = useState('');
+  /** 百分比目前的 %數（滑桿、±5、±10） */
+  const [percentValue, setPercentValue] = useState(PERCENT_DEFAULT);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitProgress, setSubmitProgress] = useState('');
@@ -617,10 +614,6 @@ export default function DailyReportScreen() {
   const [siteCategories, setSiteCategories] = useState<SitePresetCategory[]>([]);
   const projectPresets = useMemo(() => getProjectItemsAll(siteCategories), [siteCategories]);
   const buildingPresets = useMemo(() => getBuildingItemsAll(siteCategories), [siteCategories]);
-  const mjCat = useMemo(() => getEmbedTypeCategory(siteCategories, 'MJ'), [siteCategories]);
-  const pmjCat = useMemo(() => getEmbedTypeCategory(siteCategories, 'PMJ'), [siteCategories]);
-  const mjCodes = useMemo(() => getEmbedTypeCodes(siteCategories, 'MJ'), [siteCategories]);
-  const pmjCodes = useMemo(() => getEmbedTypeCodes(siteCategories, 'PMJ'), [siteCategories]);
 
   const isCatBodyShown = (cat: SitePresetCategory | undefined) => categoryIsShown(cat);
 
@@ -682,6 +675,18 @@ export default function DailyReportScreen() {
     }
     return { found: null, rest };
   }, [buildingPresets]);
+
+  /** 浮水印用的排列：拿掉已經刪除的項目卡片（項目還沒讀到時先不動） */
+  const activeStampLayout = useMemo(() => siteCategories.length
+    ? pruneStampLayout(stampLayout, (id) => siteCategories.some((category) => category.id === id))
+    : stampLayout, [siteCategories, stampLayout]);
+
+  /** 照片文字 → 浮水印文字：棟別、加入的項目卡片（樓層、百分比…）各自拿出來，剩下的是工項說明 */
+  const stampTextFor = useCallback((text: string, date: string, project: string) => {
+    const { found, rest } = extractBuildingPrefix(text);
+    const { rest: caption, values } = splitStampItemFields(rest, activeStampLayout, siteCategories);
+    return buildStampText(activeStampLayout, { ...values, date, project, building: found || '', caption });
+  }, [activeStampLayout, extractBuildingPrefix, siteCategories]);
 
   const updateWorkItemContent = (updater: (rest: string) => string, opts?: { undo?: boolean }) => {
     const recordUndo = opts?.undo !== false;
@@ -879,62 +884,6 @@ export default function DailyReportScreen() {
     });
   };
 
-  const handleWriteEmbed = (prefix: EmbedFormPrefix, raw: string) => {
-    const full = formatEmbedType(prefix, raw);
-    if (full) appendPhraseToWorkItem(full);
-  };
-
-  const updateEmbedCodes = (
-    prefix: EmbedFormPrefix,
-    updater: (categories: SitePresetCategory[]) => SitePresetCategory[]
-  ) => {
-    setSiteCategories((previous) => {
-      const next = updater(previous);
-      saveSitePresets(next).catch((error) => {
-        console.log(`儲存 ${prefix} 埋件選項失敗`, error);
-        Alert.alert('儲存失敗', '目前無法更新埋件選項，請稍後再試。');
-      });
-      return next;
-    });
-  };
-
-  const handleAddEmbedCode = (
-    prefix: EmbedFormPrefix,
-    raw: string,
-    clear: () => void
-  ) => {
-    const code = raw.trim();
-    if (!code) return;
-    updateEmbedCodes(prefix, (categories) => addEmbedTypeCode(categories, prefix, code));
-    clear();
-  };
-
-  const handleRemoveEmbedCode = (prefix: EmbedFormPrefix, code: string) => {
-    Alert.alert(
-      '移除代碼',
-      `確定從 ${prefix}- 清單移除「${code}」？`,
-      [
-        { text: '取消', style: 'cancel' },
-        {
-          text: '移除',
-          style: 'destructive',
-          onPress: () => {
-            updateEmbedCodes(prefix, (categories) =>
-              removeEmbedTypeCode(categories, prefix, code)
-            );
-          },
-        },
-      ],
-      { cancelable: true }
-    );
-  };
-
-
-  /** MJ- / PMJ- 埋件編號項目（有自己的輸入框，不另外顯示新增選項框） */
-  const embedPrefixOf = (cat: SitePresetCategory): EmbedFormPrefix | null =>
-    cat.role === 'mjType' || cat.id === 'mjType' ? 'MJ'
-      : cat.role === 'pmjType' || cat.id === 'pmjType' ? 'PMJ' : null;
-
   const timeText = `${pad2(timeHour)}:${pad2(timeMinute)}`;
 
   const titleButton = (label: string, onPress: () => void, disabled = false, accessibilityLabel?: string) => (
@@ -957,6 +906,12 @@ export default function DailyReportScreen() {
     appendPhraseToWorkItem(`${pad2(now.getHours())}:${pad2(now.getMinutes())}`);
   };
 
+  /** 寫入百分比（不擋重複：已有 75% 時仍可寫入 5%） */
+  const writePercent = (value: number | string) => {
+    const text = percentText(value);
+    updateWorkItemContent((rest) => appendFastInputPiece(rest, text, workSpaced));
+  };
+
   /** 標題列右邊：各項目的寫入按鈕（收合時不顯示） */
   const presetTitleActions = (cat: SitePresetCategory, shown: boolean) => {
     if (!shown) return null;
@@ -965,6 +920,9 @@ export default function DailyReportScreen() {
       return titleButton('寫入', handleWriteMaterialCode, !materialCodePreview, `寫入${cat.title}`);
     }
     if (cat.kind === 'progress') return titleButton('寫入', writeProgress, false, `寫入${cat.title}`);
+    if (cat.kind === 'percent') {
+      return titleButton('寫入', () => writePercent(percentValue), false, `寫入${cat.title} ${percentText(percentValue)}`);
+    }
     if (cat.kind === 'time') return <>
       {titleButton('現在時間', writeNowTime, false, '寫入現在時間')}
       {titleButton('寫入', () => appendPhraseToWorkItem(timeText), false, `寫入${cat.title} ${timeText}`)}
@@ -1199,63 +1157,13 @@ export default function DailyReportScreen() {
           onCommit={(value) => setProgressTotal(clampNum(value, 1, 152))} />
       </View>
     );
-    const embedPrefix = embedPrefixOf(cat);
-    if (embedPrefix) {
-      const codes = embedPrefix === 'MJ' ? mjCodes : pmjCodes;
-      const custom = embedPrefix === 'MJ' ? customMjCode : customPmjCode;
-      const setCustom = embedPrefix === 'MJ' ? setCustomMjCode : setCustomPmjCode;
-      return (
-                      <>
-                        <View style={styles.embedCustomRow}>
-                          <Text style={styles.embedPrefixBadge}>{embedPrefix}-</Text>
-                          <TextInput
-                            style={styles.embedCustomInput}
-                            value={custom}
-                            onChangeText={setCustom}
-                            placeholder="代碼，如 80A"
-                            placeholderTextColor={AppTheme.textDim}
-                            autoCapitalize="characters"
-                            autoCorrect={false}
-                          />
-                          <TouchableOpacity
-                            style={[styles.titleWriteBtn, !custom.trim() && styles.titleWriteBtnDisabled]}
-                            onPress={() => {
-                              if (!custom.trim()) return;
-                              appendPhraseToWorkItem(formatEmbedType(embedPrefix, custom));
-                              setCustom('');
-                            }}
-                            disabled={!custom.trim()}
-                          >
-                            <Text style={styles.titleWriteBtnText}>寫入</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={[styles.embedAddBtn, !custom.trim() && styles.titleWriteBtnDisabled]}
-                            onPress={() => handleAddEmbedCode(embedPrefix, custom, () => setCustom(''))}
-                            disabled={!custom.trim()}
-                          >
-                            <Text style={styles.titleWriteBtnText}>加入</Text>
-                          </TouchableOpacity>
-                        </View>
-                        <View style={styles.chipRow}>
-                          {codes.map((code) => {
-                            const full = formatEmbedType(embedPrefix, code);
-                            return (
-                              <TouchableOpacity
-                                key={`${embedPrefix}_${code}`}
-                                style={styles.presetButton}
-                                onPress={() => appendPhraseToWorkItem(full)}
-                                onLongPress={() => handleRemoveEmbedCode(embedPrefix, code)}
-                                delayLongPress={420}
-                              >
-                                <Text style={styles.presetButtonText}>{full}</Text>
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </View>
-                        <Text style={styles.floorHint}>點選寫入 · 「加入」會存進此清單 · 長按可移除</Text>
-                      </>
-      );
-    }
+    if (cat.kind === 'percent') return (
+      <PercentControl value={percentValue} onChange={setPercentValue} presets={cat.items} onEditPresets={openEditor}
+        onPick={(item) => {
+          setPercentValue(Number(item));
+          writePercent(item);
+        }} />
+    );
     if (cat.kind === 'preset') {
       return <SitePresetItemChoices category={cat} onAppend={appendToFloorWorkItem} onEdit={openEditor} />;
     }
@@ -1264,9 +1172,7 @@ export default function DailyReportScreen() {
 
   const presetCard = (cat: SitePresetCategory, index: number) => {
     const shown = isCatBodyShown(cat);
-    const embed = Boolean(embedPrefixOf(cat));
-    return presetEdit.card(cat, index,
-      presetEdit.header(cat, shown, presetTitleActions(cat, shown), embed ? { addable: false, removable: false } : undefined),
+    return presetEdit.card(cat, index, presetEdit.header(cat, shown, presetTitleActions(cat, shown)),
       shown ? presetBody(cat) : null);
   };
 
@@ -1500,13 +1406,9 @@ export default function DailyReportScreen() {
   }, []);
 
   const enqueueWatermark = useCallback((photo: PhotoItem, opts: { text: string; saveToAlbum: boolean; generation: number }) => {
-    const { found, rest } = extractBuildingPrefix(opts.text);
     const stamp = {
-      text: buildStampText(stampLayout, {
-        date: photo.reportDate || reportDate, project: photo.projectName || projectName,
-        building: found || '', caption: rest,
-      }),
-      position: stampLayout.position,
+      text: stampTextFor(opts.text, photo.reportDate || reportDate, photo.projectName || projectName),
+      position: activeStampLayout.position,
       appearance: stampAppearance,
     };
     const job: WatermarkJob = {
@@ -1524,7 +1426,7 @@ export default function DailyReportScreen() {
       const filtered = prev.filter((j) => j.photoId !== photo.id);
       return [...filtered, job];
     });
-  }, [extractBuildingPrefix, projectName, reportDate, stampAppearance, stampLayout]);
+  }, [activeStampLayout.position, projectName, reportDate, stampAppearance, stampTextFor]);
 
   const handleWatermarkDone = async (job: WatermarkJob, capturedUri: string) => {
     try {
@@ -2250,7 +2152,7 @@ export default function DailyReportScreen() {
         right={
           <IosNavIconButton
             accessibilityLabel="設定預設詞"
-            onPress={() => { setDraftStampLayout(stampLayout); setShowSettingsModal(true); }}
+            onPress={() => { setDraftStampLayout(activeStampLayout); setShowSettingsModal(true); }}
           >
             <Ionicons name="settings-outline" size={22} color={AppTheme.accentSoft} />
           </IosNavIconButton>
@@ -2279,118 +2181,6 @@ export default function DailyReportScreen() {
             {presetEdit.listHint}
             {presetShownCategories.map((cat, index) => presetCard(cat, index))}
 
-            {/* 與快速輸入一致：MJ / PMJ 各自可寫入、加入，長按既有代碼可移除。 */}
-            {(
-              [
-                {
-                  prefix: 'MJ' as const,
-                  title: mjCat?.title || 'MJ- 埋件編號',
-                  cat: mjCat,
-                  codes: mjCodes,
-                  custom: customMjCode,
-                  setCustom: setCustomMjCode,
-                  placeholder: '代碼，如 80A',
-                },
-                {
-                  prefix: 'PMJ' as const,
-                  title: pmjCat?.title || 'PMJ- 埋件編號',
-                  cat: pmjCat,
-                  codes: pmjCodes,
-                  custom: customPmjCode,
-                  setCustom: setCustomPmjCode,
-                  placeholder: '代碼，如 80A',
-                },
-              ] as const
-            )
-              .filter((block) => !block.cat)
-              .map((block) => {
-              const categoryId =
-                block.cat?.id || (block.prefix === 'MJ' ? 'mjType' : 'pmjType');
-              const bodyShown = block.cat ? isCatBodyShown(block.cat) : true;
-              return (
-                <View key={block.prefix} style={styles.sectionBlock}>
-                  <View style={styles.fieldLabelRow}>
-                    <Text style={styles.fieldLabelInline}>{block.title}</Text>
-                    {block.cat && (
-                      <TouchableOpacity
-                        style={styles.sectionEyeBtn}
-                        onPress={() => toggleCategoryBody(categoryId)}
-                        accessibilityLabel={bodyShown ? `收合${block.title}` : `展開${block.title}`}
-                      >
-                        <Ionicons
-                          name={bodyShown ? 'eye-outline' : 'eye-off-outline'}
-                          size={20}
-                          color={bodyShown ? AppTheme.accentSoft : AppTheme.textDim}
-                        />
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                  {bodyShown && (
-                    <>
-                      <View style={styles.embedCustomRow}>
-                        <Text style={styles.embedPrefixBadge}>{block.prefix}-</Text>
-                        <TextInput
-                          style={styles.embedCustomInput}
-                          value={block.custom}
-                          onChangeText={block.setCustom}
-                          placeholder={block.placeholder}
-                          placeholderTextColor={AppTheme.textDim}
-                          autoCapitalize="characters"
-                          autoCorrect={false}
-                        />
-                        <TouchableOpacity
-                          style={[
-                            styles.titleWriteBtn,
-                            !block.custom.trim() && styles.titleWriteBtnDisabled,
-                          ]}
-                          onPress={() => {
-                            if (!block.custom.trim()) return;
-                            handleWriteEmbed(block.prefix, block.custom);
-                            block.setCustom('');
-                          }}
-                          disabled={!block.custom.trim()}
-                        >
-                          <Text style={styles.titleWriteBtnText}>寫入</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={[
-                            styles.embedAddBtn,
-                            !block.custom.trim() && styles.titleWriteBtnDisabled,
-                          ]}
-                          onPress={() =>
-                            handleAddEmbedCode(block.prefix, block.custom, () =>
-                              block.setCustom('')
-                            )
-                          }
-                          disabled={!block.custom.trim()}
-                        >
-                          <Text style={styles.titleWriteBtnText}>加入</Text>
-                        </TouchableOpacity>
-                      </View>
-                      <View style={styles.chipRow}>
-                        {block.codes.map((code) => {
-                          const full = formatEmbedType(block.prefix, code);
-                          return (
-                            <TouchableOpacity
-                              key={`${block.prefix}_${code}`}
-                              style={styles.presetButton}
-                              onPress={() => appendPhraseToWorkItem(full)}
-                              onLongPress={() => handleRemoveEmbedCode(block.prefix, code)}
-                              delayLongPress={420}
-                            >
-                              <Text style={styles.presetButtonText}>{full}</Text>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </View>
-                      <Text style={styles.floorHint}>
-                        點選寫入 · 「加入」會存進此清單 · 長按可移除
-                      </Text>
-                    </>
-                  )}
-                </View>
-              );
-            })}
             {presetEdit.newCategoryRow}
             <View style={{ height: 16 }} />
 
@@ -2573,7 +2363,7 @@ export default function DailyReportScreen() {
         initialAutoSaveCompositedPhotos={autoSaveCompositedPhotos}
         initialSpaced={workSpaced}
         extraSettings={(onDragActiveChange) => (
-          <PhotoStampLayoutSettings layout={draftStampLayout}
+          <PhotoStampLayoutSettings layout={draftStampLayout} categories={siteCategories}
             appearance={stampAppearance} change={setDraftStampLayout} onDragActiveChange={onDragActiveChange} />
         )}
         onSave={async ({ categories, prefs, autoSaveCompositedPhotos: nextAutoSave, spaced }) => {
@@ -2640,16 +2430,8 @@ export default function DailyReportScreen() {
         onStampDefaultChanged={(kind, appearance) => { if (kind === 'report') setStampAppearance(appearance); }}
         initialReportText={
           editingPhoto
-            ? (() => {
-                // 與合成浮水印同一套排列，隱藏的欄位也不會出現
-                const { found, rest } = extractBuildingPrefix(editingPhoto.text);
-                return buildStampText(stampLayout, {
-                  date: editingPhoto.reportDate || reportDate,
-                  project: editingPhoto.projectName || projectName,
-                  building: found || '',
-                  caption: rest,
-                });
-              })()
+            // 與合成浮水印同一套排列，隱藏的欄位也不會出現
+            ? stampTextFor(editingPhoto.text, editingPhoto.reportDate || reportDate, editingPhoto.projectName || projectName)
             : ''
         }
         onCancel={() => setEditingPhotoId(null)}
@@ -2746,39 +2528,6 @@ const styles = StyleSheet.create({
   codeModeChipActive: AppStyles.chipSelected,
   codeModeChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
   codeModeChipTextActive: { color: AppTheme.accentSoft },
-  embedCustomRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 8,
-    ...siteOptionControl,
-  },
-  embedPrefixBadge: {
-    color: AppTheme.accentSoft,
-    fontSize: 13,
-    fontWeight: '700',
-    minWidth: 36,
-  },
-  embedCustomInput: {
-    flex: 1,
-    minWidth: 0,
-    backgroundColor: AppTheme.card,
-    color: AppTheme.text,
-    borderColor: AppTheme.border,
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 14,
-  },
-  embedAddBtn: {
-    // 次要按鈕（寫入／加入）：深灰底＋灰框＋黃字
-    backgroundColor: AppTheme.card,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    ...siteOptionBorder,
-  },
   progressControls: { marginBottom: 2 },
   codeControls: { marginBottom: 4 },
   unitDirRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 },
@@ -3332,27 +3081,6 @@ const styles = StyleSheet.create({
     color: AppTheme.accentSoft,
     marginTop: 12,
     marginBottom: 8,
-  },
-  sectionBlock: { ...siteOptionGroup },
-  fieldLabelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 2,
-    marginBottom: 4,
-    minHeight: 28,
-  },
-  fieldLabelInline: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: AppTheme.text,
-    flex: 1,
-  },
-  sectionEyeBtn: {
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    borderRadius: 8,
-    ...siteOptionBorder,
   },
   settingsInput: {
     backgroundColor: AppTheme.bg,

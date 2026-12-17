@@ -2,6 +2,7 @@
  * 全站共用：工地預設詞（preset）資料源
  * - 相機回報 / 快速輸入 / 待辦 共用同一份
  * - 支援：改名、排序、隱藏、系統類不可刪、自訂分類
+ * - MJ- / PMJ- 埋件編號已移除（舊資料讀取時會自動拿掉）
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { restoreTagColor, SITE_PRESET_COLORS } from '@/constants/tag-colors';
@@ -48,8 +49,11 @@ export type SitePresetCategory = {
   visible: boolean;
   /** 系統類：不可刪除，可改名／排序／隱藏 */
   system: boolean;
-  /** preset = 詞 chips；floor = 快速輸入樓層控件；materialCode = 材料編號控件；progress = 完成進度；time = 時間（時、分） */
-  kind: 'preset' | 'floor' | 'materialCode' | 'progress' | 'time';
+  /**
+   * preset = 詞 chips；floor = 快速輸入樓層控件；materialCode = 材料編號控件；progress = 完成進度；
+   * time = 時間（時、分）；percent = 百分比（滑桿＋常用 %數，items 存數字，不含 %）
+   */
+  kind: 'preset' | 'floor' | 'materialCode' | 'progress' | 'time' | 'percent';
   /** 語意角色，供各頁對應（棟別前綴等） */
   role: PresetRole;
   /** 待辦標籤色等 */
@@ -70,25 +74,6 @@ export function supportsPresetItemSystems(category: Pick<SitePresetCategory, 'ki
 
 const DEFAULT_COLORS = SITE_PRESET_COLORS;
 
-/** 埋件類型代碼（不含前綴；前綴為 MJ- 或 PMJ-） */
-export const DEFAULT_EMBED_TYPE_CODES = [
-  '01',
-  '01B',
-  '02',
-  '03',
-  '04',
-  '05',
-  '06',
-  '08',
-  '09',
-  '10',
-  '20',
-  '26',
-  '26A',
-  '26B',
-  '26C',
-] as const;
-
 const DEFAULT_ITEMS: Record<string, string[]> = {
   project: ['雙星', '其他專案'],
   building: ['C1', 'D1'],
@@ -96,24 +81,34 @@ const DEFAULT_ITEMS: Record<string, string[]> = {
   material: ['預埋件', '二次件', '樑下件', '單元'],
   workType: ['放樣', '安裝', '滿銲', '運輸', '到料', '查驗', '打膠', '試水', '一級', '二級'],
   custom: [],
-  /** 儲存為代碼；介面再加 MJ- / PMJ- 前綴（兩套清單獨立） */
-  embedType: [...DEFAULT_EMBED_TYPE_CODES],
-  mjType: [...DEFAULT_EMBED_TYPE_CODES],
-  pmjType: [...DEFAULT_EMBED_TYPE_CODES],
 };
 
-/** 正規化埋件代碼（去掉 MJ-/PMJ- 前綴，方便詞庫與顯示） */
-export function normalizeEmbedTypeCode(raw: string): string {
-  const t = String(raw || '').trim();
-  if (!t) return '';
-  return t.replace(/^(PMJ|MJ)-/i, '').toUpperCase();
+/** 百分比的預設常用 %數（存數字，畫面上再加 %） */
+export const DEFAULT_PERCENT_ITEMS = ['10', '20', '25', '50', '75', '90', '100'] as const;
+
+/**
+ * 整理使用者輸入的 %數：「30」「30%」「 30 ％」都變成「30」；小數最多兩位（12.5）。
+ * 不是 0～100 的數字就回傳 null。
+ */
+export function normalizePercentItem(raw: string): string | null {
+  const text = String(raw ?? '').replace(/[%％\s]/g, '');
+  if (!/^\d{1,3}(\.\d{1,2})?$/.test(text)) return null;
+  const value = Number(text);
+  if (!Number.isFinite(value) || value < 0 || value > 100) return null;
+  return String(value);
 }
 
-/** 組成完整埋件型號 */
-export function formatEmbedType(prefix: 'MJ' | 'PMJ', code: string): string {
-  const c = normalizeEmbedTypeCode(code);
-  if (!c) return '';
-  return `${prefix}-${c}`;
+/** 依數字大小排好常用 %數（10、20、25…），去掉重複與不合法的 */
+export function sortPercentItems(items: string[]): string[] {
+  const seen = new Set<string>();
+  const list: string[] = [];
+  for (const item of items) {
+    const value = normalizePercentItem(item);
+    if (value === null || seen.has(value)) continue;
+    seen.add(value);
+    list.push(value);
+  }
+  return list.sort((a, b) => Number(a) - Number(b));
 }
 
 export function createDefaultCategories(): SitePresetCategory[] {
@@ -187,26 +182,6 @@ export function createDefaultCategories(): SitePresetCategory[] {
       color: DEFAULT_COLORS[4],
     },
     {
-      id: 'mjType',
-      title: 'MJ- 埋件編號',
-      items: [...DEFAULT_ITEMS.mjType],
-      visible: true,
-      system: true,
-      kind: 'preset',
-      role: 'mjType',
-      color: DEFAULT_COLORS[6],
-    },
-    {
-      id: 'pmjType',
-      title: 'PMJ- 埋件編號',
-      items: [...DEFAULT_ITEMS.pmjType],
-      visible: true,
-      system: true,
-      kind: 'preset',
-      role: 'pmjType',
-      color: DEFAULT_COLORS[6],
-    },
-    {
       id: 'custom',
       title: '我的預設工項',
       items: [...DEFAULT_ITEMS.custom],
@@ -220,74 +195,27 @@ export function createDefaultCategories(): SitePresetCategory[] {
   return base.map((c, i) => ({ ...c, order: i }));
 }
 
-/** 確保舊資料也有系統「埋件類型」分類；代碼正規化為不含前綴 */
-export function ensureEmbedTypeCategory(cats: SitePresetCategory[]): SitePresetCategory[] {
-  const list = sortCategories(cats);
-  const oldEmbedIdx = list.findIndex(c => c.role === 'embedType' || c.id === 'embedType');
-  let migratedItems: string[] = [];
-  
-  if (oldEmbedIdx >= 0) {
-    const oldCat = list[oldEmbedIdx];
-    migratedItems = (oldCat.items || []).map(normalizeEmbedTypeCode).filter(Boolean);
-    list.splice(oldEmbedIdx, 1);
-  }
-
-  const workIdx = list.findIndex((c) => c.role === 'workType' || c.id === 'workType');
-
-  const mjIdx = list.findIndex(c => c.role === 'mjType' || c.id === 'mjType');
-  if (mjIdx === -1) {
-    list.splice(workIdx >= 0 ? workIdx + 1 : list.length, 0, {
-      id: 'mjType',
-      title: 'MJ- 埋件編號',
-      items: migratedItems.length > 0 ? [...migratedItems] : [...DEFAULT_EMBED_TYPE_CODES],
-      order: 0,
-      visible: true,
-      system: true,
-      kind: 'preset',
-      role: 'mjType',
-      color: DEFAULT_COLORS[6],
-    });
-  } else {
-    const uniq = Array.from(new Set(list[mjIdx].items.map(normalizeEmbedTypeCode).filter(Boolean)));
-    list[mjIdx] = { ...list[mjIdx], system: true, role: 'mjType', items: uniq };
-  }
-
-  const pmjIdx = list.findIndex(c => c.role === 'pmjType' || c.id === 'pmjType');
-  if (pmjIdx === -1) {
-    list.splice(workIdx >= 0 ? workIdx + 2 : list.length, 0, {
-      id: 'pmjType',
-      title: 'PMJ- 埋件編號',
-      items: migratedItems.length > 0 ? [...migratedItems] : [...DEFAULT_EMBED_TYPE_CODES],
-      order: 0,
-      visible: true,
-      system: true,
-      kind: 'preset',
-      role: 'pmjType',
-      color: DEFAULT_COLORS[6],
-    });
-  } else {
-    const uniq = Array.from(new Set(list[pmjIdx].items.map(normalizeEmbedTypeCode).filter(Boolean)));
-    list[pmjIdx] = { ...list[pmjIdx], system: true, role: 'pmjType', items: uniq };
-  }
-
-  return list.map((category, order) => ({ ...category, order }));
+/** MJ- / PMJ- 埋件編號（含更舊的「埋件類型」）已經不用了：讀取時拿掉。removed 表示有拿掉、需要寫回 */
+export function removeEmbedTypeCategories(cats: SitePresetCategory[]): { categories: SitePresetCategory[]; removed: boolean } {
+  const kept = sortCategories(cats).filter((c) => !isEmbedTypeCategory(c));
+  return { categories: kept.map((category, order) => ({ ...category, order })), removed: kept.length !== cats.length };
 }
 
-/** 快速輸入的必要項目：樓層、時間、完成進度、材料編號（不能刪除） */
-export const REQUIRED_CATEGORY_KINDS = ['floor', 'time', 'progress', 'materialCode'] as const;
+/** 快速輸入的必要項目：樓層、時間、完成進度、百分比、材料編號（不能刪除，可以收合） */
+export const REQUIRED_CATEGORY_KINDS = ['floor', 'time', 'progress', 'percent', 'materialCode'] as const;
 export function isRequiredCategory(category: Pick<SitePresetCategory, 'kind'>): boolean {
   return (REQUIRED_CATEGORY_KINDS as readonly string[]).includes(category.kind);
 }
 
-/** MJ- / PMJ- 埋件編號（快速輸入不顯示；相機回報仍保留） */
+/** 舊資料裡的 MJ- / PMJ- 埋件編號（已移除，讀取時會拿掉） */
 export function isEmbedTypeCategory(category: Pick<SitePresetCategory, 'id' | 'role'>): boolean {
   return category.role === 'embedType' || category.role === 'mjType' || category.role === 'pmjType' ||
     category.id === 'embedType' || category.id === 'mjType' || category.id === 'pmjType';
 }
 
 /**
- * 確保有「時間」與「完成進度」兩個控件分類（舊資料沒有）。
- * 時間放在樓層前面，完成進度放最後（與以前固定在最下方的位置一致）。回傳 added 表示有補上、需要寫回。
+ * 確保有「時間」「完成進度」「百分比」控件分類（舊資料沒有）。
+ * 時間放在樓層前面，完成進度、百分比放最後。回傳 added 表示有補上、需要寫回。
  */
 export function ensureControlCategories(cats: SitePresetCategory[]): { categories: SitePresetCategory[]; added: boolean } {
   const list = sortCategories(cats);
@@ -304,6 +232,13 @@ export function ensureControlCategories(cats: SitePresetCategory[]): { categorie
     list.push({
       id: 'progress', title: '完成進度', items: [], order: 0, visible: true, system: true, kind: 'progress', role: null,
       color: DEFAULT_COLORS[5 % DEFAULT_COLORS.length],
+    });
+    added = true;
+  }
+  if (!list.some((c) => c.kind === 'percent' || c.id === 'percent')) {
+    list.push({
+      id: 'percent', title: '百分比', items: [...DEFAULT_PERCENT_ITEMS], order: 0, visible: true, system: true,
+      kind: 'percent', role: null, color: DEFAULT_COLORS[2 % DEFAULT_COLORS.length],
     });
     added = true;
   }
@@ -411,62 +346,6 @@ export function getAllQuickTagCategories(cats: SitePresetCategory[]): SitePreset
   );
 }
 
-/** 埋件類型代碼列表（不含前綴） */
-export function getEmbedTypeCodes(cats: SitePresetCategory[], type: 'MJ' | 'PMJ'): string[] {
-  const role = type === 'MJ' ? 'mjType' : 'pmjType';
-  const cat = getByRole(cats, role) || cats.find((c) => c.id === role);
-  const items = (cat?.items || []).map(normalizeEmbedTypeCode).filter(Boolean);
-  if (items.length === 0) return [...DEFAULT_EMBED_TYPE_CODES];
-  return items;
-}
-
-/** 取得 MJ / PMJ 系統分類（若尚未建立則回傳 undefined） */
-export function getEmbedTypeCategory(
-  cats: SitePresetCategory[],
-  type: 'MJ' | 'PMJ'
-): SitePresetCategory | undefined {
-  const role = type === 'MJ' ? 'mjType' : 'pmjType';
-  return getByRole(cats, role) || cats.find((c) => c.id === role);
-}
-
-/** 將代碼加入指定埋件清單（MJ / PMJ 互不影響）；回傳新 categories */
-export function addEmbedTypeCode(
-  cats: SitePresetCategory[],
-  type: 'MJ' | 'PMJ',
-  rawCode: string
-): SitePresetCategory[] {
-  const code = normalizeEmbedTypeCode(rawCode);
-  if (!code) return cats;
-  const role = type === 'MJ' ? 'mjType' : 'pmjType';
-  const ensured = ensureEmbedTypeCategory(cats);
-  return ensured.map((c) => {
-    if (c.role !== role && c.id !== role) return c;
-    const items = (c.items || []).map(normalizeEmbedTypeCode).filter(Boolean);
-    if (items.includes(code)) return { ...c, items };
-    return { ...c, items: [...items, code] };
-  });
-}
-
-/** 從指定埋件清單移除代碼 */
-export function removeEmbedTypeCode(
-  cats: SitePresetCategory[],
-  type: 'MJ' | 'PMJ',
-  rawCode: string
-): SitePresetCategory[] {
-  const code = normalizeEmbedTypeCode(rawCode);
-  if (!code) return cats;
-  const role = type === 'MJ' ? 'mjType' : 'pmjType';
-  return cats.map((c) => {
-    if (c.role !== role && c.id !== role) return c;
-    return {
-      ...c,
-      items: (c.items || [])
-        .map(normalizeEmbedTypeCode)
-        .filter((x) => x && x !== code),
-    };
-  });
-}
-
 export function isCategoryVisible(cats: SitePresetCategory[], role: Exclude<PresetRole, null>): boolean {
   const cat = getByRole(cats, role);
   return categoryIsShown(cat);
@@ -500,7 +379,8 @@ function normalizeCategory(raw: any, index: number): SitePresetCategory | null {
         ? 'materialCode'
         : raw.kind === 'progress' ? 'progress'
           : raw.kind === 'time' ? 'time'
-            : 'preset';
+            : raw.kind === 'percent' ? 'percent'
+              : 'preset';
   let role: PresetRole = raw.role ?? null;
   if (!role && raw.system !== false) {
     if (
@@ -535,9 +415,11 @@ function normalizeCategory(raw: any, index: number): SitePresetCategory | null {
           'materialCode',
           'time',
           'progress',
+          'percent',
         ].includes(id);
 
-  const items = Array.isArray(raw.items) ? raw.items.map(String) : Array.isArray(raw.options) ? raw.options.map(String) : [];
+  const rawItems = Array.isArray(raw.items) ? raw.items.map(String) : Array.isArray(raw.options) ? raw.options.map(String) : [];
+  const items = kind === 'percent' ? sortPercentItems(rawItems) : rawItems;
   const itemSystems = Array.isArray(raw.itemSystems) && supportsPresetItemSystems({ kind, role })
     ? items.map((_: string, itemIndex: number) => normalizePresetItemSystem(raw.itemSystems[itemIndex])) : undefined;
   return {
@@ -682,11 +564,11 @@ export async function loadSitePresets(): Promise<SitePresetCategory[]> {
         const normalized = parsed.categories
           .map((c, i) => normalizeCategory(c, i))
           .filter(Boolean) as SitePresetCategory[];
-        const withEmbed = ensureEmbedTypeCategory(reindexOrders(normalized));
-        const controls = ensureControlCategories(ensureMaterialCodeCategory(withEmbed));
+        const withoutEmbed = removeEmbedTypeCategories(reindexOrders(normalized));
+        const controls = ensureControlCategories(ensureMaterialCodeCategory(withoutEmbed.categories));
         const finalCats = controls.categories;
-        // 若剛補上 embedType、時間或完成進度，靜默寫回
-        if (controls.added || !normalized.some((c) => c.id === 'mjType' || c.role === 'mjType')) {
+        // 剛拿掉 MJ／PMJ，或剛補上時間、完成進度、百分比：靜默寫回
+        if (controls.added || withoutEmbed.removed) {
           saveSitePresets(finalCats).catch(() => {});
         }
         return finalCats;
@@ -697,27 +579,17 @@ export async function loadSitePresets(): Promise<SitePresetCategory[]> {
   }
 
   const migrated = await migrateFromLegacy();
-  const withEmbed = ensureEmbedTypeCategory(migrated);
-  const finalCats = ensureControlCategories(ensureMaterialCodeCategory(withEmbed)).categories;
+  const withoutEmbed = removeEmbedTypeCategories(migrated).categories;
+  const finalCats = ensureControlCategories(ensureMaterialCodeCategory(withoutEmbed)).categories;
   await saveSitePresets(finalCats);
   return finalCats;
 }
 
 /** 寫入共用 store，並 dual-write 舊 key 以相容尚未改完的程式 */
 export async function saveSitePresets(categories: SitePresetCategory[]): Promise<void> {
-  // 正規化 visible 為嚴格 boolean；埋件類型代碼去掉 MJ-/PMJ- 前綴統一儲存
+  // 正規化 visible 為嚴格 boolean；百分比的常用 %數依大小排好
   const withVisible = categories.map((c) => {
-    let items = Array.isArray(c.items) ? [...c.items] : [];
-    if (c.role === 'embedType' || c.id === 'embedType' || c.role === 'mjType' || c.id === 'mjType' || c.role === 'pmjType' || c.id === 'pmjType') {
-      const seen = new Set<string>();
-      items = items
-        .map(normalizeEmbedTypeCode)
-        .filter((x) => {
-          if (!x || seen.has(x)) return false;
-          seen.add(x);
-          return true;
-        });
-    }
+    const items = Array.isArray(c.items) ? (c.kind === 'percent' ? sortPercentItems(c.items) : [...c.items]) : [];
     return {
       ...c,
       items,
