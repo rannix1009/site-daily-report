@@ -2,7 +2,7 @@ import { File } from 'expo-file-system';
 import { currentMediaUri, persistMediaFile } from './persistentFiles';
 import type { PhotoEditorResult, PhotoEditorState, PhotoEditorStateMap } from './photoEditorTypes';
 
-type Album = 'todoPhotos' | 'voiceLogPhotos';
+type Album = 'todoPhotos' | 'voiceLogPhotos' | 'materialIssuePhotos';
 
 export async function persistPhotoEditorResult(result: PhotoEditorResult, folder: Album, prefix: string) {
   const { uri, baseUri, ...metadata } = result;

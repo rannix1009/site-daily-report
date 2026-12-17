@@ -132,7 +132,8 @@ export function DraggablePin({
   onDragActiveChange,
 }: {
   unit: StudioUnit;
-  pin: ReturnType<typeof pinMetrics>;
+  /** pinMetrics() 的結果；材料管控自訂樣式時另外帶外框顏色與字體粗細 */
+  pin: ReturnType<typeof pinMetrics> & { borderColor?: string; fontWeight?: '400' | '700' };
   baseW: number;
   baseH: number;
   scale: SharedValue<number>;
@@ -240,6 +241,7 @@ export function DraggablePin({
             height: h,
             borderRadius: pin.radius,
             borderWidth: pin.border,
+            ...(pin.borderColor ? { borderColor: pin.borderColor } : null),
             backgroundColor: sc.bg,
             paddingHorizontal: pin.pad,
           },
@@ -247,7 +249,7 @@ export function DraggablePin({
         ]}
       >
         <Text
-          style={[styles.pinText, { color: sc.fg, fontSize: pin.font }]}
+          style={[styles.pinText, { color: sc.fg, fontSize: pin.font }, pin.fontWeight ? { fontWeight: pin.fontWeight } : null]}
           numberOfLines={1}
           adjustsFontSizeToFit
           minimumFontScale={0.25}

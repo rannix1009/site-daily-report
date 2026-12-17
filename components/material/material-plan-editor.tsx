@@ -4,15 +4,17 @@ import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } fr
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Slider from '@react-native-community/slider';
-import { DraggablePin, pinMetrics, type StudioUnit } from '@/components/material/MapMarkingStudio';
+import { DraggablePin, type StudioUnit } from '@/components/material/MapMarkingStudio';
+import { MaterialPinStylePanel } from '@/components/material/material-pin-style-panel';
 import { AppButton } from '@/components/ui/app-button';
 import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import { pointOnMaterialPlan, type PlanLegendItem, type PlanPoint } from '@/lib/materialPlan';
 import { exportMaterialPlan } from '@/lib/materialPlanExport';
+import { MATERIAL_ISSUE_PIN_COLOR, materialPinBox, type MaterialPinStyle } from '@/lib/materialPinStyle';
 
-export type MaterialPlanPin = StudioUnit & { label: string; color: string; textColor: string };
+/** issue：有缺失的點位（已換成紅底白字），用來顯示「紅色＝有缺失」說明與輸出圖例。 */
+export type MaterialPlanPin = StudioUnit & { label: string; color: string; textColor: string; issue?: boolean };
 type Props = {
   title: string;
   ratio?: number;
@@ -20,7 +22,12 @@ type Props = {
   pins: MaterialPlanPin[];
   legend: PlanLegendItem[];
   selectedId: string | null;
-  pinSize: number;
+  pinStyle: MaterialPinStyle;
+  /** 點位樣式套用的材料名稱（顯示在樣式面板） */
+  materialLabel: string;
+  /** 範例點位用的進度標籤顏色 */
+  sampleColor: string;
+  sampleTextColor: string;
   canUndo: boolean;
   loading?: boolean;
   planNotice?: string;
@@ -31,7 +38,7 @@ type Props = {
   onPlace(point: PlanPoint): void;
   onMovePin(id: string, x: number, y: number): void;
   onTapPin(id: string): void;
-  onPinSizeChange(size: number): void;
+  onPinStyleChange(style: MaterialPinStyle): void;
   onUndo(): void;
   onClear(): void;
 };
@@ -54,13 +61,18 @@ export function MaterialPlanEditor(props: Props) {
   const [imageFailed, setImageFailed] = useState(false);
   const [exporting, setExporting] = useState<'pdf' | 'image' | null>(null);
   const [notice, setNotice] = useState('');
+  const [styleOpen, setStyleOpen] = useState(false);
   const captureView = useRef<View>(null);
   const exportLock = useRef(false);
   const suppressTapUntil = useRef(0);
   const placed = props.pins.filter(hasPosition);
   const unplaced = props.pins.filter((pin) => !hasPosition(pin));
   const selected = unplaced.find((pin) => pin.id === props.selectedId);
-  const pinStyle = pinMetrics(props.pinSize);
+  const pinStyle = materialPinBox(props.pinStyle);
+  const issueCount = placed.filter((pin) => pin.issue).length;
+  const exportLegend = props.pins.some((pin) => pin.issue)
+    ? [...props.legend, { label: '缺失', color: MATERIAL_ISSUE_PIN_COLOR }]
+    : props.legend;
 
   const reset = (frame = viewport.value) => {
     if (!frame.width || !frame.height) return;
@@ -119,7 +131,7 @@ export function MaterialPlanEditor(props: Props) {
     setExporting(format);
     setNotice('');
     try {
-      setNotice(await exportMaterialPlan(captureView.current, { width, height }, props.title, props.legend, format));
+      setNotice(await exportMaterialPlan(captureView.current, { width, height }, props.title, exportLegend, format));
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '無法輸出圖面，請再試一次。');
     } finally {
@@ -156,14 +168,24 @@ export function MaterialPlanEditor(props: Props) {
           <View style={styles.instructions}>
             <Text style={styles.title}>{selected ? `已選 ${selected.label}` : `已打點 ${placed.length} 個`}</Text>
             <Text style={styles.hint}>{selected ? '在圖面上點一下，放置這個編號。' : '點圖面空白處新增編號，或選擇下方的待打點編號。'}</Text>
+            {issueCount > 0 && (
+              <View style={styles.issueLegend} accessible accessibilityLabel={`紅色代表有缺失，目前 ${issueCount} 個`}>
+                <View style={styles.issueSwatch} />
+                <Text style={styles.issueLegendText}>紅色＝有缺失（{issueCount} 個）</Text>
+              </View>
+            )}
           </View>
           {unplaced.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.actions}>
               {unplaced.map((pin) => (
                 <Pressable key={pin.id} accessibilityRole="button" accessibilityState={{ selected: pin.id === selected?.id }}
                   onPress={() => props.onSelect(pin.id === selected?.id ? null : pin.id)}
-                  disabled={!!exporting} style={[styles.chip, pin.id === selected?.id && styles.chipSelected]}>
-                  <Text style={styles.chipText}>{pin.label}</Text>
+                  accessibilityLabel={pin.issue ? `${pin.label}，有缺失` : pin.label}
+                  disabled={!!exporting} style={[styles.chip, pin.id === selected?.id && styles.chipSelected, pin.issue && styles.chipIssue]}>
+                  <View style={styles.chipInner}>
+                    {pin.issue && <View style={styles.chipIssueDot} />}
+                    <Text style={styles.chipText}>{pin.label}</Text>
+                  </View>
                 </Pressable>
               ))}
             </ScrollView>
@@ -199,16 +221,19 @@ export function MaterialPlanEditor(props: Props) {
             </Pressable>
           </GestureHandlerRootView>
           <Text style={styles.hint}>雙指縮放 · 拖曳既有點位可移動 · 點既有點位可改標籤</Text>
-          <View style={styles.sizeRow}>
-            <Text style={styles.hint}>點位大小</Text>
-            <Slider accessibilityLabel="點位大小" style={styles.slider} minimumValue={3} maximumValue={20}
-              step={1} value={props.pinSize} onValueChange={props.onPinSizeChange} disabled={!!exporting}
-              minimumTrackTintColor={AppTheme.accentSoft} maximumTrackTintColor={AppTheme.border} />
-          </View>
           <View style={styles.actions}>
             <AppButton title="復原上一步" size="compact" variant="secondary" disabled={!props.canUndo || !!exporting} onPress={props.onUndo} />
+            <AppButton title={styleOpen ? '收起點位樣式' : '點位樣式'} size="compact" variant="secondary"
+              accessibilityLabel={styleOpen ? '收起點位樣式' : '點位樣式：外框、寬度、高度、字體'}
+              icon={<Ionicons name={styleOpen ? 'chevron-up' : 'color-palette-outline'} size={16} color={AppTheme.text} />}
+              disabled={!!exporting} onPress={() => setStyleOpen((open) => !open)} />
             <AppButton title="清除打點" size="compact" variant="plain" disabled={!placed.length || !!exporting} onPress={props.onClear} />
           </View>
+          {styleOpen && (
+            <MaterialPinStylePanel style={props.pinStyle} materialLabel={props.materialLabel}
+              sampleLabel={props.pins[0]?.label || 'A-01'} sampleColor={props.sampleColor} sampleTextColor={props.sampleTextColor}
+              disabled={!!exporting} onChange={props.onPinStyleChange} />
+          )}
         </>
       )}
     </ScrollView>
@@ -226,11 +251,15 @@ const styles = StyleSheet.create({
   chip: { minHeight: 36, paddingHorizontal: 10, backgroundColor: AppTheme.surface, borderWidth: 1, borderColor: AppTheme.border, borderRadius: 10, justifyContent: 'center' },
   chipSelected: AppStyles.chipSelected,
   chipText: { color: AppTheme.text, fontSize: 13, fontWeight: '600' },
+  chipInner: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  chipIssue: { borderColor: MATERIAL_ISSUE_PIN_COLOR },
+  chipIssueDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: MATERIAL_ISSUE_PIN_COLOR },
+  issueLegend: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  issueSwatch: { width: 22, height: 12, borderRadius: 3, backgroundColor: MATERIAL_ISSUE_PIN_COLOR, borderWidth: 1, borderColor: AppTheme.white },
+  issueLegendText: { color: AppTheme.text, fontSize: 13, fontWeight: '700' },
   frame: { overflow: 'hidden', borderRadius: 10, backgroundColor: AppTheme.panelDeep },
   viewport: { flex: 1, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   canvas: { flexShrink: 0 },
   plan: { overflow: 'hidden', backgroundColor: AppTheme.white },
   reset: { position: 'absolute', top: 8, right: 8, width: 44, height: 44, borderRadius: 22, backgroundColor: AppTheme.white, alignItems: 'center', justifyContent: 'center' },
-  sizeRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  slider: { flex: 1, height: 36 },
 });

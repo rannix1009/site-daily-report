@@ -5,7 +5,7 @@ import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
  */
 import { IosNavBackButton, IosNavBar, IosNavTextButton, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppKeyboardAwareScrollView } from '@/components/keyboard/app-keyboard-aware-scroll-view';
-import { PIN_SIZE_DEFAULT } from '@/components/material/MapMarkingStudio';
+import PhotoEditorModal, { type PhotoEditorResult } from '@/components/photo/PhotoEditorModal';
 import { MaterialPlanEditor, type MaterialPlanPin } from '@/components/material/material-plan-editor';
 import { MaterialCodeGenerator } from '@/components/material/MaterialCodeGenerator';
 import { DraggableSettingsRow } from '@/components/site/SitePresetsSettingsModal';
@@ -70,6 +70,16 @@ import { syncMaterialFloorIssuesToVoiceLogs } from '@/lib/voiceLogStorage';
 import { isMaterialRecord, readCustomMaterialNames, readMaterialJson } from '@/lib/materialStorageRecovery';
 import { partitionMaterialCodes } from '@/lib/materialCodeGenerator';
 import { materialStatusRoles, preserveMaterialStatusRoles } from '@/lib/materialStatusOrder';
+import {
+  DEFAULT_MATERIAL_PIN_STYLE, MATERIAL_ISSUE_PIN_COLOR, materialPinTextColor, readMaterialPinStyles, type MaterialPinStyle,
+} from '@/lib/materialPinStyle';
+import {
+  addIssueTag, cleanIssueTagName, issueTagChoices, issueTagsFor, MATERIAL_ISSUE_TAG_MAX_LENGTH, readIssueTagOptions,
+  removeIssueTag, renameIssueTag, renameTagInSelection,
+} from '@/lib/materialIssueTags';
+import { checkMaterialName, materialIssueCopyText, materialIssueHeadline } from '@/lib/materialIssueText';
+import { persistPhotoEditorResult, replacePhotoEditorState } from '@/lib/photoEditorStorage';
+import type { PhotoEditorStateMap } from '@/lib/photoEditorTypes';
 
 const SCREEN_W = Dimensions.get('window').width;
 const SCREEN_H = Dimensions.get('window').height;
@@ -81,6 +91,21 @@ const MATERIAL_FLOORS_KEY = 'materialControlFloorsV1';
 const MATERIAL_FLOOR_INFO_KEY = 'materialControlFloorInfoV1';
 const CUSTOM_MATERIALS_KEY = 'materialControlCategoriesV1';
 const MATERIAL_STATUS_CATEGORIES_KEY = 'materialControlStatusCategoriesV1';
+/** 內建材料（預埋件）改過的名稱 */
+const MATERIAL_BUILTIN_LABELS_KEY = 'materialControlBuiltinLabelsV1';
+/** 每個材料的圖面點位樣式 */
+const MATERIAL_PIN_STYLES_KEY = 'materialControlPinStylesV1';
+/** 每個材料的缺失「問題類型」清單 */
+const MATERIAL_ISSUE_TAGS_KEY = 'materialControlIssueTagsV1';
+
+/** 網頁版用瀏覽器的確認框，App 用系統對話框。 */
+function confirmAction(title: string, message: string, confirmText: string, onConfirm: () => void) {
+  if (Platform.OS === 'web') {
+    if (window.confirm(title + '\n' + message)) onConfirm();
+    return;
+  }
+  Alert.alert(title, message, [{ text: '取消', style: 'cancel' }, { text: confirmText, style: 'destructive', onPress: onConfirm }]);
+}
 
 type MaterialTab = string;
 type UnitStatus = string;
@@ -104,6 +129,8 @@ type GenericMaterialRecord = {
   issueNote?: string;
   issuePhotos?: string[];
   issuePhotoDescriptions?: Record<string, string>;
+  /** 編輯過的缺失照片：原始照片與標註，之後可以再編輯 */
+  issuePhotoEditorStates?: PhotoEditorStateMap;
   issueTags?: string[];
   issueUpdatedAt?: number;
 };
@@ -126,9 +153,6 @@ type MaterialStatusesByCategory = Record<string, MaterialStatusCategory[]>;
 type MaterialPointDraft = PlanPoint & { code: string; direction: Direction };
 type MaterialItemMenu = { id: string; fromPlan: boolean };
 
-/** 問題類型標籤（可多選） */
-const ISSUE_TAG_OPTIONS = ['玻璃破損', '鋁擠形變形', '漏水', '表面刮傷', '尺寸不符', '其他'] as const;
-
 type Unit = {
   id: string;
   num: string;
@@ -141,6 +165,8 @@ type Unit = {
   issueNote?: string;
   issuePhotos?: string[];
   issuePhotoDescriptions?: Record<string, string>;
+  /** 編輯過的缺失照片：原始照片與標註，之後可以再編輯 */
+  issuePhotoEditorStates?: PhotoEditorStateMap;
   issueTags?: string[];
   issueUpdatedAt?: number;
 };
@@ -496,6 +522,8 @@ async function normalizeImageToA3(uri: string) {
 type IssuePhotoCarrier = {
   issuePhotos?: string[];
   issuePhotoDescriptions?: Record<string, string>;
+  /** 編輯過的缺失照片：原始照片與標註，之後可以再編輯 */
+  issuePhotoEditorStates?: PhotoEditorStateMap;
 };
 
 async function migrateIssuePhotoCarrier<T extends IssuePhotoCarrier>(item: T): Promise<[T, boolean]> {
@@ -504,6 +532,7 @@ async function migrateIssuePhotoCarrier<T extends IssuePhotoCarrier>(item: T): P
 
   let changed = false;
   const nextDescriptions: Record<string, string> = {};
+  const nextEditorStates: PhotoEditorStateMap = {};
   const nextPhotos: string[] = [];
   for (const uri of originalPhotos) {
     let persistedUri = uri;
@@ -519,6 +548,8 @@ async function migrateIssuePhotoCarrier<T extends IssuePhotoCarrier>(item: T): P
     nextPhotos.push(persistedUri);
     const description = item.issuePhotoDescriptions?.[uri];
     if (description) nextDescriptions[persistedUri] = description;
+    const editorState = item.issuePhotoEditorStates?.[uri];
+    if (editorState) nextEditorStates[persistedUri] = editorState;
   }
 
   if (!changed) return [item, false];
@@ -527,6 +558,7 @@ async function migrateIssuePhotoCarrier<T extends IssuePhotoCarrier>(item: T): P
       ...item,
       issuePhotos: nextPhotos,
       issuePhotoDescriptions: nextDescriptions,
+      ...(item.issuePhotoEditorStates ? { issuePhotoEditorStates: nextEditorStates } : {}),
     },
     true,
   ];
@@ -605,6 +637,8 @@ export default function MaterialScreen() {
   const [newMaterialName, setNewMaterialName] = useState('');
   const [newMaterialError, setNewMaterialError] = useState('');
   const [addingMaterial, setAddingMaterial] = useState(false);
+  /** 有值＝「修改材料名稱」；null＝「新增材料」 */
+  const [renamingMaterialId, setRenamingMaterialId] = useState<string | null>(null);
   const materialWriteLock = useRef(false);
   const [genericMaterialData, setGenericMaterialData] = useState<GenericMaterialData>({});
   const [genericFloorImages, setGenericFloorImages] = useState<GenericFloorImageData>({});
@@ -726,6 +760,18 @@ export default function MaterialScreen() {
   /** 缺失照片全螢幕預覽 uri */
   const [issuePhotoPreviewUri, setIssuePhotoPreviewUri] = useState<string | null>(null);
   const [issuePhotoSaving, setIssuePhotoSaving] = useState(false);
+  const [issueDraftPhotoEditorStates, setIssueDraftPhotoEditorStates] = useState<PhotoEditorStateMap>({});
+  /** 正在編輯的缺失照片 */
+  const [issuePhotoEditUri, setIssuePhotoEditUri] = useState<string | null>(null);
+  /** 這次打開缺失紀錄後新增或編輯產生的照片檔；沒儲存就關閉時清掉 */
+  const issueSessionUrisRef = useRef<string[]>([]);
+  /** 問題類型清單編輯 */
+  const [issueTagEditing, setIssueTagEditing] = useState(false);
+  const [issueTagRenaming, setIssueTagRenaming] = useState<string | null>(null);
+  const [issueTagRenameValue, setIssueTagRenameValue] = useState('');
+  const [issueTagNewValue, setIssueTagNewValue] = useState('');
+  const [issueTagNotice, setIssueTagNotice] = useState('');
+  const [issueTagSaving, setIssueTagSaving] = useState(false);
 
   const [genDirection, setGenDirection] = useState<Direction>('西');
   const [genPrefix, setGenPrefix] = useState<string>('');
@@ -755,7 +801,12 @@ export default function MaterialScreen() {
     });
   }, []);
 
-  const [pinSize, setPinSize] = useState(PIN_SIZE_DEFAULT + 4);
+  /** 每個材料各自的點位樣式（外框、寬高、字體） */
+  const [pinStyles, setPinStyles] = useState<Record<string, MaterialPinStyle>>({});
+  const pinStylesRef = useRef(pinStyles);
+  const pinStyleSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 每個材料各自的缺失「問題類型」清單 */
+  const [issueTagOptions, setIssueTagOptions] = useState<Record<string, string[]>>({});
   const [canPinUndo, setCanPinUndo] = useState(false);
   const pinUndoStackRef = useRef<Unit[][]>([]);
   const [canGenericPinUndo, setCanGenericPinUndo] = useState(false);
@@ -789,7 +840,7 @@ export default function MaterialScreen() {
   const loadData = async () => {
     setMaterialLoad('loading');
     try {
-      const [savedData, savedImages, savedGenericData, savedGenericFloorImages, savedFloors, savedStatuses, savedMaterials, savedFloorInfo] = await Promise.all([
+      const [savedData, savedImages, savedGenericData, savedGenericFloorImages, savedFloors, savedStatuses, savedMaterials, savedFloorInfo, savedBuiltinLabels, savedPinStyles, savedIssueTags] = await Promise.all([
         AsyncStorage.getItem(MATERIAL_STORAGE_KEY),
         AsyncStorage.getItem(FLOOR_IMAGES_KEY),
         AsyncStorage.getItem(GENERIC_MATERIALS_KEY),
@@ -798,6 +849,9 @@ export default function MaterialScreen() {
         AsyncStorage.getItem(MATERIAL_STATUS_CATEGORIES_KEY),
         AsyncStorage.getItem(CUSTOM_MATERIALS_KEY),
         AsyncStorage.getItem(MATERIAL_FLOOR_INFO_KEY),
+        AsyncStorage.getItem(MATERIAL_BUILTIN_LABELS_KEY),
+        AsyncStorage.getItem(MATERIAL_PIN_STYLES_KEY),
+        AsyncStorage.getItem(MATERIAL_ISSUE_TAGS_KEY),
       ]);
       const recovery = new Map<string, string>();
       const preserve = (key: string, raw: string | null) => () => {
@@ -806,7 +860,10 @@ export default function MaterialScreen() {
       const readRecord = (key: string, raw: string | null) => readMaterialJson(raw, isMaterialRecord, preserve(key, raw)) ?? {};
       const recoverCategories = preserve(CUSTOM_MATERIALS_KEY, savedMaterials);
       const customMaterials = readCustomMaterialNames(readMaterialJson(savedMaterials, Array.isArray, recoverCategories) ?? [], recoverCategories);
-      const categories: MaterialCategory[] = [EMBEDDED_MATERIAL, ...customMaterials.map(item => ({
+      const builtinLabels = readMaterialJson(savedBuiltinLabels, isMaterialRecord, () => {}) ?? {};
+      const embedLabel = typeof builtinLabels.embed === 'string' && builtinLabels.embed.trim()
+        ? builtinLabels.embed.trim() : EMBEDDED_MATERIAL.label;
+      const categories: MaterialCategory[] = [{ ...EMBEDDED_MATERIAL, label: embedLabel }, ...customMaterials.map(item => ({
         ...item, icon: 'cube-outline' as const, kind: 'generic' as const,
       }))];
       const loadedFloorInfo = readRecord(MATERIAL_FLOOR_INFO_KEY, savedFloorInfo) as MaterialFloorInfoByCategory;
@@ -1081,6 +1138,10 @@ export default function MaterialScreen() {
       setGenericMaterialData(loadedGenericData);
       setGenericFloorImages(loadedGenericFloorImages);
       setMaterialCategories(categories);
+      const loadedPinStyles = readMaterialPinStyles(readMaterialJson(savedPinStyles, isMaterialRecord, () => {}));
+      pinStylesRef.current = loadedPinStyles;
+      setPinStyles(loadedPinStyles);
+      setIssueTagOptions(readIssueTagOptions(readMaterialJson(savedIssueTags, isMaterialRecord, () => {})));
       setFloorInfoByCategory(loadedFloorInfo || {});
       setMaterialFloorsByCategory(loadedFloorsByCategory);
       setMaterialStatusesByCategory(loadedStatusesByCategory);
@@ -1587,6 +1648,7 @@ export default function MaterialScreen() {
         issuePhotos: [...(item.issuePhotos || [])],
         issueTags: [...(item.issueTags || [])],
         issuePhotoDescriptions: { ...(item.issuePhotoDescriptions || {}) },
+        ...(item.issuePhotoEditorStates ? { issuePhotoEditorStates: { ...item.issuePhotoEditorStates } } : {}),
       })),
     []
   );
@@ -1609,6 +1671,70 @@ export default function MaterialScreen() {
       }).catch((error) => console.log('同步缺失至 AI 語音備忘錄失敗', error)),
     []
   );
+
+  /** 修改材料名稱：預埋件另外記在內建名稱，自訂材料改清單；有缺失的樓層會重新同步到備忘錄。 */
+  const saveMaterialRename = async () => {
+    const id = renamingMaterialId;
+    const target = materialCategories.find((category) => category.id === id);
+    if (!id || !target || materialWriteLock.current) return;
+    const { label, error } = checkMaterialName(
+      newMaterialName,
+      materialCategories.filter((category) => category.id !== id).map((category) => category.label)
+    );
+    if (error) {
+      setNewMaterialError(error);
+      return;
+    }
+    if (label === target.label) {
+      Keyboard.dismiss();
+      setNewMaterialVisible(false);
+      return;
+    }
+    const categories = materialCategories.map((category) => category.id === id ? { ...category, label } : category);
+    materialWriteLock.current = true;
+    setAddingMaterial(true);
+    try {
+      if (id === EMBEDDED_MATERIAL.id) {
+        await AsyncStorage.setItem(MATERIAL_BUILTIN_LABELS_KEY, JSON.stringify({ embed: label }));
+      } else {
+        await AsyncStorage.setItem(CUSTOM_MATERIALS_KEY, JSON.stringify(categories.filter((category) => category.id !== 'embed')));
+      }
+      setMaterialCategories(categories);
+      Keyboard.dismiss();
+      setNewMaterialVisible(false);
+      const renamed = { ...target, label };
+      const floors: Record<string, (Unit | GenericMaterialRecord)[]> = renamed.kind === 'curtain'
+        ? floorDataRef.current
+        : genericMaterialDataRef.current[id] || {};
+      for (const [floorKey, items] of Object.entries(floors)) {
+        if (items.some((item) => item.hasIssue)) await syncIssueRecordsForFloor(renamed, floorKey, items);
+      }
+    } catch {
+      setNewMaterialError('改名失敗，請再試一次。');
+    } finally {
+      materialWriteLock.current = false;
+      setAddingMaterial(false);
+    }
+  };
+
+  const openMaterialRename = (category: MaterialCategory) => {
+    setRenamingMaterialId(category.id);
+    setNewMaterialName(category.label);
+    setNewMaterialError('');
+    setNewMaterialVisible(true);
+  };
+
+  /** 點位樣式即時套用；停手 0.4 秒後才寫入，拖拉桿時不會一直存檔。 */
+  const changePinStyle = (categoryId: string, style: MaterialPinStyle) => {
+    const next = { ...pinStylesRef.current, [categoryId]: style };
+    pinStylesRef.current = next;
+    setPinStyles(next);
+    if (pinStyleSaveTimer.current) clearTimeout(pinStyleSaveTimer.current);
+    pinStyleSaveTimer.current = setTimeout(() => {
+      AsyncStorage.setItem(MATERIAL_PIN_STYLES_KEY, JSON.stringify(pinStylesRef.current))
+        .catch((error) => console.log('儲存點位樣式失敗', error));
+    }, 400);
+  };
 
   const makeStampSnapshot = useCallback((): StampHistorySnapshot | null => {
     if (!detailFloor || !activeMaterialCategory) return null;
@@ -1646,6 +1772,7 @@ export default function MaterialScreen() {
           issueNote: _issueNote,
           issuePhotos: _issuePhotos,
           issuePhotoDescriptions: _issuePhotoDescriptions,
+          issuePhotoEditorStates: _issuePhotoEditorStates,
           issueTags: _issueTags,
           issueUpdatedAt: _issueUpdatedAt,
           ...base
@@ -1659,6 +1786,7 @@ export default function MaterialScreen() {
                 issueNote: saved.issueNote,
                 issuePhotos: [...(saved.issuePhotos || [])],
                 issuePhotoDescriptions: { ...(saved.issuePhotoDescriptions || {}) },
+                ...(saved.issuePhotoEditorStates ? { issuePhotoEditorStates: { ...saved.issuePhotoEditorStates } } : {}),
                 issueTags: [...(saved.issueTags || [])],
                 issueUpdatedAt: saved.issueUpdatedAt,
               }
@@ -2197,6 +2325,12 @@ export default function MaterialScreen() {
       : (genericMaterialDataRef.current[target.categoryId]?.[target.floorKey] || [])
           .find((item) => item.id === target.itemId);
 
+  /** 畫面上看到的材料編號（自訂材料的內部 id 不給使用者看） */
+  const issueCodeOf = (target: MaterialIssueTarget) => {
+    const item = getIssueRecord(target);
+    return item && 'code' in item ? item.code : target.itemId;
+  };
+
   const openIssueEditor = (target: MaterialIssueTarget) => {
     const item = getIssueRecord(target);
     if (!item) return;
@@ -2205,6 +2339,26 @@ export default function MaterialScreen() {
     setIssueDraftTags([...(item.issueTags || [])]);
     setIssueDraftPhotos([...(item.issuePhotos || [])]);
     setIssueDraftPhotoDescriptions({ ...(item.issuePhotoDescriptions || {}) });
+    setIssueDraftPhotoEditorStates({ ...(item.issuePhotoEditorStates || {}) });
+    setIssuePhotoEditUri(null);
+    issueSessionUrisRef.current = [];
+    setIssueTagEditing(false);
+    setIssueTagRenaming(null);
+    setIssueTagNewValue('');
+    setIssueTagNotice('');
+  };
+
+  /** 關閉缺失紀錄（不儲存）：這次新增、編輯但沒儲存的照片檔一併清掉。 */
+  const closeIssueModal = () => {
+    Keyboard.dismiss();
+    setIssuePhotoPreviewUri(null);
+    setIssuePhotoEditUri(null);
+    setIssueModal(null);
+    const unsaved = issueSessionUrisRef.current;
+    issueSessionUrisRef.current = [];
+    if (unsaved.length) {
+      cleanupUnreferencedManagedMediaFiles(unsaved).catch((error) => console.log('清理未儲存的缺失照片失敗', error));
+    }
   };
 
   const toggleMaterialIssue = (
@@ -2277,7 +2431,14 @@ export default function MaterialScreen() {
     const items = cloneIssueItems(current);
     const idx = items.findIndex((item) => item.id === issueModal.itemId);
     if (idx < 0) return;
-    const previousIssuePhotos = [...(items[idx].issuePhotos || [])];
+    const previousIssuePhotos = [
+      ...(items[idx].issuePhotos || []),
+      ...Object.values(items[idx].issuePhotoEditorStates || {}).map((state) => state.baseUri),
+      ...issueSessionUrisRef.current,
+    ];
+    const keptEditorStates = Object.fromEntries(
+      Object.entries(issueDraftPhotoEditorStates).filter(([uri]) => issueDraftPhotos.includes(uri))
+    );
     items[idx] = {
       ...items[idx],
       hasIssue: true,
@@ -2289,8 +2450,10 @@ export default function MaterialScreen() {
           .filter(([uri, value]) => issueDraftPhotos.includes(uri) && value.trim())
           .map(([uri, value]) => [uri, value.trim()])
       ),
+      issuePhotoEditorStates: keptEditorStates,
       issueUpdatedAt: Date.now(),
     };
+    issueSessionUrisRef.current = [];
     if (issueModal.kind === 'curtain') {
       await saveData({ ...floorDataRef.current, [issueModal.floorKey]: items as Unit[] });
     } else {
@@ -2331,12 +2494,18 @@ export default function MaterialScreen() {
           const items = cloneIssueItems(current);
           const idx = items.findIndex((item) => item.id === issueModal.itemId);
           if (idx < 0) return;
-          const removedIssuePhotos = [...(items[idx].issuePhotos || [])];
+          const removedIssuePhotos = [
+            ...(items[idx].issuePhotos || []),
+            ...Object.values(items[idx].issuePhotoEditorStates || {}).map((state) => state.baseUri),
+            ...issueSessionUrisRef.current,
+          ];
+          issueSessionUrisRef.current = [];
           const {
             hasIssue: _h,
             issueNote: _n,
             issuePhotos: _p,
             issuePhotoDescriptions: _d,
+            issuePhotoEditorStates: _e,
             issueTags: _t,
             issueUpdatedAt: _u,
             ...rest
@@ -2389,6 +2558,7 @@ export default function MaterialScreen() {
           persistedUris.push(await persistMediaFile(asset.uri, 'materialIssuePhotos', 'issue'));
         }
       }
+      issueSessionUrisRef.current.push(...persistedUris);
       setIssueDraftPhotos((prev) => Array.from(new Set([...prev, ...persistedUris])).slice(0, 12));
     } catch (error) {
       console.log('保存材料缺失照片失敗', error);
@@ -2396,23 +2566,17 @@ export default function MaterialScreen() {
     }
   };
 
-  /** 複製缺失回報文字資訊（材料／樓層／編號／類型／備註） */
+  /** 複製缺失回報文字：第一行「樓層 材料名稱 編號」，之後是類型、備註、照片說明 */
   const copyIssueTextInfo = async () => {
     if (!issueModal) return;
-    const tags =
-      issueDraftTags.length > 0 ? issueDraftTags.join('、') : '（未選）';
-    const note = issueDraftNote.trim() || '（無）';
-    const text = [
-      `材料：${issueModal.categoryLabel}`,
-      `樓層：${issueModal.floorKey}`,
-      `材料編號：${issueModal.itemId}`,
-      `問題類型：${tags}`,
-      `備註說明：${note}`,
-      ...issueDraftPhotos.flatMap((uri, index) => {
-        const description = issueDraftPhotoDescriptions[uri]?.trim();
-        return description ? [`照片${index + 1}說明：${description}`] : [];
-      }),
-    ].join('\n');
+    const text = materialIssueCopyText({
+      floor: issueModal.floorKey,
+      material: issueModal.categoryLabel,
+      code: issueCodeOf(issueModal),
+      tags: issueDraftTags,
+      note: issueDraftNote,
+      photoDescriptions: issueDraftPhotos.map((uri) => issueDraftPhotoDescriptions[uri] || ''),
+    });
     try {
       await Clipboard.setStringAsync(text);
       Alert.alert('已複製', '缺失回報文字資訊已複製到剪貼簿');
@@ -2455,6 +2619,11 @@ export default function MaterialScreen() {
             delete next[uri];
             return next;
           });
+          setIssueDraftPhotoEditorStates((prev) => {
+            const next = { ...prev };
+            delete next[uri];
+            return next;
+          });
           setIssuePhotoPreviewUri((cur) => (cur === uri ? null : cur));
         },
       },
@@ -2466,6 +2635,132 @@ export default function MaterialScreen() {
     // 下一幀再開，避免與鍵盤／ScrollView 手勢衝突
     requestAnimationFrame(() => {
       setIssuePhotoPreviewUri(uri);
+    });
+  };
+
+  /** 用和相機回報相同的照片編輯器編輯缺失照片 */
+  const openIssuePhotoEditor = (uri: string) => {
+    Keyboard.dismiss();
+    setIssuePhotoPreviewUri(null);
+    requestAnimationFrame(() => setIssuePhotoEditUri(uri));
+  };
+
+  const handleIssuePhotoEditorSave = async (result: PhotoEditorResult) => {
+    const oldUri = issuePhotoEditUri;
+    if (!oldUri) return;
+    const { uri: _flatUri, ...webState } = result;
+    const persisted = Platform.OS === 'web'
+      ? { uri: result.uri, editorState: webState }
+      : await persistPhotoEditorResult(result, 'materialIssuePhotos', 'issue');
+    issueSessionUrisRef.current.push(persisted.uri, persisted.editorState.baseUri);
+    setIssueDraftPhotos((prev) => prev.map((uri) => uri === oldUri ? persisted.uri : uri));
+    setIssueDraftPhotoDescriptions((prev) => {
+      if (!(oldUri in prev)) return prev;
+      const { [oldUri]: description, ...rest } = prev;
+      return { ...rest, [persisted.uri]: description };
+    });
+    setIssueDraftPhotoEditorStates((prev) => replacePhotoEditorState(prev, oldUri, persisted.uri, persisted.editorState));
+    setIssuePhotoEditUri(null);
+  };
+
+  const saveIssueTagOptions = async (categoryId: string, list: string[]) => {
+    const next = { ...issueTagOptions, [categoryId]: list };
+    await AsyncStorage.setItem(MATERIAL_ISSUE_TAGS_KEY, JSON.stringify(next));
+    setIssueTagOptions(next);
+  };
+
+  const addIssueTagOption = async () => {
+    if (!issueModal || issueTagSaving) return;
+    const result = addIssueTag(issueTagsFor(issueTagOptions, issueModal.categoryId), issueTagNewValue);
+    if (result.error) {
+      setIssueTagNotice(result.error);
+      return;
+    }
+    setIssueTagSaving(true);
+    try {
+      await saveIssueTagOptions(issueModal.categoryId, result.list);
+      setIssueTagNewValue('');
+      setIssueTagNotice(`已新增「${result.list[result.list.length - 1]}」。`);
+    } catch {
+      setIssueTagNotice('新增失敗，請再試一次。');
+    } finally {
+      setIssueTagSaving(false);
+    }
+  };
+
+  /** 已儲存的缺失也把舊類型名稱換成新名稱 */
+  const renameTagInStoredIssues = async (categoryId: string, kind: MaterialCategory['kind'], from: string, to: string) => {
+    const rename = <T extends Unit | GenericMaterialRecord>(items: T[]) => {
+      let changed = false;
+      const next = items.map((item) => {
+        if (!item.issueTags?.includes(from)) return item;
+        changed = true;
+        return { ...item, issueTags: renameTagInSelection(item.issueTags, from, to) };
+      });
+      return { next, changed };
+    };
+    if (kind === 'curtain') {
+      let changed = false;
+      const next = Object.fromEntries(Object.entries(floorDataRef.current).map(([floor, units]) => {
+        const result = rename(units);
+        changed ||= result.changed;
+        return [floor, result.next];
+      }));
+      if (changed) await saveData(next);
+      return;
+    }
+    const data = genericMaterialDataRef.current;
+    let changed = false;
+    const floors = Object.fromEntries(Object.entries(data[categoryId] || {}).map(([floor, records]) => {
+      const result = rename(records);
+      changed ||= result.changed;
+      return [floor, result.next];
+    }));
+    if (changed) await saveGenericMaterialData({ ...data, [categoryId]: floors });
+  };
+
+  const saveIssueTagRename = async () => {
+    if (!issueModal || !issueTagRenaming || issueTagSaving) return;
+    const from = issueTagRenaming;
+    const to = cleanIssueTagName(issueTagRenameValue);
+    if (to === from) {
+      setIssueTagRenaming(null);
+      return;
+    }
+    const result = renameIssueTag(issueTagsFor(issueTagOptions, issueModal.categoryId), from, issueTagRenameValue);
+    if (result.error) {
+      setIssueTagNotice(result.error);
+      return;
+    }
+    setIssueTagSaving(true);
+    try {
+      await saveIssueTagOptions(issueModal.categoryId, result.list);
+      await renameTagInStoredIssues(issueModal.categoryId, issueModal.kind, from, to);
+      setIssueDraftTags((prev) => renameTagInSelection(prev, from, to));
+      setIssueTagRenaming(null);
+      setIssueTagNotice(`已把「${from}」改成「${to}」。`);
+    } catch {
+      setIssueTagNotice('改名失敗，請再試一次。');
+    } finally {
+      setIssueTagSaving(false);
+    }
+  };
+
+  const removeIssueTagOption = (tag: string) => {
+    if (!issueModal) return;
+    const categoryId = issueModal.categoryId;
+    confirmAction('刪除問題類型', `確定從清單刪除「${tag}」？\n已儲存的缺失紀錄不會被改動。`, '刪除', () => {
+      void (async () => {
+        setIssueTagSaving(true);
+        try {
+          await saveIssueTagOptions(categoryId, removeIssueTag(issueTagsFor(issueTagOptions, categoryId), tag));
+          setIssueTagNotice(`已刪除「${tag}」。`);
+        } catch {
+          setIssueTagNotice('刪除失敗，請再試一次。');
+        } finally {
+          setIssueTagSaving(false);
+        }
+      })();
     });
   };
 
@@ -2877,18 +3172,29 @@ export default function MaterialScreen() {
     const curtain = category.kind === 'curtain';
     const plan = curtain ? floorImages[floor] : activeGenericFloorImage;
     const title = `${category.label} · ${floor}`;
-    const colorPin = (status: string) => {
+    const pinStyle = pinStyles[category.id] ?? DEFAULT_MATERIAL_PIN_STYLE;
+    // 有缺失的點位：紅底白字，一眼就看得到；沒有缺失照進度標籤的顏色
+    const colorPin = (status: string, issue?: boolean) => {
       const config = getActiveStatusConfig(status);
-      return { color: config.color, textColor: config.textColor };
+      return {
+        color: issue ? MATERIAL_ISSUE_PIN_COLOR : config.color,
+        textColor: materialPinTextColor(pinStyle, config.textColor, !!issue),
+        issue: !!issue,
+      };
     };
+    const sampleStatus = activeStatusCategories[0] ?? FALLBACK_STATUS_CONFIG;
     const pins: MaterialPlanPin[] = curtain
-      ? currentUnits.map((unit) => ({ ...unit, label: unit.id, ...colorPin(unit.status) }))
-      : activeGenericRecords.map((record) => ({ ...record, num: record.code, direction: '東', label: record.code, ...colorPin(record.status) }));
+      ? currentUnits.map((unit) => ({ ...unit, label: unit.id, ...colorPin(unit.status, unit.hasIssue) }))
+      : activeGenericRecords.map((record) => ({
+          ...record, num: record.code, direction: '東', label: record.code, ...colorPin(record.status, record.hasIssue),
+        }));
     return (
       <MaterialPlanEditor key={`${category.id}:${floor}:${planRevision}`}
         title={title} ratio={plan?.ratio} blank={isBlankPlanUri(plan?.uri)}
         pins={pins} legend={activeStatusCategories} selectedId={bindingUnitId}
-        pinSize={pinSize} canUndo={curtain ? canPinUndo : canGenericPinUndo}
+        pinStyle={pinStyle} materialLabel={category.label}
+        sampleColor={sampleStatus.color} sampleTextColor={sampleStatus.textColor}
+        canUndo={curtain ? canPinUndo : canGenericPinUndo}
         loading={planLoading} planNotice={planNotice}
         renderSurface={plan ? (width, height, onLoad, onError) => (
           <PlanSurface uri={plan.uri} width={width} height={height} planTitle={title} onLoad={onLoad} onError={onError} />
@@ -2898,7 +3204,7 @@ export default function MaterialScreen() {
         onSelect={setBindingUnitId} onPlace={addPointFromPlan}
         onMovePin={curtain ? movePinAt : moveGenericPinAt}
         onTapPin={(id) => setItemMenu({ id, fromPlan: true })}
-        onPinSizeChange={setPinSize}
+        onPinStyleChange={(style) => changePinStyle(category.id, style)}
         onUndo={curtain ? handlePinUndo : handleGenericPinUndo}
         onClear={curtain ? clearAllPins : clearAllGenericPins} />
     );
@@ -4465,7 +4771,14 @@ export default function MaterialScreen() {
             const floors = category.kind === 'curtain' ? floorData : genericMaterialData[category.id] || {};
             const count = Object.values(floors).reduce((total, records) => total + records.length, 0);
             return (
-              <Pressable key={category.id} accessibilityRole="button" accessibilityLabel={category.label}
+              // 打開材料、改名是兩顆並排的按鈕（按鈕裡不能再放按鈕）
+              <View key={category.id} style={styles.materialIndexRow}>
+              <Pressable accessibilityRole="button" accessibilityLabel={category.label}
+                accessibilityHint="長按可以修改材料名稱"
+                onLongPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                  openMaterialRename(category);
+                }}
                 onPress={() => {
                   setDetailFloor(null);
                   setIssuePageOpen(false);
@@ -4473,7 +4786,7 @@ export default function MaterialScreen() {
                   floorDragPositions.value = [];
                   setMaterialTab(category.id);
                 }}
-                style={({ pressed }) => [styles.materialIndexRow, pressed && styles.rowPressed]}>
+                style={({ pressed }) => [styles.materialIndexOpen, pressed && styles.rowPressed]}>
                 <View style={styles.materialManagerRowIcon}>
                   <Ionicons name={category.icon} size={22} color={AppTheme.accentSoft} />
                 </View>
@@ -4483,12 +4796,19 @@ export default function MaterialScreen() {
                 </View>
                 <Ionicons name="chevron-forward" size={20} color={AppTheme.accentSoft} />
               </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={`修改「${category.label}」的名稱`}
+                onPress={() => openMaterialRename(category)}
+                style={({ pressed }) => [styles.materialRenameButton, pressed && styles.rowPressed]}>
+                <Ionicons name="create-outline" size={17} color={AppTheme.accentSoft} />
+                <Text style={styles.materialRenameText}>改名</Text>
+              </Pressable>
+              </View>
             );
           })}
         </ScrollView>
         <View style={[styles.materialFooter, { paddingBottom: bottomInset }]}>
           <AppButton title="新增材料" icon={<Ionicons name="add" size={22} color={AppTheme.textOnPrimary} />} onPress={() => {
-            setNewMaterialName(''); setNewMaterialError(''); setNewMaterialVisible(true);
+            setRenamingMaterialId(null); setNewMaterialName(''); setNewMaterialError(''); setNewMaterialVisible(true);
           }} />
         </View>
         </>
@@ -4668,8 +4988,9 @@ export default function MaterialScreen() {
         <KeyboardAvoidingView style={styles.materialManagerOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View accessibilityViewIsModal style={[styles.materialManagerSheet, { paddingBottom: managerPadding }]}>
             <View style={styles.materialManagerHeader}>
-              <Text style={[styles.materialManagerTitle, styles.flexLabel]}>新增材料</Text>
-              <TouchableOpacity style={styles.materialManagerClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="關閉新增材料"
+              <Text style={[styles.materialManagerTitle, styles.flexLabel]}>{renamingMaterialId ? '修改材料名稱' : '新增材料'}</Text>
+              <TouchableOpacity style={styles.materialManagerClose} hitSlop={8} accessibilityRole="button"
+                accessibilityLabel={renamingMaterialId ? '關閉修改材料名稱' : '關閉新增材料'}
                 disabled={addingMaterial} onPress={() => { Keyboard.dismiss(); setNewMaterialVisible(false); }}>
                 <Ionicons name="close" size={20} color={AppTheme.textSecondary} />
               </TouchableOpacity>
@@ -4679,9 +5000,15 @@ export default function MaterialScreen() {
               <TextInput style={[styles.addMaterialInput, styles.newMaterialInput]} value={newMaterialName}
                 onChangeText={name => { setNewMaterialName(name); setNewMaterialError(''); }}
                 accessibilityLabel="材料名稱" placeholder="例如 玻璃、鋼構、消防配管" placeholderTextColor={AppTheme.textMuted}
-                maxLength={32} editable={!addingMaterial} returnKeyType="done" onSubmitEditing={saveNewMaterial} />
+                maxLength={32} editable={!addingMaterial} returnKeyType="done"
+                selectTextOnFocus={!!renamingMaterialId}
+                onSubmitEditing={() => void (renamingMaterialId ? saveMaterialRename() : saveNewMaterial())} />
+              {!!renamingMaterialId && <Text style={styles.settingsSectionSubtitle}>
+                改名後，樓層、編號、圖面點位和缺失紀錄都會保留；AI 語音備忘錄裡的缺失也會換成新名稱。
+              </Text>}
               {!!newMaterialError && <Text accessibilityRole="alert" style={styles.settingsFeedback}>{newMaterialError}</Text>}
-              <AppButton title="建立材料" loading={addingMaterial} disabled={!newMaterialName.trim()} onPress={saveNewMaterial} />
+              <AppButton title={renamingMaterialId ? '儲存名稱' : '建立材料'} loading={addingMaterial} disabled={!newMaterialName.trim()}
+                onPress={() => void (renamingMaterialId ? saveMaterialRename() : saveNewMaterial())} />
             </View>
           </View>
         </KeyboardAvoidingView>
@@ -4719,8 +5046,7 @@ export default function MaterialScreen() {
             setIssuePhotoPreviewUri(null);
             return;
           }
-          Keyboard.dismiss();
-          setIssueModal(null);
+          closeIssueModal();
         }}
       >
         <View style={styles.issueModalKav}>
@@ -4732,21 +5058,14 @@ export default function MaterialScreen() {
               {/* 點擊上方遮罩：先收鍵盤，再關閉 */}
               <Pressable
                 style={styles.issueModalDismissArea}
-                onPress={() => {
-                  Keyboard.dismiss();
-                  setIssuePhotoPreviewUri(null);
-                  setIssueModal(null);
-                }}
+                onPress={closeIssueModal}
+                accessible={false}
               />
               <View style={[styles.issueModalCard, { paddingBottom: issuePadding }]}>
                 <View style={styles.issueModalHeader}>
                   <Text style={styles.issueModalTitle}>缺失紀錄</Text>
                   <TouchableOpacity
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      setIssuePhotoPreviewUri(null);
-                      setIssueModal(null);
-                    }}
+                    onPress={closeIssueModal}
                     style={AppStyles.sheetCloseButton}
                     hitSlop={8}
                     accessibilityLabel="關閉缺失紀錄"
@@ -4765,7 +5084,7 @@ export default function MaterialScreen() {
                       bounces={false}
                     >
                       <Text style={styles.issueModalUnit}>
-                        {issueModal.categoryLabel} · {issueModal.floorKey} · {issueModal.itemId}
+                        {materialIssueHeadline(issueModal.floorKey, issueModal.categoryLabel, issueCodeOf(issueModal))}
                       </Text>
                       <TouchableOpacity
                         style={styles.issueCopyBtn}
@@ -4775,27 +5094,94 @@ export default function MaterialScreen() {
                         <Ionicons name="copy-outline" size={16} color={AppTheme.inset} />
                         <Text style={styles.issueCopyBtnText}>複製文字資訊</Text>
                       </TouchableOpacity>
-                      <Text style={styles.issueModalLabel}>問題類型（可多選）</Text>
-                      <View style={styles.issueTagRow}>
-                        {ISSUE_TAG_OPTIONS.map((tag) => {
-                          const on = issueDraftTags.includes(tag);
-                          return (
-                            <TouchableOpacity
-                              key={tag}
-                              style={[styles.issueTagChip, on && styles.issueTagChipOn]}
-                              onPress={() =>
-                                setIssueDraftTags((prev) =>
-                                  on ? prev.filter((t) => t !== tag) : [...prev, tag]
-                                )
-                              }
-                            >
-                              <Text style={[styles.issueTagText, on && styles.issueTagTextOn]}>
-                                {tag}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
+                      <View style={styles.issueTagHeader}>
+                        <Text style={[styles.issueModalLabel, styles.flexLabel, styles.issueTagHeaderLabel]}>
+                          {issueTagEditing ? '編輯問題類型' : '問題類型（可多選）'}
+                        </Text>
+                        <AppButton title={issueTagEditing ? '完成' : '編輯類型'} size="compact" variant="plain"
+                          accessibilityLabel={issueTagEditing ? '完成編輯問題類型' : '新增、修改或刪除問題類型'}
+                          icon={issueTagEditing ? undefined : <Ionicons name="create-outline" size={16} color={AppTheme.accent} />}
+                          disabled={issueTagSaving} onPress={() => {
+                            Keyboard.dismiss();
+                            setIssueTagEditing((editing) => !editing);
+                            setIssueTagRenaming(null);
+                            setIssueTagNewValue('');
+                            setIssueTagNotice('');
+                          }} />
                       </View>
+                      {issueTagEditing ? (
+                        <View style={styles.issueTagEditor}>
+                          <Text style={styles.issueTagEditorHint}>
+                            這是「{issueModal.categoryLabel}」專用的類型。改名時，已選這個類型的缺失會一起改；刪除不會動到已儲存的紀錄。
+                          </Text>
+                          {issueTagsFor(issueTagOptions, issueModal.categoryId).map((tag) => (
+                            issueTagRenaming === tag ? (
+                              <View key={tag} style={styles.issueTagEditRow}>
+                                <TextInput style={[styles.issueTagInput, styles.flexLabel]} value={issueTagRenameValue}
+                                  onChangeText={(value) => { setIssueTagRenameValue(value); setIssueTagNotice(''); }}
+                                  accessibilityLabel={`「${tag}」的新名稱`} autoFocus selectTextOnFocus
+                                  maxLength={MATERIAL_ISSUE_TAG_MAX_LENGTH} returnKeyType="done" editable={!issueTagSaving}
+                                  onSubmitEditing={() => void saveIssueTagRename()} />
+                                <AppButton title="儲存" size="compact" loading={issueTagSaving}
+                                  disabled={!issueTagRenameValue.trim()} onPress={() => void saveIssueTagRename()} />
+                                <AppButton title="取消" size="compact" variant="plain" disabled={issueTagSaving}
+                                  onPress={() => { setIssueTagRenaming(null); setIssueTagNotice(''); }} />
+                              </View>
+                            ) : (
+                              <View key={tag} style={styles.issueTagEditRow}>
+                                <Text style={[styles.issueTagEditName, styles.flexLabel]}>{tag}</Text>
+                                <AppButton title="改名" size="compact" variant="secondary" accessibilityLabel={`修改「${tag}」`}
+                                  disabled={issueTagSaving} onPress={() => {
+                                    setIssueTagRenaming(tag);
+                                    setIssueTagRenameValue(tag);
+                                    setIssueTagNotice('');
+                                  }} />
+                                <AppButton title="刪除" size="compact" variant="destructive" accessibilityLabel={`刪除「${tag}」`}
+                                  disabled={issueTagSaving} onPress={() => removeIssueTagOption(tag)} />
+                              </View>
+                            )
+                          ))}
+                          {issueTagsFor(issueTagOptions, issueModal.categoryId).length === 0 && (
+                            <Text style={styles.issueTagEditorHint}>目前沒有任何類型，請在下面新增。</Text>
+                          )}
+                          <View style={styles.issueTagEditRow}>
+                            <TextInput style={[styles.issueTagInput, styles.flexLabel]} value={issueTagNewValue}
+                              onChangeText={(value) => { setIssueTagNewValue(value); setIssueTagNotice(''); }}
+                              placeholder="新增類型，例如 位置偏移" placeholderTextColor={AppTheme.textMuted}
+                              accessibilityLabel="新增問題類型" maxLength={MATERIAL_ISSUE_TAG_MAX_LENGTH}
+                              returnKeyType="done" editable={!issueTagSaving} onSubmitEditing={() => void addIssueTagOption()} />
+                            <AppButton title="新增" size="compact" disabled={!issueTagNewValue.trim() || issueTagSaving}
+                              icon={<Ionicons name="add" size={18} color={AppTheme.textOnPrimary} />}
+                              onPress={() => void addIssueTagOption()} />
+                          </View>
+                          {!!issueTagNotice && (
+                            <Text accessibilityLiveRegion="polite" style={styles.issueTagNotice}>{issueTagNotice}</Text>
+                          )}
+                        </View>
+                      ) : (
+                        <View style={styles.issueTagRow}>
+                          {issueTagChoices(issueTagsFor(issueTagOptions, issueModal.categoryId), issueDraftTags).map((tag) => {
+                            const on = issueDraftTags.includes(tag);
+                            return (
+                              <TouchableOpacity
+                                key={tag}
+                                accessibilityRole="checkbox"
+                                accessibilityState={{ checked: on }}
+                                style={[styles.issueTagChip, on && styles.issueTagChipOn]}
+                                onPress={() =>
+                                  setIssueDraftTags((prev) =>
+                                    on ? prev.filter((t) => t !== tag) : [...prev, tag]
+                                  )
+                                }
+                              >
+                                <Text style={[styles.issueTagText, on && styles.issueTagTextOn]}>
+                                  {tag}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      )}
                       <Text style={styles.issueModalLabel}>備註說明</Text>
                       <TextInput
                         style={styles.issueNoteInput}
@@ -4808,14 +5194,6 @@ export default function MaterialScreen() {
                         blurOnSubmit={false}
                         returnKeyType="default"
                       />
-                      <TouchableOpacity
-                        style={styles.issueKeyboardDismissBtn}
-                        onPress={() => Keyboard.dismiss()}
-                        hitSlop={6}
-                      >
-                        <Ionicons name="chevron-down" size={16} color={AppTheme.accentSoft} />
-                        <Text style={styles.issueKeyboardDismissText}>收起鍵盤</Text>
-                      </TouchableOpacity>
                       <Text style={styles.issueModalLabel}>照片與說明（點縮圖可放大）</Text>
                       <ScrollView
                         horizontal
@@ -4851,6 +5229,15 @@ export default function MaterialScreen() {
                                 textAlignVertical="top"
                               />
                               <View style={styles.issuePhotoBtnRow}>
+                                <TouchableOpacity
+                                  style={styles.issuePhotoActionBtn}
+                                  onPress={() => openIssuePhotoEditor(uri)}
+                                  accessibilityRole="button"
+                                  accessibilityLabel="編輯照片"
+                                >
+                                  <Ionicons name="brush-outline" size={15} color={AppTheme.accentSoft} />
+                                  <Text style={styles.issuePhotoActionBtnText}>編輯</Text>
+                                </TouchableOpacity>
                                 <TouchableOpacity
                                   style={styles.issuePhotoActionBtn}
                                   onPress={() => downloadIssuePhoto(uri)}
@@ -4957,19 +5344,45 @@ export default function MaterialScreen() {
                   { paddingBottom: Math.max(safeInsets.bottom, bottomInset, 12) },
                 ]}
               >
-                <TouchableOpacity
-                  style={styles.issuePhotoPreviewTrash}
-                  onPress={() => {
-                    if (issuePhotoPreviewUri) removeIssuePhoto(issuePhotoPreviewUri);
-                  }}
-                >
-                  <Ionicons name="trash-outline" size={18} color={AppTheme.dangerBright} />
-                  <Text style={styles.issuePhotoPreviewTrashText}>刪除此照片</Text>
-                </TouchableOpacity>
+                <View style={styles.issuePhotoPreviewActions}>
+                  <TouchableOpacity
+                    style={styles.issuePhotoPreviewEdit}
+                    onPress={() => {
+                      if (issuePhotoPreviewUri) openIssuePhotoEditor(issuePhotoPreviewUri);
+                    }}
+                    accessibilityRole="button"
+                  >
+                    <Ionicons name="brush-outline" size={18} color={AppTheme.textOnPrimary} />
+                    <Text style={styles.issuePhotoPreviewEditText}>編輯照片</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.issuePhotoPreviewTrash}
+                    onPress={() => {
+                      if (issuePhotoPreviewUri) removeIssuePhoto(issuePhotoPreviewUri);
+                    }}
+                    accessibilityRole="button"
+                  >
+                    <Ionicons name="trash-outline" size={18} color={AppTheme.dangerBright} />
+                    <Text style={styles.issuePhotoPreviewTrashText}>刪除此照片</Text>
+                  </TouchableOpacity>
+                </View>
                 <Text style={styles.issuePhotoPreviewHint}>點空白處關閉</Text>
               </View>
             </View>
           )}
+
+          {/* 與相機回報相同的照片編輯器；放在缺失紀錄裡面，才會疊在它上方打開 */}
+          <PhotoEditorModal
+            visible={!!issuePhotoEditUri}
+            uri={issuePhotoEditUri
+              ? currentMediaUri(issueDraftPhotoEditorStates[issuePhotoEditUri]?.baseUri || issuePhotoEditUri)
+              : ''}
+            width={(issuePhotoEditUri && issueDraftPhotoEditorStates[issuePhotoEditUri]?.width) || 1600}
+            height={(issuePhotoEditUri && issueDraftPhotoEditorStates[issuePhotoEditUri]?.height) || 1200}
+            initialAnnotations={issuePhotoEditUri ? issueDraftPhotoEditorStates[issuePhotoEditUri]?.annotations : undefined}
+            onCancel={() => setIssuePhotoEditUri(null)}
+            onSave={handleIssuePhotoEditorSave}
+          />
         </View>
       </Modal>
 
@@ -4987,6 +5400,12 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.card, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12,
   },
   materialIndexTitle: { ...AppTheme.typography.headline, color: AppTheme.text, marginBottom: 2 },
+  materialIndexOpen: { flex: 1, minWidth: 0, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 12 },
+  materialRenameButton: {
+    minHeight: AppTheme.control.minimumHitSize, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1,
+    borderColor: AppTheme.border, backgroundColor: AppTheme.bg, flexDirection: 'row', alignItems: 'center', gap: 4,
+  },
+  materialRenameText: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '700' },
   rowPressed: { opacity: 0.7 },
   flexLabel: { flex: 1, minWidth: 0 },
   materialFooter: { paddingHorizontal: 16, paddingTop: 10, backgroundColor: AppTheme.surface,
@@ -6025,27 +6444,27 @@ const styles = StyleSheet.create({
     maxHeight: 140,
     padding: 12,
     fontSize: 14,
-    marginBottom: 8,
+    marginBottom: 14,
   },
-  issueKeyboardDismissBtn: {
-    alignSelf: 'flex-end',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    marginBottom: 10,
+  issueTagHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  issueTagHeaderLabel: { marginBottom: 0 },
+  issueTagEditor: {
+    gap: 8, marginBottom: 12, padding: 10, borderRadius: 12,
+    borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.bg,
   },
-  issueKeyboardDismissText: {
-    color: AppTheme.accentSoft,
-    fontSize: 12,
-    fontWeight: '700',
+  issueTagEditorHint: { color: AppTheme.textSecondary, fontSize: 12, lineHeight: 17 },
+  issueTagEditRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: AppTheme.control.minimumHitSize },
+  issueTagEditName: { color: AppTheme.text, fontSize: 15, fontWeight: '600' },
+  issueTagInput: {
+    minHeight: AppTheme.control.minimumHitSize, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1,
+    borderColor: AppTheme.border, backgroundColor: AppTheme.surface, color: AppTheme.text, fontSize: 15,
   },
+  issueTagNotice: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '600' },
   issuePhotoCard: {
-    width: 144,
+    width: 168,
   },
   issuePhotoPress: {
-    width: 144,
+    width: 168,
     height: 100,
     borderRadius: 10,
     overflow: 'hidden',
@@ -6053,7 +6472,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
-  issuePhoto: { width: 144, height: 100 },
+  issuePhoto: { width: 168, height: 100 },
   issuePhotoDescriptionInput: {
     minHeight: 54,
     maxHeight: 82,
@@ -6172,10 +6591,22 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingTop: 8,
   },
+  issuePhotoPreviewActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
+  issuePhotoPreviewEdit: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: AppTheme.control.minimumHitSize,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    backgroundColor: AppTheme.primaryFill,
+  },
+  issuePhotoPreviewEditText: { color: AppTheme.textOnPrimary, fontSize: 14, fontWeight: '700' },
   issuePhotoPreviewTrash: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    minHeight: AppTheme.control.minimumHitSize,
     paddingVertical: 8,
     paddingHorizontal: 14,
     borderRadius: 10,
