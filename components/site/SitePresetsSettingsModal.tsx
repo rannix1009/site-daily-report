@@ -304,7 +304,7 @@ export function DraggableSettingsRow({
             <Ionicons
               name="reorder-three-outline"
               size={24}
-              color={count > 1 ? AppTheme.accentSoft : AppTheme.border}
+              color={count > 1 ? AppTheme.textMuted : AppTheme.border}
             />
           </Animated.View>
         </GestureDetector>

@@ -234,7 +234,7 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
         .item-row:nth-child(even) { background-color: var(--item-bg-alt); }
         .item-order-control { width: 48px; flex: 0 0 48px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
         .item-number { color: var(--primary-color); font-size: 15px; font-weight: bold; line-height: 1; }
-        .drag-handle { width: 44px; height: 44px; padding: 0; border-radius: 10px; border: 1px solid ${colorWithAlpha(AppTheme.accent, 0.38)}; background: ${colorWithAlpha(AppTheme.accent, 0.14)}; color: var(--primary-color); font-size: 22px; line-height: 1; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+        .drag-handle { width: 44px; height: 44px; padding: 0; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--text-muted); font-size: 22px; line-height: 1; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
         .drag-handle.is-pressing, .drag-handle.is-active { background: var(--primary-action); border-color: var(--primary-action); color: var(--primary-ink); transform: scale(1.03); }
         .item-row.drag-source { opacity: 0.18; background: ${colorWithAlpha(AppTheme.accent, 0.2)}; }
         body.is-row-dragging { cursor: grabbing; -webkit-user-select: none; user-select: none; }
@@ -345,7 +345,7 @@ const DAILY_REPORT_HTML = `<!DOCTYPE html>
             .item-row, .item-row:nth-child(even) { position: relative; gap: 9px; padding: 12px 10px 12px 62px; border: 1px solid ${colorWithAlpha(AppTheme.textMuted, 0.14)}; border-radius: 14px; background: var(--section-bg); }
             .item-row:last-child { border-bottom: 1px solid ${colorWithAlpha(AppTheme.textMuted, 0.14)}; }
             .item-row .item-order-control { position: absolute; top: 12px; left: 9px; width: 44px; }
-            .drag-handle { border-color: ${colorWithAlpha(AppTheme.accent, 0.24)}; border-radius: 10px; background: ${colorWithAlpha(AppTheme.accent, 0.1)}; font-size: 19px; }
+            .drag-handle { border-color: transparent; border-radius: 10px; background: transparent; font-size: 19px; }
             .item-number { padding-top: 3px; color: var(--text-muted); font-size: 12px; }
             .item-row > div:last-child { display: flex; justify-content: flex-end; }
             .btn-danger { min-height: 36px; padding: 4px 8px; background: transparent; color: ${AppTheme.danger}; }

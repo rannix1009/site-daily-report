@@ -1416,7 +1416,7 @@ export default function MaterialScreen() {
       `刪除 ${floorName}？`,
       dataSummary
         ? `此樓層包含${dataSummary}，刪除後無法復原。`
-        : `此樓層尚無材料資料，刪除後只會從「${activeMaterialCategory?.label || '目前材料'}」移除。`,
+        : `此樓層還沒有材料資料，刪除後只會從「${activeMaterialCategory?.label || '目前材料'}」移除。`,
       [
         { text: '取消', style: 'cancel' },
         {
@@ -2072,7 +2072,7 @@ export default function MaterialScreen() {
 
   const clearAllGenericPins = useCallback(() => {
     if (!activeGenericRecords.some((record) => record.x !== undefined)) {
-      Alert.alert('提示', '目前沒有任何打點');
+      Alert.alert('提示', '還沒有打點');
       return;
     }
     Alert.alert('清除全部打點', '編號與進度狀態會保留，只清除圖面上的點位。', [
@@ -2124,7 +2124,7 @@ export default function MaterialScreen() {
   const clearAllGenericMaterialRecords = () => {
     if (!activeMaterialCategory || activeMaterialCategory.kind !== 'generic' || !detailFloor) return;
     if (activeGenericRecords.length === 0) {
-      Alert.alert('目前沒有編號', `${activeMaterialCategory.label}／${detailFloor} 尚未建立任何編號。`);
+      Alert.alert('還沒有編號', `${activeMaterialCategory.label}／${detailFloor} 尚未建立任何編號。`);
       return;
     }
     Alert.alert(
@@ -2216,7 +2216,7 @@ export default function MaterialScreen() {
     const units = floorData[detailFloor] || [];
     const hasPins = units.some((u) => u.x !== undefined);
     if (!hasPins) {
-      Alert.alert('提示', '目前沒有任何打點');
+      Alert.alert('提示', '還沒有打點');
       return;
     }
     Alert.alert('清除全部打點', `將清除「${detailFloor}」所有圖釘位置。\n單元編號與進料狀態會保留。`, [
@@ -3215,7 +3215,7 @@ export default function MaterialScreen() {
     if (!detailFloor) return;
     const count = floorData[detailFloor]?.length || 0;
     if (count === 0) {
-      Alert.alert('目前沒有編號', `帷幕單元／${detailFloor} 尚未建立任何編號。`);
+      Alert.alert('還沒有編號', `帷幕單元／${detailFloor} 尚未建立任何編號。`);
       return;
     }
     Alert.alert(
@@ -3496,7 +3496,7 @@ export default function MaterialScreen() {
             {records.length === 0 ? (
               <AppEmptyState
                 icon="cube-outline"
-                title={`尚未建立${category.label}`}
+                title={`還沒有${category.label}`}
                 message={`請使用上方「批次生成編號」，建立 ${detailFloor} 的第一批編號`}
               />
             ) : (
@@ -3599,7 +3599,7 @@ export default function MaterialScreen() {
         <Text style={styles.issuePageEntryTitle}>缺失</Text>
         <Text style={styles.issuePageEntrySubtitle}>
           {activeIssueItems.length === 0
-            ? '尚無缺失 · 可在材料編號使用「缺失」印章標記'
+            ? '還沒有缺失 · 可在材料編號使用「缺失」印章標記'
             : `${activeIssueItems.length} 件待處理 · 可加入備註、照片與照片說明`}
         </Text>
       </View>
@@ -3628,7 +3628,7 @@ export default function MaterialScreen() {
       {activeIssueItems.length === 0 ? (
         <AppEmptyState
           icon="checkmark-circle-outline"
-          title="目前沒有缺失"
+          title="還沒有缺失"
           message="回到樓層，在快速印章選擇「缺失」後點選材料編號即可新增"
         />
       ) : (
@@ -3708,7 +3708,7 @@ export default function MaterialScreen() {
           </Text>
           <Text style={styles.floorListMeta}>
             {records.length === 0
-              ? `尚未建立${category.label}`
+              ? `還沒有${category.label}`
               : `${records.length} 筆 · ${statusSummary}`}
           </Text>
         </View>
@@ -3796,7 +3796,7 @@ export default function MaterialScreen() {
           </Text>
           <Text style={styles.floorListMeta}>
             {s.empty
-              ? '尚未建立單元'
+              ? '還沒有單元'
               : `${s.count} 片 · ${getActiveStatusConfig(completedStatusId).label} ${s.pct}% · 打點 ${s.mapped}`}
           </Text>
         </View>
@@ -4793,7 +4793,7 @@ export default function MaterialScreen() {
                 </View>
                 <View style={styles.flexLabel}>
                   <Text style={styles.materialIndexTitle}>{category.label}</Text>
-                  <Text style={styles.materialManagerRowMeta}>{count ? `${count} 筆編號` : '尚無編號'}</Text>
+                  <Text style={styles.materialManagerRowMeta}>{count ? `${count} 筆編號` : '還沒有編號'}</Text>
                 </View>
                 <Ionicons name="chevron-forward" size={20} color={AppTheme.accentSoft} />
               </Pressable>
@@ -5142,7 +5142,7 @@ export default function MaterialScreen() {
                             )
                           ))}
                           {issueTagsFor(issueTagOptions, issueModal.categoryId).length === 0 && (
-                            <Text style={styles.issueTagEditorHint}>目前沒有任何類型，請在下面新增。</Text>
+                            <Text style={styles.issueTagEditorHint}>還沒有類型，在下面輸入後按「新增」。</Text>
                           )}
                           <View style={styles.issueTagEditRow}>
                             <TextInput style={[styles.issueTagInput, styles.flexLabel]} value={issueTagNewValue}

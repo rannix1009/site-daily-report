@@ -83,7 +83,7 @@ export function SitePresetItemChoices({ category, onAppend, onEdit }: {
   const label = activeIndex === null ? '' : category.items[activeIndex] ?? '';
   const preview = label && draft ? formatPresetItem(label, draft) : '';
   if (!category.items.length) {
-    return <Text style={styles.hint}>{onEdit ? '尚無選項，在名稱右邊輸入後按 ＋ 加入' : '尚無選項'}</Text>;
+    return <Text style={styles.hint}>{onEdit ? '還沒有選項，在名稱右邊輸入後按 ＋ 加入' : '還沒有選項'}</Text>;
   }
   return <View style={styles.fields}>
     <View style={styles.items}>

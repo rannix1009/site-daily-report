@@ -213,7 +213,7 @@ function StampFieldCard({
           }}
           style={[styles.fieldCard, removable && styles.fieldCardItem, hidden && styles.fieldCardHidden, dimmed]}
         >
-          <Ionicons name="reorder-two" size={16} color={hidden ? c.textDim : c.accentSoft} />
+          <Ionicons name="reorder-two" size={16} color={hidden ? c.textDim : c.textMuted} />
           <Text style={[styles.fieldText, hidden && styles.fieldTextHidden]} numberOfLines={1}>{label}</Text>
           <Pressable
             onPress={() => onToggle(field)}
@@ -361,7 +361,7 @@ function StampFieldBoard({ layout, labelOf, change, onDragActiveChange }: {
       <Animated.View pointerEvents="none" style={[styles.marker, markerStyle]} />
       <Animated.View pointerEvents="none" style={[styles.ghost, ghostStyle]}>
         <View style={[styles.fieldCard, styles.fieldCardLifted]}>
-          <Ionicons name="reorder-two" size={16} color={c.accentSoft} />
+          <Ionicons name="reorder-two" size={16} color={c.textMuted} />
           <Text style={styles.fieldText} numberOfLines={1}>{dragging ? labelOf(dragging) : ''}</Text>
         </View>
       </Animated.View>

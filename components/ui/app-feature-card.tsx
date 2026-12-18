@@ -17,7 +17,8 @@ type AppFeatureCardProps = {
 export function AppFeatureCard({ title, subtitle, icon, tint, onPress, style }: AppFeatureCardProps) {
   return (
     <Pressable
-      accessibilityLabel={`${title}，${subtitle}`}
+      // 說明用 \n 分成兩行；念給視障者聽時換成逗號
+      accessibilityLabel={`${title}，${subtitle.replace(/\n/g, '，')}`}
       accessibilityRole="button"
       onPress={onPress}
       onPressIn={() => {

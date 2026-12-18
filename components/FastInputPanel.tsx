@@ -324,7 +324,7 @@ export function FastInputPanel({
     const openEditor = edit.editorOpener(cat);
     if (cat.role === 'project') return (
       <View style={styles.chipRow}>
-        {projectPresets.length === 0 ? <Text style={styles.floorHint}>尚無選項，在名稱右邊輸入後按 ＋ 加入</Text>
+        {projectPresets.length === 0 ? <Text style={styles.floorHint}>還沒有選項，在名稱右邊輸入後按 ＋ 加入</Text>
           : projectPresets.map((name) => chip(name, projectName === name, () => {
             onSelectProject(name);
             if (projectWritesText) write(name, cat.id);
@@ -333,7 +333,7 @@ export function FastInputPanel({
     );
     if (cat.role === 'building') return (
       <View style={styles.chipRow}>
-        {buildingPresets.length === 0 ? <Text style={styles.floorHint}>尚無選項，在名稱右邊輸入後按 ＋ 加入</Text>
+        {buildingPresets.length === 0 ? <Text style={styles.floorHint}>還沒有選項，在名稱右邊輸入後按 ＋ 加入</Text>
           : buildingPresets.map((building) => chip(building, currentBuilding === building, () => {
             setCurrentBuilding(building);
             write(building, cat.id);

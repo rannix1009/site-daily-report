@@ -45,7 +45,7 @@ export function CrashReportSettings({ showTitle = true }: { showTitle?: boolean 
           <Text style={styles.status}>
             {reports.length
               ? `錯誤紀錄 ${reports.length} 筆，最近一次：${new Date(latest.at).toLocaleString('zh-TW', { hourCycle: 'h23' })}`
-              : '目前沒有錯誤紀錄'}
+              : '沒有錯誤紀錄，App 運作正常'}
           </Text>
         </View>
         {reports.length > 0 && <View style={styles.buttons}>

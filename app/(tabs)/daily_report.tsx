@@ -460,7 +460,7 @@ export default function DailyReportScreen() {
           press={() => { if (item.draft) openDraft(item.draft); }}
           right={<IconAction icon="trash-outline" label={'刪除草稿 ' + item.draft.report.template.name}
             danger disabled={busy} onPress={() => deleteDraft(item)} />} />)}</Panel>
-          : <AppEmptyState title="目前沒有草稿" icon="document-text-outline" />}
+          : <AppEmptyState title="還沒有草稿" icon="document-text-outline" message="填日報時按「儲存草稿」，沒寫完的日報會放在這裡" />}
       </ReportPage>;
     }
     if (page.kind === 'choose' || page.kind === 'presets') {
@@ -503,7 +503,7 @@ export default function DailyReportScreen() {
         {items.length ? <Panel>{items.map(item => item.snapshot && <MenuRow key={item.id}
           title={showDate(item.snapshot.report)} detail={item.snapshot.report.template.name}
           press={() => push({ kind: 'snapshot', id: item.id })} />)}</Panel>
-          : <AppEmptyState title="目前沒有正式日報" />}
+          : <AppEmptyState title="還沒有正式日報" icon="document-text-outline" message="填好日報後按「儲存正式日報」，就會出現在這裡" />}
       </ReportPage>;
     }
     if (page.kind === 'snapshot') {
@@ -546,7 +546,7 @@ export default function DailyReportScreen() {
       {modules.length ? <Panel>{modules.map(module => <MenuRow key={module.id} title={module.name}
         press={() => openModule(module)} right={<IconAction icon="trash-outline" label={'刪除模組 ' + module.name}
           danger disabled={busy} onPress={() => deleteModule(module)} />} />)}</Panel>
-        : <AppEmptyState title="目前沒有卡片模組" />}
+        : <AppEmptyState title="還沒有卡片模組" icon="albums-outline" message="在簡易模板編輯的「卡片模組」按「建立模組」新增" />}
     </ReportPage>;
     if (page.kind === 'simpleModule' && moduleWork) return <ReportPage title={moduleWork.value.version ? '編輯卡片模組' : '建立卡片模組'}
       back={back} notice={notice} sortable footer={<AppButton title="儲存模組" fullWidth loading={busy} onPress={saveModule} />}>

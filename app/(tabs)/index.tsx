@@ -89,31 +89,32 @@ function stringParams(value: unknown): Record<string, string> {
     .flatMap(([key, item]) => typeof item === 'string' || typeof item === 'number' ? [[key, String(item).slice(0, 4000)]] : []));
 }
 
-// 首頁選單：依用途分組，新使用者比較容易找到要用的功能
+// 首頁選單：依用途分組，新使用者比較容易找到要用的功能。
+// 每組固定 4 個，手機兩欄、iPad 四欄都剛好排滿，不會有一張落單。
 const MENU_GROUPS = [
   { title: '每日回報', items: [
-    { id: 'daily_report', title: '施工日報', subtitle: '自訂模板、每日填報與 LINE 文字輸出', icon: 'document-text', route: '/daily_report' },
-    { id: 'fast_input', title: '快速輸入', subtitle: '一鍵產生 LINE 報表', icon: 'flash', route: '/fast_input' },
-    { id: 'explore', title: '相機回報', subtitle: '現場拍照與浮水印', icon: 'camera', route: '/explore' },
-    { id: 'report_stats', title: '出工與進度', subtitle: '每月出工人日、完成數量與估驗金額', icon: 'people', route: '/report_stats' },
-    { id: 'summary_report', title: 'AI 週報／月報', subtitle: '自動彙整日報、備忘錄與待辦', icon: 'stats-chart', route: '/summary_report' },
+    { id: 'daily_report', title: '施工日報', subtitle: '自訂模板填日報\n輸出 LINE 文字', icon: 'document-text', route: '/daily_report' },
+    { id: 'fast_input', title: '快速輸入', subtitle: '點選項組成文字\n一鍵傳到 LINE', icon: 'flash', route: '/fast_input' },
+    { id: 'explore', title: '相機回報', subtitle: '現場拍照\n自動加浮水印', icon: 'camera', route: '/explore' },
+    { id: 'report_stats', title: '出工與進度', subtitle: '每月出工人日\n完成數量與估驗', icon: 'people', route: '/report_stats' },
   ] },
   { title: '現場紀錄', items: [
-    { id: 'voice_log', title: 'AI 語音備忘錄', subtitle: '語音備忘與相機回報紀錄', icon: 'mic', route: '/voice_log' },
-    { id: 'todo', title: 'AI 待辦事項', subtitle: '語音建立、到期提醒與搜尋', icon: 'checkbox', route: '/todo' },
-    { id: 'image_library', title: '工地影像資料庫', subtitle: '整理相簿、以圖搜圖', icon: 'images', route: '/image_library' },
+    { id: 'voice_log', title: 'AI 語音備忘錄', subtitle: '用說的記下來\n含相機回報紀錄', icon: 'mic', route: '/voice_log' },
+    { id: 'todo', title: 'AI 待辦事項', subtitle: '語音建立待辦\n到期提醒、搜尋', icon: 'checkbox', route: '/todo' },
+    { id: 'image_library', title: '工地影像資料庫', subtitle: '整理工地相簿\n以圖搜圖', icon: 'images', route: '/image_library' },
+    { id: 'summary_report', title: 'AI 週報／月報', subtitle: '自動彙整日報\n備忘錄與待辦', icon: 'stats-chart', route: '/summary_report' },
   ] },
   { title: '材料與圖面', items: [
-    { id: 'material', title: '材料管控', subtitle: '預埋件進度與圖面打點', icon: 'cube', route: '/material' },
-    { id: 'capture', title: '高畫質圖片擷取', subtitle: '框選圖面、標註與分享', icon: 'scan-outline', route: '/capture' },
-    { id: 'forms', title: '自訂表單', subtitle: '自訂固定常用表單，輸出PDF或印出', icon: 'file-tray-full', route: '/forms' },
-    { id: 'pdf_tools', title: 'PDF 工具', subtitle: '預覽、合併、分割、刪頁與標註', icon: 'documents', route: '/pdf_tools' },
+    { id: 'material', title: '材料管控', subtitle: '預埋件進度\n圖面打點', icon: 'cube', route: '/material' },
+    { id: 'capture', title: '高畫質圖片擷取', subtitle: '框選圖面\n標註與分享', icon: 'scan-outline', route: '/capture' },
+    { id: 'forms', title: '自訂表單', subtitle: '常用表單範本\n輸出 PDF 或列印', icon: 'file-tray-full', route: '/forms' },
+    { id: 'pdf_tools', title: 'PDF 工具', subtitle: '合併、分割\n刪頁、標註', icon: 'documents', route: '/pdf_tools' },
   ] },
   { title: '工具', items: [
-    { id: 'counter', title: '點擊計數器', subtitle: '點一下加一，數車次、片數、人數', icon: 'add-circle', route: '/counter' },
-    { id: 'level', title: '水平儀', subtitle: '量地面、牆面是否水平，顯示角度和坡度', icon: 'git-commit-outline', route: '/level' },
-    { id: 'translate', title: '現場翻譯', subtitle: '泰、越、印尼、菲律賓、英語雙向翻譯', icon: 'language', route: '/translate' },
-    { id: 'social_break', title: '社交逃離器', subtitle: '一鍵設定回電提醒', icon: 'timer-outline', route: '/social_break' },
+    { id: 'counter', title: '點擊計數器', subtitle: '點一下加一\n數車次、片數', icon: 'add-circle', route: '/counter' },
+    { id: 'level', title: '水平儀', subtitle: '量地面牆面水平\n顯示角度和坡度', icon: 'git-commit-outline', route: '/level' },
+    { id: 'translate', title: '現場翻譯', subtitle: '泰、越、印尼語等\n雙向翻譯', icon: 'language', route: '/translate' },
+    { id: 'social_break', title: '社交逃離器', subtitle: '一鍵設定\n回電提醒', icon: 'timer-outline', route: '/social_break' },
   ] },
 ];
 const MENU_ITEMS = MENU_GROUPS.flatMap(group => group.items);
@@ -227,7 +228,7 @@ export default function HomeScreen() {
   const bottomInset = useIosBottomInset(16);
   const dockPadding = useInputBottomPadding(bottomInset);
   const todayStr = getFormattedToday(useLocalToday());
-  const menuCardBasis = windowWidth >= 700 ? '31.5%' : '48%';
+  const menuCardBasis = windowWidth >= 700 ? '23.5%' : '48%';
 
   // AI 總機的狀態
   const [aiInput, setAiInput] = useState('');

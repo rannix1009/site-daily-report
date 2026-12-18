@@ -75,7 +75,7 @@ export function SortableList<T extends Item>({ items, change, render, label, ite
         const reordered = moveReportItem(items, index, action === 'decrement' ? -1 : 1);
         if (reordered !== items) change(reordered);
       }}>
-      <Ionicons name="reorder-three-outline" size={24} color={c.accent} />
+      <Ionicons name="reorder-three-outline" size={24} color={c.textMuted} />
     </ReportDragGrip>;
     return <View key={item.id} onLayout={event => {
       const { y, height } = event.nativeEvent.layout;

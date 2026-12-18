@@ -62,7 +62,7 @@ const styles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: 'flex-end', alignItems: 'center', backgroundColor: AppTheme.overlay },
   sheet: {
     width: '100%', maxWidth: Platform.OS === 'web' ? 640 : undefined, height: '92%', backgroundColor: AppTheme.surface,
-    borderTopLeftRadius: 18, borderTopRightRadius: 18, borderWidth: 1, borderColor: AppTheme.borderMuted, overflow: 'hidden',
+    borderTopLeftRadius: AppTheme.radius.sheet, borderTopRightRadius: AppTheme.radius.sheet, borderWidth: 1, borderColor: AppTheme.borderMuted, overflow: 'hidden',
   },
   compactSheet: { height: '58%' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, minHeight: 52 },

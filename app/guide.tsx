@@ -15,7 +15,7 @@ export default function GuideModal() {
     }/>
     <ScrollView style={{flex:1}} contentInsetAdjustmentBehavior="never" contentContainerStyle={[s.content,{paddingBottom:bottom}]}>
       {question ? <Text selectable style={s.question}>{question}</Text> : null}
-      <AppCard><Text selectable style={s.answer}>{content || '目前沒有可顯示的回覆。'}</Text></AppCard>
+      <AppCard><Text selectable style={s.answer}>{content || '還沒有可顯示的回覆。'}</Text></AppCard>
     </ScrollView>
   </IosScreen>;
 }

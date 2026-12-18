@@ -685,7 +685,7 @@ const styles = StyleSheet.create({
   layer: { ...StyleSheet.absoluteFillObject, zIndex: 5, justifyContent: 'flex-end', backgroundColor: AppTheme.overlay },
   sheet: {
     maxHeight: '88%', paddingHorizontal: 16, paddingTop: 16, gap: 10, backgroundColor: AppTheme.surface,
-    borderTopLeftRadius: 20, borderTopRightRadius: 20, borderWidth: 1, borderBottomWidth: 0, borderColor: AppTheme.borderMuted,
+    borderTopLeftRadius: AppTheme.radius.sheet, borderTopRightRadius: AppTheme.radius.sheet, borderWidth: 1, borderBottomWidth: 0, borderColor: AppTheme.borderMuted,
   },
   sheetTitle: { color: AppTheme.text, fontSize: 17, fontWeight: '700' },
   sheetHint: { color: AppTheme.textMuted, fontSize: 13, lineHeight: 19 },

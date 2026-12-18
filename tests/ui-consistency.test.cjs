@@ -42,6 +42,7 @@ function numericStyleValues(key) {
         found.push({
           file: path.relative(root, file),
           line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1,
+          key: node.name.text,
           value: Number(node.initializer.text),
           circle: Object.values(sizes).some(size => Math.abs(size / 2 - Number(node.initializer.text)) <= 1),
           dynamicSize,
@@ -64,7 +65,8 @@ test('font sizes use the shared iOS scale (big display numbers excepted)', () =>
 test('corner radii use 8 / 10 / 12 / 16 / 24 / 999 (circles and thin bars excepted)', () => {
   const allowed = new Set([8, 10, 12, 16, 24, 999]);
   const wrong = numericStyleValues(/^border(Top|Bottom)?(Left|Right|Start|End)?Radius$/)
-    .filter(item => item.value > 3 && !item.circle && !item.dynamicSize && !allowed.has(item.value));
+    // 只有四個角都一樣的 borderRadius 才可能是圓形；上、下兩角（彈出面板）一定要用規定的值
+    .filter(item => item.value > 3 && !item.circle && !(item.dynamicSize && item.key === 'borderRadius') && !allowed.has(item.value));
   assert.deepEqual(wrong.map(item => `${item.file}:${item.line} radius ${item.value}`), []);
 });
 
@@ -77,6 +79,35 @@ test('copy confirmations use the small toast instead of a popup that needs 好',
     }
   }
   assert.deepEqual(popups, []);
+});
+
+test('empty states say 還沒有… instead of 尚無 / 目前沒有', () => {
+  const old = [];
+  for (const file of sourceFiles()) {
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    lines.forEach((line, index) => {
+      if (/尚無/.test(line) || /(title|>|['`])\s*目前沒有(?!內建)/.test(line)) old.push(`${path.relative(root, file)}:${index + 1}`);
+    });
+  }
+  assert.deepEqual(old, []);
+});
+
+test('home menu groups have 4 tiles each, with two short subtitle lines', () => {
+  const source = fs.readFileSync(path.join(root, 'app/(tabs)/index.tsx'), 'utf8');
+  const block = source.slice(source.indexOf('const MENU_GROUPS = ['), source.indexOf('const MENU_ITEMS'));
+  const groups = block.split(/\{ title: '/).slice(1);
+  assert.equal(groups.length, 4);
+  // 中文字算 1 格、英數字和空白算半格；13 號字在 iPhone 兩欄卡片裡一行約 9 格，戶外模式約 8 格
+  const width = text => [...text].reduce((sum, char) => sum + (/[\u0000-ÿ]/.test(char) ? 0.55 : 1), 0);
+  for (const group of groups) {
+    const subtitles = [...group.matchAll(/subtitle: '([^']*)'/g)].map(match => match[1]);
+    assert.equal(subtitles.length, 4, group.slice(0, 12));
+    for (const subtitle of subtitles) {
+      const lines = subtitle.split('\\n');
+      assert.equal(lines.length, 2, subtitle);
+      for (const line of lines) assert.ok(width(line) <= 8, `${subtitle}：「${line}」太長`);
+    }
+  }
 });
 
 function loadToast() {

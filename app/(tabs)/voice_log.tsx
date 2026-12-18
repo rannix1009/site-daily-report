@@ -50,7 +50,7 @@ import {
 
 import {
   IosNavBar,
-  IosNavIconButton,
+  IosNavTextButton,
   IosScreen,
 } from '@/components/ios/IosNavBar';
 import { AppStyles } from '@/constants/app-styles';
@@ -1550,12 +1550,8 @@ export default function VoiceLogScreen() {
           title="AI 語音備忘錄"
           showBorder={false}
           right={memoView === 'journal' ? undefined : (
-            <IosNavIconButton
-              onPress={() => setShowTagManager(true)}
-              accessibilityLabel="管理備忘錄標籤顏色"
-            >
-              <Ionicons name="color-palette-outline" size={22} color={AppTheme.accent} />
-            </IosNavIconButton>
+            <IosNavTextButton label="標籤" accessibilityLabel="管理備忘錄標籤和顏色"
+              onPress={() => setShowTagManager(true)} />
           )}
         />
 
@@ -1719,7 +1715,7 @@ export default function VoiceLogScreen() {
         ) : logs.length === 0 ? (
           <AppEmptyState
             icon="mic-outline"
-            title="尚無備忘錄"
+            title="還沒有備忘錄"
             message="點下方「新增備忘錄」留存第一筆紀錄"
             style={{ flex: 1, paddingBottom: ENTRY_COMPOSER_DOCK_HEIGHT + bottomInset }}
           />

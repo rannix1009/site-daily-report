@@ -1182,7 +1182,7 @@ const styles = StyleSheet.create({
   overlay: { flex: 1, alignItems: 'center', justifyContent: 'flex-end', backgroundColor: AppTheme.overlay },
   sheet: {
     width: '100%', maxWidth: 640, maxHeight: '88%', backgroundColor: AppTheme.surface,
-    borderTopLeftRadius: 18, borderTopRightRadius: 18, borderWidth: 1, borderColor: AppTheme.borderMuted, overflow: 'hidden',
+    borderTopLeftRadius: AppTheme.radius.sheet, borderTopRightRadius: AppTheme.radius.sheet, borderWidth: 1, borderColor: AppTheme.borderMuted, overflow: 'hidden',
   },
   sheetHeader: {
     minHeight: 53, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',

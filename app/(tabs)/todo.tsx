@@ -45,6 +45,7 @@ import { showToast } from '@/lib/toast';
 import {
   IosNavBar,
   IosNavIconButton,
+  IosNavTextButton,
   IosScreen,
   useIosBottomInset,
 } from '@/components/ios/IosNavBar';
@@ -1316,7 +1317,7 @@ export default function TodoScreen() {
           content: `你是台灣營造工地的待辦助理。今天日期是 ${getLocalDateString(new Date())}。
 請把使用者的描述整理成一筆清楚、可執行的待辦事項，並只回傳一個 JSON 物件，不要 Markdown。
 格式：{"text":"待辦主旨","note":"補充細節","priority":"high|medium|low","tags":["標籤"],"floor":"樓層或空字串","dueDate":"YYYY-MM-DD 或 null"}
-tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空陣列：${availableTags.join('、') || '目前沒有標籤'}。
+tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空陣列：${availableTags.join('、') || '（還沒有標籤）'}。
 不得捏造姓名、數量、日期、樓層或施工事實。若未提及期限請填 null。
 【首頁專有名詞設定】${vocabulary || '目前未設定'}
 辨識與整理時必須優先採用上述專有名詞的原始寫法，不可擅自改成近義詞或一般用語。`,
@@ -1627,7 +1628,7 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
   const handleCopyAllTodos = async () => {
     const ordered = [...pendingTodos, ...completedTodos];
     if (ordered.length === 0) {
-      Alert.alert('尚無待辦', '建立待辦事項後即可複製回報文字。');
+      Alert.alert('還沒有待辦', '建立待辦事項後即可複製回報文字。');
       return;
     }
     const content = [
@@ -1739,21 +1740,12 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
       <View style={styles.screenBody}>
         <IosNavBar
           title="AI 待辦事項"
-          subtitle={focusedTodoId ? undefined : pendingTodos.length > 0 ? `${pendingTodos.length} 項待辦等待處理` : '目前沒有未完成待辦'}
+          subtitle={focusedTodoId ? undefined : pendingTodos.length > 0 ? `${pendingTodos.length} 項待辦等待處理` : todos.length > 0 ? '待辦都完成了' : '還沒有待辦'}
           right={(
             <View style={styles.navActions}>
-              <IosNavIconButton
-                onPress={openReminderSettings}
-                accessibilityLabel={remindersEnabled ? '到期提醒已開啟' : '開啟到期提醒'}
-              >
-                <Ionicons name={remindersEnabled ? 'notifications' : 'notifications-outline'} size={22} color={AppTheme.accent} />
-              </IosNavIconButton>
-              <IosNavIconButton
-                onPress={() => setShowTagManager(true)}
-                accessibilityLabel="管理待辦標籤顏色"
-              >
-                <Ionicons name="color-palette-outline" size={22} color={AppTheme.accent} />
-              </IosNavIconButton>
+              {/* 和語音備忘錄、材料管控一樣用「標籤」文字按鈕；到期提醒在齒輪「待辦事項設定」裡 */}
+              <IosNavTextButton label="標籤" accessibilityLabel="管理待辦標籤和顏色"
+                onPress={() => setShowTagManager(true)} />
               <IosNavIconButton onPress={() => setShowTodoSettings(true)} accessibilityLabel="待辦事項設定">
                 <Ionicons name="settings-outline" size={22} color={AppTheme.accent} />
               </IosNavIconButton>
@@ -1813,7 +1805,7 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
             <AppEmptyState
               icon="checkmark-done-circle-outline"
               title={focusedTodoId ? loaded ? '找不到這筆待辦' : '正在讀取待辦…'
-                : searching ? '找不到符合的未完成待辦' : '目前沒有待辦事項'}
+                : searching ? '找不到符合的未完成待辦' : todos.length > 0 ? '待辦都完成了' : '還沒有待辦事項'}
               message={focusedTodoId ? undefined : searching ? '試試其他關鍵字，或查看下方已完成的項目' : '點下方「新增待辦」建立第一筆'}
             />
           ) : (
@@ -1997,6 +1989,13 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
         visible={showTodoSettings}
         onClose={() => setShowTodoSettings(false)}
         spacing={{ value: fastInputSpaced, onChange: changeFastInputSpaced }}
+        reminder={{
+          enabled: remindersEnabled,
+          detail: remindersEnabled
+            ? `有期限的待辦，到期當天早上 ${TODO_REMINDER_HOUR}:00 通知你`
+            : '開啟後，有期限的待辦會在到期當天提醒你',
+          onPress: openReminderSettings,
+        }}
       />
 
       <EntryFastInputModal

@@ -52,7 +52,7 @@ export function previewFromTemplate(template: ReportTemplate, examples?: Set<str
   return sample;
 }
 
-export function PreviewText({ text, parts, title, hint, empty = '目前沒有可輸出的文字。' }: {
+export function PreviewText({ text, parts, title, hint, empty = '還沒有可輸出的文字。' }: {
   text: string; parts?: SimpleReportPart[]; title?: string; hint?: string; empty?: string;
 }) {
   return <Panel>
@@ -117,7 +117,7 @@ export function SectionOutputPreview({ template, section, field }: {
         style={{ maxHeight: Math.min(168, Math.round(height * .24)) }}
         contentContainerStyle={localStyles.previewText}>
         {text ? <Text selectable style={localStyles.output}>{text}</Text> :
-          <Hint>{section.visible ? '目前沒有可輸出的文字。' : '此區塊目前已隱藏。'}</Hint>}
+          <Hint>{section.visible ? '還沒有可輸出的文字。' : '此區塊目前已隱藏。'}</Hint>}
         {field && !field.output && <Hint>此欄位未列入輸出。</Hint>}
       </ScrollView>}
     </View>

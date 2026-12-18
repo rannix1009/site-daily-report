@@ -879,7 +879,7 @@ export default function DailyReportScreen() {
   const presetBody = (cat: SitePresetCategory): React.ReactNode => {
     if (presetEdit.isEditingItems(cat)) return presetEdit.itemEditor(cat);
     const openEditor = presetEdit.editorOpener(cat);
-    const emptyHint = <Text style={styles.floorHint}>尚無選項，在名稱右邊輸入後按 ＋ 加入</Text>;
+    const emptyHint = <Text style={styles.floorHint}>還沒有選項，在名稱右邊輸入後按 ＋ 加入</Text>;
     const chip = (label: string, active: boolean, onPress: () => void) => (
       <TouchableOpacity key={label} style={[styles.presetButton, active && styles.presetButtonActive]} onPress={onPress}
         onLongPress={openEditor} delayLongPress={420} accessibilityRole="button" accessibilityState={{ selected: active }}
@@ -1774,7 +1774,7 @@ export default function DailyReportScreen() {
 
   const handleJustSavePhotos = async () => {
     if (photoItems.length === 0) {
-      Alert.alert('提示', '目前沒有照片可供儲存');
+      Alert.alert('提示', '還沒有照片可供儲存');
       return;
     }
     if (anyProcessing) {

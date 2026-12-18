@@ -257,7 +257,7 @@ export function useSitePresetEditing({
         <Text style={styles.editTitle}>修改選項</Text>
         <Text style={styles.editHint}>點文字直接修改，按垃圾桶刪除</Text>
       </View>
-      {cat.items.length === 0 && <Text style={styles.hint}>目前沒有選項，在上面的「新增選項」輸入後按 ＋ 加入</Text>}
+      {cat.items.length === 0 && <Text style={styles.hint}>還沒有選項，在上面的「新增選項」輸入後按 ＋ 加入</Text>}
       {cat.items.map((item, index) => (
         <View key={`${index}-${item}`} style={styles.editRow}>
           <Text style={styles.editNumber}>{index + 1}</Text>

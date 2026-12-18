@@ -969,7 +969,7 @@ ${vocabPrompt}
                     <View style={styles.historyEmptyIcon}>
                       <Ionicons name="language-outline" size={28} color={AppTheme.accentSoft} />
                     </View>
-                    <Text style={styles.historyEmptyTitle}>尚無翻譯紀錄</Text>
+                    <Text style={styles.historyEmptyTitle}>還沒有翻譯紀錄</Text>
                     <Text style={styles.historyEmptyText}>
                       回到「現場翻譯」完成第一次翻譯後，原文與翻譯內容會自動保留。
                     </Text>
@@ -1363,19 +1363,9 @@ const styles = StyleSheet.create({
   },
   speakerTabEngActive: {
     backgroundColor: AppTheme.infoStrong,
-    shadowColor: AppTheme.info,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 8,
-    elevation: 4,
   },
   speakerTabWorkerActive: {
     backgroundColor: AppTheme.primaryFill,
-    shadowColor: AppTheme.primaryFill,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 8,
-    elevation: 4,
   },
   speakerTabText: {
     fontSize: 15,
@@ -1415,35 +1405,27 @@ const styles = StyleSheet.create({
   },
   micButtonEng: {
     backgroundColor: AppTheme.infoStrong,
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    // 和其他頁輸入框旁的圓形按鈕一樣大（AppStyles.roundAction）
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     justifyContent: 'center',
     alignItems: 'center',
-    elevation: 4,
-    shadowColor: AppTheme.info,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.4,
-    shadowRadius: 4,
   },
   micButtonWorker: {
     backgroundColor: AppTheme.primaryFill,
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    // 和其他頁輸入框旁的圓形按鈕一樣大（AppStyles.roundAction）
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     justifyContent: 'center',
     alignItems: 'center',
-    elevation: 4,
-    shadowColor: AppTheme.primaryFill,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.4,
-    shadowRadius: 4,
   },
   micButtonActive: {
     backgroundColor: AppTheme.dangerStrong,
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 2,
@@ -1451,15 +1433,12 @@ const styles = StyleSheet.create({
   },
   sendButton: {
     ...AppStyles.roundAction,
-    width: 46,
-    height: 46,
-    borderRadius: 23,
   },
   resultBoxFull: {
     width: '100%',
     minHeight: 180,
     backgroundColor: AppTheme.card,
-    borderRadius: 20,
+    borderRadius: AppTheme.radius.xl,
     padding: 24,
     justifyContent: 'center',
     alignItems: 'center',
