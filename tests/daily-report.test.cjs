@@ -31,7 +31,7 @@ const { openTemplateWork, recordTemplateEdit, stepTemplateHistory } = load('temp
 const { getLocalDateString } = load('../dateUtils');
 const {
   createSimpleField, createSimpleList, createSimpleTemplate, createToolboxExample, insertSimpleCard, insertSimpleModule,
-  minimumSimpleTextHeight, moveSimpleCard, replaceSimpleSelection,
+  estimateSimpleTextWidth, minimumSimpleTextHeight, moveSimpleCard, replaceSimpleSelection,
   isSimplePeopleField, isSimplePeopleRange, simpleCardCaretStops, simpleCardNumbers, simpleEditLine, simplePatternParts, simplePeopleRange,
   simpleTextCharacters, simpleTextLines, uniqueSimpleToken,
 } = load('simple-template');
@@ -645,6 +645,15 @@ test('日報文字每次換行都增加輸入高度，包含結尾空白行和�
   assert.equal(minimumSimpleTextHeight('工項\n', 24), 48);
   assert.equal(minimumSimpleTextHeight('工項', 24), 24);
   assert.equal(minimumSimpleTextHeight('工項\r\n\r\n', 31.2), 94);
+});
+
+test('估算日報文字寬度：中文一個字寬、英數較窄，保底不會讓輸入框窄到一字一行', () => {
+  assert.equal(estimateSimpleTextWidth('台北雙星', 17), 68);
+  assert.equal(estimateSimpleTextWidth('', 17), 0);
+  assert.equal(estimateSimpleTextWidth('（一）', 17), 51);
+  assert.ok(estimateSimpleTextWidth('C1 15F', 17) < estimateSimpleTextWidth('台北雙星樓', 17));
+  assert.ok(estimateSimpleTextWidth('C1 15F', 17) >= 50);
+  assert.equal(estimateSimpleTextWidth('\t', 10), 12);
 });
 
 test('卡片後按換行時只移動游標及後續文字，並支援貼上多行', () => {

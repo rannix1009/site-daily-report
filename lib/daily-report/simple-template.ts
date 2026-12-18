@@ -80,6 +80,21 @@ export function minimumSimpleTextHeight(text: string, lineHeight: number, vertic
   return Math.ceil(simpleTextLines(text).length * lineHeight + verticalInsets);
 }
 
+const wideCharacter = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{1f000}-\u{1faff}\u{20000}-\u{3fffd}]/u;
+
+// 不靠畫面量測，直接估算一行文字有多寬：中文字和全形符號算一個字寬，英數字算約三分之二，空白算三成。
+// iPhone 上量文字寬度有時會量到 0，輸入框就窄到一字一行；用這個估算當最小寬度就不會發生。
+export function estimateSimpleTextWidth(text: string, fontSize: number) {
+  let units = 0;
+  for (const character of text) {
+    if (character === '\t') units += 1.2;
+    else if (character === ' ' || character === '\u00a0') units += 0.3;
+    else if (wideCharacter.test(character)) units += 1;
+    else units += 0.66;
+  }
+  return Math.ceil(units * fontSize);
+}
+
 export function simpleEditLine(before: string, after: string, offset: number, selection: SimpleSelection) {
   const line = simpleTextLines(after, offset).at(-1)!;
   const prefix = before.slice(0, selection.start);

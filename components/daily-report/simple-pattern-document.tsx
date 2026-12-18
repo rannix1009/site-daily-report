@@ -1,10 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import { AppTheme as c, colorWithAlpha } from '@/constants/app-theme';
 import type { PatternDropPart } from '@/lib/daily-report/layout';
 import {
-  replaceSimpleSelection, simpleCardCaretStops, simpleEditLine, simpleMarker, simplePatternParts, simpleTextCharacters, simpleTextLines,
+  estimateSimpleTextWidth, replaceSimpleSelection, simpleCardCaretStops, simpleEditLine, simpleMarker, simplePatternParts, simpleTextCharacters, simpleTextLines,
   type SimplePatternPart, type SimpleSelection,
 } from '@/lib/daily-report/simple-template';
 import { ReportDragTarget, type DragView, type ReportDrag } from './drag-target';
@@ -29,8 +29,9 @@ export type RegisterPatternDropPart = (range: SimpleSelection, view: DragView | 
 const patternLineHeight = 24;
 const plainBottomPadding = 32;
 const plainVerticalInsets = c.spacing.xs + plainBottomPadding + 2 * StyleSheet.hairlineWidth;
-// 輸入框比文字多留的空間：放游標，也讓下一個字打出來前不會先被擠到下一行
-const caretRoom = 18;
+const patternFontSize = c.typography.body.fontSize;
+// 輸入框比文字多留的空間：放游標，也讓注音組字、下一個字打出來前不會先被擠到下一行
+const caretRoom = 2 * patternFontSize;
 
 function measureText(value: string) {
   return value.replace(/\t/g, '\u00a0\u00a0\u00a0\u00a0').replace(/ /g, '\u00a0') || '\u00a0';
@@ -173,6 +174,7 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
   const activeSelection = useRef<SimpleSelection>(editCaret ?? { start: 0, end: 0 });
   const editSession = useRef(0);
   const parts = useMemo(() => simplePatternParts(text), [text]);
+  const { fontScale } = useWindowDimensions();
 
   function select(selection: SimpleSelection) {
     setAnchor(selection.end);
@@ -231,12 +233,16 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
         onPress={() => focusAt(line.parts.at(-1)?.end ?? line.start)}>
         {anchor === line.start && !editing && <View pointerEvents="none" style={local.blankCaret} />}
       </Pressable>
-      {line.parts.map(part => {
+      {line.parts.map((part, index) => {
         if (part.kind === 'editing') {
           const value = text.slice(part.start, part.end);
           const session = editing?.session;
-          // 輸入框的寬度跟著打的字變寬；放不下時整格換到下一行，不會擠成一字一行
-          return <View key="editing" style={[local.inlineSlot, { flexBasis: Math.max(22, (editing?.width ?? 0) + caretRoom) }]}>
+          const scale = Math.max(1, fontScale);
+          // 寬度取「畫面量到的寬度」和「估算寬度」比較大的那個：iPhone 有時量到 0，估算可以保底，不會擠成一字一行。
+          // 後面沒有卡片時，輸入框直接用滿這一行剩下的空間；放不下時整格換到下一行。
+          const width = Math.max(editing?.width ?? 0, estimateSimpleTextWidth(value, patternFontSize * scale)) + caretRoom * scale;
+          const lastOnLine = index === line.parts.length - 1;
+          return <View key="editing" style={[local.inlineSlot, lastOnLine && local.inlineSlotFill, { flexBasis: width }]}>
             <View pointerEvents="none" style={local.measureBox} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
               <View style={local.measureRow}>
                 <Text style={local.text} onLayout={({ nativeEvent: { layout } }) => {
@@ -349,9 +355,10 @@ const local = StyleSheet.create({
   text: { ...c.typography.body, color: c.text, lineHeight: patternLineHeight },
   glyph: { ...c.typography.body, color: c.text, lineHeight: patternLineHeight, flexShrink: 0 },
   inlineSlot: { maxWidth: '100%', flexGrow: 0, flexShrink: 1 },
+  inlineSlotFill: { flexGrow: 1 },
   measureBox: { position: 'absolute', top: 0, left: 0, width: 0, height: 0, overflow: 'hidden' },
   measureRow: { width: 4000, flexDirection: 'row', alignItems: 'flex-start' },
-  inlineInput: { padding: 0, paddingTop: 0, margin: 0, borderWidth: 0,
+  inlineInput: { alignSelf: 'stretch', padding: 0, paddingTop: 0, margin: 0, borderWidth: 0,
     textAlignVertical: 'top', backgroundColor: 'transparent' },
   card: {
     minHeight: 34, maxWidth: '100%', flexShrink: 0, flexDirection: 'row', alignItems: 'center', marginVertical: 2,
