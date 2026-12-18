@@ -33,6 +33,10 @@ const patternFontSize = c.typography.body.fontSize;
 // 輸入框比文字多留的空間：放游標，也讓注音組字、下一個字打出來前不會先被擠到下一行
 const caretRoom = 2 * patternFontSize;
 const cardGap = 3;
+// iPhone 的多行輸入框：游標在最前面時按刪除鍵，系統不會通知 App。
+// 所以在每行輸入框最前面放一個看不見的字（零寬空白），刪到它就知道「在行首按了刪除」，
+// 再接到上一行或刪掉前面的卡片。這個字只存在輸入框裡，不會存進日報文字。
+const lineStartMark = Platform.OS === 'ios' ? '\u200b' : '';
 
 function measureText(value: string) {
   return value.replace(/\t/g, '\u00a0\u00a0\u00a0\u00a0').replace(/ /g, '\u00a0') || '\u00a0';
@@ -184,8 +188,10 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
     onSelect(selection);
   }
 
-  function beginText({ start, end }: SimpleSelection, caret = end, width?: number) {
-    const session = editing?.start === start && editing.end === end ? editing.session : ++editSession.current;
+  // keepInput：沿用目前的輸入框（不重建），鍵盤不會被打斷，按住刪除鍵時才能一路連續刪下去
+  function beginText({ start, end }: SimpleSelection, caret = end, width?: number, keepInput = false) {
+    const session = keepInput && editing ? editing.session
+      : editing?.start === start && editing.end === end ? editing.session : ++editSession.current;
     setEditing({ start, end, width, session });
     activeSelection.current = { start: caret - start, end: caret - start };
     setEditCaret(activeSelection.current);
@@ -194,6 +200,18 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
 
   function focusAt(offset: number) {
     beginText(textRangeAt(text, offset), offset);
+  }
+
+  // 在一段文字的最前面按刪除：前面是換行就接到上一行，前面是卡片就刪掉那張卡片（可用「上一動」復原）。
+  function deleteBefore(range: SimpleSelection) {
+    const separator = text.slice(Math.max(0, range.start - 2), range.start).match(/(?:\r\n|[\r\n])$/)?.[0];
+    const removed = separator ? { start: range.start - separator.length, end: range.start }
+      : parts.find(part => part.kind === 'card' && part.end === range.start);
+    if (!removed) return false;
+    const next = replaceSimpleSelection(text, '', removed);
+    beginText(textRangeAt(next.text, removed.start), removed.start, undefined, true);
+    onChange(next.text);
+    return true;
   }
 
   function remove(range: SimpleSelection) {
@@ -227,7 +245,8 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
       <CaretJump icon="arrow-back" text="卡片前" label="游標跳到前一張卡片的前面" target={before} jump={focusAt} />
       <CaretJump icon="arrow-forward" text="卡片後" label="游標跳到下一張卡片的後面" target={after} jump={focusAt} trailing />
     </View>
-    {documentLines(text, editing).map(line => <PatternLine key={line.start}
+    {/* 正在輸入的那一行固定用同一個 key：刪到上一行時輸入框跟著移過去，不會重建 */}
+    {documentLines(text, editing).map(line => <PatternLine key={line.parts.some(part => part.kind === 'editing') ? 'editing' : line.start}
       range={{ start: line.start, end: line.parts.at(-1)?.end ?? line.start }}
       literals={line.parts.filter(part => part.kind === 'text')} register={registerDropPart}>
       {bounds => <>
@@ -255,8 +274,9 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
                 }}>{measureText(value)}</Text>
               </View>
             </View>
-            <AutoGrowingTextInput key={session} autoFocus accessibilityLabel={label} value={value} lineHeight={patternLineHeight}
-              autoCorrect={false} smartInsertDelete={false} selection={editCaret}
+            <AutoGrowingTextInput key={session} autoFocus accessibilityLabel={label} value={lineStartMark + value}
+              lineHeight={patternLineHeight} autoCorrect={false} smartInsertDelete={false}
+              selection={editCaret && { start: editCaret.start + lineStartMark.length, end: editCaret.end + lineStartMark.length }}
               style={[local.text, local.inlineInput]}
               onFocus={() => onFocusChange(true)} onBlur={() => {
                 if (editSession.current !== session) return;
@@ -264,18 +284,20 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
                 setEditing(current => current?.session === session ? null : current);
               }}
               onKeyPress={event => {
-                if (event.nativeEvent.key !== 'Backspace' || editSession.current !== session ||
+                // iPhone 改用最前面那個看不見的字來判斷（見 onChangeText），這裡只給網頁版和 Android 用
+                if (lineStartMark || event.nativeEvent.key !== 'Backspace' || editSession.current !== session ||
                   activeSelection.current.start !== 0 || activeSelection.current.end !== 0) return;
-                const separator = text.slice(Math.max(0, part.start - 2), part.start).match(/(?:\r\n|[\r\n])$/)?.[0];
-                if (!separator) return;
-                if (Platform.OS === 'web') event.preventDefault();
-                const join = part.start - separator.length;
-                const next = replaceSimpleSelection(text, '', { start: join, end: part.start });
-                beginText(textRangeAt(next.text, join), join);
-                onChange(next.text);
+                if (deleteBefore(part) && Platform.OS === 'web') event.preventDefault();
               }}
-              onPressIn={() => setEditCaret(undefined)} onChangeText={nextValue => {
+              onPressIn={() => setEditCaret(undefined)} onChangeText={input => {
                 if (editSession.current !== session) return;
+                let nextValue = input;
+                if (lineStartMark) {
+                  if (input.startsWith(lineStartMark)) nextValue = input.slice(lineStartMark.length);
+                  // 只少了最前面那個看不見的字：代表在這行最前面按了刪除
+                  else if (input === value) { deleteBefore(part); return; }
+                  else nextValue = input.replace(lineStartMark, '');
+                }
                 const next = replaceSimpleSelection(text, nextValue, part);
                 if (/[\r\n]/.test(nextValue)) {
                   const { start, end, caret } = simpleEditLine(value, nextValue, part.start, activeSelection.current);
@@ -286,11 +308,14 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
                 }
                 onChange(next.text);
               }}
-              onSelectionChange={({ nativeEvent: { selection } }) => {
+              onSelectionChange={({ nativeEvent: { selection: native } }) => {
                 if (editSession.current !== session) return;
-                if (editCaret && (editCaret.start !== selection.start || editCaret.end !== selection.end)) return;
+                const mark = lineStartMark.length;
+                if (editCaret && (editCaret.start + mark !== native.start || editCaret.end + mark !== native.end)) return;
+                const selection = { start: Math.max(0, native.start - mark), end: Math.max(0, native.end - mark) };
                 activeSelection.current = selection;
-                setEditCaret(undefined);
+                // 游標跑到看不見的字前面時，把它移回後面，在行首按刪除才偵測得到
+                setEditCaret(native.start < mark ? selection : undefined);
                 select({ start: part.start + selection.start, end: part.start + selection.end });
               }} />
             <PatternTextGuide text={value} offset={part.start} register={registerDropPart} />

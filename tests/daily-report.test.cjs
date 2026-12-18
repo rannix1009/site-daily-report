@@ -33,7 +33,7 @@ const {
   createSimpleField, createSimpleList, createSimpleTemplate, createToolboxExample, insertSimpleCard, insertSimpleModule,
   estimateSimpleTextWidth, minimumSimpleTextHeight, moveSimpleCard, replaceSimpleSelection,
   isSimplePeopleField, isSimplePeopleRange, simpleCardCaretStops, simpleCardNumbers, simpleEditLine, simplePatternParts, simplePeopleRange,
-  simpleTextCharacters, simpleTextLines, uniqueSimpleToken,
+  simpleRemarksBlock, simpleTextCharacters, simpleTextLines, uniqueSimpleToken,
 } = load('simple-template');
 const DATE = '2026-12-02';
 const { createField, createReport, createRow, createTemplate, duplicateTemplate, duplicateSection, createCrewLine } = model;
@@ -654,6 +654,30 @@ test('估算日報文字寬度：中文一個字寬、英數較窄，保底不�
   assert.ok(estimateSimpleTextWidth('C1 15F', 17) < estimateSimpleTextWidth('台北雙星樓', 17));
   assert.ok(estimateSimpleTextWidth('C1 15F', 17) >= 50);
   assert.equal(estimateSimpleTextWidth('\t', 10), 12);
+});
+
+test('備註事項卡片連同自動標題自成一段、預設填「無」；人名卡片可多選並用「、」連接', async () => {
+  const remarks = createSimpleField('remarks');
+  assert.equal(remarks.kind, 'multiline');
+  assert.equal(remarks.label, '備註事項');
+  assert.equal(remarks.defaultValue, '無');
+  const block = simpleRemarksBlock(remarks.simpleToken);
+  assert.equal(block, '〔標題〕備註事項：\n〔備註事項〕');
+  assert.equal(insertSimpleCard('甲乙', block, { start: 1, end: 1 }, true).text, '甲\n〔標題〕備註事項：\n〔備註事項〕\n乙');
+
+  const names = createSimpleField('name');
+  assert.equal(names.kind, 'multiple');
+  assert.equal(names.label, '人名');
+  assert.equal(names.allowOther, true);
+  names.options = [{ id: 'a', label: '王小明' }, { id: 'b', label: '李大華' }];
+  names.defaultValue = ['a', 'b', model.OTHER_OPTION_PREFIX + '陳師傅'];
+
+  const template = createSimpleTemplate();
+  template.sections[0].fields = [names, remarks];
+  template.simple.text = insertSimpleCard('〔標題〕出席人員：〔人名〕', block, { start: 13, end: 13 }, true).text;
+  assert.equal(template.simple.text, '〔標題〕出席人員：〔人名〕\n〔標題〕備註事項：\n〔備註事項〕');
+  assert.equal(templateIssue(template), null);
+  assert.equal(render(createReport(template, DATE)), '（一）出席人員：王小明、李大華、陳師傅\n（二）備註事項：\n無');
 });
 
 test('卡片後按換行時只移動游標及後續文字，並支援貼上多行', () => {

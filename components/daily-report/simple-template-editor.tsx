@@ -12,7 +12,8 @@ import { formatReportNumber, formatReportPercent, formatSimpleDate, formatSimple
 import {
   createSimpleField, createSimpleList, createToolboxExample, insertSimpleCard, insertSimpleModule, isSimplePeopleField,
   isSimplePeopleRange, moveSimpleCard,
-  simpleCardNumbers, simpleMarker, simplePatternParts, simplePeopleRange, simpleTokenBase, simpleTokens, uniqueSimpleToken,
+  simpleCardNumbers, simpleMarker, simplePatternParts, simplePeopleRange, simpleRemarksBlock, simpleTokenBase, simpleTokens,
+  uniqueSimpleToken,
   MAX_SIMPLE_PEOPLE_SLIDER, SIMPLE_FIELDS, SIMPLE_ITEM_TOKENS, SIMPLE_LISTS,
   type SimpleCardModule, type SimpleFieldKind, type SimpleListKind, type SimpleSelection,
 } from '@/lib/daily-report/simple-template';
@@ -25,7 +26,8 @@ import { patternCardLabel, SimplePatternDocument, SimplePatternPreview,
 import { Choices, Heading, Hint, Panel, ReportDateInput, ReportInput, ReportTimeInput, Toggle, styles, type Confirm } from './ui';
 
 type ChipAppearance = { color: string; icon: ComponentProps<typeof Ionicons>['name'] };
-type Chip = ChipAppearance & { label: string; value: string; kind: 'automatic' | 'field' | 'list' };
+// block：插入時自成一段（前後自動換行），例如「備註事項」
+type Chip = ChipAppearance & { label: string; value: string; kind: 'automatic' | 'field' | 'list'; block?: boolean };
 type ModuleChip = ChipAppearance & { label: string; kind: 'module'; module: SimpleCardModule };
 type DragGeometry = { surface?: LayoutRect; target?: LayoutRect; parts: PatternDropPart[]; rows: PatternDropRow[] };
 type DragItem<T> = { kind: 'insert'; chip: T } | { kind: 'move'; chip: PatternCard; range: SimpleSelection };
@@ -36,13 +38,14 @@ const floatingWidth = 150;
 
 const automatic = (label: string, appearance: ChipAppearance, value = label): Chip =>
   ({ label, value, ...appearance, kind: 'automatic' });
-const fieldChip = (value: SimpleFieldKind, appearance: ChipAppearance): Chip =>
-  ({ label: SIMPLE_FIELDS[value].label, value, ...appearance, kind: 'field' });
+const fieldChip = (value: SimpleFieldKind, appearance: ChipAppearance, block = false): Chip =>
+  ({ label: SIMPLE_FIELDS[value].label, value, ...appearance, kind: 'field', ...(block && { block }) });
 const listChip = (value: SimpleListKind, appearance: ChipAppearance): Chip =>
   ({ label: SIMPLE_LISTS[value], value, ...appearance, kind: 'list' });
 
 const commonFields = [
   fieldChip('people', { color: '#81D7AD', icon: 'people-outline' }),
+  fieldChip('name', { color: '#E5B8F2', icon: 'id-card-outline' }),
   fieldChip('text', { color: '#C6CFDF', icon: 'text-outline' }),
   fieldChip('number', { color: '#EA9EC7', icon: 'calculator-outline' }),
 ];
@@ -59,6 +62,7 @@ const headerChips = [
   listChip('work', { color: '#F2AA70', icon: 'hammer-outline' }),
   listChip('completed', { color: '#BCD88B', icon: 'checkmark-done-outline' }),
   listChip('tasks', { color: '#77D4D3', icon: 'checkbox-outline' }),
+  fieldChip('remarks', { color: '#F4A7A7', icon: 'chatbox-ellipses-outline' }, true),
 ];
 const rowChips = [
   automatic('自動項次', { color: '#C8A7EF', icon: 'list-outline' }, '項次'),
@@ -122,8 +126,11 @@ function PatternInput<T extends Chip | ModuleChip>({ text, onChange, chips, card
 
   function insert(chip: T, selection = selected.current, ownLine = false) {
     setInputOpen(true);
+    // 自成一段的卡片（備註事項）：一定另起一行；還沒選位置時放在最後面
+    const block = 'block' in chip && chip.block === true;
+    const at = selection ?? (block ? { start: text.length, end: text.length } : selection);
     onInsert(chip, replacement => {
-      const result = insertSimpleCard(text, replacement, selection, ownLine);
+      const result = insertSimpleCard(text, replacement, at, ownLine || block);
       placeCaret(result.selection);
       return result.text;
     });
@@ -424,7 +431,8 @@ export function SimpleTemplateEditor({ template, change, confirm, importReport, 
     const sections = chip.kind === 'field' ? [
       { ...header, fields: [...header.fields, createSimpleField(chip.value as SimpleFieldKind, token)] }, ...lists,
     ] : [...template.sections, createSimpleList(chip.value as SimpleListKind, token)];
-    change({ ...template, sections, simple: { text: put(simpleMarker(token)) } });
+    const marker = chip.value === 'remarks' ? simpleRemarksBlock(token) : simpleMarker(token);
+    change({ ...template, sections, simple: { text: put(marker) } });
   }
   function applyExample() {
     change(createToolboxExample(template));
@@ -505,14 +513,17 @@ export function SimpleListEditor({ section, change, editField, editAutomatic, hi
 export function SimpleFieldSettings({ field, settings, change }: {
   field: InputField; settings: OutputSettings; change: (value: InputField) => void;
 }) {
-  const [choices, setChoices] = useState(() => field.kind === 'choice' ? field.options.map(option => option.label).join('\n') : '');
+  const hasOptions = field.kind === 'choice' || field.kind === 'multiple';
+  const [choices, setChoices] = useState(() => hasOptions ? field.options.map(option => option.label).join('\n') : '');
   const quickFill = useReportQuickFill();
   if (field.kind === 'sum') return null;
   const people = isSimplePeopleField(field);
+  const names = !!field.simpleToken && simpleTokenBase(field.simpleToken) === SIMPLE_FIELDS.name.label;
+  const choicesLabel = names ? '常用人名（每行一個）' : '選項（每行一項）';
   const changeName = (label: string) => change({ ...field, label });
   const changeUnit = (unit: string) => change({ ...field, unit });
   function changeChoices(text: string) {
-    if (field.kind !== 'choice') return;
+    if (field.kind !== 'choice' && field.kind !== 'multiple') return;
     setChoices(text);
     const options = [...new Set(text.split('\n').map(label => label.trim()).filter(Boolean))]
       .map(label => field.options.find(option => option.label === label) ?? { id: newReportId(), label });
@@ -520,15 +531,18 @@ export function SimpleFieldSettings({ field, settings, change }: {
       || (field.allowOther && id.startsWith(OTHER_OPTION_PREFIX))) });
   }
   return <>
-    <ReportInput label="填寫時的名稱" required value={field.label} placeholder={people ? '例如 C 棟管理人員' : undefined}
+    <ReportInput label="填寫時的名稱" required value={field.label}
+      placeholder={people ? '例如 C 棟管理人員' : names ? '例如 參加人員、工地負責人' : undefined}
       onChangeText={changeName}
       quickFill={() => quickFill.open({ label: '填寫時的名稱', value: field.label, apply: changeName })} />
     {field.kind === 'number' &&
       <ReportInput label="單位" value={field.unit} placeholder="例如 人、組" onChangeText={changeUnit}
         quickFill={() => quickFill.open({ label: '單位', value: field.unit, suggestions: ['人', '組', '台', '件', '工'], apply: changeUnit })} />}
-    {field.kind === 'choice' && <ReportInput multiline label="選項（每行一項）" value={choices}
+    {hasOptions && <ReportInput multiline label={choicesLabel} value={choices}
+      placeholder={names ? '王小明\n李大華' : undefined}
       onChangeText={changeChoices}
-      quickFill={() => quickFill.open({ label: '選項（每行一項）', value: choices, separator: '\n', apply: changeChoices })} />}
+      quickFill={() => quickFill.open({ label: choicesLabel, value: choices, separator: '\n', apply: changeChoices })} />}
+    {names && <Hint>每天填報時點人名就能選，可以選好幾個，會用「、」連在一起；名單裡沒有的人，點「自訂」直接輸入。</Hint>}
     <Panel>
       <Heading>預設值</Heading>
       <ValueInput field={{ ...field, required: false }} value={field.defaultValue} label="每日填報預設值" settings={settings}

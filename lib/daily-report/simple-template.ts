@@ -12,6 +12,10 @@ export const SIMPLE_FIELDS = {
   work: { label: '施作工項', kind: 'text' },
   workers: { label: '施工人員', kind: 'number' },
   quantity: { label: '完成數量', kind: 'ratio' },
+  // 人名：從常用名單多選（也可自訂），多個人名用「、」連接
+  name: { label: '人名', kind: 'multiple' },
+  // 備註事項：多行文字，插入時會連同自動標題一起放入
+  remarks: { label: '備註事項', kind: 'multiline' },
 } as const;
 export type SimpleFieldKind = keyof typeof SIMPLE_FIELDS;
 type SimpleField<K extends SimpleFieldKind> = InputField & { kind: (typeof SIMPLE_FIELDS)[K]['kind']; simpleToken: string };
@@ -190,8 +194,15 @@ export function createSimpleField<K extends SimpleFieldKind>(kind: K, token: str
   const base = { ...field, simpleToken: token };
   const configured = kind === 'weather' && base.kind === 'choice'
     ? { ...base, allowOther: true, options: ['晴', '多雲', '陰', '雨', '雷陣雨'].map(label => ({ id: newReportId(), label })) }
+    : kind === 'name' && base.kind === 'multiple' ? { ...base, allowOther: true }
+    : kind === 'remarks' && base.kind === 'multiline' ? { ...base, defaultValue: '無' }
     : kind === 'people' || kind === 'workers' ? { ...base, unit: '人' } : base;
   return configured as SimpleField<K>;
+}
+
+// 「備註事項」卡片插入的內容：自動標題＋「備註事項：」，下一行是可填寫的備註
+export function simpleRemarksBlock(token: string) {
+  return simpleMarker('標題') + SIMPLE_FIELDS.remarks.label + '：\n' + simpleMarker(token);
 }
 
 export function createSimpleList(kind: SimpleListKind, token: string = SIMPLE_LISTS[kind]): ReportSection {
