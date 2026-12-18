@@ -290,7 +290,7 @@ function PatternInput<T extends Chip | ModuleChip>({ text, onChange, chips, card
       landing && heldChip && { borderColor: heldChip.color }]}>
       <SimplePatternDocument key={placement?.revision ?? 0} text={text} cards={cards} initialCaret={placement?.caret}
         initialFocus={placement?.focus} onFocusChange={value => { focused.current = value; }}
-        label={label} placeholder={placeholder} registerDropPart={registerDropPart} showDropGuide={floating} cardNumbers={cardNumbers}
+        label={label} placeholder={placeholder} registerDropPart={registerDropPart} cardNumbers={cardNumbers}
         dragCard={(chip, range) => dragFor({ kind: 'move', chip, range })} movingCard={held?.kind === 'move' ? held.range : undefined}
         onSelect={selection => { selected.current = selection; }}
         onChange={value => { setInserted(undefined); onChange(value); }} />

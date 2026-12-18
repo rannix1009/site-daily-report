@@ -32,6 +32,7 @@ const plainVerticalInsets = c.spacing.xs + plainBottomPadding + 2 * StyleSheet.h
 const patternFontSize = c.typography.body.fontSize;
 // 輸入框比文字多留的空間：放游標，也讓注音組字、下一個字打出來前不會先被擠到下一行
 const caretRoom = 2 * patternFontSize;
+const cardGap = 3;
 
 function measureText(value: string) {
   return value.replace(/\t/g, '\u00a0\u00a0\u00a0\u00a0').replace(/ /g, '\u00a0') || '\u00a0';
@@ -90,11 +91,14 @@ function PatternLiteral({ part, bounds, edit }: { part: TextPart; bounds: Charac
   })}</>;
 }
 
-function PatternTextGuide({ text, offset, show, style, register, rows = false }: {
-  text: string; offset: number; show: boolean; style?: StyleProp<ViewStyle>; register: RegisterPatternDropPart; rows?: boolean;
+// 看不見的「文字位置參考」：拖動卡片時用來算出要放在哪個字前後。
+// 一直保持隱形，拖動時也不去改正在輸入的文字框（不隱藏游標、不把字變透明）：
+// iPhone 上鍵盤開著時，改動輸入框會讓整頁自動捲去找游標，畫面就會漂走。
+function PatternTextGuide({ text, offset, style, register, rows = false }: {
+  text: string; offset: number; style?: StyleProp<ViewStyle>; register: RegisterPatternDropPart; rows?: boolean;
 }) {
   return <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-    style={[StyleSheet.absoluteFillObject, style, !show && local.hidden]}>
+    style={[StyleSheet.absoluteFillObject, style, local.hidden]}>
     {simpleTextLines(text, offset).map(line => {
       const part = { ...line, kind: 'text' } as const;
       return <PatternLine key={line.start} range={line} literals={[part]} register={register} guide row={rows}>
@@ -155,12 +159,11 @@ export function SimplePatternPreview({ text, cards, numbers }: {
 }
 
 export function SimplePatternDocument({ text, cards, initialCaret, initialFocus, label, placeholder, onChange, onSelect, onFocusChange,
-  registerDropPart, showDropGuide, dragCard, movingCard, cardNumbers }: {
+  registerDropPart, dragCard, movingCard, cardNumbers }: {
   text: string; cards: ReadonlyMap<string, PatternCard>; initialCaret?: SimpleSelection;
   initialFocus?: boolean; onFocusChange: (focused: boolean) => void;
   label: string; placeholder: string; onChange: (value: string) => void; onSelect: (value: SimpleSelection) => void;
   registerDropPart: RegisterPatternDropPart;
-  showDropGuide: boolean;
   dragCard: (card: PatternCard, range: SimpleSelection) => ReportDrag;
   movingCard?: SimpleSelection;
   cardNumbers: ReadonlyMap<number, number>;
@@ -205,8 +208,8 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
     <AutoGrowingTextInput autoFocus={initialFocus} accessibilityLabel={label} value={text}
       lineHeight={patternLineHeight} verticalInsets={plainVerticalInsets}
       placeholder={placeholder} placeholderTextColor={c.textDim} autoCorrect={false} smartInsertDelete={false}
-      selection={rawCaret} caretHidden={showDropGuide}
-      style={[styles.input, styles.multiline, local.plain, showDropGuide && local.transparentText]}
+      selection={rawCaret}
+      style={[styles.input, styles.multiline, local.plain]}
       onFocus={() => onFocusChange(true)} onBlur={() => onFocusChange(false)}
       onPressIn={() => setRawCaret(undefined)} onChangeText={value => { setRawCaret(undefined); onChange(value); }}
       onSelectionChange={({ nativeEvent: { selection } }) => {
@@ -214,7 +217,7 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
         select(selection);
         if (rawCaret) setRawCaret(undefined);
       }} />
-    <PatternTextGuide text={text} offset={0} show={showDropGuide} style={local.plainDropLines} register={registerDropPart} rows />
+    <PatternTextGuide text={text} offset={0} style={local.plainDropLines} register={registerDropPart} rows />
   </View>;
 
   const { before, after } = simpleCardCaretStops(parts, anchor, token => cards.has(token));
@@ -253,8 +256,8 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
               </View>
             </View>
             <AutoGrowingTextInput key={session} autoFocus accessibilityLabel={label} value={value} lineHeight={patternLineHeight}
-              autoCorrect={false} smartInsertDelete={false} selection={editCaret} caretHidden={showDropGuide}
-              style={[local.text, local.inlineInput, showDropGuide && local.transparentText]}
+              autoCorrect={false} smartInsertDelete={false} selection={editCaret}
+              style={[local.text, local.inlineInput]}
               onFocus={() => onFocusChange(true)} onBlur={() => {
                 if (editSession.current !== session) return;
                 onFocusChange(false);
@@ -290,7 +293,7 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
                 setEditCaret(undefined);
                 select({ start: part.start + selection.start, end: part.start + selection.end });
               }} />
-            <PatternTextGuide text={value} offset={part.start} show={showDropGuide} register={registerDropPart} />
+            <PatternTextGuide text={value} offset={part.start} register={registerDropPart} />
           </View>;
         }
         if (part.kind === 'text') return <PatternLiteral key={part.start} part={part} bounds={bounds} edit={beginText} />;
@@ -301,7 +304,7 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
         const selected = !editing && (anchor === part.end || beforeFirst);
         const cardLabel = patternCardLabel(card);
         const moving = movingCard?.start === part.start && movingCard.end === part.end;
-        return <View key={part.start} collapsable={false} ref={view => registerDropPart(part, view)} style={[local.card,
+        return <View key={part.start} collapsable={false} ref={view => registerDropPart(part, view)} style={[local.card, local.documentCard,
           { borderColor: card.color, backgroundColor: colorWithAlpha(card.color, selected ? 0.24 : 0.12) },
           moving && local.movingCard]}>
           <ReportDragTarget accessibilityLabel={cardLabel + ' 卡片'} drag={dragCard(card, part)} webDragAxis="both"
@@ -334,7 +337,6 @@ export function SimplePatternDocument({ text, cards, initialCaret, initialFocus,
 const local = StyleSheet.create({
   plain: { lineHeight: patternLineHeight, paddingBottom: plainBottomPadding },
   hidden: { opacity: 0 },
-  transparentText: { color: 'transparent' },
   plainDropLines: {
     paddingHorizontal: c.spacing.sm + StyleSheet.hairlineWidth,
     paddingTop: c.spacing.xs + StyleSheet.hairlineWidth,
@@ -364,6 +366,8 @@ const local = StyleSheet.create({
     minHeight: 34, maxWidth: '100%', flexShrink: 0, flexDirection: 'row', alignItems: 'center', marginVertical: 2,
     borderRadius: c.radius.sm, borderWidth: 1,
   },
+  // 卡片左右留一點空隙，前後的文字不會跟卡片黏在一起、看起來像被卡片蓋住
+  documentCard: { marginHorizontal: cardGap },
   cardBody: { minHeight: 34, paddingHorizontal: 7, flexDirection: 'row', gap: 3, alignItems: 'center' },
   previewLine: { columnGap: 3 },
   previewCard: { minHeight: 28, paddingHorizontal: 6, gap: 4 },
@@ -372,7 +376,8 @@ const local = StyleSheet.create({
   cardNumber: { ...c.typography.caption, fontWeight: '700', fontVariant: ['tabular-nums'] },
   remove: { width: 22, minHeight: 34, alignItems: 'center', justifyContent: 'center' },
   caret: { position: 'absolute', top: 4, bottom: 4, width: 2, borderRadius: 1 },
-  leadingCaret: { left: -4 },
-  trailingCaret: { right: -4 },
+  // 游標畫在卡片和文字之間的空隙裡，不壓到旁邊的字
+  leadingCaret: { left: -cardGap },
+  trailingCaret: { right: -cardGap },
   tail: { minHeight: 34, flexGrow: 1 },
 });
