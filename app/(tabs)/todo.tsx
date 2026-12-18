@@ -40,6 +40,7 @@ import {
   replacePhotoEditorState,
 } from '@/lib/photoEditorStorage';
 import type { PhotoEditorResult, PhotoEditorStateMap } from '@/lib/photoEditorTypes';
+import { showToast } from '@/lib/toast';
 // ====== 新增：用來接收首頁傳過來的參數 ======
 import {
   IosNavBar,
@@ -1620,7 +1621,7 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
   const handleCopyTodo = async (todo: Todo) => {
     await Clipboard.setStringAsync(formatTodoForCopy(todo, customGroups));
     await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    Alert.alert('已複製', '這筆待辦資訊已複製，可直接貼到 LINE 或其他 App。');
+    showToast('已複製這筆待辦，可以貼到 LINE');
   };
 
   const handleCopyAllTodos = async () => {
@@ -1637,7 +1638,7 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
     ].join('\n\n');
     await Clipboard.setStringAsync(content);
     await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    Alert.alert('已複製全部待辦', '已轉成適合貼到 LINE 或其他 App 的文字格式。');
+    showToast(`已複製全部 ${ordered.length} 項待辦，可以貼到 LINE`);
   };
 
   const todayStr = getLocalDateString(new Date());
@@ -2047,11 +2048,11 @@ const styles = StyleSheet.create({
   },
   memoSourceLink: {
     alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingHorizontal: 9, minHeight: 42, borderRadius: 10, backgroundColor: AppTheme.accentMuted,
+    paddingHorizontal: 9, minHeight: 42, borderRadius: AppTheme.radius.md, backgroundColor: AppTheme.accentMuted,
   },
   memoSourceLinkText: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '700' },
   memoDraftNotice: {
-    padding: 10, gap: 5, borderRadius: 10, backgroundColor: AppTheme.card,
+    padding: 10, gap: 5, borderRadius: AppTheme.radius.md, backgroundColor: AppTheme.card,
     borderWidth: 1, borderColor: AppTheme.borderMuted,
   },
   memoDraftNoticeText: { color: AppTheme.textSecondary, fontSize: 13, lineHeight: 18 },
@@ -2067,7 +2068,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: AppTheme.bg,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border,
     paddingVertical: 8,
@@ -2138,7 +2139,7 @@ const styles = StyleSheet.create({
   calendarButton: {
     width: 40,
     height: 40,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: AppTheme.card,
@@ -2154,7 +2155,7 @@ const styles = StyleSheet.create({
     marginBottom: 3,
     minHeight: 25,
   },
-  dateRangeLabel: { fontSize: 14, fontWeight: '600', color: AppTheme.textSecondary },
+  dateRangeLabel: { fontSize: 15, fontWeight: '600', color: AppTheme.textSecondary },
   clearDateLabel: { fontSize: 13, color: AppTheme.danger, fontWeight: '600' },
   weekPage: {
     flexDirection: 'row',
@@ -2197,8 +2198,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   summaryPercentRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-  summaryPercent: { fontSize: 32, fontWeight: '700', color: AppTheme.accent },
-  summarySubtext: { fontSize: 14, color: AppTheme.textSecondary, fontWeight: '600' },
+  summaryPercent: { fontSize: 34, fontWeight: '700', color: AppTheme.accent },
+  summarySubtext: { fontSize: 15, color: AppTheme.textSecondary, fontWeight: '600' },
   settingsLinkBtn: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   progressTrack: {
     height: 8,
@@ -2229,7 +2230,7 @@ const styles = StyleSheet.create({
   todoInput: {
     minHeight: 72,
     maxHeight: 160,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderWidth: 1,
     borderColor: AppTheme.border,
     backgroundColor: AppTheme.bg,
@@ -2252,7 +2253,7 @@ const styles = StyleSheet.create({
   fieldFastInputButton: {
     width: 48,
     height: 48,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: AppTheme.bg,
@@ -2285,14 +2286,14 @@ const styles = StyleSheet.create({
   },
   orderLabel: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '600',
     color: AppTheme.text,
   },
   orderBtn: {
     width: 44,
     height: 44,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     backgroundColor: AppTheme.bg,
     borderWidth: 1,
     borderColor: AppTheme.border,
@@ -2304,7 +2305,7 @@ const styles = StyleSheet.create({
   todoPhotoThumb: {
     width: 72,
     height: 72,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     backgroundColor: AppTheme.border,
   },
   photoThumbWrap: { position: 'relative' },
@@ -2313,14 +2314,14 @@ const styles = StyleSheet.create({
     top: -6,
     right: -6,
     backgroundColor: AppTheme.bg,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
   },
   photoAddDashed: {
     minHeight: 72,
     borderWidth: 1.5,
     borderColor: AppTheme.border,
     borderStyle: 'dashed',
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
@@ -2335,7 +2336,7 @@ const styles = StyleSheet.create({
   photoAddMore: {
     width: 72,
     height: 72,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     borderWidth: 1.5,
     borderColor: AppTheme.border,
     borderStyle: 'dashed',
@@ -2409,7 +2410,7 @@ const styles = StyleSheet.create({
     minHeight: CHIP_H,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     backgroundColor: AppTheme.bg,
     borderWidth: 1.5,
     borderColor: AppTheme.border,
@@ -2436,7 +2437,7 @@ const styles = StyleSheet.create({
     minHeight: CHIP_H,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     borderWidth: 1.5,
   },
   priorityChipText: { fontSize: 13, fontWeight: '700', color: AppTheme.text },
@@ -2447,7 +2448,7 @@ const styles = StyleSheet.create({
     minHeight: CHIP_H,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     borderWidth: 1.5,
     borderColor: AppTheme.border,
   },
@@ -2458,7 +2459,7 @@ const styles = StyleSheet.create({
     minHeight: CHIP_H,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     backgroundColor: AppTheme.bg,
     borderWidth: 1.5,
     borderColor: AppTheme.border,
@@ -2471,7 +2472,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     backgroundColor: AppTheme.bg,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     borderWidth: 1,
     borderColor: AppTheme.border,
     justifyContent: 'center',
@@ -2524,7 +2525,7 @@ const styles = StyleSheet.create({
   navActions: { flexDirection: 'row', alignItems: 'center' },
   searchRow: {
     flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, marginHorizontal: PAGE_PAD, paddingLeft: 12,
-    minHeight: 44, borderRadius: 12, borderCurve: 'continuous', backgroundColor: AppTheme.bg,
+    minHeight: 44, borderRadius: AppTheme.radius.lg, borderCurve: 'continuous', backgroundColor: AppTheme.bg,
     borderWidth: 1, borderColor: AppTheme.borderSoft,
   },
   searchInput: { flex: 1, paddingVertical: 10, paddingRight: 10, color: AppTheme.text, fontSize: 15 },
@@ -2545,9 +2546,9 @@ const styles = StyleSheet.create({
   emptyState: { alignItems: 'center', paddingVertical: 36, gap: 10 },
   emptyStateText: {
     color: AppTheme.textMuted,
-    fontSize: 14,
+    fontSize: 15,
     textAlign: 'center',
-    lineHeight: 20,
+    lineHeight: 21,
   },
 
   todoSwipeRow: {
@@ -2607,11 +2608,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  checkboxEmpty: { width: 20, height: 20, borderRadius: 5, borderWidth: 1.5, borderColor: AppTheme.textMuted },
+  checkboxEmpty: { width: 20, height: 20, borderRadius: AppTheme.radius.sm, borderWidth: 1.5, borderColor: AppTheme.textMuted },
   checkboxFilled: {
     width: 20,
     height: 20,
-    borderRadius: 5,
+    borderRadius: AppTheme.radius.sm,
     backgroundColor: AppTheme.successStrong,
     justifyContent: 'center',
     alignItems: 'center',
@@ -2658,7 +2659,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 7,
     marginTop: 8,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     backgroundColor: AppTheme.bg,
     borderCurve: 'continuous',
   },
@@ -2674,7 +2675,7 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
   },
   tagPillText: { fontSize: 12, fontWeight: '700' },
   todoExpandedFooter: {
@@ -2693,7 +2694,7 @@ const styles = StyleSheet.create({
   todoExpandedActionButton: {
     minHeight: 36,
     paddingHorizontal: 6,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     borderCurve: 'continuous',
     flexDirection: 'row',
     alignItems: 'center',
@@ -2721,8 +2722,8 @@ const styles = StyleSheet.create({
   },
   editModalSheet: {
     backgroundColor: AppTheme.card,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: AppTheme.radius.sheet,
+    borderTopRightRadius: AppTheme.radius.sheet,
     maxHeight: '92%',
     paddingBottom: Platform.OS === 'ios' ? 8 : 4,
     borderWidth: StyleSheet.hairlineWidth,
@@ -2749,7 +2750,7 @@ const styles = StyleSheet.create({
   },
   modalContent: {
     backgroundColor: AppTheme.card,
-    borderRadius: 24,
+    borderRadius: AppTheme.radius.sheet,
     width: '88%',
     maxHeight: '82%',
     paddingBottom: 16,
@@ -2761,8 +2762,8 @@ const styles = StyleSheet.create({
   },
   tagManagerCard: {
     backgroundColor: AppTheme.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: AppTheme.radius.sheet,
+    borderTopRightRadius: AppTheme.radius.sheet,
     borderCurve: 'continuous',
     paddingHorizontal: 16,
     paddingTop: 14,
@@ -2783,7 +2784,7 @@ const styles = StyleSheet.create({
   },
   tagManagerTitle: {
     color: AppTheme.text,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
   },
   tagManagerSubtitle: {
@@ -2809,7 +2810,7 @@ const styles = StyleSheet.create({
   categoryColorTab: {
     minHeight: 38,
     paddingHorizontal: 12,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderWidth: 1.5,
     borderColor: AppTheme.border,
     backgroundColor: AppTheme.card,
@@ -2828,7 +2829,7 @@ const styles = StyleSheet.create({
   },
   existingTagColorPanel: {
     padding: 14,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderSoft,
@@ -2862,7 +2863,7 @@ const styles = StyleSheet.create({
   categoryColorDoneButton: {
     minHeight: 50,
     marginTop: 14,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: AppTheme.accentDeep,
@@ -2913,7 +2914,7 @@ const styles = StyleSheet.create({
   },
   editDateStripWrap: {
     overflow: 'hidden',
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderSoft,
@@ -2973,14 +2974,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     borderRadius: CTRL_RADIUS,
   },
-  floorPresetAddButtonText: { color: AppTheme.white, fontWeight: '700', fontSize: 14 },
+  floorPresetAddButtonText: { color: AppTheme.white, fontWeight: '700', fontSize: 15 },
   floorPresetChip: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: AppTheme.border,
     paddingHorizontal: 12,
     minHeight: CHIP_H,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
   },
   floorPresetChipText: { color: AppTheme.text, fontSize: 13, fontWeight: '600' },
 
@@ -2994,7 +2995,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
   monthTitle: { fontSize: 17, fontWeight: '700', color: AppTheme.text },
-  monthNavButton: { fontSize: 26, color: AppTheme.accentSoft, paddingHorizontal: 12 },
+  monthNavButton: { fontSize: 28, color: AppTheme.accentSoft, paddingHorizontal: 12 },
   weekdayHeaderRow: { flexDirection: 'row', marginBottom: 6, paddingHorizontal: 12 },
   weekdayHeaderText: {
     flex: 1,
@@ -3009,7 +3010,7 @@ const styles = StyleSheet.create({
     aspectRatio: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
   },
   calendarDaySelected: { backgroundColor: AppTheme.accentStrong },
   calendarDayText: { color: AppTheme.text, fontSize: 15, fontWeight: '500', textAlign: 'center' },
@@ -3024,7 +3025,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: AppTheme.border,
   },
-  presetListText: { flex: 1, color: AppTheme.text, fontSize: 14, fontWeight: '600' },
+  presetListText: { flex: 1, color: AppTheme.text, fontSize: 15, fontWeight: '600' },
   customGroupBlock: {
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: AppTheme.border,
@@ -3080,7 +3081,7 @@ const styles = StyleSheet.create({
     borderRadius: CTRL_RADIUS,
     marginTop: 12,
   },
-  createGroupButtonText: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '700' },
+  createGroupButtonText: { color: AppTheme.accentSoft, fontSize: 15, fontWeight: '700' },
 
   tagManagerListContent: {
     gap: 7,
@@ -3108,7 +3109,7 @@ const styles = StyleSheet.create({
   },
   tagManagerItem: {
     overflow: 'hidden',
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     backgroundColor: AppTheme.card,
   },
   tagManagerItemEditing: {
@@ -3170,7 +3171,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 44,
     backgroundColor: AppTheme.card,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     paddingHorizontal: 14,
     color: AppTheme.text,
     fontSize: 15,
@@ -3181,18 +3182,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 14,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     backgroundColor: AppTheme.accentStrong,
     gap: 4,
   },
   addTagBtnText: {
     color: AppTheme.white,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
   },
   newTagColorPanel: {
     backgroundColor: AppTheme.card,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     padding: 12,
     marginBottom: 12,
     gap: 10,

@@ -42,6 +42,7 @@ import {
 } from '@/components/ios/IosNavBar';
 import { EntryGrowingTextInput } from '@/components/site/EntryComposerSheet';
 import { InputDock } from '@/components/site/InputDock';
+import { PresetEditBar } from '@/components/site/PresetEditBar';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsModal';
 import { TimeSelectField, TimeWheelPickerModal } from '@/components/ui/time-wheel-picker';
@@ -97,6 +98,7 @@ import {
   isManagedMediaUri,
   persistMediaFile,
 } from '@/lib/persistentFiles';
+import { showToast } from '@/lib/toast';
 
 const REPORTS_STORAGE_KEY = 'dailyReports';
 const AUTO_SAVE_COMPOSITED_PHOTOS_KEY = '@camera_report_auto_save_composited_photos';
@@ -1805,7 +1807,7 @@ export default function DailyReportScreen() {
       }
       const savedIds = new Set(photosToSave.map((photo) => photo.id));
       setPhotoItems((prev) => prev.map((p) => savedIds.has(p.id) ? { ...p, savedToAlbum: true } : p));
-      Alert.alert('儲存成功', `已將 ${savedCount} 張（含浮水印）照片儲存至相簿`);
+      showToast(`已把 ${savedCount} 張照片（含浮水印）存到相簿`);
     } catch (error) {
       console.log(error);
       Alert.alert('發生錯誤', '儲存失敗，請稍後再試');
@@ -2126,21 +2128,8 @@ export default function DailyReportScreen() {
 
           {/* 單一連續捲動：欄位 + 選項 + 照片 + 送出 */}
           <View style={styles.flowBlock}>
-            <View style={styles.editBar}>
-              <Text style={styles.editBarText} numberOfLines={2}>
-                {editingCards ? '編輯中：可以新增、修改、排序、隱藏或刪除項目' : hiddenCount ? `另有 ${hiddenCount} 個隱藏的項目` : '點選項就會寫進下面的文字'}
-              </Text>
-              <TouchableOpacity style={[styles.editBarButton, editingCards && styles.editBarButtonActive]}
-                onPress={() => setEditingCards(value => !value)} accessibilityRole="button"
-                accessibilityState={{ selected: editingCards }}
-                accessibilityLabel={editingCards ? '完成編輯項目' : '編輯項目'}>
-                <Ionicons name={editingCards ? 'checkmark' : 'create-outline'} size={16}
-                  color={editingCards ? AppTheme.textOnPrimary : AppTheme.accent} />
-                <Text style={[styles.editBarButtonText, editingCards && styles.editBarButtonTextActive]}>
-                  {editingCards ? '完成' : '編輯項目'}
-                </Text>
-              </TouchableOpacity>
-            </View>
+            <PresetEditBar editing={editingCards} hiddenCount={hiddenCount}
+              onToggle={() => setEditingCards(value => !value)} />
             {presetEdit.listHint}
             {usedCategories.map((cat, index) => presetCard(cat, index))}
 
@@ -2291,18 +2280,9 @@ export default function DailyReportScreen() {
 }
 
 const styles = StyleSheet.create({
-  editBar: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
-  editBarText: { flex: 1, color: AppTheme.textMuted, fontSize: 13, lineHeight: 18 },
-  editBarButton: {
-    flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 36, paddingHorizontal: 12, borderRadius: 10,
-    backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.accentBorder,
-  },
-  editBarButtonActive: { backgroundColor: AppTheme.primaryFill, borderColor: AppTheme.primaryFill },
-  editBarButtonText: { color: AppTheme.accent, fontSize: 14, fontWeight: '700' },
-  editBarButtonTextActive: { color: AppTheme.textOnPrimary },
   dateSelectorContainer: { backgroundColor: AppTheme.bg, paddingBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: AppTheme.card },
   dateHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, marginBottom: 8 },
-  dateRangeLabel: { fontSize: 14, fontWeight: '600', color: AppTheme.textSecondary },
+  dateRangeLabel: { fontSize: 15, fontWeight: '600', color: AppTheme.textSecondary },
   calendarButtonText: { fontSize: 22, padding: 4 },
   weekPage: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', paddingHorizontal: 8 },
   dateItem: { alignItems: 'center', width: 50 },
@@ -2318,7 +2298,7 @@ const styles = StyleSheet.create({
     paddingTop: 4,
   },
   fieldLabel: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
     color: AppTheme.text,
     marginBottom: 4,
@@ -2335,10 +2315,10 @@ const styles = StyleSheet.create({
     width: 48,
     backgroundColor: AppTheme.inset,
     color: AppTheme.text,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     paddingHorizontal: 4,
     paddingVertical: 5,
-    fontSize: 14,
+    fontSize: 15,
     textAlign: 'center',
     borderWidth: 1,
     borderColor: AppTheme.border,
@@ -2365,7 +2345,7 @@ const styles = StyleSheet.create({
     flexBasis: '30%',
     paddingVertical: 6,
     paddingHorizontal: 8,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     backgroundColor: AppTheme.card,
     alignItems: 'center',
     ...siteOptionBorder,
@@ -2381,7 +2361,7 @@ const styles = StyleSheet.create({
   codeModeChip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     backgroundColor: AppTheme.card,
     ...siteOptionBorder,
   },
@@ -2394,7 +2374,7 @@ const styles = StyleSheet.create({
   unitDirChip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     backgroundColor: AppTheme.card,
     ...siteOptionBorder,
   },
@@ -2428,7 +2408,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.border,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     ...siteOptionBorder,
   },
   codeStepBtnText: { color: AppTheme.text, fontSize: 12, fontWeight: '700' },
@@ -2450,7 +2430,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.accentStrong,
     paddingHorizontal: 12,
     paddingVertical: 7,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
   },
   codeWriteBtnText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
   /** 標題列右側寫入：尺寸對齊 -10 小按鈕 */
@@ -2460,7 +2440,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     minHeight: 34,
     justifyContent: 'center',
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     ...siteOptionBorder,
   },
   titleWriteBtnDisabled: { opacity: 0.45 },
@@ -2491,7 +2471,7 @@ const styles = StyleSheet.create({
   input: {
     backgroundColor: AppTheme.inset,
     color: AppTheme.text,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     paddingHorizontal: 12,
     paddingVertical: 8,
     fontSize: 15,
@@ -2506,10 +2486,10 @@ const styles = StyleSheet.create({
   photoGalleryLabel: { color: AppTheme.textSecondary, fontSize: 13, fontWeight: '700' },
   archiveLibraryButton: {
     alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44,
-    paddingHorizontal: 10, borderRadius: 10, backgroundColor: AppTheme.accentMuted,
+    paddingHorizontal: 10, borderRadius: AppTheme.radius.md, backgroundColor: AppTheme.accentMuted,
     ...siteOptionBorder,
   },
-  archiveLibraryText: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '700' },
+  archiveLibraryText: { color: AppTheme.accentSoft, fontSize: 15, fontWeight: '700' },
   photoGalleryRow: {
     flexDirection: 'row',
     gap: 12,
@@ -2523,7 +2503,7 @@ const styles = StyleSheet.create({
     position: 'relative',
     width: '100%',
     height: 126,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: AppTheme.border,
@@ -2536,7 +2516,7 @@ const styles = StyleSheet.create({
   photoPreviewFrame: {
     width: 200,
     height: 140,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: AppTheme.border,
@@ -2563,7 +2543,7 @@ const styles = StyleSheet.create({
     top: 6,
     right: 6,
     backgroundColor: 'rgba(0,0,0,0.7)',
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     width: 28,
     height: 28,
     justifyContent: 'center',
@@ -2575,7 +2555,7 @@ const styles = StyleSheet.create({
     top: 6,
     left: 6,
     backgroundColor: 'rgba(0,0,0,0.65)',
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     minWidth: 24,
     height: 24,
     paddingHorizontal: 6,
@@ -2591,7 +2571,7 @@ const styles = StyleSheet.create({
   photoRetryBtn: {
     marginTop: 8,
     minHeight: 40,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     borderWidth: 1,
     borderColor: AppTheme.accentSoft,
     backgroundColor: AppTheme.surface,
@@ -2609,7 +2589,7 @@ const styles = StyleSheet.create({
   photoEditBtn: {
     marginTop: 6,
     minHeight: 40,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     ...AppStyles.secondaryButton,
     flexDirection: 'row',
     alignItems: 'center',
@@ -2623,7 +2603,7 @@ const styles = StyleSheet.create({
   },
   photoEditBtnText: {
     color: AppTheme.accent,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
     letterSpacing: 0.2,
   },
@@ -2634,18 +2614,18 @@ const styles = StyleSheet.create({
     backgroundColor: colorWithAlpha(AppTheme.successStrong, 0.92),
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
   },
   albumBadgeText: { color: AppTheme.white, fontSize: 12, fontWeight: '700' },
   // 沒輸入時只有一行高（36），打字時跟著變高，最多約四行
   photoCaptionInput: {
     backgroundColor: AppTheme.card,
     color: AppTheme.text,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     paddingHorizontal: 10,
     paddingVertical: 7,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 15,
+    lineHeight: 21,
     marginTop: 6,
     minHeight: 36,
     maxHeight: 96,
@@ -2661,15 +2641,15 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     backgroundColor: AppTheme.card,
     padding: 12,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
-  statusBannerText: { color: AppTheme.accentSoft, fontWeight: '700', fontSize: 14 },
+  statusBannerText: { color: AppTheme.accentSoft, fontWeight: '700', fontSize: 15 },
   successBanner: {
     backgroundColor: AppTheme.card,
     padding: 12,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     marginBottom: 16,
     alignItems: 'center',
     marginTop: 12,
@@ -2692,7 +2672,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: AppTheme.accentDeep,
     paddingVertical: 13,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     alignItems: 'center',
     marginTop: 12,
     marginBottom: 8,
@@ -2701,7 +2681,7 @@ const styles = StyleSheet.create({
   photoActionBtn: {
     backgroundColor: AppTheme.accentDeep,
     paddingVertical: 13,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2713,7 +2693,7 @@ const styles = StyleSheet.create({
   saveOnlyButton: {
     backgroundColor: AppTheme.card,
     paddingVertical: 11,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     alignItems: 'center',
     marginBottom: 4,
     borderWidth: 1,
@@ -2725,7 +2705,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.card,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     ...siteOptionBorder,
   },
   presetButtonActive: AppStyles.chipSelected,
@@ -2736,7 +2716,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: AppTheme.border,
     height: 44,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     justifyContent: 'center',
     alignItems: 'center',
     minWidth: 44,
@@ -2761,11 +2741,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     height: 44,
     paddingHorizontal: 4,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     ...siteOptionBorder,
   },
   topActionText: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
   },
   topActionDisabled: {
@@ -2787,18 +2767,18 @@ const styles = StyleSheet.create({
   },
   modalContent: {
     backgroundColor: AppTheme.surface,
-    borderRadius: 24,
+    borderRadius: AppTheme.radius.sheet,
     width: '100%',
     maxWidth: 420,
     borderWidth: 1,
     borderColor: AppTheme.border,
     padding: 20,
   },
-  modalTitle: { fontSize: 18, fontWeight: '700', color: AppTheme.text },
+  modalTitle: { fontSize: 17, fontWeight: '700', color: AppTheme.text },
 
   settingsModalCard: {
     backgroundColor: AppTheme.surface,
-    borderRadius: 24,
+    borderRadius: AppTheme.radius.sheet,
     width: '100%',
     maxWidth: 420,
     maxHeight: '92%',
@@ -2859,7 +2839,7 @@ const styles = StyleSheet.create({
   settingsInput: {
     backgroundColor: AppTheme.bg,
     color: AppTheme.text,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 15,
@@ -2871,7 +2851,7 @@ const styles = StyleSheet.create({
   settingsChip: {
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 999,
+    borderRadius: AppTheme.radius.pill,
     backgroundColor: AppTheme.bg,
     borderWidth: 1,
     borderColor: AppTheme.border,
@@ -2880,14 +2860,14 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.accentStrong,
     borderColor: AppTheme.accentStrong,
   },
-  settingsChipText: { color: AppTheme.textSecondary, fontSize: 14, fontWeight: '600' },
+  settingsChipText: { color: AppTheme.textSecondary, fontSize: 15, fontWeight: '600' },
   settingsChipTextActive: { color: AppTheme.white },
   settingsToggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     backgroundColor: AppTheme.bg,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     padding: 12,
     borderWidth: 1,
     borderColor: AppTheme.border,
@@ -2934,7 +2914,7 @@ const styles = StyleSheet.create({
   settingsOrderBtn: {
     width: 32,
     height: 28,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: AppTheme.accentMuted,
@@ -2954,7 +2934,7 @@ const styles = StyleSheet.create({
   settingsAddCatBox: {
     marginTop: 16,
     padding: 12,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderWidth: 1,
     borderColor: AppTheme.border,
     borderStyle: 'dashed',
@@ -2978,20 +2958,20 @@ const styles = StyleSheet.create({
   settingsItemOrderBtn: {
     width: 28,
     height: 24,
-    borderRadius: 6,
+    borderRadius: AppTheme.radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  settingsItemText: { flex: 1, color: AppTheme.text, fontSize: 14, fontWeight: '500' },
+  settingsItemText: { flex: 1, color: AppTheme.text, fontSize: 15, fontWeight: '500' },
   settingsItemInput: {
     flex: 1,
     color: AppTheme.text,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '500',
     paddingVertical: 6,
     paddingHorizontal: 10,
     marginRight: 4,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     backgroundColor: AppTheme.bg,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border,
@@ -3002,7 +2982,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.accentStrong,
     width: 44,
     height: 44,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -3011,7 +2991,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: AppTheme.border,
     paddingVertical: 14,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     alignItems: 'center',
   },
   modalCancelBtnText: { color: AppTheme.textSecondary, fontSize: 16, fontWeight: '700' },
@@ -3019,21 +2999,21 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: AppTheme.accentStrong,
     paddingVertical: 14,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     alignItems: 'center',
   },
   modalSaveBtnText: { color: AppTheme.white, fontSize: 16, fontWeight: '700' },
 
   monthNavRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  monthTitle: { fontSize: 18, fontWeight: '700', color: AppTheme.text },
+  monthTitle: { fontSize: 17, fontWeight: '700', color: AppTheme.text },
   monthNavButton: { fontSize: 28, color: AppTheme.accentSoft, paddingHorizontal: 16 },
   weekdayHeaderRow: { flexDirection: 'row', marginBottom: 8 },
   weekdayHeaderText: { flex: 1, textAlign: 'center', color: AppTheme.textMuted, fontSize: 12, fontWeight: '600' },
   calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
-  calendarDay: { width: '14.28%', aspectRatio: 1, justifyContent: 'center', alignItems: 'center', borderRadius: 8 },
+  calendarDay: { width: '14.28%', aspectRatio: 1, justifyContent: 'center', alignItems: 'center', borderRadius: AppTheme.radius.sm },
   calendarDaySelected: { backgroundColor: AppTheme.accentStrong },
   calendarDayText: { color: AppTheme.text, fontSize: 15, fontWeight: '500' },
-  modalCloseButton: { backgroundColor: AppTheme.border, paddingVertical: 14, borderRadius: 12, alignItems: 'center', marginTop: 8, borderWidth: 1, borderColor: AppTheme.border },
+  modalCloseButton: { backgroundColor: AppTheme.border, paddingVertical: 14, borderRadius: AppTheme.radius.lg, alignItems: 'center', marginTop: 8, borderWidth: 1, borderColor: AppTheme.border },
   modalCloseButtonText: { color: AppTheme.textSecondary, fontSize: 16, fontWeight: '700' },
   
   captureContainer: { position: 'absolute', left: 0, top: 0, zIndex: -100, opacity: 0 },

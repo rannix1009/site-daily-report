@@ -24,7 +24,7 @@ export function PdfDockButton({ icon, label, onPress, disabled = false, primary 
 const styles = StyleSheet.create({
   button: {
     flex: 1, minWidth: 0, height: 52, alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 2,
-    borderRadius: 12, borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.card,
+    borderRadius: AppTheme.radius.lg, borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.card,
   },
   primary: { backgroundColor: AppTheme.primaryFill, borderColor: AppTheme.primaryFill },
   disabled: { opacity: 0.55 },

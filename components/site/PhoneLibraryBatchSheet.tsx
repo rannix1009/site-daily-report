@@ -239,21 +239,21 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   columns: { gap: 8, marginBottom: 8 },
   hint: { color: AppTheme.textMuted, fontSize: 13, lineHeight: 19 },
-  label: { color: AppTheme.text, fontSize: 14, fontWeight: '700' },
+  label: { color: AppTheme.text, fontSize: 15, fontWeight: '700' },
   mode: {
     flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6,
-    borderRadius: 10, borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.card,
+    borderRadius: AppTheme.radius.md, borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.card,
   },
   modeSelected: { borderColor: AppTheme.accent, backgroundColor: AppTheme.accentMuted },
   dateField: { flex: 1, gap: 4, minWidth: 130 },
   dateInput: {
-    flexDirection: 'row', alignItems: 'center', borderRadius: 10, borderWidth: 1,
+    flexDirection: 'row', alignItems: 'center', borderRadius: AppTheme.radius.md, borderWidth: 1,
     borderColor: AppTheme.border, backgroundColor: AppTheme.card, paddingLeft: 9,
   },
-  dateText: { flex: 1, minHeight: 44, color: AppTheme.text, fontSize: 14 },
+  dateText: { flex: 1, minHeight: 44, color: AppTheme.text, fontSize: 15 },
   calendarButton: { width: 42, height: 44, justifyContent: 'center', alignItems: 'center' },
   tile: {
-    overflow: 'hidden', borderRadius: 10, backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.border,
+    overflow: 'hidden', borderRadius: AppTheme.radius.md, backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.border,
   },
   unchecked: { opacity: 0.54 },
   badge: {

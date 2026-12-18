@@ -1697,9 +1697,9 @@ const QuantitySlider = ({ value, onChange }: { value: string, onChange: (v: stri
   return (
     <View style={{ marginTop: 12 }}>
       <Text style={styles.label}>數量</Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: AppTheme.card, borderRadius: 8, padding: 12, marginTop: 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: AppTheme.card, borderRadius: AppTheme.radius.sm, padding: 12, marginTop: 8 }}>
         <TouchableOpacity onPress={() => updateValue(numValue - 1)} style={{ backgroundColor: AppTheme.elevated, width: 40, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 20 }}>
-          <Text style={{ color: AppTheme.white, fontSize: 24, fontWeight: '700', lineHeight: 28 }}>-</Text>
+          <Text style={{ color: AppTheme.white, fontSize: 22, fontWeight: '700', lineHeight: 28 }}>-</Text>
         </TouchableOpacity>
         <Slider
           style={{ flex: 1, height: 40, marginHorizontal: 10 }}
@@ -1713,11 +1713,11 @@ const QuantitySlider = ({ value, onChange }: { value: string, onChange: (v: stri
           thumbTintColor={AppTheme.accentSoft}
         />
         <TouchableOpacity onPress={() => updateValue(numValue + 1)} style={{ backgroundColor: AppTheme.elevated, width: 40, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 20 }}>
-          <Text style={{ color: AppTheme.white, fontSize: 24, fontWeight: '700', lineHeight: 28 }}>+</Text>
+          <Text style={{ color: AppTheme.white, fontSize: 22, fontWeight: '700', lineHeight: 28 }}>+</Text>
         </TouchableOpacity>
       </View>
       <View style={{ alignItems: 'center', marginTop: 4 }}>
-        <Text style={{ color: AppTheme.accent, fontSize: 18, fontWeight: '700' }}>{numValue}</Text>
+        <Text style={{ color: AppTheme.accent, fontSize: 17, fontWeight: '700' }}>{numValue}</Text>
       </View>
     </View>
   );
@@ -1775,7 +1775,7 @@ const PresetInput = ({
               key={p} 
               onPress={() => onChange(p)} 
               onLongPress={() => removePreset(p)} 
-              style={[AppStyles.chip, { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }]}
+              style={[AppStyles.chip, { paddingHorizontal: 10, paddingVertical: 6, borderRadius: AppTheme.radius.sm }]}
             >
               <Text style={[AppStyles.chipText, { fontSize: 13 }]}>{p}</Text>
             </TouchableOpacity>
@@ -1846,7 +1846,7 @@ const GateSelector = ({
           return (
             <TouchableOpacity
               key={opt}
-              style={[AppStyles.chip, active && AppStyles.chipSelected, { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }]}
+              style={[AppStyles.chip, active && AppStyles.chipSelected, { paddingHorizontal: 10, paddingVertical: 6, borderRadius: AppTheme.radius.sm }]}
               onPress={() => onChange(opt)}
               onLongPress={() => {
                 if (!ENTRY_EXIT_GATE_PRESETS.includes(opt)) removePreset(opt);
@@ -1857,7 +1857,7 @@ const GateSelector = ({
           );
         })}
         {!isPreset && value ? (
-          <View style={[AppStyles.chip, AppStyles.chipSelected, { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }]}>
+          <View style={[AppStyles.chip, AppStyles.chipSelected, { paddingHorizontal: 10, paddingVertical: 6, borderRadius: AppTheme.radius.sm }]}>
             <Text style={[AppStyles.chipText, AppStyles.chipSelectedText, { fontSize: 13 }]}>{value}</Text>
           </View>
         ) : null}
@@ -3140,8 +3140,8 @@ const styles = StyleSheet.create({
   },
   dailyAiModalContent: {
     backgroundColor: AppTheme.surface,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    borderTopLeftRadius: AppTheme.radius.sheet,
+    borderTopRightRadius: AppTheme.radius.sheet,
     paddingHorizontal: 18,
     paddingTop: 8,
     paddingBottom: 28,
@@ -3164,19 +3164,19 @@ const styles = StyleSheet.create({
   dailyAiIconBadge: {
     width: 42,
     height: 42,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     backgroundColor: AppTheme.accentMuted,
     alignItems: 'center',
     justifyContent: 'center',
   },
   dailyAiIconText: {
     color: AppTheme.accentSoft,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
   },
   dailyAiModalTitle: {
     color: AppTheme.text,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
   },
   dailyAiModalSubtitle: {
@@ -3193,7 +3193,7 @@ const styles = StyleSheet.create({
   },
   dailyAiFormatCard: {
     padding: 12,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderCurve: 'continuous',
     gap: 12,
     backgroundColor: AppTheme.inset,
@@ -3208,7 +3208,7 @@ const styles = StyleSheet.create({
   dailyAiFormatIcon: {
     width: 36,
     height: 36,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
@@ -3220,7 +3220,7 @@ const styles = StyleSheet.create({
   },
   dailyAiFormatTitle: {
     color: AppTheme.text,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
   },
   dailyAiFormatDescription: {
@@ -3231,7 +3231,7 @@ const styles = StyleSheet.create({
   },
   dailyAiFormatButton: {
     minHeight: 46,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderCurve: 'continuous',
     flexDirection: 'row',
     alignItems: 'center',
@@ -3241,7 +3241,7 @@ const styles = StyleSheet.create({
   },
   dailyAiFormatButtonText: {
     ...AppStyles.secondaryButtonText,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
   },
   dailyAiSectionDivider: {
@@ -3274,7 +3274,7 @@ const styles = StyleSheet.create({
   dailyAiModeButton: {
     flex: 1,
     minHeight: 44,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderWidth: 1,
     borderColor: AppTheme.border,
     backgroundColor: AppTheme.card,
@@ -3294,7 +3294,7 @@ const styles = StyleSheet.create({
   dailyAiInput: {
     minHeight: 80,
     maxHeight: 230,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderWidth: 1,
     borderColor: AppTheme.border,
     backgroundColor: AppTheme.inset,
@@ -3328,7 +3328,7 @@ const styles = StyleSheet.create({
   dailyAiVoiceButton: {
     flex: 0.85,
     minHeight: 50,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     ...AppStyles.secondaryButton,
     flexDirection: 'row',
     alignItems: 'center',
@@ -3343,7 +3343,7 @@ const styles = StyleSheet.create({
   dailyAiAnalyzeButton: {
     flex: 1.15,
     minHeight: 50,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     ...AppStyles.primaryButton,
     flexDirection: 'row',
     alignItems: 'center',
@@ -3356,13 +3356,13 @@ const styles = StyleSheet.create({
   },
   dailyAiActionText: {
     ...AppStyles.primaryButtonText,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
   },
   dailyAiProcessingCard: {
     minHeight: 66,
     marginTop: 18,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderWidth: 1,
     borderColor: colorWithAlpha(AppTheme.accent, 0.45),
     backgroundColor: colorWithAlpha(AppTheme.accent, 0.14),
@@ -3387,7 +3387,7 @@ const styles = StyleSheet.create({
   dailyAiCancelButton: {
     paddingHorizontal: 10,
     paddingVertical: 7,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     backgroundColor: AppTheme.elevated,
   },
   dailyAiCancelText: {
@@ -3402,8 +3402,8 @@ const styles = StyleSheet.create({
   },
   dailyFastModalContent: {
     backgroundColor: AppTheme.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: AppTheme.radius.sheet,
+    borderTopRightRadius: AppTheme.radius.sheet,
     maxHeight: '90%',
     minHeight: '68%',
     paddingBottom: 20,
@@ -3440,7 +3440,7 @@ const styles = StyleSheet.create({
     color: AppTheme.text,
     borderColor: AppTheme.border,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     padding: 12,
     fontSize: 16,
   },
@@ -3448,7 +3448,7 @@ const styles = StyleSheet.create({
   input: {
     backgroundColor: AppTheme.card,
     color: AppTheme.text,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     padding: 14,
     fontSize: 17,
     minHeight: 48,
@@ -3459,7 +3459,7 @@ const styles = StyleSheet.create({
   gateChip: {
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 999,
+    borderRadius: AppTheme.radius.pill,
     backgroundColor: AppTheme.card,
     borderWidth: 1,
     borderColor: AppTheme.border,
@@ -3468,12 +3468,12 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.accentStrong,
     borderColor: AppTheme.accentStrong,
   },
-  gateChipText: { color: AppTheme.textSecondary, fontSize: 14, fontWeight: '600' },
+  gateChipText: { color: AppTheme.textSecondary, fontSize: 15, fontWeight: '600' },
   gateChipTextActive: { color: AppTheme.white },
 
-  dateSelectorContainer: { backgroundColor: AppTheme.card, borderRadius: 12, paddingVertical: 12, paddingBottom: 4 },
+  dateSelectorContainer: { backgroundColor: AppTheme.card, borderRadius: AppTheme.radius.lg, paddingVertical: 12, paddingBottom: 4 },
   dateHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, marginBottom: 4 },
-  dateRangeLabel: { fontSize: 14, fontWeight: '600', color: AppTheme.textSecondary },
+  dateRangeLabel: { fontSize: 15, fontWeight: '600', color: AppTheme.textSecondary },
   calendarButtonText: { fontSize: 20, padding: 4 },
   weekPage: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', paddingHorizontal: 4 },
   dateItem: { alignItems: 'center', width: 44 },
@@ -3482,18 +3482,18 @@ const styles = StyleSheet.create({
   dayCircleSelected: { backgroundColor: AppTheme.accentStrong },
   dayNumberText: { fontSize: 15, fontWeight: '600', color: AppTheme.textSecondary },
   dayNumberTextSelected: { color: AppTheme.white },
-  fullDateDisplay: { fontSize: 14, fontWeight: '500', color: AppTheme.textSecondary, paddingHorizontal: 14, marginTop: 8, paddingBottom: 4 },
+  fullDateDisplay: { fontSize: 15, fontWeight: '500', color: AppTheme.textSecondary, paddingHorizontal: 14, marginTop: 8, paddingBottom: 4 },
 
   monthNavRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  monthTitle: { fontSize: 18, fontWeight: '700', color: AppTheme.text },
+  monthTitle: { fontSize: 17, fontWeight: '700', color: AppTheme.text },
   monthNavButton: { fontSize: 28, color: AppTheme.accentSoft, paddingHorizontal: 16 },
   weekdayHeaderRow: { flexDirection: 'row', marginBottom: 8 },
   weekdayHeaderText: { flex: 1, textAlign: 'center', color: AppTheme.textMuted, fontSize: 12, fontWeight: '600' },
   calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
-  calendarDay: { width: '14.28%', aspectRatio: 1, justifyContent: 'center', alignItems: 'center', borderRadius: 8 },
+  calendarDay: { width: '14.28%', aspectRatio: 1, justifyContent: 'center', alignItems: 'center', borderRadius: AppTheme.radius.sm },
   calendarDaySelected: { backgroundColor: AppTheme.accentStrong },
   calendarDayText: { color: AppTheme.text, fontSize: 15, fontWeight: '500' },
-  modalCloseButton: { backgroundColor: AppTheme.accentStrong, paddingVertical: 14, borderRadius: 12, alignItems: 'center', marginTop: 8 },
+  modalCloseButton: { backgroundColor: AppTheme.accentStrong, paddingVertical: 14, borderRadius: AppTheme.radius.lg, alignItems: 'center', marginTop: 8 },
   modalCloseButtonText: { color: 'white', fontSize: 16, fontWeight: '700' },
 
   generateButton: {
@@ -3503,10 +3503,10 @@ const styles = StyleSheet.create({
     gap: 8,
     ...AppStyles.primaryButton,
     borderWidth: 1,
-    paddingVertical: 15,
-    borderRadius: 12,
+    minHeight: AppTheme.control.buttonHeight,
+    borderRadius: AppTheme.radius.lg,
     marginTop: 28,
   },
-  generateButtonText: { ...AppStyles.primaryButtonText, fontSize: 16, fontWeight: '700' },
+  generateButtonText: { ...AppStyles.primaryButtonText, fontSize: 17, fontWeight: '700' },
   hintText: { color: AppTheme.textMuted, fontSize: 12, marginTop: 10, lineHeight: 18 },
 });

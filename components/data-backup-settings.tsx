@@ -78,7 +78,7 @@ export function useBackupReminder() {
 }
 
 /** Settings rows: export all data to one backup file, or restore from one. */
-export function DataBackupSettings() {
+export function DataBackupSettings({ showTitle = true }: { showTitle?: boolean } = {}) {
   const [restoring, setRestoring] = useState(false);
   const [restoreProgress, setRestoreProgress] = useState<BackupProgress | null>(null);
   const exporter = useBackupExport();
@@ -134,7 +134,7 @@ export function DataBackupSettings() {
 
   return (
     <View style={styles.wrap}>
-      <Text style={styles.sectionTitle}>資料備份</Text>
+      {showTitle && <Text style={styles.sectionTitle}>資料備份</Text>}
       <View style={styles.card}>
         <Text style={styles.description}>
           所有資料只存在這支手機。換手機、重新安裝或刪除 App 前，請先匯出備份檔，存到「檔案」、iCloud 雲碟或電腦。
@@ -193,7 +193,7 @@ const styles = StyleSheet.create({
   wrap: { marginTop: 4 },
   sectionTitle: { ...AppStyles.sectionTitle, marginBottom: 8, marginLeft: 4 },
   card: {
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border,
@@ -201,7 +201,7 @@ const styles = StyleSheet.create({
     padding: 13,
     gap: 8,
   },
-  description: { color: AppTheme.text, fontSize: 14, lineHeight: 21 },
+  description: { color: AppTheme.text, fontSize: 15, lineHeight: 23 },
   hint: { color: AppTheme.textMuted, fontSize: 12, lineHeight: 18 },
   buttons: { gap: 8, marginTop: 4 },
   lastBackup: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 },

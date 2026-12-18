@@ -9,7 +9,7 @@ import { shouldShowOnboarding } from '@/lib/onboarding';
 import { IosNavBar, IosNavIconButton, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppFeatureCard } from '@/components/ui/app-feature-card';
 import { AppStyles } from '@/constants/app-styles';
-import { AppTheme, OUTDOOR_MODE } from '@/constants/app-theme';
+import { AppTheme } from '@/constants/app-theme';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -577,7 +577,7 @@ ${JSON.stringify(inputToUse)}
       keyboardVerticalOffset={0}
     >
       <IosNavBar
-        title="工地管理系統"
+        title="工地管理"
         subtitle={todayStr}
         mode="standard"
         showHome={false}
@@ -640,8 +640,8 @@ ${JSON.stringify(inputToUse)}
           {/* 可多行：打長句時會往下長高（最多約 5 行），按鍵盤的「傳送」直接送出 */}
           <EntryGrowingTextInput
             style={styles.aiInput}
-            // 戶外模式字比較大，提示改短一點才放得下一行
-            placeholder={OUTDOOR_MODE ? '問 AI 或按麥克風...' : '告訴 AI 或按麥克風錄音...'}
+            // 提示要短，iPhone SE 這種窄螢幕和戶外模式的大字也放得下一行
+            placeholder="問 AI 或按麥克風…"
             placeholderTextColor={AppTheme.textMuted}
             value={aiInput}
             onChangeText={setAiInput}
@@ -726,7 +726,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: AppTheme.bg,
-    borderRadius: 24,
+    borderRadius: AppTheme.radius.sheet,
     paddingHorizontal: 12,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border,

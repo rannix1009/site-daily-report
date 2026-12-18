@@ -73,7 +73,7 @@ const styles = StyleSheet.create({
   disabled: { color: AppTheme.textDim },
   input: {
     marginHorizontal: 12, marginBottom: 8, height: 64, paddingHorizontal: 10, paddingVertical: 8, textAlignVertical: 'top',
-    borderRadius: 10, borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.bg, color: AppTheme.text, fontSize: 16,
+    borderRadius: AppTheme.radius.md, borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.bg, color: AppTheme.text, fontSize: 16,
   },
   panel: { flex: 1, minHeight: 0 },
 });

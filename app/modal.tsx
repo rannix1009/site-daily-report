@@ -1,7 +1,8 @@
 import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 import { Ionicons } from '@expo/vector-icons';
-import { Stack, useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import Constants from 'expo-constants';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Keyboard,
@@ -20,8 +21,7 @@ import { useGlobalContext } from '@/context/GlobalContext';
 import { useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
-import { AppButton } from '@/components/ui/app-button';
-import { AI_CHAT_MODEL_LABEL } from '@/constants/ai-model';
+import { readOutdoorMode } from '@/constants/display-mode';
 import { AiPrivacySettings } from '@/components/ai-privacy-settings';
 import { DataBackupSettings } from '@/components/data-backup-settings';
 import { CrashReportSettings } from '@/components/crash-report-settings';
@@ -31,6 +31,50 @@ import { WeatherAlertSettingsSection } from '@/components/weather-alert-settings
 type VocabularyItem = {
   id: string;
   text: string;
+};
+
+/** 設定分成幾個小頁面（像 iPhone 的「設定」）；每一項改了就自動儲存，不用再按儲存 */
+type SectionId = 'display' | 'weather' | 'vocabulary' | 'backup' | 'privacy' | 'crash';
+
+type SectionRow = {
+  id: SectionId | 'welcome';
+  title: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  subtitle: (vocabularyCount: number) => string;
+};
+
+const SECTION_GROUPS: { title: string; rows: SectionRow[] }[] = [
+  {
+    title: '一般',
+    rows: [
+      { id: 'display', title: '顯示方式', icon: 'sunny-outline', subtitle: () => (readOutdoorMode() ? '戶外模式：開' : '戶外模式：關') },
+      { id: 'welcome', title: '新手引導', icon: 'compass-outline', subtitle: () => '重新設定工程類別、專案名稱和棟別' },
+    ],
+  },
+  {
+    title: '工地',
+    rows: [
+      { id: 'weather', title: '施工天氣提醒', icon: 'rainy-outline', subtitle: () => '強風、大雨、高溫時提醒' },
+      { id: 'vocabulary', title: 'AI 常用詞', icon: 'text-outline', subtitle: count => (count ? `已設定 ${count} 個專有名詞` : '讓 AI 認得工地的專有名詞') },
+    ],
+  },
+  {
+    title: '資料',
+    rows: [
+      { id: 'backup', title: '資料備份', icon: 'cloud-upload-outline', subtitle: () => '匯出備份檔、從備份檔還原' },
+      { id: 'privacy', title: '資料與隱私', icon: 'shield-checkmark-outline', subtitle: () => 'AI 使用說明、隱私權政策' },
+      { id: 'crash', title: '錯誤回報', icon: 'bug-outline', subtitle: () => 'App 出錯時的紀錄' },
+    ],
+  },
+];
+
+const SECTION_TITLES: Record<SectionId, string> = {
+  display: '顯示方式',
+  weather: '施工天氣提醒',
+  vocabulary: 'AI 常用詞',
+  backup: '資料備份',
+  privacy: '資料與隱私',
+  crash: '錯誤回報',
 };
 
 const splitVocabulary = (value: string): VocabularyItem[] => {
@@ -45,26 +89,146 @@ const splitVocabulary = (value: string): VocabularyItem[] => {
   }));
 };
 
+const joinVocabulary = (items: VocabularyItem[], pending = '') => Array.from(new Set([
+  ...items.map((item) => item.text.trim()),
+  pending.trim(),
+].filter(Boolean))).join('\n');
+
 export default function SettingsModal() {
   const { settingsStatus } = useGlobalContext();
-  if (settingsStatus === 'ready') return <SettingsForm />;
+  if (settingsStatus === 'ready') return <SettingsScreen />;
   return <View style={styles.container}>
-    <Text style={styles.description}>
+    <Text style={styles.loading}>
       {settingsStatus === 'loading' ? '正在讀取設定…' : '讀取設定失敗，請重新開啟 App 再試一次。'}
     </Text>
   </View>;
 }
 
-function SettingsForm() {
+function HeaderTextButton({ label, onPress, back }: { label: string; onPress: () => void; back?: boolean }) {
+  return (
+    <Pressable
+      accessibilityLabel={back ? `返回${label}` : label}
+      accessibilityRole="button"
+      hitSlop={8}
+      onPress={onPress}
+      style={styles.headerButton}
+    >
+      {back && <Ionicons name="chevron-back" size={22} color={AppTheme.accent} />}
+      <Text style={styles.headerAction}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function SettingsScreen() {
   const router = useRouter();
-  const { userVocabulary, setUserVocabulary } = useGlobalContext();
+  const { userVocabulary } = useGlobalContext();
   const bottomInset = useIosBottomInset(16);
   const formPadding = useInputBottomPadding(bottomInset);
+  // 其他頁可以直接打開某一個小頁面，例如首頁天氣卡的「提醒設定」→ /modal?section=weather
+  const params = useLocalSearchParams<{ section?: string }>();
+  const [section, setSection] = useState<SectionId | null>(() =>
+    params.section && params.section in SECTION_TITLES ? params.section as SectionId : null);
+  const vocabularyCount = splitVocabulary(userVocabulary).length;
+  const version = Constants.expoConfig?.version;
+
+  const close = () => {
+    Keyboard.dismiss();
+    router.back();
+  };
+  const openRow = (id: SectionRow['id']) => {
+    if (id === 'welcome') router.push('/welcome');
+    else setSection(id);
+  };
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <Stack.Screen
+        options={{
+          title: section ? SECTION_TITLES[section] : '設定',
+          headerLeft: () => (section
+            ? <HeaderTextButton label="設定" back onPress={() => { Keyboard.dismiss(); setSection(null); }} />
+            : <HeaderTextButton label="完成" onPress={close} />),
+        }}
+      />
+      <ScrollView
+        key={section ?? 'list'}
+        style={styles.content}
+        contentContainerStyle={[styles.contentContainer, { paddingBottom: formPadding }]}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+        contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator
+      >
+        {section === null && (
+          <>
+            {SECTION_GROUPS.map((group) => (
+              <View key={group.title} style={styles.group}>
+                <Text style={styles.groupTitle}>{group.title}</Text>
+                <View style={styles.groupCard}>
+                  {group.rows.map((row, index) => (
+                    <TouchableOpacity
+                      key={row.id}
+                      style={[styles.row, index > 0 && styles.rowDivider]}
+                      onPress={() => openRow(row.id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${row.title}，${row.subtitle(vocabularyCount)}`}
+                    >
+                      <View style={styles.rowIcon}>
+                        <Ionicons name={row.icon} size={20} color={AppTheme.accent} />
+                      </View>
+                      <View style={styles.rowTexts}>
+                        <Text style={styles.rowTitle}>{row.title}</Text>
+                        <Text style={styles.rowSubtitle} numberOfLines={1}>{row.subtitle(vocabularyCount)}</Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={18} color={AppTheme.textMuted} />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            ))}
+            <Text style={styles.footer}>每一項改了就會自動儲存{version ? `　·　版本 ${version}` : ''}</Text>
+          </>
+        )}
+        {section === 'display' && <DisplayModeSettings showTitle={false} />}
+        {section === 'weather' && <WeatherAlertSettingsSection showTitle={false} />}
+        {section === 'vocabulary' && <VocabularySettings />}
+        {section === 'backup' && <DataBackupSettings showTitle={false} />}
+        {section === 'privacy' && <AiPrivacySettings showTitle={false} onOpenPolicy={() => router.push('/privacy')} />}
+        {section === 'crash' && <CrashReportSettings showTitle={false} />}
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+/** AI 常用詞（專有名詞）：新增、修改、刪除都會自動儲存 */
+function VocabularySettings() {
+  const { userVocabulary, setUserVocabulary } = useGlobalContext();
   const [vocabularyItems, setVocabularyItems] = useState<VocabularyItem[]>(() =>
     splitVocabulary(userVocabulary),
   );
   const [newVocabulary, setNewVocabulary] = useState('');
-  const [isVocabularyExpanded, setIsVocabularyExpanded] = useState(true);
+
+  // 打字時等半秒再存；離開這一頁時把還沒存的（包括輸入框裡還沒按新增的字）一起存起來
+  const latest = useRef({ items: vocabularyItems, pending: newVocabulary, saved: userVocabulary, save: setUserVocabulary });
+  latest.current = { ...latest.current, items: vocabularyItems, pending: newVocabulary, save: setUserVocabulary };
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const next = joinVocabulary(vocabularyItems);
+      if (next !== latest.current.saved) {
+        latest.current.saved = next;
+        latest.current.save(next);
+      }
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [vocabularyItems]);
+  useEffect(() => () => {
+    const { items, pending, saved, save } = latest.current;
+    const next = joinVocabulary(items, pending);
+    if (next !== saved) save(next);
+  }, []);
 
   const addVocabulary = () => {
     const text = newVocabulary.trim();
@@ -74,7 +238,7 @@ function SettingsForm() {
       (item) => item.text.toLocaleLowerCase() === text.toLocaleLowerCase(),
     );
     if (alreadyExists) {
-      Alert.alert('提示詞已存在', `「${text}」已經在專有名詞清單中。`);
+      Alert.alert('已經有這個詞', `「${text}」已經在清單裡了。`);
       return;
     }
 
@@ -98,186 +262,68 @@ function SettingsForm() {
     setVocabularyItems((items) => items.filter((item) => item.id !== id));
   };
 
-  const handleSave = () => {
-    const pendingText = newVocabulary.trim();
-    const allTerms = [
-      ...vocabularyItems.map((item) => item.text.trim()),
-      ...(pendingText ? [pendingText] : []),
-    ].filter(Boolean);
-    const uniqueTerms = Array.from(new Set(allTerms));
-
-    setUserVocabulary(uniqueTerms.join('\n'));
-    Keyboard.dismiss();
-    router.back();
-  };
-
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <Stack.Screen
-        options={{
-          title: '設定',
-          headerLeft: () => (
-            <Pressable
-              accessibilityLabel="關閉設定"
-              accessibilityRole="button"
-              hitSlop={8}
-              onPress={() => router.back()}
-            >
-              <Text style={styles.headerAction}>取消</Text>
-            </Pressable>
-          ),
-        }}
-      />
-          <ScrollView
-            style={styles.content}
-            contentContainerStyle={[styles.contentContainer, { paddingBottom: formPadding }]}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="interactive"
-            contentInsetAdjustmentBehavior="automatic"
-            showsVerticalScrollIndicator
-          >
-            <DisplayModeSettings />
+    <View>
+      <Text style={styles.description}>
+        每組輸入一個專有名詞，例如材料編號、廠商或地名。語音和文字的 AI 分析都會參照這份清單，比較不會聽錯、寫錯。
+      </Text>
 
-            <TouchableOpacity
-              style={styles.welcomeRow}
-              onPress={() => router.push('/welcome')}
-              accessibilityRole="button"
-            >
-              <Ionicons name="compass-outline" size={20} color={AppTheme.accent} />
-              <Text style={styles.welcomeText}>重新設定工程類別、專案名稱和棟別（新手引導）</Text>
-              <Ionicons name="chevron-forward" size={18} color={AppTheme.textMuted} />
-            </TouchableOpacity>
+      <View style={styles.addVocabularyRow}>
+        <TextInput
+          style={styles.addVocabularyInput}
+          placeholder="例如：TC1-S16-42"
+          placeholderTextColor={AppTheme.textDim}
+          value={newVocabulary}
+          onChangeText={setNewVocabulary}
+          returnKeyType="done"
+          onSubmitEditing={addVocabulary}
+          maxLength={120}
+          accessibilityLabel="新的專有名詞"
+        />
+        <TouchableOpacity
+          style={[
+            styles.addVocabularyButton,
+            !newVocabulary.trim() && styles.addVocabularyButtonDisabled,
+          ]}
+          onPress={addVocabulary}
+          disabled={!newVocabulary.trim()}
+          accessibilityLabel="新增專有名詞"
+        >
+          <Ionicons name="add" size={22} color={AppTheme.accent} />
+          <Text style={styles.addVocabularyButtonText}>新增</Text>
+        </TouchableOpacity>
+      </View>
 
-            <View style={styles.divider} />
-
-            <WeatherAlertSettingsSection />
-
-            <View style={styles.divider} />
-
-            <TouchableOpacity
-              style={styles.sectionToggle}
-              onPress={() => {
-                Keyboard.dismiss();
-                setIsVocabularyExpanded((expanded) => !expanded);
-              }}
-              accessibilityRole="button"
-              accessibilityState={{ expanded: isVocabularyExpanded }}
-              accessibilityLabel={isVocabularyExpanded ? '收合專有名詞設定' : '展開專有名詞設定'}
-            >
-              <View style={styles.sectionToggleText}>
-                <Text style={styles.sectionToggleTitle}>專有名詞設定</Text>
-                <Text style={styles.sectionToggleSubtitle}>
-                  {isVocabularyExpanded ? '點擊收合清單' : `已設定 ${vocabularyItems.length} 組，點擊展開編輯`}
-                </Text>
-              </View>
-              <View style={styles.sectionToggleActions}>
-                <View style={styles.countBadge}>
-                  <Text style={styles.countBadgeText}>{vocabularyItems.length} 組</Text>
-                </View>
-                <View style={styles.chevronButton}>
-                  <Ionicons
-                    name={isVocabularyExpanded ? 'chevron-up' : 'chevron-down'}
-                    size={18}
-                    color={AppTheme.textSecondary}
-                  />
-                </View>
-              </View>
-            </TouchableOpacity>
-
-            {isVocabularyExpanded && (
-              <View style={styles.vocabularyExpandedContent}>
-                <Text style={styles.description}>
-                  每組輸入一個專有名詞或提示詞。語音與文字的 AI 分析都會參照這份清單。
-                </Text>
-
-                <View style={styles.addVocabularyRow}>
-                  <TextInput
-                    style={styles.addVocabularyInput}
-                    placeholder="例如：TC1-S16-42"
-                    placeholderTextColor={AppTheme.textDim}
-                    value={newVocabulary}
-                    onChangeText={setNewVocabulary}
-                    returnKeyType="done"
-                    onSubmitEditing={addVocabulary}
-                    maxLength={120}
-                  />
-                  <TouchableOpacity
-                    style={[
-                      styles.addVocabularyButton,
-                      !newVocabulary.trim() && styles.addVocabularyButtonDisabled,
-                    ]}
-                    onPress={addVocabulary}
-                    disabled={!newVocabulary.trim()}
-                    accessibilityLabel="新增專有名詞"
-                  >
-                    <Ionicons name="add" size={22} color={AppTheme.accent} />
-                    <Text style={styles.addVocabularyButtonText}>新增</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {vocabularyItems.length === 0 ? (
-                  <View style={styles.emptyVocabulary}>
-                    <Ionicons name="text-outline" size={24} color={AppTheme.textMuted} />
-                    <Text style={styles.emptyVocabularyText}>尚未新增提示詞</Text>
-                  </View>
-                ) : (
-                  <View style={styles.vocabularyList}>
-                    {vocabularyItems.map((item, index) => (
-                      <View key={item.id} style={styles.vocabularyCard}>
-                        <TextInput
-                          style={styles.vocabularyCardInput}
-                          value={item.text}
-                          onChangeText={(text) => updateVocabulary(item.id, text)}
-                          maxLength={120}
-                          accessibilityLabel={`第 ${index + 1} 組提示詞`}
-                        />
-                        <TouchableOpacity
-                          style={styles.deleteVocabularyButton}
-                          onPress={() => deleteVocabulary(item.id)}
-                          accessibilityLabel={`刪除第 ${index + 1} 組提示詞`}
-                        >
-                          <Ionicons name="trash-outline" size={19} color={AppTheme.danger} />
-                        </TouchableOpacity>
-                      </View>
-                    ))}
-                  </View>
-                )}
-
-                <Text style={styles.hint}>
-                  可直接修改每一組內容，按下「儲存設定」後會套用到所有 AI 功能。
-                </Text>
-              </View>
-            )}
-
-            <View style={styles.divider} />
-
-            <DataBackupSettings />
-
-            <View style={styles.divider} />
-
-            <AiPrivacySettings onOpenPolicy={() => router.push('/privacy')} />
-
-            <View style={styles.divider} />
-
-            <CrashReportSettings />
-
-            <View style={styles.divider} />
-
-            <Text style={styles.description}>AI 模型：<Text style={styles.modelName}>{AI_CHAT_MODEL_LABEL}</Text></Text>
-
-            <View style={styles.saveButtonWrap}>
-              <AppButton
-                title="儲存設定"
-                onPress={handleSave}
-                fullWidth
-                icon={<Ionicons name="checkmark" size={20} color={AppTheme.textOnPrimary} />}
+      {vocabularyItems.length === 0 ? (
+        <View style={styles.emptyVocabulary}>
+          <Ionicons name="text-outline" size={24} color={AppTheme.textMuted} />
+          <Text style={styles.emptyVocabularyText}>還沒有專有名詞，在上面輸入後按「新增」</Text>
+        </View>
+      ) : (
+        <View style={styles.vocabularyList}>
+          {vocabularyItems.map((item, index) => (
+            <View key={item.id} style={styles.vocabularyCard}>
+              <TextInput
+                style={styles.vocabularyCardInput}
+                value={item.text}
+                onChangeText={(text) => updateVocabulary(item.id, text)}
+                maxLength={120}
+                accessibilityLabel={`第 ${index + 1} 組專有名詞`}
               />
+              <TouchableOpacity
+                style={styles.deleteVocabularyButton}
+                onPress={() => deleteVocabulary(item.id)}
+                accessibilityLabel={`刪除第 ${index + 1} 組專有名詞`}
+              >
+                <Ionicons name="trash-outline" size={19} color={AppTheme.danger} />
+              </TouchableOpacity>
             </View>
-          </ScrollView>
-    </KeyboardAvoidingView>
+          ))}
+        </View>
+      )}
+
+      <Text style={styles.hint}>可以直接修改每一組，改了就會自動儲存。</Text>
+    </View>
   );
 }
 
@@ -286,101 +332,83 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: AppTheme.bg,
   },
-  inner: {
-    flex: 1,
+  loading: {
+    ...AppTheme.typography.subheadline,
+    color: AppTheme.textSecondary,
+    padding: AppTheme.spacing.md,
+  },
+  headerButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: AppTheme.control.minimumHitSize,
+    paddingHorizontal: Platform.OS === 'web' ? AppTheme.spacing.md : 0,
   },
   headerAction: {
     ...AppTheme.typography.body,
     color: AppTheme.accent,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 24,
-    paddingBottom: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: AppTheme.border,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: AppTheme.text,
-  },
-  closeBtn: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 22,
-    backgroundColor: AppTheme.card,
-  },
   content: {
     flex: 1,
   },
   contentContainer: {
-    paddingHorizontal: 16,
+    paddingHorizontal: AppTheme.layout.screenPadding,
     paddingTop: 18,
   },
-  sectionToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 64,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-    borderRadius: 12,
+  group: {
+    marginBottom: AppTheme.spacing.xl,
+  },
+  groupTitle: {
+    ...AppStyles.sectionTitle,
+    marginBottom: AppTheme.spacing.xs,
+    marginLeft: 4,
+  },
+  groupCard: {
+    borderRadius: AppTheme.radius.lg,
     backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border,
     borderCurve: 'continuous',
+    overflow: 'hidden',
   },
-  sectionToggleText: {
-    flex: 1,
-    paddingRight: 10,
-  },
-  sectionToggleTitle: AppStyles.cardTitle,
-  sectionToggleSubtitle: {
-    color: AppTheme.textMuted,
-    fontSize: 12,
-    lineHeight: 17,
-    paddingTop: 3,
-  },
-  sectionToggleActions: {
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: AppTheme.spacing.sm,
+    minHeight: 60,
+    paddingHorizontal: AppTheme.spacing.sm,
+    paddingVertical: 10,
   },
-  chevronButton: {
-    width: 32,
-    height: 32,
+  rowDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: AppTheme.border,
+  },
+  rowIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: AppTheme.radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 16,
-    backgroundColor: AppTheme.bg,
+    backgroundColor: AppTheme.accentMuted,
   },
-  vocabularyExpandedContent: {
-    paddingTop: 12,
+  rowTexts: {
+    flex: 1,
+    gap: 2,
   },
-  countBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: AppTheme.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: AppTheme.border,
+  rowTitle: {
+    ...AppStyles.cardTitle,
   },
-  countBadgeText: {
-    color: AppTheme.textSecondary,
-    fontSize: 12,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
+  rowSubtitle: {
+    ...AppTheme.typography.footnote,
+    color: AppTheme.textMuted,
+  },
+  footer: {
+    ...AppTheme.typography.footnote,
+    color: AppTheme.textDim,
+    textAlign: 'center',
   },
   description: {
-    fontSize: 14,
+    ...AppTheme.typography.subheadline,
     color: AppTheme.textSecondary,
-    lineHeight: 21,
     marginBottom: 14,
   },
   addVocabularyRow: {
@@ -391,9 +419,9 @@ const styles = StyleSheet.create({
   },
   addVocabularyInput: {
     flex: 1,
-    minHeight: 48,
+    minHeight: AppTheme.control.fieldHeight,
     backgroundColor: AppTheme.card,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderWidth: 1,
     borderColor: AppTheme.border,
     paddingHorizontal: 13,
@@ -402,9 +430,9 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   addVocabularyButton: {
-    minHeight: 48,
+    minHeight: AppTheme.control.fieldHeight,
     paddingHorizontal: 13,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -417,15 +445,16 @@ const styles = StyleSheet.create({
   },
   addVocabularyButtonText: {
     ...AppStyles.secondaryButtonText,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
   },
   emptyVocabulary: {
     minHeight: 88,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
+    paddingHorizontal: AppTheme.spacing.md,
     backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border,
@@ -435,6 +464,7 @@ const styles = StyleSheet.create({
     color: AppTheme.textMuted,
     fontSize: 13,
     fontWeight: '600',
+    textAlign: 'center',
   },
   vocabularyList: {
     flexDirection: 'row',
@@ -448,7 +478,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 2,
     paddingLeft: 8,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border,
@@ -460,7 +490,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
     paddingVertical: 4,
     color: AppTheme.text,
-    fontSize: 14,
+    fontSize: 15,
     lineHeight: 20,
   },
   deleteVocabularyButton: {
@@ -475,17 +505,4 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     marginTop: 10,
   },
-  welcomeRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: AppTheme.control.minimumHitSize,
-    marginTop: 10, paddingHorizontal: 13, paddingVertical: 10, borderRadius: 12,
-    backgroundColor: AppTheme.card, borderWidth: StyleSheet.hairlineWidth, borderColor: AppTheme.border,
-  },
-  welcomeText: { flex: 1, color: AppTheme.text, fontSize: 14, lineHeight: 20 },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: AppTheme.border,
-    marginVertical: 22,
-  },
-  modelName: { color: AppTheme.text, fontWeight: '700' },
-  saveButtonWrap: { marginTop: AppTheme.spacing.xl },
 });

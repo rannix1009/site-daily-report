@@ -13,7 +13,7 @@ import {
 type LimitKey = keyof typeof WEATHER_ALERT_LIMITS;
 
 /** 設定頁：施工天氣提醒（門檻和通知） */
-export function WeatherAlertSettingsSection() {
+export function WeatherAlertSettingsSection({ showTitle = true }: { showTitle?: boolean } = {}) {
   const [settings, setSettings] = useState<WeatherAlertSettings | null>(null);
   useEffect(() => {
     let active = true;
@@ -56,7 +56,7 @@ export function WeatherAlertSettingsSection() {
 
   return (
     <View>
-      <Text style={styles.sectionTitle}>施工天氣提醒</Text>
+      {showTitle && <Text style={styles.sectionTitle}>施工天氣提醒</Text>}
       <View style={styles.card}>
         <View style={styles.switchRow}>
           <View style={styles.texts}>
@@ -88,21 +88,21 @@ export function WeatherAlertSettingsSection() {
 const styles = StyleSheet.create({
   sectionTitle: { ...AppStyles.sectionTitle, marginBottom: 8, marginLeft: 4 },
   card: {
-    borderRadius: 12, backgroundColor: AppTheme.card, borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: AppTheme.radius.lg, backgroundColor: AppTheme.card, borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border, borderCurve: 'continuous', padding: 13, gap: 10,
   },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   texts: { flex: 1, gap: 3 },
   label: { color: AppTheme.text, fontSize: 15, fontWeight: '600' },
   hint: { color: AppTheme.textMuted, fontSize: 12, lineHeight: 18 },
-  subTitle: { color: AppTheme.text, fontSize: 14, fontWeight: '700', marginTop: 4 },
+  subTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '700', marginTop: 4 },
   stepRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  stepLabel: { flex: 1, color: AppTheme.textSecondary, fontSize: 14 },
+  stepLabel: { flex: 1, color: AppTheme.textSecondary, fontSize: 15 },
   stepButton: {
-    width: 38, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center',
+    width: 38, height: 38, borderRadius: AppTheme.radius.md, alignItems: 'center', justifyContent: 'center',
     backgroundColor: AppTheme.inset, borderWidth: 1, borderColor: AppTheme.border,
   },
   stepValue: { minWidth: 72, textAlign: 'center', color: AppTheme.text, fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
   disabled: { opacity: 0.4 },
-  link: { color: AppTheme.accent, fontSize: 14, fontWeight: '600', paddingVertical: 4 },
+  link: { color: AppTheme.accent, fontSize: 15, fontWeight: '600', paddingVertical: 4 },
 });

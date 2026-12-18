@@ -118,7 +118,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.border,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     ...siteOptionBorder,
   },
   stepBtnText: { color: AppTheme.text, fontSize: 12, fontWeight: '700' },
@@ -127,7 +127,7 @@ const styles = StyleSheet.create({
   chip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     backgroundColor: AppTheme.card,
     ...siteOptionBorder,
   },

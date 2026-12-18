@@ -20,6 +20,6 @@ export function ListBulkActions(props: Props) {
 }
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', flexShrink: 1, justifyContent: 'flex-end', flexWrap: 'wrap', gap: 4 },
-  button: { flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 36, paddingHorizontal: 6, borderRadius: 10, backgroundColor: AppTheme.elevated },
+  button: { flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 36, paddingHorizontal: 6, borderRadius: AppTheme.radius.md, backgroundColor: AppTheme.elevated },
   text: { color: AppTheme.textSecondary, fontSize: 13, fontWeight: '600' }, muted: { opacity: 0.48 },
 });

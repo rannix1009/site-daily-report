@@ -170,7 +170,7 @@ export default function SummaryReportScreen() {
   return <IosScreen>
     <IosNavBar title="AI 週報／月報" />
     <AppKeyboardAwareScrollView bottomOffset={22} style={styles.scroll}
-      contentContainerStyle={[styles.content, { paddingBottom: bottom }]}>
+      contentContainerStyle={[styles.content, { paddingBottom: c.spacing.xl }]}>
       <AppCard style={styles.card}>
         <Text accessibilityRole="header" style={styles.heading}>要整理哪一段時間？</Text>
         <View style={styles.periods} accessibilityRole="radiogroup">
@@ -190,9 +190,6 @@ export default function SummaryReportScreen() {
           <Count icon="checkbox-outline" label="待辦" value={counts?.todos} />
         </View>
         <Text style={styles.hint}>AI 會讀取這段期間的正式日報、語音備忘錄和待辦，整理成可以直接貼到 LINE 的{range.kind}。草稿不會列入。</Text>
-        <AppButton title={generating ? '整理中…' : '產生' + range.kind} loading={generating} onPress={() => { void generate(); }}
-          icon={<Ionicons name="sparkles-outline" size={18} color={c.textOnPrimary} />} fullWidth />
-        {generating && <AppButton title="停止" variant="secondary" onPress={() => abortRef.current?.abort()} fullWidth />}
         {!!status && <Text accessibilityLiveRegion="polite" style={styles.status}>{status}</Text>}
       </AppCard>
 
@@ -222,6 +219,16 @@ export default function SummaryReportScreen() {
         </View>)}
       </AppCard>}
     </AppKeyboardAwareScrollView>
+    {/* 主要按鈕和其他頁一樣：固定在最下面、整排寬 */}
+    <View style={[styles.footer, { paddingBottom: bottom }]}>
+      {generating && <View style={styles.action}>
+        <AppButton title="停止" variant="secondary" onPress={() => abortRef.current?.abort()} fullWidth />
+      </View>}
+      <View style={styles.footerMain}>
+        <AppButton title={generating ? '整理中…' : '產生' + range.kind} loading={generating} onPress={() => { void generate(); }}
+          icon={<Ionicons name="sparkles-outline" size={18} color={c.textOnPrimary} />} fullWidth />
+      </View>
+    </View>
   </IosScreen>;
 }
 
@@ -237,6 +244,11 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   content: { padding: c.spacing.md, gap: c.spacing.md, maxWidth: 760, width: '100%', alignSelf: 'center' },
   card: { gap: c.spacing.sm },
+  footer: {
+    flexDirection: 'row', gap: c.spacing.xs, paddingHorizontal: c.spacing.md, paddingTop: c.spacing.xs,
+    backgroundColor: c.bg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border,
+  },
+  footerMain: { flex: 2 },
   heading: { ...c.typography.headline, color: c.text },
   periods: { flexDirection: 'row', gap: c.spacing.xs },
   period: {

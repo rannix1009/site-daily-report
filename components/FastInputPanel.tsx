@@ -1,6 +1,7 @@
 import { SitePresetItemChoices } from '@/components/site/SitePresetItemFields';
 import { siteOptionBorder, siteOptionControl } from '@/components/site/siteOptionBorders';
 import { notify, useSitePresetEditing } from '@/components/site/useSitePresetEditing';
+import { PresetEditBar } from '@/components/site/PresetEditBar';
 import { PERCENT_DEFAULT, PercentControl, percentText } from '@/components/site/PercentControl';
 /**
  * 快速輸入：與【相機回報】共用月曆、工地詞庫（全站共用的項目與選項）
@@ -144,7 +145,7 @@ export type FastInputPanelProps = {
   defaultFloor?: string;
   rememberLastFloor?: boolean;
   currentText?: string;
-  /** 快速輸入頁：在畫面上直接排序、加入選項、刪除項目 */
+  /** 快速輸入頁：按「編輯項目」後可在畫面上直接排序、加入選項、隱藏、刪除項目 */
   editable?: boolean;
   /** 日期的連接符號，預設「.」（115.12.17） */
   dateSeparator?: string;
@@ -208,11 +209,19 @@ export function FastInputPanel({
   const projectPresets = useMemo(() => getProjectItemsAll(siteCategories), [siteCategories]);
   const buildingPresets = useMemo(() => getBuildingItemsAll(siteCategories), [siteCategories]);
   /** MJ- / PMJ- 埋件編號不在快速輸入顯示（相機回報仍保留） */
-  const shownCategories = useMemo(
+  const allCategories = useMemo(
     () => sortCategories(siteCategories).filter((c) => !isEmbedTypeCategory(c)), [siteCategories]);
+  // 和相機回報一樣：平常只顯示選項；按「編輯項目」才出現新增、修改、排序、隱藏、刪除的按鈕
+  const [editingItems, setEditingItems] = useState(false);
+  const editing = editable && editingItems;
+  const shownCategories = useMemo(
+    () => editing || !editable ? allCategories : allCategories.filter(categoryIsShown),
+    [allCategories, editable, editing]);
+  const hiddenCount = allCategories.length - shownCategories.length;
 
   const edit = useSitePresetEditing({
-    siteCategories, shownCategories, editable, onUpdateCategories, onToggleCategory, projectName, onSelectProject,
+    siteCategories, shownCategories, editable: editing, onUpdateCategories,
+    onToggleCategory: editable && !editing ? undefined : onToggleCategory, projectName, onSelectProject,
   });
 
   /** 樓層寫入字串：單號 12F；區間 12F~24F */
@@ -404,7 +413,7 @@ export function FastInputPanel({
           )}
         </View>
         {code.missingFloor && <Text style={styles.floorHint}>這種材料的編號會用到樓層，請先在「樓層」選好。</Text>}
-        {editable && <Text style={styles.floorHint}>要改材料名稱、新增材料或編號格式：右上角 ⚙「預設值設定」→「材料編號」</Text>}
+        {editing && <Text style={styles.floorHint}>要改材料名稱、新增材料或編號格式：右上角 ⚙「預設值設定」→「材料編號」</Text>}
       </>
     );
     return <SitePresetItemChoices category={cat} onAppend={(text) => write(text, cat.id)} onEdit={openEditor} />;
@@ -439,6 +448,12 @@ export function FastInputPanel({
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
       >
+        {editable && (
+          <View style={styles.editBarWrap}>
+            <PresetEditBar editing={editing} hiddenCount={hiddenCount}
+              onToggle={() => setEditingItems(value => !value)} />
+          </View>
+        )}
         {edit.listHint}
         <View style={styles.flowBlock}>{rows}</View>
         {edit.newCategoryRow}
@@ -460,13 +475,14 @@ export function FastInputPanel({
 const styles = StyleSheet.create({
   content: { flex: 1, paddingHorizontal: AppTheme.layout.screenPadding, paddingTop: 6 },
   flowBlock: { paddingTop: 2 },
+  editBarWrap: { paddingTop: 4 },
   /** 標題列右側寫入：次要按鈕（深灰底＋灰框＋黃字） */
   titleWriteBtn: {
     backgroundColor: AppTheme.card,
     paddingHorizontal: 10,
     minHeight: 34,
     justifyContent: 'center',
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     ...siteOptionBorder,
   },
   titleWriteBtnDisabled: { opacity: 0.45 },
@@ -475,7 +491,7 @@ const styles = StyleSheet.create({
   presetButton: {
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     backgroundColor: AppTheme.card,
     ...siteOptionBorder,
   },
@@ -489,7 +505,7 @@ const styles = StyleSheet.create({
     flexBasis: '30%',
     paddingVertical: 6,
     paddingHorizontal: 8,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     backgroundColor: AppTheme.card,
     alignItems: 'center',
     ...siteOptionBorder,
@@ -501,7 +517,7 @@ const styles = StyleSheet.create({
   codeModeChip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     backgroundColor: AppTheme.card,
     ...siteOptionBorder,
   },
@@ -523,7 +539,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.border,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     ...siteOptionBorder,
   },
   codeStepBtnText: { color: AppTheme.text, fontSize: 12, fontWeight: '700' },
@@ -532,7 +548,7 @@ const styles = StyleSheet.create({
   unitDirChip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     backgroundColor: AppTheme.card,
     ...siteOptionBorder,
   },

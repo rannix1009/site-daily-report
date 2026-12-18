@@ -37,6 +37,7 @@ import {
     TouchableWithoutFeedback,
     View,
 } from 'react-native';
+import { showToast } from '@/lib/toast';
 
 // 語言定義
 type TargetLang = 'thai' | 'vietnamese' | 'indonesian' | 'filipino' | 'english';
@@ -422,7 +423,7 @@ export default function TranslateScreen() {
     ].filter(Boolean).join('\n');
     try {
       await Clipboard.setStringAsync(content);
-      Alert.alert('已複製', '翻譯內容已複製到剪貼簿。');
+      showToast('已複製翻譯內容');
     } catch (error) {
       console.log('複製歷史翻譯失敗', error);
       Alert.alert('複製失敗', '暫時無法複製內容，請稍後再試。');
@@ -1326,7 +1327,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 6,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     backgroundColor: AppTheme.card,
     borderWidth: 1,
     borderColor: 'transparent',
@@ -1347,7 +1348,7 @@ const styles = StyleSheet.create({
   speakerSwitcher: {
     flexDirection: 'row',
     backgroundColor: AppTheme.inset, // 更深的背景凸顯按鈕
-    borderRadius: 30, // 膠囊形狀
+    borderRadius: AppTheme.radius.pill, // 膠囊形狀
     padding: 5,
     marginBottom: 16,
     borderWidth: 1,
@@ -1358,7 +1359,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 26,
+    borderRadius: AppTheme.radius.pill,
   },
   speakerTabEngActive: {
     backgroundColor: AppTheme.infoStrong,
@@ -1403,7 +1404,7 @@ const styles = StyleSheet.create({
   textInputFull: {
     flex: 1,
     backgroundColor: AppTheme.card,
-    borderRadius: 16,
+    borderRadius: AppTheme.radius.xl,
     color: AppTheme.text,
     paddingHorizontal: 16,
     paddingTop: 14,
@@ -1474,14 +1475,14 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.accentMuted,
     paddingHorizontal: 16,
     paddingVertical: 6,
-    borderRadius: 20,
+    borderRadius: AppTheme.radius.xl,
     borderWidth: 1,
     borderColor: AppTheme.accentPressed,
   },
   resultBadgeText: {
     color: AppTheme.accentSoft,
     fontWeight: '700',
-    fontSize: 14,
+    fontSize: 15,
   },
   foreignResultText: {
     color: AppTheme.text,
@@ -1502,7 +1503,7 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.accentMuted,
     paddingHorizontal: 16,
     paddingVertical: 8,
-    borderRadius: 20,
+    borderRadius: AppTheme.radius.xl,
     gap: 8,
   },
   pronunciationText: {
@@ -1514,7 +1515,7 @@ const styles = StyleSheet.create({
     width: '100%',
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
     padding: 14,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     marginTop: 8,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.1)',

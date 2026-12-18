@@ -1,4 +1,5 @@
 import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
+import { showToast } from '@/lib/toast';
 /**
  * 快速輸入：和【相機回報】共用工地詞庫，項目的排序、新增選項、刪除都直接在畫面上做。
  * 右上角設定：日期的連接符號、固定排在最前面的項目。
@@ -265,7 +266,7 @@ export default function FastInputScreen() {
       const lineUrl = `line://msg/text/${encodeURIComponent(full)}`;
       const canOpen = await Linking.canOpenURL(lineUrl);
       if (canOpen) await Linking.openURL(lineUrl);
-      else Alert.alert('複製成功', '文字已複製到剪貼簿。\n(未偵測到 LINE，請手動開啟 App 貼上)');
+      else showToast('已複製。沒有找到 LINE，請自己打開要傳的 App 貼上');
     } catch {
       Alert.alert('發生錯誤', '複製或跳轉 LINE 失敗，請重試。');
     }

@@ -92,6 +92,7 @@ import {
   VOICE_LOGS_STORAGE_KEY,
   type VoiceLogRecord,
 } from '@/lib/voiceLogStorage';
+import { showToast } from '@/lib/toast';
 
 /** 上方切換：一則一則的備忘錄，或一整篇的備忘錄；記住上次用哪一種 */
 type MemoView = 'single' | 'journal';
@@ -1172,7 +1173,7 @@ export default function VoiceLogScreen() {
 
   const copyToClipboard = async (text: string) => {
     await Clipboard.setStringAsync(text);
-    Alert.alert('已複製', '內容已複製到剪貼簿');
+    showToast('已複製');
   };
 
   const handleRefresh = useCallback(async () => {
@@ -1362,7 +1363,7 @@ export default function VoiceLogScreen() {
 
     await Clipboard.setStringAsync(content);
     await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    Alert.alert('已複製全部備忘錄', '目前畫面顯示的備忘錄已轉成文字，可直接貼到 LINE 或其他 App。');
+    showToast('已複製畫面上的全部備忘錄，可以貼到 LINE');
   };
 
   const renderItem = ({ item }: { item: VoiceLog }) => {
@@ -1927,40 +1928,40 @@ export default function VoiceLogScreen() {
 const styles = StyleSheet.create({
   createLinkedTodo: {
     alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingHorizontal: 9, minHeight: 42, borderRadius: 10, backgroundColor: AppTheme.accentMuted,
+    paddingHorizontal: 9, minHeight: 42, borderRadius: AppTheme.radius.md, backgroundColor: AppTheme.accentMuted,
   },
   createLinkedTodoText: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '700' },
   sourceMemoBar: {
     flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6,
     marginHorizontal: 16, marginBottom: 9, paddingHorizontal: 8,
-    borderRadius: 10, backgroundColor: AppTheme.card,
+    borderRadius: AppTheme.radius.md, backgroundColor: AppTheme.card,
   },
-  sourceMemoTitle: { flex: 1, color: AppTheme.text, fontSize: 14, fontWeight: '700' },
+  sourceMemoTitle: { flex: 1, color: AppTheme.text, fontSize: 15, fontWeight: '700' },
   sourceMemoButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 7 },
   pendingCard: {
     marginHorizontal: AppTheme.layout.screenPadding, marginBottom: 8, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 4, gap: 4,
-    borderRadius: 12, borderCurve: 'continuous', backgroundColor: AppTheme.card,
+    borderRadius: AppTheme.radius.lg, borderCurve: 'continuous', backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth, borderColor: colorWithAlpha(AppTheme.warning, 0.5),
   },
   pendingHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   pendingTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '700' },
   pendingHint: { color: AppTheme.textMuted, fontSize: 13, lineHeight: 18 },
   pendingRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  pendingTime: { flex: 1, color: AppTheme.textSecondary, fontSize: 14, fontVariant: ['tabular-nums'] },
+  pendingTime: { flex: 1, color: AppTheme.textSecondary, fontSize: 15, fontVariant: ['tabular-nums'] },
   container: {
     flex: 1,
     backgroundColor: AppTheme.bg,
   },
   memoViewRow: {
     flexDirection: 'row', gap: 4, padding: 3, marginHorizontal: 16, marginTop: 2, marginBottom: 8,
-    borderRadius: 12, backgroundColor: AppTheme.inset,
+    borderRadius: AppTheme.radius.lg, backgroundColor: AppTheme.inset,
   },
   memoViewTab: {
-    flex: 1, minHeight: 40, borderRadius: 10, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center',
+    flex: 1, minHeight: 40, borderRadius: AppTheme.radius.md, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center',
     borderWidth: 1, borderColor: 'transparent',
   },
   memoViewTabActive: AppStyles.chipSelected,
-  memoViewText: { color: AppTheme.textMuted, fontSize: 14, fontWeight: '700' },
+  memoViewText: { color: AppTheme.textMuted, fontSize: 15, fontWeight: '700' },
   memoViewTextActive: { color: AppTheme.selectedText },
   screenBody: {
     flex: 1,
@@ -1994,7 +1995,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     backgroundColor: AppTheme.bg,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderCurve: 'continuous',
     borderWidth: 1,
     borderColor: AppTheme.borderSoft,
@@ -2012,7 +2013,7 @@ const styles = StyleSheet.create({
   searchFastInputBtn: {
     width: 44,
     height: 44,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
@@ -2087,7 +2088,7 @@ const styles = StyleSheet.create({
   listHeaderTitle: AppStyles.sectionTitle,
   logCard: {
     backgroundColor: AppTheme.card,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderWidth: 1,
     borderColor: AppTheme.border,
   },
@@ -2097,7 +2098,7 @@ const styles = StyleSheet.create({
     right: -1,
     bottom: -1,
     left: -1,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderWidth: 2,
     borderColor: AppTheme.accent,
     backgroundColor: colorWithAlpha(AppTheme.accent, 0.16),
@@ -2135,9 +2136,9 @@ const styles = StyleSheet.create({
   previewText: {
     flex: 1,
     minWidth: 0,
-    fontSize: 14,
+    fontSize: 15,
     color: AppTheme.text,
-    lineHeight: 18,
+    lineHeight: 19,
   },
   moreTagsText: {
     color: AppTheme.textMuted,
@@ -2169,7 +2170,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 10,
     marginBottom: 8,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     backgroundColor: AppTheme.bg,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderSoft,
@@ -2196,7 +2197,7 @@ const styles = StyleSheet.create({
   addLogPhotoButton: {
     minHeight: 44,
     paddingHorizontal: 9,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -2224,7 +2225,7 @@ const styles = StyleSheet.create({
   reportPhoto: {
     width: 104,
     height: 78,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     backgroundColor: AppTheme.card,
     borderCurve: 'continuous',
   },
@@ -2249,7 +2250,7 @@ const styles = StyleSheet.create({
   },
   editSectionContainer: {
     backgroundColor: AppTheme.bg,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     padding: 8,
     marginBottom: 8,
     borderWidth: 1,
@@ -2275,7 +2276,7 @@ const styles = StyleSheet.create({
   editTagChip: {
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 6,
+    borderRadius: AppTheme.radius.sm,
     borderWidth: 1,
     borderColor: AppTheme.border,
     backgroundColor: AppTheme.bg,
@@ -2289,7 +2290,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: AppTheme.bg,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     borderWidth: 1,
     borderColor: AppTheme.border,
     overflow: 'hidden',
@@ -2343,9 +2344,9 @@ const styles = StyleSheet.create({
     backgroundColor: AppTheme.bg,
     borderWidth: 1,
     borderColor: AppTheme.border,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     padding: 10,
-    fontSize: 14,
+    fontSize: 15,
     color: AppTheme.text,
     minHeight: 44,
     maxHeight: 120,
@@ -2386,7 +2387,7 @@ const styles = StyleSheet.create({
   memoExpandedActionButton: {
     minHeight: 36,
     paddingHorizontal: 6,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     borderCurve: 'continuous',
     flexDirection: 'row',
     alignItems: 'center',
@@ -2415,7 +2416,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     minHeight: 36,
     paddingHorizontal: 12,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderCurve: 'continuous',
     backgroundColor: AppTheme.bg,
   },
@@ -2438,7 +2439,7 @@ const styles = StyleSheet.create({
   inputOptionsContainer: {
     padding: 12,
     backgroundColor: AppTheme.bg,
-    borderRadius: 16,
+    borderRadius: AppTheme.radius.xl,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderSoft,
@@ -2529,12 +2530,12 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: 12,
     backgroundColor: AppTheme.bg,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderCurve: 'continuous',
   },
   processingText: {
     color: AppTheme.textSecondary,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '600',
   },
   cancelProcessingBtn: {
@@ -2559,8 +2560,8 @@ const styles = StyleSheet.create({
   tagManagerCard: {
     maxHeight: '88%',
     backgroundColor: AppTheme.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: AppTheme.radius.sheet,
+    borderTopRightRadius: AppTheme.radius.sheet,
     paddingHorizontal: 16,
     paddingTop: 14,
   },
@@ -2573,7 +2574,7 @@ const styles = StyleSheet.create({
   },
   tagManagerTitle: {
     color: AppTheme.text,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
   },
   tagManagerSubtitle: {
@@ -2598,7 +2599,7 @@ const styles = StyleSheet.create({
   newTagColorPanel: {
     padding: 12,
     marginBottom: 12,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.borderSoft,
@@ -2631,7 +2632,7 @@ const styles = StyleSheet.create({
   addTagInput: {
     flex: 1,
     minHeight: 44,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderWidth: 1,
     borderColor: AppTheme.border,
     backgroundColor: AppTheme.bg,
@@ -2642,7 +2643,7 @@ const styles = StyleSheet.create({
   addTagBtn: {
     minHeight: 44,
     paddingHorizontal: 14,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -2651,7 +2652,7 @@ const styles = StyleSheet.create({
   },
   addTagBtnText: {
     color: AppTheme.white,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
   },
   tagManagerList: {
@@ -2683,7 +2684,7 @@ const styles = StyleSheet.create({
   },
   tagManagerItem: {
     overflow: 'hidden',
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     borderWidth: 1,
     borderColor: AppTheme.borderSoft,
     backgroundColor: AppTheme.card,

@@ -97,13 +97,13 @@ export function ObjectControls({ item, preview, commit, editText, editDimension 
 
 const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 37 },
-  label: { color: AppTheme.textSecondary, fontSize: 14, fontWeight: '600' },
+  label: { color: AppTheme.textSecondary, fontSize: 15, fontWeight: '600' },
   gold: { color: AppTheme.accentSoft },
   note: { color: AppTheme.textMuted, fontSize: 12, paddingVertical: 6 },
   reference: { flex: 1, textAlign: 'center', color: AppTheme.accentSoft },
   slider: { flex: 1, height: 37, minWidth: 40 },
   option: { flex: 1, minHeight: 36, justifyContent: 'center', alignItems: 'center',
-    borderRadius: 8, backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft },
+    borderRadius: AppTheme.radius.sm, backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft },
   active: { borderColor: AppTheme.accent, backgroundColor: AppTheme.accentMuted },
   hit: { flex: 1, minHeight: 38, alignItems: 'center', justifyContent: 'center' },
   dot: { width: 25, height: 25, alignItems: 'center', justifyContent: 'center', borderRadius: 13,

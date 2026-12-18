@@ -696,7 +696,7 @@ const local = StyleSheet.create({
     borderRadius: c.radius.sm, borderWidth: 1, backgroundColor: c.card,
   },
   chipLabel: { ...c.typography.footnote, color: c.text, fontWeight: '600', flexShrink: 1 },
-  chipIcon: { height: 22, width: 22, borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
+  chipIcon: { height: 22, width: 22, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   chipPressed: { backgroundColor: c.elevated, transform: [{ scale: 0.97 }] },
   floatingChip: {
     position: 'absolute', top: 0, left: 0, width: floatingWidth, justifyContent: 'center',

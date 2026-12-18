@@ -434,7 +434,7 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
 
 const styles = StyleSheet.create({
   label: { fontSize: 13, fontWeight: '600', color: AppTheme.textSecondary, marginBottom: 8, marginTop: 16 },
-  input: { backgroundColor: AppTheme.card, color: AppTheme.text, borderRadius: 10, padding: 14, fontSize: 17, minHeight: 48 },
+  input: { backgroundColor: AppTheme.card, color: AppTheme.text, borderRadius: AppTheme.radius.md, padding: 14, fontSize: 17, minHeight: 48 },
   hintText: { color: AppTheme.textMuted, fontSize: 12, marginTop: 8, lineHeight: 18 },
   photoSectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
   clearLink: { color: AppTheme.danger, fontSize: 13, fontWeight: '600' },
@@ -445,7 +445,7 @@ const styles = StyleSheet.create({
     gap: 8,
     ...AppStyles.secondaryButton,
     paddingVertical: 13,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     marginTop: 10,
   },
   pickButtonText: { ...AppStyles.secondaryButtonText, fontSize: 15, fontWeight: '700' },
@@ -453,7 +453,7 @@ const styles = StyleSheet.create({
   photoCell: {
     width: '47%',
     backgroundColor: AppTheme.card,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     overflow: 'hidden',
   },
   photoThumbnail: { width: '100%', height: 110 },
@@ -464,7 +464,7 @@ const styles = StyleSheet.create({
     backgroundColor: colorWithAlpha(AppTheme.panelDeep, 0.85),
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
     zIndex: 2,
   },
   photoBadgeText: { color: AppTheme.accentSoft, fontSize: 12, fontWeight: '700' },
@@ -487,9 +487,9 @@ const styles = StyleSheet.create({
     gap: 8,
     ...AppStyles.primaryButton,
     borderWidth: 1,
-    paddingVertical: 15,
-    borderRadius: 12,
+    minHeight: AppTheme.control.buttonHeight,
+    borderRadius: AppTheme.radius.lg,
     marginTop: 28,
   },
-  generateButtonText: { ...AppStyles.primaryButtonText, fontSize: 16, fontWeight: '700' },
+  generateButtonText: { ...AppStyles.primaryButtonText, fontSize: 17, fontWeight: '700' },
 });

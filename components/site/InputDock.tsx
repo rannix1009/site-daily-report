@@ -191,7 +191,7 @@ const styles = StyleSheet.create({
     gap: 2,
     height: 52,
     paddingHorizontal: 2,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     backgroundColor: AppTheme.card,
     ...siteOptionBorder,
   },
@@ -209,7 +209,7 @@ const styles = StyleSheet.create({
     gap: 2,
     width: undefined,
     height: 52,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     // 跟其他按鈕一樣的框線和內距，六格才會一樣寬
     borderWidth: 1,
     borderColor: AppTheme.primaryFill,

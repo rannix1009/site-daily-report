@@ -49,12 +49,12 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: AppTheme.overlay },
   sheet: {
     position: 'absolute', left: 0, right: 0, bottom: 0, gap: 10, padding: 16,
-    borderTopLeftRadius: 16, borderTopRightRadius: 16, backgroundColor: AppTheme.surface,
+    borderTopLeftRadius: AppTheme.radius.xl, borderTopRightRadius: AppTheme.radius.xl, backgroundColor: AppTheme.surface,
   },
-  title: { color: AppTheme.text, fontSize: 18, fontWeight: '700' },
+  title: { color: AppTheme.text, fontSize: 17, fontWeight: '700' },
   hint: { color: AppTheme.textMuted, fontSize: 13, lineHeight: 18 },
   option: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 12,
+    flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: AppTheme.radius.lg,
     borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.card,
   },
   disabled: { opacity: 0.6 },

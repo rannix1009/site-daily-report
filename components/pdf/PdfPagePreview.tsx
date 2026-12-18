@@ -80,7 +80,7 @@ const styles = StyleSheet.create({
   subtitle: { color: AppTheme.textMuted, fontSize: 12 },
   markedBar: {
     flexDirection: 'row', alignItems: 'center', gap: 6, marginHorizontal: 16, paddingHorizontal: 10, paddingVertical: 6,
-    borderRadius: 8, backgroundColor: AppTheme.accentMuted,
+    borderRadius: AppTheme.radius.sm, backgroundColor: AppTheme.accentMuted,
   },
   markedText: { color: AppTheme.accentSoft, fontSize: 12, flex: 1 },
   resetText: { color: AppTheme.text, fontSize: 13, fontWeight: '700', textDecorationLine: 'underline' },

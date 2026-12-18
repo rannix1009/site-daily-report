@@ -59,6 +59,6 @@ const s = StyleSheet.create({
   button:{height:44,width:44,borderRadius:22,alignItems:'center',justifyContent:'center'},
   dial:{borderWidth:1,borderColor:theme.accentSoft,backgroundColor:theme.bg,justifyContent:'center',alignItems:'center'},
   needle:{width:3,borderRadius:2}, overlay:{flex:1,backgroundColor:theme.overlay,alignItems:'center',justifyContent:'center'},
-  panel:{backgroundColor:theme.card,borderRadius:20,padding:25,alignItems:'center',gap:16},title:{color:theme.text,fontSize:20,fontWeight:'600'},
+  panel:{backgroundColor:theme.card,borderRadius:16,padding:25,alignItems:'center',gap:16},title:{color:theme.text,fontSize:20,fontWeight:'600'},
   text:{color:theme.textSecondary,fontSize:16}, close:{padding:10}
 });

@@ -50,7 +50,7 @@ const styles = StyleSheet.create({
   },
   sheet: {
     backgroundColor: AppTheme.surface,
-    borderRadius: 24,
+    borderRadius: AppTheme.radius.sheet,
     width: '100%',
     maxWidth: 420,
     borderWidth: StyleSheet.hairlineWidth,
@@ -69,13 +69,13 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: AppTheme.border,
   },
-  title: { fontSize: 18, fontWeight: '700', color: AppTheme.text },
+  title: { fontSize: 17, fontWeight: '700', color: AppTheme.text },
   body: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 8 },
-  section: { color: AppTheme.text, fontSize: 15, fontWeight: '700', marginTop: 14, marginBottom: 4 },
+  section: { ...AppStyles.sectionTitle, marginTop: 14, marginBottom: 4 },
   hint: { color: AppTheme.textMuted, fontSize: 12, lineHeight: 18, marginBottom: 8 },
-  spacingRow: { backgroundColor: AppTheme.card, borderColor: AppTheme.border, borderRadius: 12, marginBottom: 0 },
+  spacingRow: { backgroundColor: AppTheme.card, borderColor: AppTheme.border, borderRadius: AppTheme.radius.lg, marginBottom: 0 },
   done: {
-    marginHorizontal: 16, marginTop: 6, marginBottom: 14, minHeight: 46, borderRadius: 12,
+    marginHorizontal: 16, marginTop: 6, marginBottom: 14, minHeight: 46, borderRadius: AppTheme.radius.lg,
     alignItems: 'center', justifyContent: 'center',
   },
 });

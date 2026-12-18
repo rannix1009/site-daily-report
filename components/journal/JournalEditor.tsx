@@ -26,6 +26,7 @@ import {
   countJournalChars, defaultJournalTitle, fillJournalRecording, formatJournalDate, insertJournalText, journalRecordingMarker,
   journalTitle, MEMO_JOURNAL_MAX_LENGTH, parseOrganizedJournal, removeJournalMarker, type MemoJournal,
 } from '@/lib/memoJournalText';
+import { showToast } from '@/lib/toast';
 
 /** 生成工作日誌時一次最多帶幾個字（工作日誌的 AI 填入上限） */
 export const JOURNAL_REPORT_LIMIT = 6000;
@@ -442,7 +443,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
   const copyAll = async () => {
     setMenuOpen(false);
     await Clipboard.setStringAsync(fullText());
-    notify('已複製', '整篇內容已經複製，可以貼到 LINE 或其他地方。');
+    showToast('已複製整篇內容，可以貼到 LINE');
   };
   const shareAll = async () => {
     setMenuOpen(false);
@@ -630,7 +631,7 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center', backgroundColor: AppTheme.primaryFill,
   },
   saved: { backgroundColor: AppTheme.successSoft },
-  saveText: { color: AppTheme.textOnPrimary, fontSize: 14, fontWeight: '700' },
+  saveText: { color: AppTheme.textOnPrimary, fontSize: 15, fontWeight: '700' },
   savedText: { color: AppTheme.success },
   head: { paddingHorizontal: 16, paddingTop: 12, gap: 8 },
   title: {
@@ -639,43 +640,43 @@ const styles = StyleSheet.create({
   },
   meta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   dateChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, paddingHorizontal: 10, borderRadius: 10,
+    flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, paddingHorizontal: 10, borderRadius: AppTheme.radius.md,
     backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft,
   },
-  dateText: { color: AppTheme.text, fontSize: 14, fontWeight: '600' },
+  dateText: { color: AppTheme.text, fontSize: 15, fontWeight: '600' },
   count: { color: AppTheme.textMuted, fontSize: 13 },
   undoBar: {
     flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 10, paddingHorizontal: 12,
-    paddingVertical: 8, borderRadius: 10, backgroundColor: AppTheme.accentMuted,
+    paddingVertical: 8, borderRadius: AppTheme.radius.md, backgroundColor: AppTheme.accentMuted,
   },
   undoText: { flex: 1, color: AppTheme.accentSoft, fontSize: 13, fontWeight: '600' },
-  undoLink: { color: AppTheme.text, fontSize: 14, fontWeight: '700', textDecorationLine: 'underline' },
+  undoLink: { color: AppTheme.text, fontSize: 15, fontWeight: '700', textDecorationLine: 'underline' },
   body: {
-    flex: 1, marginHorizontal: 16, marginTop: 10, marginBottom: 8, padding: 12, borderRadius: 12,
+    flex: 1, marginHorizontal: 16, marginTop: 10, marginBottom: 8, padding: 12, borderRadius: AppTheme.radius.lg,
     backgroundColor: AppTheme.inset, color: AppTheme.text, fontSize: 17, lineHeight: 26,
   },
   status: {
     flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 12,
-    paddingVertical: 9, borderRadius: 10, backgroundColor: AppTheme.accentMuted,
+    paddingVertical: 9, borderRadius: AppTheme.radius.md, backgroundColor: AppTheme.accentMuted,
   },
   statusRecording: { backgroundColor: AppTheme.dangerSoft },
   statusPending: { backgroundColor: AppTheme.warningSoft, alignItems: 'center' },
   pendingInfo: { flex: 1, gap: 2 },
-  pendingTitle: { color: AppTheme.text, fontSize: 14, fontWeight: '700' },
+  pendingTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '700' },
   pendingHint: { color: AppTheme.textSecondary, fontSize: 12, lineHeight: 17 },
   pendingButton: {
-    minHeight: 40, paddingHorizontal: 12, borderRadius: 10, alignItems: 'center', justifyContent: 'center',
+    minHeight: 40, paddingHorizontal: 12, borderRadius: AppTheme.radius.md, alignItems: 'center', justifyContent: 'center',
     backgroundColor: AppTheme.primaryFill,
   },
-  pendingButtonText: { color: AppTheme.textOnPrimary, fontSize: 14, fontWeight: '700' },
+  pendingButtonText: { color: AppTheme.textOnPrimary, fontSize: 15, fontWeight: '700' },
   statusText: { flex: 1, color: AppTheme.text, fontSize: 13, lineHeight: 18 },
-  statusLink: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '700' },
+  statusLink: { color: AppTheme.accentSoft, fontSize: 15, fontWeight: '700' },
   toolbar: {
     flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingTop: 8,
     borderTopWidth: 1, borderColor: AppTheme.hairline, backgroundColor: AppTheme.surface,
   },
   tool: {
-    flex: 1, minHeight: 54, borderRadius: 12, alignItems: 'center', justifyContent: 'center', gap: 3,
+    flex: 1, minHeight: 54, borderRadius: AppTheme.radius.lg, alignItems: 'center', justifyContent: 'center', gap: 3,
     backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft,
   },
   toolActive: { backgroundColor: AppTheme.dangerStrong, borderColor: AppTheme.danger },
@@ -686,25 +687,25 @@ const styles = StyleSheet.create({
     maxHeight: '88%', paddingHorizontal: 16, paddingTop: 16, gap: 10, backgroundColor: AppTheme.surface,
     borderTopLeftRadius: 20, borderTopRightRadius: 20, borderWidth: 1, borderBottomWidth: 0, borderColor: AppTheme.borderMuted,
   },
-  sheetTitle: { color: AppTheme.text, fontSize: 19, fontWeight: '700' },
+  sheetTitle: { color: AppTheme.text, fontSize: 17, fontWeight: '700' },
   sheetHint: { color: AppTheme.textMuted, fontSize: 13, lineHeight: 19 },
-  sheetName: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '600' },
-  resultBox: { flexGrow: 0, flexShrink: 1, borderRadius: 12, backgroundColor: AppTheme.inset },
+  sheetName: { color: AppTheme.accentSoft, fontSize: 15, fontWeight: '600' },
+  resultBox: { flexGrow: 0, flexShrink: 1, borderRadius: AppTheme.radius.lg, backgroundColor: AppTheme.inset },
   resultContent: { padding: 12 },
   resultText: { color: AppTheme.text, fontSize: 16, lineHeight: 25 },
   primary: {
-    minHeight: 50, borderRadius: 12, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center',
+    minHeight: 50, borderRadius: AppTheme.radius.lg, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center',
     backgroundColor: AppTheme.primaryFill,
   },
   primaryText: { color: AppTheme.textOnPrimary, fontSize: 16, fontWeight: '700' },
   sheetRow: { flexDirection: 'row', gap: 8 },
   secondary: {
-    flex: 1, minHeight: 46, borderRadius: 12, alignItems: 'center', justifyContent: 'center',
+    flex: 1, minHeight: 46, borderRadius: AppTheme.radius.lg, alignItems: 'center', justifyContent: 'center',
     backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft,
   },
   secondaryText: { color: AppTheme.text, fontSize: 15, fontWeight: '700' },
   menuItem: {
-    minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, borderRadius: 12,
+    minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, borderRadius: AppTheme.radius.lg,
     backgroundColor: AppTheme.card,
   },
   menuText: { color: AppTheme.text, fontSize: 16, fontWeight: '600' },

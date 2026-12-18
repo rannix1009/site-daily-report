@@ -44,9 +44,9 @@ const styles = StyleSheet.create({
   meta: { color: AppTheme.textDim, fontSize: 13, marginBottom: 12 },
   section: { marginTop: 18 },
   heading: { color: AppTheme.text, fontSize: 16, fontWeight: '700', marginBottom: 8 },
-  paragraph: { color: AppTheme.textSecondary, fontSize: 14, lineHeight: 22, marginBottom: 8 },
+  paragraph: { color: AppTheme.textSecondary, fontSize: 15, lineHeight: 24, marginBottom: 8 },
   closing: { marginTop: 4 },
   bulletRow: { flexDirection: 'row', gap: 8, marginBottom: 6, paddingRight: 4 },
-  bulletMark: { color: AppTheme.accent, fontSize: 14, lineHeight: 22 },
-  bulletText: { flex: 1, color: AppTheme.textSecondary, fontSize: 14, lineHeight: 22 },
+  bulletMark: { color: AppTheme.accent, fontSize: 15, lineHeight: 24 },
+  bulletText: { flex: 1, color: AppTheme.textSecondary, fontSize: 15, lineHeight: 24 },
 });

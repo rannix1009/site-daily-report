@@ -150,7 +150,7 @@ export function HomeWeatherCard() {
     {expanded && data && <View style={s.alerts}>
       <View style={s.alertsHead}>
         <Text style={s.alertsTitle}>施工天氣提醒</Text>
-        <Pressable onPress={() => router.push('/modal')} accessibilityRole="button" hitSlop={8}><Text style={s.link}>提醒設定</Text></Pressable>
+        <Pressable onPress={() => router.push({ pathname: '/modal', params: { section: 'weather' } })} accessibilityRole="button" hitSlop={8}><Text style={s.link}>提醒設定</Text></Pressable>
       </View>
       {!alertSettings.enabled ? <Text style={s.dim}>天氣提醒已關閉，可以在「提醒設定」打開。</Text>
         : alertDays.every(day => !day.alerts.length) ? <Text style={s.dim}>這三天沒有強風、雷雨、大雨或高溫，適合施工。</Text>
@@ -171,20 +171,20 @@ export function HomeWeatherCard() {
   </View>;
 }
 const s = StyleSheet.create({
-  card: { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border, borderRadius: 18, paddingHorizontal: 15, paddingVertical: 12, gap: 8 },
+  card: { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 12, gap: 8 },
   header: { flexDirection:'row', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', minHeight:28, gap:5 },
-  row:{ flexDirection:'row', alignItems:'center', gap:4 }, place:{ color:theme.textSecondary, fontWeight:'600', fontSize:14 },
+  row:{ flexDirection:'row', alignItems:'center', gap:4 }, place:{ color:theme.textSecondary, fontWeight:'600', fontSize:15 },
   compact:{ flex:1, gap:8 }, compactLabel:{color:theme.text,fontWeight:'600',fontSize:16},
   compactTemp:{color:theme.text,fontSize:22,fontWeight:'700',fontVariant:['tabular-nums']},
   age:{ flex:1, textAlign:'right', color:theme.textMuted, fontSize:12 },
   conditions:{ flexDirection:'row', alignItems:'center', gap:7 }, temp:{color:theme.text, fontSize:38, fontWeight:'300'},
-  label:{color:theme.text, fontSize:18, fontWeight:'600'}, metrics:{alignItems:'flex-end',gap:1},
+  label:{color:theme.text, fontSize:17, fontWeight:'600'}, metrics:{alignItems:'flex-end',gap:1},
   text:{color:theme.textSecondary,fontSize:13}, dim:{color:theme.textMuted,fontSize:12}, link:{color:theme.accentSoft,fontWeight:'600',paddingVertical:6},
   forecast:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-around',borderTopWidth:StyleSheet.hairlineWidth,borderColor:theme.borderMuted,paddingTop:8},
   details:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:6},
   flex:{flex:1},
   alertStrip:{flexDirection:'row',alignItems:'center',gap:6,paddingHorizontal:10,paddingVertical:8,borderRadius:12,backgroundColor:theme.warningSoft},
-  alertStripText:{flex:1,color:theme.text,fontSize:14,fontWeight:'600',lineHeight:19},
+  alertStripText:{flex:1,color:theme.text,fontSize:15,fontWeight:'600',lineHeight:20},
   alerts:{gap:8,borderTopWidth:StyleSheet.hairlineWidth,borderColor:theme.borderMuted,paddingTop:8},
   alertsHead:{flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
   alertsTitle:{color:theme.text,fontSize:15,fontWeight:'700'},
@@ -192,6 +192,6 @@ const s = StyleSheet.create({
   alertDayLabel:{color:theme.warning,fontSize:13,fontWeight:'700'},
   alertItem:{flexDirection:'row',gap:6},
   alertIcon:{marginTop:2},
-  alertTitle:{color:theme.text,fontSize:14,fontWeight:'700'},
+  alertTitle:{color:theme.text,fontSize:15,fontWeight:'700'},
   alertAdvice:{color:theme.textSecondary,fontSize:13,lineHeight:19}
 });

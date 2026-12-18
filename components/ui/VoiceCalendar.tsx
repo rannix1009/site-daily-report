@@ -175,7 +175,7 @@ export function VoiceCalendar({ logs, selectedDate, onSelectDate, onClose, tagCo
 const styles = StyleSheet.create({
   container: {
     backgroundColor: AppTheme.card,
-    borderRadius: 16,
+    borderRadius: AppTheme.radius.xl,
     padding: 16,
     marginHorizontal: 16,
     marginVertical: 8,
@@ -194,7 +194,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   monthTitle: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
     color: AppTheme.text,
   },
@@ -229,7 +229,7 @@ const styles = StyleSheet.create({
     aspectRatio: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
   },
   dayCellSelected: {
     backgroundColor: AppTheme.primaryFill,
@@ -240,7 +240,7 @@ const styles = StyleSheet.create({
     borderColor: AppTheme.accentSoft + '50',
   },
   dayText: {
-    fontSize: 14,
+    fontSize: 15,
     color: AppTheme.text,
     fontWeight: '500',
     marginBottom: 4,
@@ -275,7 +275,7 @@ const styles = StyleSheet.create({
   clearBtn: {
     paddingVertical: 6,
     paddingHorizontal: 16,
-    borderRadius: 16,
+    borderRadius: AppTheme.radius.xl,
     backgroundColor: AppTheme.bg,
     borderWidth: 1,
     borderColor: AppTheme.border,

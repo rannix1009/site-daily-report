@@ -14,7 +14,7 @@ import {
 } from '@/lib/aiConsent';
 
 /** Settings rows: turn AI data sharing on or off, and open the privacy policy. */
-export function AiPrivacySettings({ onOpenPolicy }: { onOpenPolicy: () => void }) {
+export function AiPrivacySettings({ onOpenPolicy, showTitle = true }: { onOpenPolicy: () => void; showTitle?: boolean }) {
   const [granted, setGranted] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -45,7 +45,7 @@ export function AiPrivacySettings({ onOpenPolicy }: { onOpenPolicy: () => void }
 
   return (
     <View style={styles.wrap}>
-      <Text style={styles.sectionTitle}>資料與隱私</Text>
+      {showTitle && <Text style={styles.sectionTitle}>資料與隱私</Text>}
       <View style={styles.card}>
         <View style={styles.row}>
           <View style={styles.rowText}>
@@ -82,7 +82,7 @@ const styles = StyleSheet.create({
   wrap: { marginTop: 4 },
   sectionTitle: { ...AppStyles.sectionTitle, marginBottom: 8, marginLeft: 4 },
   card: {
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     backgroundColor: AppTheme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border,

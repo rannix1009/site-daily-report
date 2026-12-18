@@ -535,7 +535,7 @@ export function PhotoStampLayoutSettings({ layout, appearance, categories, chang
 const styles = StyleSheet.create({
   card: { padding: 10, gap: 7, backgroundColor: c.card, borderRadius: 12, marginBottom: 8 },
   heading: { color: c.text, fontSize: 17, fontWeight: '700' },
-  label: { color: c.text, fontSize: 14, fontWeight: '600' },
+  label: { color: c.text, fontSize: 15, fontWeight: '600' },
   addLabel: { marginTop: 6 },
   hint: { color: c.textMuted, fontSize: 13, lineHeight: 18 },
   positionLabel: { color: c.accentSoft, fontSize: 12, textAlign: 'center' },
@@ -563,7 +563,7 @@ const styles = StyleSheet.create({
   fieldCardItem: { borderColor: c.accentMuted },
   fieldCardHidden: { backgroundColor: c.bg, borderStyle: 'dashed' },
   fieldCardLifted: { flex: 1, borderColor: c.accentSoft, backgroundColor: c.elevated, boxShadow: c.shadow.floating },
-  fieldText: { color: c.text, fontSize: 14, fontWeight: '600', flexShrink: 1 },
+  fieldText: { color: c.text, fontSize: 15, fontWeight: '600', flexShrink: 1 },
   fieldTextHidden: { color: c.textDim, textDecorationLine: 'line-through' },
   iconButton: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
   newLineZone: {

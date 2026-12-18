@@ -30,7 +30,7 @@ export function SpacingSwitchRow({ value, onChange, style }: {
 const styles = StyleSheet.create({
   row: {
     flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8, minHeight: 48,
-    paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, borderWidth: 1, borderColor: AppTheme.borderSoft,
+    paddingHorizontal: 12, paddingVertical: 6, borderRadius: AppTheme.radius.md, borderWidth: 1, borderColor: AppTheme.borderSoft,
     backgroundColor: AppTheme.panel,
   },
   text: { flex: 1, minWidth: 0 },

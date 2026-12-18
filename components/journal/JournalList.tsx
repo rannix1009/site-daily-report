@@ -4,6 +4,7 @@ import { ActivityIndicator, Alert, FlatList, Platform, Pressable, StyleSheet, Te
 
 import { DateStripCalendarModal } from '@/components/site/ReportDateStrip';
 import { AppTheme } from '@/constants/app-theme';
+import { AppStyles } from '@/constants/app-styles';
 import { loadJournalRecordings } from '@/lib/journalRecordings';
 import {
   countJournalChars, formatJournalDate, formatJournalShortDate, journalPreview, journalTitle, searchJournals, type MemoJournal,
@@ -174,33 +175,33 @@ const styles = StyleSheet.create({
     alignSelf: 'center', width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center',
     backgroundColor: AppTheme.accentMuted,
   },
-  emptyTitle: { alignSelf: 'center', color: AppTheme.text, fontSize: 19, fontWeight: '700', marginBottom: 4 },
+  emptyTitle: { alignSelf: 'center', color: AppTheme.text, fontSize: 20, fontWeight: '700', marginBottom: 4 },
   feature: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   featureText: { flex: 1, color: AppTheme.textSecondary, fontSize: 15, lineHeight: 21 },
   searchBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 4 },
   searchRow: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12,
-    minHeight: 44, borderRadius: 10, backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft,
+    minHeight: 44, borderRadius: AppTheme.radius.md, backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft,
   },
   calendarButton: {
-    flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingHorizontal: 12, borderRadius: 10,
+    flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingHorizontal: 12, borderRadius: AppTheme.radius.md,
     backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft,
   },
   calendarButtonActive: { borderColor: AppTheme.accentBorder, backgroundColor: AppTheme.accentMuted },
-  calendarButtonText: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '700' },
+  calendarButtonText: { color: AppTheme.accentSoft, fontSize: 15, fontWeight: '700' },
   dayFilter: {
     flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 8, paddingLeft: 12,
-    paddingRight: 6, minHeight: 40, borderRadius: 10, backgroundColor: AppTheme.accentMuted,
+    paddingRight: 6, minHeight: 40, borderRadius: AppTheme.radius.md, backgroundColor: AppTheme.accentMuted,
   },
-  dayFilterText: { flex: 1, color: AppTheme.text, fontSize: 14, fontWeight: '600' },
-  dayFilterClear: { minHeight: 32, paddingHorizontal: 10, borderRadius: 8, justifyContent: 'center', backgroundColor: AppTheme.card },
+  dayFilterText: { flex: 1, color: AppTheme.text, fontSize: 15, fontWeight: '600' },
+  dayFilterClear: { minHeight: 32, paddingHorizontal: 10, borderRadius: AppTheme.radius.sm, justifyContent: 'center', backgroundColor: AppTheme.card },
   dayFilterClearText: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '700' },
   search: { flex: 1, color: AppTheme.text, fontSize: 15, paddingVertical: 8 },
-  heading: { marginHorizontal: 16, marginTop: 12, marginBottom: 6, color: AppTheme.textSecondary, fontSize: 14, fontWeight: '700' },
+  heading: { ...AppStyles.sectionTitle, marginHorizontal: 16, marginTop: 12, marginBottom: 6 },
   list: { paddingHorizontal: 16, gap: 10 },
-  noMatch: { color: AppTheme.textMuted, fontSize: 14, textAlign: 'center', marginTop: 24 },
+  noMatch: { color: AppTheme.textMuted, fontSize: 15, textAlign: 'center', marginTop: 24 },
   card: {
-    padding: 14, gap: 4, borderRadius: 14, backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft,
+    padding: 14, gap: 4, borderRadius: AppTheme.radius.lg, backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft,
   },
   cardToday: { borderColor: AppTheme.accentBorder },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -209,25 +210,25 @@ const styles = StyleSheet.create({
   cardTitleDefault: { color: AppTheme.textSecondary, fontWeight: '600' },
   todayBadge: {
     color: AppTheme.textOnPrimary, backgroundColor: AppTheme.accent, fontSize: 12, fontWeight: '700',
-    paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, overflow: 'hidden',
+    paddingHorizontal: 7, paddingVertical: 2, borderRadius: AppTheme.radius.sm, overflow: 'hidden',
   },
   cardMeta: { color: AppTheme.textMuted, fontSize: 13 },
-  cardPreview: { color: AppTheme.textSecondary, fontSize: 14, lineHeight: 20 },
+  cardPreview: { color: AppTheme.textSecondary, fontSize: 15, lineHeight: 21 },
   cardEmpty: { color: AppTheme.textDim },
   waiting: {
     alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, paddingHorizontal: 8,
-    paddingVertical: 3, borderRadius: 8, backgroundColor: AppTheme.warningSoft,
+    paddingVertical: 3, borderRadius: AppTheme.radius.sm, backgroundColor: AppTheme.warningSoft,
   },
   waitingText: { color: AppTheme.warning, fontSize: 12, fontWeight: '700' },
   dock: {
     position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 12,
-    backgroundColor: AppTheme.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1,
+    backgroundColor: AppTheme.surface, borderTopLeftRadius: AppTheme.radius.sheet, borderTopRightRadius: AppTheme.radius.sheet, borderTopWidth: 1,
     borderColor: AppTheme.borderMuted,
   },
   primary: {
-    flex: 1, minHeight: 52, borderRadius: 14, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center',
+    flex: 1, minHeight: AppTheme.control.buttonHeight, borderRadius: AppTheme.radius.lg, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center',
     backgroundColor: AppTheme.primaryFill,
   },
-  primaryText: { color: AppTheme.textOnPrimary, fontSize: 16, fontWeight: '700' },
+  primaryText: { color: AppTheme.textOnPrimary, fontSize: 17, fontWeight: '700' },
   pressed: { opacity: 0.75 },
 });

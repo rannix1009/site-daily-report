@@ -38,7 +38,7 @@ export function HomeBackupReminder() {
 }
 
 const s = StyleSheet.create({
-  card: { backgroundColor: c.warningSoft, borderWidth: 1, borderColor: c.warning, borderRadius: 18, padding: 14, gap: 10 },
+  card: { backgroundColor: c.warningSoft, borderWidth: 1, borderColor: c.warning, borderRadius: 16, padding: 14, gap: 10 },
   row: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
   texts: { flex: 1, gap: 3 },
   title: { color: c.text, fontSize: 16, fontWeight: '700' },
@@ -46,7 +46,7 @@ const s = StyleSheet.create({
   progress: { color: c.accentSoft, fontSize: 13, lineHeight: 19 },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
   later: { minHeight: 40, paddingHorizontal: 14, borderRadius: 12, justifyContent: 'center' },
-  laterText: { color: c.textSecondary, fontSize: 14, fontWeight: '600' },
+  laterText: { color: c.textSecondary, fontSize: 15, fontWeight: '600' },
   now: { minHeight: 40, paddingHorizontal: 16, borderRadius: 12, backgroundColor: c.primaryFill,
     flexDirection: 'row', alignItems: 'center', gap: 6 },
   nowText: { color: c.textOnPrimary, fontSize: 15, fontWeight: '700' },

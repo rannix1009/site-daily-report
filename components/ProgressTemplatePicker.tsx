@@ -129,5 +129,5 @@ const styles = StyleSheet.create({
   swipeActions: { flexDirection: 'row', backgroundColor: c.inset },
   swipeButton: { width: 52, justifyContent: 'center', alignItems: 'center' },
   inactive: { opacity: 0.35 }, confirmOverlay: { flex: 1, justifyContent: 'center', padding: 24, backgroundColor: c.overlay },
-  error: { color: c.dangerBright, fontSize: 14 },
+  error: { color: c.dangerBright, fontSize: 15 },
 });

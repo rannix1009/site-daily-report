@@ -381,7 +381,7 @@ const styles = StyleSheet.create({
   rangeLabel: {
     flex: 1,
     textAlign: 'center',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '600',
     color: AppTheme.textSecondary,
   },
@@ -396,7 +396,7 @@ const styles = StyleSheet.create({
     marginLeft: 4,
     paddingHorizontal: 8,
     paddingVertical: 5,
-    borderRadius: 999,
+    borderRadius: AppTheme.radius.pill,
     borderWidth: 1,
     backgroundColor: AppTheme.card,
     minHeight: 44,
@@ -423,7 +423,7 @@ const styles = StyleSheet.create({
   collapsedIconWrap: {
     width: 34,
     height: 34,
-    borderRadius: 10,
+    borderRadius: AppTheme.radius.md,
     borderWidth: 1,
     backgroundColor: AppTheme.card,
     alignItems: 'center',
@@ -500,7 +500,7 @@ const styles = StyleSheet.create({
   },
   modalContent: {
     backgroundColor: AppTheme.surface,
-    borderRadius: 16,
+    borderRadius: AppTheme.radius.xl,
     width: '100%',
     maxWidth: 380,
     borderWidth: 1,
@@ -508,7 +508,7 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   modalTitle: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
     color: AppTheme.text,
     marginBottom: 12,
@@ -520,7 +520,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   monthTitle: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
     color: AppTheme.text,
   },
@@ -546,7 +546,7 @@ const styles = StyleSheet.create({
     aspectRatio: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    borderRadius: 8,
+    borderRadius: AppTheme.radius.sm,
   },
   calendarDayText: {
     color: AppTheme.text,
@@ -559,7 +559,7 @@ const styles = StyleSheet.create({
   modalCancelBtn: {
     backgroundColor: AppTheme.border,
     paddingVertical: 14,
-    borderRadius: 12,
+    borderRadius: AppTheme.radius.lg,
     alignItems: 'center',
     marginTop: 12,
   },

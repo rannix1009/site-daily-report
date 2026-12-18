@@ -139,7 +139,7 @@ const styles = StyleSheet.create({
   item: { ...siteOptionBorder, flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 34, paddingHorizontal: 10,
     paddingVertical: 5, borderRadius: 8, backgroundColor: c.card },
   panel: { gap: 7, padding: 8, borderRadius: 8, backgroundColor: c.elevated },
-  title: { color: c.text, fontSize: 14, fontWeight: '700' },
+  title: { color: c.text, fontSize: 15, fontWeight: '700' },
   apply: { alignSelf: 'flex-end', minHeight: 40, borderRadius: 8, ...AppStyles.secondaryButton, justifyContent: 'center', paddingHorizontal: 12 },
   applyText: { ...AppStyles.secondaryButtonText, fontSize: 13, fontWeight: '700' },
   disabled: { opacity: 0.45 },

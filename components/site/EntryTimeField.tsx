@@ -127,7 +127,7 @@ const styles = StyleSheet.create({
     backgroundColor: c.card, flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center' },
   chipWide: { flexBasis: 'auto', flexGrow: 0, paddingHorizontal: 12 },
   chipSelected: AppStyles.chipSelected,
-  chipText: { color: c.text, fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  chipText: { color: c.text, fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums'] },
   chipTextSelected: { color: c.selectedText, fontWeight: '700' },
   pressed: { opacity: 0.75 },
 });

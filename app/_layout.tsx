@@ -11,6 +11,7 @@ import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
 
 import { AppUpdateNotice } from '@/components/app-update-notice';
+import { AppToastHost } from '@/components/ui/app-toast';
 import { AppTheme } from '@/constants/app-theme';
 import { initializeSystemReminder } from '@/lib/social-break-notifications';
 import { handleTodoReminderTaps, syncTodoReminders } from '@/lib/todoReminders';
@@ -132,6 +133,7 @@ export default function RootLayout() {
               <AppUpdateNotice />
               <TodoReminderBridge />
               <CrashScreenTracker />
+              <AppToastHost />
             </GlobalProvider>
           </ThemeProvider>
         </BottomSheetModalProvider>

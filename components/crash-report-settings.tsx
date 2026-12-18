@@ -10,9 +10,10 @@ import { AppTheme } from '@/constants/app-theme';
 import {
   clearCrashReports, crashReportsText, readCrashReports, setCrashReportSending, subscribeCrashReports,
 } from '@/lib/crashReport';
+import { showToast } from '@/lib/toast';
 
 /** 設定頁：錯誤回報（自動傳送開關、錯誤紀錄） */
-export function CrashReportSettings() {
+export function CrashReportSettings({ showTitle = true }: { showTitle?: boolean } = {}) {
   const [store, setStore] = useState(readCrashReports);
   useEffect(() => subscribeCrashReports(() => setStore(readCrashReports())), []);
   const { send, reports } = store;
@@ -20,7 +21,7 @@ export function CrashReportSettings() {
 
   const copy = async () => {
     const ok = await Clipboard.setStringAsync(crashReportsText(reports)).catch(() => false);
-    Alert.alert(ok ? '已複製錯誤紀錄' : '複製失敗', ok ? '可以貼到 LINE 或 Email 傳給開發者。' : '請再試一次。');
+    showToast(ok ? '已複製錯誤紀錄，可以貼到 LINE 或 Email 傳給開發者' : '複製失敗，請再試一次', ok ? 'success' : 'error');
   };
   const clear = () => Alert.alert('清除錯誤紀錄？', '只會刪除這裡的錯誤紀錄，不會動到你的日報和其他資料。', [
     { text: '取消', style: 'cancel' },
@@ -29,7 +30,7 @@ export function CrashReportSettings() {
 
   return (
     <View>
-      <Text style={styles.sectionTitle}>錯誤回報</Text>
+      {showTitle && <Text style={styles.sectionTitle}>錯誤回報</Text>}
       <View style={styles.card}>
         <View style={styles.switchRow}>
           <Text style={styles.label}>自動傳送錯誤報告給開發者</Text>
@@ -59,7 +60,7 @@ export function CrashReportSettings() {
 const styles = StyleSheet.create({
   sectionTitle: { ...AppStyles.sectionTitle, marginBottom: 8, marginLeft: 4 },
   card: {
-    borderRadius: 12, backgroundColor: AppTheme.card, borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: AppTheme.radius.lg, backgroundColor: AppTheme.card, borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border, borderCurve: 'continuous', padding: 13, gap: 8,
   },
   switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },

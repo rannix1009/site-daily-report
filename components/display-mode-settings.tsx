@@ -22,11 +22,11 @@ export function changeOutdoorMode(outdoor: boolean, onSaved?: (outdoor: boolean)
 }
 
 /** 設定頁：顯示方式（戶外模式） */
-export function DisplayModeSettings() {
+export function DisplayModeSettings({ showTitle = true }: { showTitle?: boolean } = {}) {
   const [outdoor, setOutdoor] = useState(OUTDOOR_MODE);
   return (
     <View>
-      <Text style={styles.sectionTitle}>顯示方式</Text>
+      {showTitle && <Text style={styles.sectionTitle}>顯示方式</Text>}
       <View style={styles.card}>
         <View style={styles.switchRow}>
           <View style={styles.texts}>
@@ -44,7 +44,7 @@ export function DisplayModeSettings() {
 const styles = StyleSheet.create({
   sectionTitle: { ...AppStyles.sectionTitle, marginBottom: 8, marginLeft: 4 },
   card: {
-    borderRadius: 12, backgroundColor: AppTheme.card, borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: AppTheme.radius.lg, backgroundColor: AppTheme.card, borderWidth: StyleSheet.hairlineWidth,
     borderColor: AppTheme.border, borderCurve: 'continuous', padding: 13, gap: 8,
   },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },

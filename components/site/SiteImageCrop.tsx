@@ -71,7 +71,7 @@ export function SiteImageCrop({ source, selecting, region, onRegionChange }: {
 
 const styles = StyleSheet.create({
   frame: {
-    height: 265, backgroundColor: AppTheme.bg, borderRadius: 12,
+    height: 265, backgroundColor: AppTheme.bg, borderRadius: AppTheme.radius.lg,
     overflow: 'hidden', alignItems: 'center', justifyContent: 'center',
   },
   crop: { position: 'absolute', borderWidth: 2, borderColor: AppTheme.accentSoft, backgroundColor: AppTheme.accentMuted },

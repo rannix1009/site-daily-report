@@ -143,12 +143,12 @@ export function MaterialPinStylePanel({ style, materialLabel, sampleLabel, sampl
 
 const styles = StyleSheet.create({
   panel: {
-    gap: 12, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.surface,
+    gap: 12, padding: 14, borderRadius: AppTheme.radius.lg, borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.surface,
   },
   title: { color: AppTheme.text, fontSize: 16, fontWeight: '700' },
   hint: { color: AppTheme.textSecondary, fontSize: 13, lineHeight: 19 },
   samples: {
-    flexDirection: 'row', gap: 12, padding: 12, borderRadius: 10, backgroundColor: AppTheme.white,
+    flexDirection: 'row', gap: 12, padding: 12, borderRadius: AppTheme.radius.md, backgroundColor: AppTheme.white,
     alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap',
   },
   sampleItem: { alignItems: 'center', gap: 6, minWidth: 96 },
@@ -158,16 +158,16 @@ const styles = StyleSheet.create({
   label: { color: AppTheme.textSecondary, fontSize: 13, fontWeight: '700' },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   choice: {
-    minHeight: AppTheme.control.minimumHitSize, minWidth: 56, paddingHorizontal: 14, borderRadius: 10,
+    minHeight: AppTheme.control.minimumHitSize, minWidth: 56, paddingHorizontal: 14, borderRadius: AppTheme.radius.md,
     borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.bg, alignItems: 'center', justifyContent: 'center',
   },
-  choiceText: { color: AppTheme.text, fontSize: 14, fontWeight: '600' },
+  choiceText: { color: AppTheme.text, fontSize: 15, fontWeight: '600' },
   pressed: { opacity: 0.7 },
   sizeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sizeValue: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  sizeValue: { color: AppTheme.accentSoft, fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
   sizeRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   step: {
-    width: AppTheme.control.minimumHitSize, height: AppTheme.control.minimumHitSize, borderRadius: 10,
+    width: AppTheme.control.minimumHitSize, height: AppTheme.control.minimumHitSize, borderRadius: AppTheme.radius.md,
     borderWidth: 1, borderColor: AppTheme.border, backgroundColor: AppTheme.bg, alignItems: 'center', justifyContent: 'center',
   },
   slider: { flex: 1, height: 40 },

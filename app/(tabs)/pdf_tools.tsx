@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, FlatList, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
+import { AppButton } from '@/components/ui/app-button';
 import { PdfDockButton } from '@/components/pdf/PdfDockButton';
 import { PdfEngine, type PdfEngineHandle } from '@/components/pdf/PdfEngine';
 import { PdfPagePreview } from '@/components/pdf/PdfPagePreview';
@@ -439,7 +440,7 @@ function PdfToolsWorkspace() {
       <Pressable onPress={() => { setFailure(''); setFiles([]); setAttempt(n => n + 1); }} style={styles.retry} accessibilityRole="button">
         <Text style={styles.textButtonLabel}>重新載入</Text>
       </Pressable>
-    </View> : !files.length ? <View style={styles.empty}>
+    </View> : !files.length ? <><View style={styles.empty}>
       <Ionicons name="documents-outline" size={56} color={AppTheme.accentSoft} />
       <Text style={styles.emptyTitle}>開啟 PDF 開始使用</Text>
       <View style={styles.featureList}>
@@ -454,13 +455,13 @@ function PdfToolsWorkspace() {
           <Text style={styles.featureText}>{text}</Text>
         </View>)}
       </View>
-      <Text style={styles.emptyNote}>原本的 PDF 不會被修改，做好的是一份新的檔案。</Text>
-      <Pressable onPress={() => void addFiles()} accessibilityRole="button" style={styles.openButton}>
-        <Ionicons name="folder-open-outline" size={20} color={AppTheme.textOnPrimary} />
-        <Text style={styles.openText}>選擇 PDF</Text>
-      </Pressable>
-      <Text style={styles.emptyNote}>可以一次選好幾個；每個檔案 30 MB 以內。</Text>
-    </View> : <FlatList
+      <Text style={styles.emptyNote}>原本的 PDF 不會被修改，做好的是一份新的檔案。{"\n"}可以一次選好幾個；每個檔案 30 MB 以內。</Text>
+    </View>
+    {/* 主要按鈕和其他頁一樣：放在最下面、整排寬 */}
+    <View style={[styles.emptyFooter, { paddingBottom: bottom }]}>
+      <AppButton title="選擇 PDF" fullWidth onPress={() => void addFiles()}
+        icon={<Ionicons name="folder-open-outline" size={20} color={AppTheme.textOnPrimary} />} />
+    </View></> : <FlatList
       key={columns}
       data={pages}
       keyExtractor={page => page.id}
@@ -551,19 +552,15 @@ const styles = StyleSheet.create({
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 14 },
   emptyTitle: { color: AppTheme.text, fontSize: 20, fontWeight: '700' },
   emptyText: { color: AppTheme.text, fontSize: 15, textAlign: 'center' },
-  emptyNote: { color: AppTheme.textMuted, fontSize: 13, textAlign: 'center' },
-  featureList: { alignSelf: 'stretch', gap: 10, padding: 14, borderRadius: 12, backgroundColor: AppTheme.card },
+  emptyNote: { color: AppTheme.textMuted, fontSize: 13, lineHeight: 20, textAlign: 'center' },
+  featureList: { alignSelf: 'stretch', gap: 10, padding: 14, borderRadius: AppTheme.radius.lg, backgroundColor: AppTheme.card },
   featureRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  featureText: { color: AppTheme.textSecondary, fontSize: 14, flexShrink: 1 },
-  openButton: {
-    flexDirection: 'row', alignItems: 'center', gap: 8, height: 52, paddingHorizontal: 28, borderRadius: 14,
-    backgroundColor: AppTheme.primaryFill,
-  },
-  openText: { color: AppTheme.textOnPrimary, fontSize: 17, fontWeight: '700' },
+  featureText: { color: AppTheme.textSecondary, fontSize: 15, flexShrink: 1 },
+  emptyFooter: { paddingHorizontal: AppTheme.layout.screenPadding, paddingTop: 8, backgroundColor: AppTheme.bg },
   list: { paddingHorizontal: AppTheme.layout.screenPadding, paddingTop: 12, maxWidth: 900, width: '100%', alignSelf: 'center' },
   gridRow: { gap: GAP, marginBottom: 12 },
   headerBlock: { gap: 10, marginBottom: 10 },
-  card: { gap: 8, padding: 12, borderRadius: 12, backgroundColor: AppTheme.card },
+  card: { gap: 8, padding: 12, borderRadius: AppTheme.radius.lg, backgroundColor: AppTheme.card },
   cardTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cardTitle: { color: AppTheme.text, fontSize: 16, fontWeight: '700' },
   cardNote: { color: AppTheme.textMuted, fontSize: 12 },
@@ -571,22 +568,22 @@ const styles = StyleSheet.create({
   fileBadge: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   fileBadgeText: { color: AppTheme.text, fontSize: 12, fontWeight: '700' },
   fileText: { flex: 1, minWidth: 0 },
-  fileName: { color: AppTheme.text, fontSize: 14, fontWeight: '600' },
+  fileName: { color: AppTheme.text, fontSize: 15, fontWeight: '600' },
   fileMeta: { color: AppTheme.textMuted, fontSize: 12 },
   iconButton: { width: 36, height: 40, alignItems: 'center', justifyContent: 'center' },
   undoBar: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, height: 44,
-    borderRadius: 10, backgroundColor: AppTheme.accentMuted,
+    borderRadius: AppTheme.radius.md, backgroundColor: AppTheme.accentMuted,
   },
-  undoText: { color: AppTheme.text, fontSize: 14 },
+  undoText: { color: AppTheme.text, fontSize: 15 },
   undoButton: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 44, paddingHorizontal: 8 },
   undoButtonText: { color: AppTheme.accentSoft, fontSize: 15, fontWeight: '700' },
   pagesTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
   textButton: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 6 },
-  textButtonLabel: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '600' },
+  textButtonLabel: { color: AppTheme.accentSoft, fontSize: 15, fontWeight: '600' },
   hint: { color: AppTheme.textMuted, fontSize: 13, lineHeight: 18 },
   tile: {
-    alignItems: 'center', justifyContent: 'center', borderRadius: 10, borderWidth: 2, borderColor: 'transparent',
+    alignItems: 'center', justifyContent: 'center', borderRadius: AppTheme.radius.md, borderWidth: 2, borderColor: 'transparent',
     backgroundColor: AppTheme.inset,
   },
   tileSelected: { borderColor: AppTheme.accent, backgroundColor: AppTheme.accentMuted },
@@ -612,9 +609,9 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: AppTheme.border,
   },
   selectionBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  selectionText: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '600', flexShrink: 1 },
+  selectionText: { color: AppTheme.accentSoft, fontSize: 15, fontWeight: '600', flexShrink: 1 },
   dock: { flexDirection: 'row', gap: 8 },
   busy: { ...StyleSheet.absoluteFillObject, zIndex: 80, alignItems: 'center', justifyContent: 'center', backgroundColor: AppTheme.overlay },
-  busyCard: { alignItems: 'center', gap: 12, padding: 22, borderRadius: 14, backgroundColor: AppTheme.surface, maxWidth: 300 },
+  busyCard: { alignItems: 'center', gap: 12, padding: 22, borderRadius: AppTheme.radius.lg, backgroundColor: AppTheme.surface, maxWidth: 300 },
   busyText: { color: AppTheme.text, fontSize: 15, textAlign: 'center' },
 });
