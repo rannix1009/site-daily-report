@@ -367,7 +367,9 @@ test('stamp cards move between lines, start new lines and hide fields without lo
 test('preset item types retain defaults on reload and format number and quantity variants', async () => {
   const storage = new Map();
   const items = load('sitePresetItem', {});
-  const theme = load('../constants/app-theme', {});
+  const theme = load('../constants/app-theme', {
+    '@/constants/display-mode': { readOutdoorMode: () => false, enableOutdoorText: () => {} },
+  });
   const tagColors = load('../constants/tag-colors', { '@/constants/app-theme': theme });
   const presets = load('sitePresets', {
     './sitePresetItem': items,

@@ -6,7 +6,11 @@ type Hour = { time: string; data: {
   instant: { details: Values }; next_1_hours?: Period; next_6_hours?: Period;
 } };
 type Forecast = { properties: { timeseries: Hour[] } };
-export type DayWeather = { date: string; high: number; low: number; symbol: string; rain: string };
+export type DayWeather = {
+  date: string; high: number; low: number; symbol: string; rain: string;
+  /** 施工時段（6～18 點）的最大風速、最大陣風（m/s）、最高降雨機率（%），以及會不會打雷 */
+  wind?: number | null; gust?: number | null; rainChance?: number | null; thunder?: boolean;
+};
 export type HomeWeather = {
   place: string; fetched: number; temperature: number; feels: number | null; symbol: string;
   rain: string; humidity: number | null; wind: number | null; days: DayWeather[];
@@ -63,8 +67,21 @@ export function summarizeWeather(forecast: Forecast, place: string, now = new Da
     if (!temps.length) continue;
     const noon = entries.reduce((a, b) => Math.abs(new Date(a.time).getHours()-12) <= Math.abs(new Date(b.time).getHours()-12) ? a : b);
     const period = noon.data.next_6_hours ?? noon.data.next_1_hours;
+    // 施工時段才算風雨；那一天沒有白天的預報時（例如晚上才打開），就看整天
+    const daytime = entries.filter(h => { const hour = new Date(h.time).getHours(); return hour >= 6 && hour <= 18; });
+    const work = daytime.length ? daytime : entries;
+    const most = (values: (number | undefined)[]) => {
+      const numbers = values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+      return numbers.length ? Math.round(Math.max(...numbers)) : null;
+    };
+    const periodOf = (h: Hour) => h.data.next_1_hours ?? h.data.next_6_hours;
     days.push({ date, high: Math.round(Math.max(...temps)), low: Math.round(Math.min(...temps)),
-      symbol: period?.summary.symbol_code ?? '', rain: rainText(period?.details) });
+      symbol: period?.summary.symbol_code ?? '', rain: rainText(period?.details),
+      wind: most(work.map(h => h.data.instant.details.wind_speed)),
+      gust: most(work.map(h => h.data.instant.details.wind_speed_of_gust)),
+      rainChance: most(work.map(h => periodOf(h)?.details?.probability_of_precipitation)),
+      thunder: work.some(h => periodOf(h)?.summary.symbol_code.includes('thunder')
+        || (periodOf(h)?.details?.probability_of_thunder ?? 0) >= 30) });
   }
   const next = hour.data.next_1_hours ?? hour.data.next_6_hours;
   return { place, fetched: now.getTime(), temperature, feels: rounded(current.apparent_air_temperature),

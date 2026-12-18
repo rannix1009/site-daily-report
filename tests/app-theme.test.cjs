@@ -90,3 +90,22 @@ test('標籤色票在深色卡片上有足夠的辨識度', () => {
     assert.equal(restoreTagColor(color, theme.accent), color);
   }
 });
+
+test('戶外模式：字和底色的對比至少 7 比 1，按鈕比一般模式大', () => {
+  let scaled = false;
+  const outdoor = loadThemeModule('constants/app-theme.ts', {
+    '@/constants/display-mode': { readOutdoorMode: () => true, enableOutdoorText: () => { scaled = true; } },
+  });
+  const { AppTheme: dark, OUTDOOR_MODE } = outdoor;
+  assert.equal(OUTDOOR_MODE, true);
+  assert.equal(scaled, true);
+  for (const background of [dark.bg, dark.surface, dark.card, dark.elevated, dark.inset]) {
+    for (const text of [dark.text, dark.textSecondary, dark.textMuted, dark.textDim]) {
+      assert.ok(contrast(text, background) >= 7, `${text} on ${background}`);
+    }
+    assert.ok(contrast(dark.accent, background) >= 7, `accent on ${background}`);
+  }
+  assert.ok(dark.control.buttonHeight > theme.control.buttonHeight);
+  assert.ok(dark.control.minimumHitSize >= 48);
+  assert.equal(themeModule.OUTDOOR_MODE, false, '讀不到設定時是一般模式');
+});

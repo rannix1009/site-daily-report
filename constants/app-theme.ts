@@ -1,5 +1,26 @@
-const graphite = '#202124';
-const industrialYellow = '#E9B949';
+import { enableOutdoorText, readOutdoorMode } from '@/constants/display-mode';
+
+/**
+ * 戶外模式（設定頁可以開關）：在 App 一打開、所有畫面建立樣式之前就讀好，
+ * 讓整個 App 的顏色、字的大小和按鈕大小一起改變。讀不到時用一般模式。
+ */
+export const OUTDOOR_MODE = (() => {
+  try {
+    return readOutdoorMode();
+  } catch {
+    return false;
+  }
+})();
+if (OUTDOOR_MODE) {
+  try {
+    enableOutdoorText();
+  } catch {
+    // 字放大失敗時只用高對比顏色
+  }
+}
+
+const graphite = OUTDOOR_MODE ? '#000000' : '#202124';
+const industrialYellow = OUTDOOR_MODE ? '#FFC83D' : '#E9B949';
 const frame = '#4B4D51';
 const white = '#FFFFFF';
 
@@ -7,7 +28,31 @@ export function colorWithAlpha(color: string, opacity: number) {
   return color + Math.round(opacity * 255).toString(16).padStart(2, '0');
 }
 
-const IndustrialGraphite = {
+type GraphitePalette = Record<
+  'bg' | 'surface' | 'card' | 'elevated' | 'inset' | 'panel' | 'panelDeep' | 'border' | 'borderMuted' | 'borderSoft'
+  | 'hairline' | 'controlBorder' | 'text' | 'textSecondary' | 'textMuted' | 'textDim', string>;
+
+/** 戶外模式：底色更黑、字更白、框線更亮，大太陽下也看得清楚 */
+export const OutdoorGraphite: GraphitePalette = {
+  bg: '#000000',
+  surface: '#0E0F11',
+  card: '#1A1B1E',
+  elevated: '#26282C',
+  inset: '#000000',
+  panel: '#141517',
+  panelDeep: '#000000',
+  border: '#8C8F96',
+  borderMuted: '#7A7D84',
+  borderSoft: '#62656B',
+  hairline: '#55585E',
+  controlBorder: '#D0D3D9',
+  text: '#FFFFFF',
+  textSecondary: '#FFFFFF',
+  textMuted: '#EEEFF1',
+  textDim: '#DEE0E4',
+};
+
+const NormalGraphite: GraphitePalette = {
   bg: graphite,
   surface: '#27292D',
   card: '#303236',
@@ -24,7 +69,9 @@ const IndustrialGraphite = {
   textSecondary: '#D3D5DA',
   textMuted: '#C4C6CC',
   textDim: '#B2B4BA',
-} as const;
+};
+
+const IndustrialGraphite: GraphitePalette = OUTDOOR_MODE ? OutdoorGraphite : NormalGraphite;
 
 export const WEB_APP_MAX_WIDTH = 428;
 
@@ -70,7 +117,7 @@ export const AppTheme = {
 
   accent: industrialYellow,
   accentStrong,
-  accentSoft: '#F2D58A',
+  accentSoft: OUTDOOR_MODE ? '#FFE08A' : '#F2D58A',
   accentDeep,
   accentMuted: colorWithAlpha(industrialYellow, 0.12),
   accentPressed: colorWithAlpha(industrialYellow, 0.24),
@@ -78,8 +125,8 @@ export const AppTheme = {
 
   // 已選取（全 App 統一）：淡黃底＋黃框＋黃字。實心亮黃只留給主要按鈕。
   selectedFill: colorWithAlpha(industrialYellow, 0.12),
-  selectedBorder: '#F2D58A',
-  selectedText: '#F2D58A',
+  selectedBorder: OUTDOOR_MODE ? '#FFE08A' : '#F2D58A',
+  selectedText: OUTDOOR_MODE ? '#FFE08A' : '#F2D58A',
 
   // 第二種說話者／資訊色（翻譯頁的中文方），避免用紅色造成「刪除」的誤會。
   info: '#67B1FF',
@@ -139,7 +186,13 @@ export const AppTheme = {
     screenPadding: 16,
   },
 
-  control: {
+  // 戶外模式的按鈕和輸入框更大，戴手套也好按
+  control: OUTDOOR_MODE ? {
+    minimumHitSize: 48,
+    fieldHeight: 54,
+    buttonHeight: 56,
+    compactButtonHeight: 42,
+  } : {
     minimumHitSize: 44,
     fieldHeight: 48,
     buttonHeight: 50,

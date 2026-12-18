@@ -631,12 +631,18 @@ export default function DailyReportScreen() {
       Alert.alert('儲存失敗', '目前無法更新選項，請稍後再試。');
     });
   }, []);
+  // 平常只顯示選項；按「編輯項目」才出現新增、修改、排序、隱藏、刪除的按鈕，避免拍照時誤刪
+  const [editingCards, setEditingCards] = useState(false);
+  const usedCategories = useMemo(() => editingCards
+    ? presetShownCategories : presetShownCategories.filter(category => category.visible !== false),
+  [editingCards, presetShownCategories]);
+  const hiddenCount = presetShownCategories.length - usedCategories.length;
   const presetEdit = useSitePresetEditing({
     siteCategories,
     shownCategories: presetShownCategories,
-    editable: true,
+    editable: editingCards,
     onUpdateCategories: updateSiteCategories,
-    onToggleCategory: toggleCategoryBody,
+    onToggleCategory: editingCards ? toggleCategoryBody : undefined,
     projectName,
     onSelectProject: setProjectName,
   });
@@ -2120,8 +2126,23 @@ export default function DailyReportScreen() {
 
           {/* 單一連續捲動：欄位 + 選項 + 照片 + 送出 */}
           <View style={styles.flowBlock}>
+            <View style={styles.editBar}>
+              <Text style={styles.editBarText} numberOfLines={2}>
+                {editingCards ? '編輯中：可以新增、修改、排序、隱藏或刪除項目' : hiddenCount ? `另有 ${hiddenCount} 個隱藏的項目` : '點選項就會寫進下面的文字'}
+              </Text>
+              <TouchableOpacity style={[styles.editBarButton, editingCards && styles.editBarButtonActive]}
+                onPress={() => setEditingCards(value => !value)} accessibilityRole="button"
+                accessibilityState={{ selected: editingCards }}
+                accessibilityLabel={editingCards ? '完成編輯項目' : '編輯項目'}>
+                <Ionicons name={editingCards ? 'checkmark' : 'create-outline'} size={16}
+                  color={editingCards ? AppTheme.textOnPrimary : AppTheme.accent} />
+                <Text style={[styles.editBarButtonText, editingCards && styles.editBarButtonTextActive]}>
+                  {editingCards ? '完成' : '編輯項目'}
+                </Text>
+              </TouchableOpacity>
+            </View>
             {presetEdit.listHint}
-            {presetShownCategories.map((cat, index) => presetCard(cat, index))}
+            {usedCategories.map((cat, index) => presetCard(cat, index))}
 
             {presetEdit.newCategoryRow}
             <View style={{ height: 16 }} />
@@ -2270,6 +2291,15 @@ export default function DailyReportScreen() {
 }
 
 const styles = StyleSheet.create({
+  editBar: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+  editBarText: { flex: 1, color: AppTheme.textMuted, fontSize: 13, lineHeight: 18 },
+  editBarButton: {
+    flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 36, paddingHorizontal: 12, borderRadius: 10,
+    backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.accentBorder,
+  },
+  editBarButtonActive: { backgroundColor: AppTheme.primaryFill, borderColor: AppTheme.primaryFill },
+  editBarButtonText: { color: AppTheme.accent, fontSize: 14, fontWeight: '700' },
+  editBarButtonTextActive: { color: AppTheme.textOnPrimary },
   dateSelectorContainer: { backgroundColor: AppTheme.bg, paddingBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: AppTheme.card },
   dateHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, marginBottom: 8 },
   dateRangeLabel: { fontSize: 14, fontWeight: '600', color: AppTheme.textSecondary },

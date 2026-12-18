@@ -30,7 +30,9 @@ function memoryStorage(initial = {}) {
 
 function loadPresets(storage) {
   const items = load('sitePresetItem', {});
-  const theme = load('../constants/app-theme', {});
+  const theme = load('../constants/app-theme', {
+    '@/constants/display-mode': { readOutdoorMode: () => false, enableOutdoorText: () => {} },
+  });
   const tagColors = load('../constants/tag-colors', { '@/constants/app-theme': theme });
   return load('sitePresets', {
     './sitePresetItem': items,

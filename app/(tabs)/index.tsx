@@ -4,10 +4,12 @@ import { HomeCompassButton } from '@/components/home/home-compass-button';
 import { useLocalToday } from '@/hooks/use-local-today';
 import { HomeWeatherCard } from '@/components/home/home-weather-card';
 import { HomeCalendarCard } from '@/components/home/home-calendar-card';
+import { HomeBackupReminder } from '@/components/home/home-backup-reminder';
+import { shouldShowOnboarding } from '@/lib/onboarding';
 import { IosNavBar, IosNavIconButton, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppFeatureCard } from '@/components/ui/app-feature-card';
 import { AppStyles } from '@/constants/app-styles';
-import { AppTheme } from '@/constants/app-theme';
+import { AppTheme, OUTDOOR_MODE } from '@/constants/app-theme';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -93,6 +95,7 @@ const MENU_GROUPS = [
     { id: 'daily_report', title: '施工日報', subtitle: '自訂模板、每日填報與 LINE 文字輸出', icon: 'document-text', route: '/daily_report' },
     { id: 'fast_input', title: '快速輸入', subtitle: '一鍵產生 LINE 報表', icon: 'flash', route: '/fast_input' },
     { id: 'explore', title: '相機回報', subtitle: '現場拍照與浮水印', icon: 'camera', route: '/explore' },
+    { id: 'report_stats', title: '出工與進度', subtitle: '每月出工人日、完成數量與估驗金額', icon: 'people', route: '/report_stats' },
     { id: 'summary_report', title: 'AI 週報／月報', subtitle: '自動彙整日報、備忘錄與待辦', icon: 'stats-chart', route: '/summary_report' },
   ] },
   { title: '現場紀錄', items: [
@@ -107,6 +110,7 @@ const MENU_GROUPS = [
     { id: 'pdf_tools', title: 'PDF 工具', subtitle: '預覽、合併、分割、刪頁與標註', icon: 'documents', route: '/pdf_tools' },
   ] },
   { title: '工具', items: [
+    { id: 'counter', title: '點擊計數器', subtitle: '點一下加一，數車次、片數、人數', icon: 'add-circle', route: '/counter' },
     { id: 'level', title: '水平儀', subtitle: '量地面、牆面是否水平，顯示角度和坡度', icon: 'git-commit-outline', route: '/level' },
     { id: 'translate', title: '現場翻譯', subtitle: '泰、越、印尼、菲律賓、英語雙向翻譯', icon: 'language', route: '/translate' },
     { id: 'social_break', title: '社交逃離器', subtitle: '一鍵設定回電提醒', icon: 'timer-outline', route: '/social_break' },
@@ -213,6 +217,12 @@ export default function HomeScreen() {
     else router.push(('/' + result.route) as Parameters<typeof router.push>[0]);
   }
   const router = useRouter();
+  // 第一次打開 App（還沒有任何資料）時顯示新手引導
+  useEffect(() => {
+    let active = true;
+    void shouldShowOnboarding().then(show => { if (active && show) router.push('/welcome'); });
+    return () => { active = false; };
+  }, [router]);
   const { width: windowWidth } = useAppWindowDimensions();
   const bottomInset = useIosBottomInset(16);
   const dockPadding = useInputBottomPadding(bottomInset);
@@ -591,6 +601,7 @@ ${JSON.stringify(inputToUse)}
         keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="automatic"
       >
+        <HomeBackupReminder />
         <HomeWeatherCard />
         <HomeCalendarCard />
         {MENU_GROUPS.map((group) => (
@@ -629,7 +640,8 @@ ${JSON.stringify(inputToUse)}
           {/* 可多行：打長句時會往下長高（最多約 5 行），按鍵盤的「傳送」直接送出 */}
           <EntryGrowingTextInput
             style={styles.aiInput}
-            placeholder="告訴 AI 或按麥克風錄音..."
+            // 戶外模式字比較大，提示改短一點才放得下一行
+            placeholder={OUTDOOR_MODE ? '問 AI 或按麥克風...' : '告訴 AI 或按麥克風錄音...'}
             placeholderTextColor={AppTheme.textMuted}
             value={aiInput}
             onChangeText={setAiInput}

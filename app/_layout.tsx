@@ -1,6 +1,6 @@
 import { GlobalProvider } from '@/context/GlobalContext';
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, usePathname, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Button, Text, View } from 'react-native';
 import { preserveOriginalRecords } from '@/lib/originalDataSnapshot';
@@ -14,6 +14,10 @@ import { AppUpdateNotice } from '@/components/app-update-notice';
 import { AppTheme } from '@/constants/app-theme';
 import { initializeSystemReminder } from '@/lib/social-break-notifications';
 import { handleTodoReminderTaps, syncTodoReminders } from '@/lib/todoReminders';
+import { installCrashReporting, setCrashScreen } from '@/lib/crashReport';
+
+// App 一打開就開始記錄沒被處理到的錯誤（設定頁可以關掉自動傳送）
+installCrashReporting();
 
 export const unstable_settings = {
   anchor: '(tabs)',
@@ -21,6 +25,13 @@ export const unstable_settings = {
 
 // A screen that throws while rendering shows a retry screen instead of closing the app.
 export { ErrorBoundary } from '@/components/app-error-boundary';
+
+/** 記下目前在哪個畫面，出錯時開發者才知道是哪一頁 */
+function CrashScreenTracker() {
+  const pathname = usePathname();
+  useEffect(() => { setCrashScreen(pathname); }, [pathname]);
+  return null;
+}
 
 /** 開 App 時重新排好待辦到期提醒；點通知時打開待辦事項。 */
 function TodoReminderBridge() {
@@ -101,6 +112,14 @@ export default function RootLayout() {
                   }}
                 />
                 <Stack.Screen
+                  name="welcome"
+                  options={{
+                    presentation: 'fullScreenModal',
+                    headerShown: false,
+                    title: '新手引導',
+                  }}
+                />
+                <Stack.Screen
                   name="guide"
                   options={{
                     presentation: 'fullScreenModal',
@@ -112,6 +131,7 @@ export default function RootLayout() {
               <StatusBar style="light" />
               <AppUpdateNotice />
               <TodoReminderBridge />
+              <CrashScreenTracker />
             </GlobalProvider>
           </ThemeProvider>
         </BottomSheetModalProvider>

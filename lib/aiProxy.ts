@@ -26,6 +26,10 @@ function buildAuthorizationHeaders(): Record<string, string> {
     : {};
 }
 
+/** 同一台伺服器的其他服務（例如錯誤回報）也用這個網址和通行碼，但不需要 AI 同意 */
+export const proxyUrl = buildProxyUrl;
+export const proxyAuthorizationHeaders = buildAuthorizationHeaders;
+
 // A random ID kept on this device so the server can apply per-device usage
 // limits. It identifies nothing about the person and is never shown.
 const DEVICE_ID_KEY = 'site-daily-report.ai-device-id.v1';

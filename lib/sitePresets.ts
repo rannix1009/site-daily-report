@@ -74,7 +74,8 @@ export function supportsPresetItemSystems(category: Pick<SitePresetCategory, 'ki
 
 const DEFAULT_COLORS = SITE_PRESET_COLORS;
 
-const DEFAULT_ITEMS: Record<string, string[]> = {
+/** 預設的常用詞（新手引導會換成使用者自己的工程） */
+export const DEFAULT_ITEMS: Record<string, string[]> = {
   project: ['雙星', '其他專案'],
   building: ['C1', 'D1'],
   area: ['裙樓A區', '裙樓B區', '塔樓T1', '塔樓T2', '回補區'],

@@ -452,7 +452,8 @@ export default function DailyReportScreen() {
             </View>}
           </View>;
         })}</Panel> : <Hint>從上方選擇一種方式建立模板，即可開始填報。</Hint>}
-        <Panel><MenuRow title="歷史日報" detail={history.length + ' 份正式日報'} press={() => push({ kind: 'history' })} /></Panel>
+        <Panel><MenuRow title="歷史日報" detail={history.length + ' 份正式日報'} press={() => push({ kind: 'history' })} />
+          <MenuRow title="出工與進度統計" detail="每月出工人日、完成數量、估驗金額，可匯出 Excel" press={() => router.push('/report_stats')} /></Panel>
         <SectionTitle>草稿</SectionTitle>
         {drafts.length ? <Panel>{drafts.map(item => item.draft && <MenuRow key={item.id}
           title={item.draft.report.template.name} detail={showDate(item.draft.report) + (item.snapshot ? ' · 更新草稿' : '')}

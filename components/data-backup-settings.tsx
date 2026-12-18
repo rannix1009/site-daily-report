@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/app-button';
@@ -16,6 +16,14 @@ import {
   shareBackup,
 } from '@/lib/backup/dataBackup';
 import { formatBytes } from '@/lib/backup/format';
+import {
+  backupAgeText,
+  backupReminderState,
+  loadBackupReminder,
+  markBackupSaved,
+  subscribeBackupReminder,
+  type BackupReminderInfo,
+} from '@/lib/backup/backupReminder';
 
 const dateFormat = new Intl.DateTimeFormat('zh-TW', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -25,25 +33,64 @@ function errorMessage(error: unknown) {
   return String((error as Error | undefined)?.message || error || '發生未知錯誤');
 }
 
-/** Settings rows: export all data to one backup file, or restore from one. */
-export function DataBackupSettings() {
-  const [busy, setBusy] = useState<'export' | 'restore' | null>(null);
-  const [progress, setProgress] = useState<BackupProgress | null>(null);
+/** 分享選單關掉時不知道使用者有沒有真的存檔，所以問一次；存好了才記下備份時間 */
+function confirmBackupSaved() {
+  return new Promise<void>(resolve => {
+    Alert.alert('備份檔存好了嗎？', '請確認已經存到「檔案」App、iCloud 雲碟、電腦，或傳給自己的 LINE。存好了，App 才會記下這次備份的時間。', [
+      { text: '還沒有', style: 'cancel', onPress: () => resolve() },
+      { text: '存好了', onPress: () => { void markBackupSaved().finally(resolve); } },
+    ], { cancelable: true, onDismiss: () => resolve() });
+  });
+}
 
-  const exportBackup = async () => {
-    setBusy('export');
+/** 匯出備份檔（設定頁和首頁的備份提醒共用） */
+export function useBackupExport() {
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<BackupProgress | null>(null);
+  const exportBackup = useCallback(async () => {
+    setBusy(true);
     try {
       const backup = await createBackup(setProgress);
       setProgress({ message: `備份檔已建立（${backup.fileCount} 個檔案，${formatBytes(backup.bytes)}），請選擇儲存位置。`, done: 1, total: 1 });
       await shareBackup(backup.file);
       setProgress(null);
+      await confirmBackupSaved();
     } catch (error) {
       setProgress(null);
       Alert.alert('匯出失敗', errorMessage(error));
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
-  };
+  }, []);
+  return { busy, progress, exportBackup };
+}
+
+/** 上次備份的時間；備份完會自動更新 */
+export function useBackupReminder() {
+  const [info, setInfo] = useState<BackupReminderInfo | null>(null);
+  useEffect(() => {
+    let active = true;
+    void loadBackupReminder().then(value => { if (active) setInfo(value); });
+    const unsubscribe = subscribeBackupReminder(value => setInfo(value));
+    return () => { active = false; unsubscribe(); };
+  }, []);
+  return info;
+}
+
+/** Settings rows: export all data to one backup file, or restore from one. */
+export function DataBackupSettings() {
+  const [restoring, setRestoring] = useState(false);
+  const [restoreProgress, setRestoreProgress] = useState<BackupProgress | null>(null);
+  const exporter = useBackupExport();
+  const reminder = useBackupReminder();
+  const busy = exporter.busy ? 'export' : restoring ? 'restore' : null;
+  const progress = exporter.progress ?? restoreProgress;
+  // 還原沿用原本的寫法：busy 只記「還原中」，匯出中的狀態由 useBackupExport 管
+  const setBusy = (value: 'restore' | null) => setRestoring(value === 'restore');
+  const setProgress = setRestoreProgress;
+  const exportBackup = exporter.exportBackup;
+  const lastBackup = reminder?.lastBackupAt;
+  const age = reminder ? backupReminderState(reminder, Date.now()) : null;
 
   const runRestore = async (backup: NonNullable<Awaited<ReturnType<typeof pickBackup>>>) => {
     setBusy('restore');
@@ -95,6 +142,17 @@ export function DataBackupSettings() {
         <Text style={styles.hint}>
           備份包含日報、待辦、材料、表單、語音紀錄、App 內的照片與設定。只存在 iPhone 相簿裡的照片不會包含在內。
         </Text>
+        {reminder && (
+          <View style={styles.lastBackup}>
+            <Ionicons name={lastBackup ? 'time-outline' : 'alert-circle-outline'} size={16}
+              color={age?.show ? AppTheme.warning : AppTheme.textMuted} />
+            <Text style={[styles.lastBackupText, age?.show && { color: AppTheme.warning }]}>
+              {lastBackup
+                ? `上次備份：${dateFormat.format(new Date(lastBackup))}（${backupAgeText(age?.days ?? null)}）`
+                : '還沒有備份過'}
+            </Text>
+          </View>
+        )}
         {isBackupSupported ? (
           <>
             <View style={styles.buttons}>
@@ -146,5 +204,7 @@ const styles = StyleSheet.create({
   description: { color: AppTheme.text, fontSize: 14, lineHeight: 21 },
   hint: { color: AppTheme.textMuted, fontSize: 12, lineHeight: 18 },
   buttons: { gap: 8, marginTop: 4 },
+  lastBackup: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 },
+  lastBackupText: { flex: 1, color: AppTheme.textMuted, fontSize: 13, lineHeight: 19, fontVariant: ['tabular-nums'] },
   progress: { color: AppTheme.accent, fontSize: 13, lineHeight: 19, fontVariant: ['tabular-nums'] },
 });

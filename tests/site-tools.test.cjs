@@ -1,0 +1,250 @@
+/* global __dirname */
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const Module = require('node:module');
+const ts = require('typescript');
+
+const root = path.resolve(__dirname, '..');
+const memory = new Map();
+const stubs = {
+  '@react-native-async-storage/async-storage': {
+    getItem: async key => memory.has(key) ? memory.get(key) : null,
+    setItem: async (key, value) => { memory.set(key, value); },
+    getAllKeys: async () => [...memory.keys()],
+  },
+  'react-native': { Platform: { OS: 'ios', Version: '18.2' }, StyleSheet: { create: styles => styles } },
+  'expo-file-system': { File: class {}, Directory: class {}, Paths: {} },
+  'expo-constants': { expoConfig: { version: '1.0.16' } },
+  'expo-updates': { updateId: null },
+  './social-break-notifications': { supportsSystemReminder: false, loadNotifications: async () => ({}), ensureAlertPermission: async () => false },
+  './aiProxy': { proxyUrl: value => value, proxyAuthorizationHeaders: () => ({}) },
+  './syncStore': { readSyncJson: () => null, writeSyncJson: () => true },
+  '@/lib/syncStore': { readSyncJson: () => null, writeSyncJson: () => true },
+};
+const cache = new Map();
+
+function resolve(from, request) {
+  const base = request.startsWith('@/') ? path.join(root, request.slice(2)) : path.resolve(path.dirname(from), request);
+  for (const candidate of [base + '.ts', base + '.tsx', path.join(base, 'index.ts')]) if (fs.existsSync(candidate)) return candidate;
+  throw new Error('Cannot resolve ' + request + ' from ' + from);
+}
+
+function load(file) {
+  if (cache.has(file)) return cache.get(file).exports;
+  const module = new Module(file);
+  cache.set(file, module);
+  module.require = request => {
+    if (Object.hasOwn(stubs, request)) return stubs[request];
+    if (!request.startsWith('.') && !request.startsWith('@/')) throw new Error('Unexpected import ' + request);
+    return load(resolve(file, request));
+  };
+  module._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+    fileName: file,
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, file);
+  return module.exports;
+}
+const lib = name => load(path.join(root, 'lib', name + '.ts'));
+const DAY = 24 * 60 * 60 * 1000;
+
+test('備份提醒：剛開始用 3 天內不提醒、從沒備份過第 3 天提醒、備份後 7 天才再提醒、稍後提醒會延 3 天', () => {
+  const { backupReminderState, backupAgeText, parseBackupReminder } = lib('backup/backupReminder');
+  const start = Date.UTC(2026, 11, 1);
+  assert.deepEqual(backupReminderState({ firstSeenAt: start }, start + 2 * DAY), { show: false, days: null });
+  assert.deepEqual(backupReminderState({ firstSeenAt: start }, start + 3 * DAY), { show: true, days: null });
+  assert.equal(backupReminderState({ firstSeenAt: start, lastBackupAt: start }, start + 6 * DAY).show, false);
+  assert.deepEqual(backupReminderState({ firstSeenAt: start, lastBackupAt: start }, start + 7 * DAY), { show: true, days: 7 });
+  assert.equal(backupReminderState({ firstSeenAt: start, lastBackupAt: start, snoozedUntil: start + 9 * DAY }, start + 8 * DAY).show, false);
+  assert.equal(backupAgeText(null), '還沒有備份過');
+  assert.equal(backupAgeText(0), '今天');
+  assert.equal(backupAgeText(12), '12 天前');
+  assert.deepEqual(parseBackupReminder('壞掉的資料', 5), { firstSeenAt: 5 });
+});
+
+test('錯誤回報：只留錯誤訊息和程式位置，同樣的錯誤 10 分鐘內只算次數，最多留 20 筆', () => {
+  const { buildCrashReport, addCrashReport, crashReportsText, MAX_CRASH_REPORTS } = lib('crashReport');
+  const error = new TypeError('Cannot read property x');
+  const first = buildCrashReport(error, { fatal: false, source: 'crash', screen: '/todo', app: '1.0.16' }, 1000);
+  assert.equal(first.message, 'TypeError: Cannot read property x');
+  assert.equal(first.screen, '/todo');
+  assert.ok(first.stack.split('\n').length <= 25);
+  let list = addCrashReport([], first);
+  list = addCrashReport(list, { ...buildCrashReport(error, { fatal: true, source: 'crash' }, 2000), stack: first.stack });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].count, 2);
+  assert.equal(list[0].fatal, true);
+  for (let index = 0; index < 30; index += 1) list = addCrashReport(list, buildCrashReport('錯誤 ' + index, { fatal: false, source: 'promise' }, 3000 + index));
+  assert.equal(list.length, MAX_CRASH_REPORTS);
+  assert.match(crashReportsText(list.slice(0, 1)), /錯誤 29/);
+  assert.equal(buildCrashReport('x'.repeat(1000), { fatal: false, source: 'crash' }).message.length, 300);
+});
+
+test('新手引導：把範例的專案名稱、棟別和帷幕工項換成使用者自己的，使用者改過的分類不動', () => {
+  const { applyOnboardingToPresets, splitBuildings, hasExistingData, TRADES } = lib('onboarding');
+  const { createDefaultCategories } = lib('sitePresets');
+  assert.deepEqual(splitBuildings('A棟 B棟,C棟、A棟'), ['A棟', 'B棟', 'C棟']);
+  const categories = createDefaultCategories();
+  const result = applyOnboardingToPresets(categories, { trade: 'general', projectName: '信義住宅案', buildings: ['A棟', 'B棟'] });
+  const byRole = role => result.find(category => category.role === role).items;
+  assert.deepEqual(byRole('project'), ['信義住宅案']);
+  assert.deepEqual(byRole('building'), ['A棟', 'B棟']);
+  assert.deepEqual(byRole('area'), []);
+  assert.deepEqual(byRole('workType'), TRADES.general.workTypes);
+  assert.deepEqual(byRole('material'), TRADES.general.materials);
+  const custom = categories.map(category => category.role === 'workType' ? { ...category, items: ['我的工項'] } : category);
+  const kept = applyOnboardingToPresets(custom, { trade: 'mep', projectName: '', buildings: [] });
+  assert.deepEqual(kept.find(category => category.role === 'workType').items, ['我的工項']);
+  assert.deepEqual(kept.find(category => category.role === 'project').items, categories.find(category => category.role === 'project').items);
+  assert.equal(hasExistingData(['homeWeather_met_v1', 'site-daily-report.ai-device-id.v1']), false);
+  assert.equal(hasExistingData(['constructionTodos']), true);
+  assert.equal(hasExistingData(['@site_daily_report/report/v1/abc']), true);
+});
+
+test('點擊計數器：加減不會小於 0、每天分開記、歸零和點擊都能復原、達到目標會知道', () => {
+  const { createCounter, changeCount, resetCount, undoLast, todayCount, reachedTarget, counterSummaryText, parseCounterStore } = lib('tapCounter');
+  const now = new Date(2026, 11, 18, 10, 0).getTime();
+  let counter = { ...createCounter('進場車次', now), unit: '車', target: 3 };
+  counter = changeCount(counter, 1, now);
+  counter = changeCount(counter, 1, now + 1000);
+  const before = counter;
+  counter = changeCount(counter, 1, now + 2000);
+  assert.equal(counter.count, 3);
+  assert.equal(reachedTarget(before, counter), true);
+  assert.equal(todayCount(counter, now), 3);
+  assert.equal(changeCount(createCounter('x', now), -1, now).count, 0);
+  counter = resetCount(counter, now + 3000);
+  assert.equal(counter.count, 0);
+  assert.equal(todayCount(counter, now), 3, '歸零不影響今天的數量');
+  counter = undoLast(counter);
+  assert.equal(counter.count, 3);
+  counter = undoLast(counter);
+  assert.equal(counter.count, 2);
+  assert.equal(todayCount(counter, now), 2);
+  const tomorrow = now + DAY;
+  counter = changeCount(counter, 1, tomorrow);
+  assert.equal(todayCount(counter, tomorrow), 1);
+  assert.equal(counterSummaryText(counter, tomorrow), '2026/12/19 進場車次：3 車\n目標 3 車（完成 100%）\n今天 +1 車');
+  const store = parseCounterStore(JSON.stringify({ version: 1, selectedId: counter.id, counters: [counter] }));
+  assert.equal(store.counters[0].count, 3);
+  assert.equal(parseCounterStore('亂碼').counters.length, 1);
+});
+
+test('天氣預警：強風、雷雨、降雨機率和高溫依門檻提醒，明天有狀況時排好傍晚和早上的通知', () => {
+  const { dayAlerts, planWeatherNotices, DEFAULT_WEATHER_ALERT_SETTINGS: settings, shortAlertText, parseWeatherAlertSettings } = lib('weatherAlerts');
+  const calm = { date: '2026-12-19', high: 25, low: 18, symbol: 'fair_day', rain: '10%', wind: 4, gust: 7, rainChance: 10, thunder: false };
+  assert.deepEqual(dayAlerts(calm, settings), []);
+  const storm = { ...calm, wind: 12, gust: 18, rainChance: 80, thunder: true, high: 34 };
+  const alerts = dayAlerts(storm, settings);
+  assert.deepEqual(alerts.map(alert => alert.kind), ['wind', 'thunder', 'rain', 'heat']);
+  assert.equal(alerts[0].title, '強風：風速 12 m/s、陣風 18 m/s');
+  assert.equal(shortAlertText(alerts), '強風、雷雨、降雨機率 80%、高溫 34°C');
+  assert.deepEqual(dayAlerts({ ...calm, gust: 15 }, settings).map(alert => alert.kind), ['wind']);
+  assert.deepEqual(dayAlerts(storm, { ...settings, enabled: false }), []);
+  const weather = { days: [storm] };
+  const now = new Date(2026, 11, 18, 9, 0);
+  assert.deepEqual(planWeatherNotices(weather, settings, now), [], '沒打開通知就不排');
+  const plans = planWeatherNotices(weather, { ...settings, notify: true }, now);
+  assert.deepEqual(plans.map(plan => new Date(plan.at).getHours()), [18, 6]);
+  assert.equal(planWeatherNotices(weather, { ...settings, notify: true }, new Date(2026, 11, 18, 19, 0)).length, 1);
+  assert.equal(parseWeatherAlertSettings(JSON.stringify({ wind: 99, rain: 70 })).wind, 10);
+  assert.equal(parseWeatherAlertSettings(JSON.stringify({ wind: 99, rain: 70 })).rain, 70);
+});
+
+test('天氣預報：每天記下施工時段的最大風速、陣風、降雨機率和雷雨', () => {
+  const { summarizeWeather } = lib('homeWeather');
+  const hours = Array.from({ length: 48 }, (_, i) => ({
+    time: new Date(2026, 11, 18, i).toISOString(),
+    data: {
+      instant: { details: { air_temperature: 20, wind_speed: i === 3 ? 30 : i === 30 ? 13 : 5, wind_speed_of_gust: i === 31 ? 19 : 8 } },
+      next_1_hours: { summary: { symbol_code: i === 35 ? 'heavyrainandthunder' : 'cloudy' }, details: { probability_of_precipitation: i === 34 ? 70 : 10 } },
+    },
+  }));
+  const weather = summarizeWeather({ properties: { timeseries: hours } }, '工地', new Date(2026, 11, 18, 8, 0));
+  const today = weather.days[0];
+  const tomorrow = weather.days[1];
+  assert.equal(today.wind, 5, '半夜 3 點的強風不算施工時段');
+  assert.equal(tomorrow.wind, 13);
+  assert.equal(tomorrow.gust, 19);
+  assert.equal(tomorrow.rainChance, 70);
+  assert.equal(tomorrow.thunder, true);
+  assert.equal(today.thunder, false);
+});
+
+const field = (id, kind, label, extra = {}) => ({ id, kind, label, unit: '', placeholder: '', required: false, output: true,
+  hideEmpty: true, hideZero: false, ...extra });
+
+function report(id, date, values, savedAt = 1) {
+  const template = {
+    id: 'tpl', version: 1, name: '日報', output: {},
+    sections: [
+      { id: 'crew', title: '出工', mode: 'fixed', visible: true, fields: [], crew: { defaults: [], showTotals: true } },
+      { id: 'basic', title: '基本', mode: 'fixed', visible: true, fields: [field('m', 'number', '管理人員', { unit: '人' })] },
+      { id: 'done', title: '已完成工作', mode: 'repeat', visible: true,
+        fields: [field('w', 'text', '施作工項'), field('q', 'ratio', '完成數量', { unit: '片' })] },
+    ],
+  };
+  return { id, snapshot: { revision: 1, savedAt, text: '', report: { id, date, template, entries: {
+    crew: { rows: [], crew: [
+      { id: 'a', label: '帷幕組', count: String(values.crew), unit: '人', note: '', children: [] },
+      { id: 'b', label: '水電', count: '', unit: '人', note: '', children: [
+        { id: 'b1', label: '甲', count: '1' }, { id: 'b2', label: '乙', count: String(values.power) }] },
+    ] },
+    basic: { rows: [{ id: 'r', values: { m: String(values.manager) } }], crew: [] },
+    done: { rows: values.done.map(([work, done, total], index) => ({ id: 'd' + index, values: { w: work, q: { done: String(done), total: String(total) } } })), crew: [] },
+  } } } };
+}
+
+test('出工人數統計：同一天同一個模板只算最後一份，依工種加總人日、出工天數，並匯出 Excel 可開的 CSV', () => {
+  const { latestFormalReports, peopleStats, peopleCsv } = lib('daily-report/stats');
+  const saved = [
+    report('1', '2026-12-01', { crew: 5, power: 2, manager: 1, done: [] }, 1),
+    report('2', '2026-12-01', { crew: 6, power: 2, manager: 1, done: [] }, 2),
+    report('3', '2026-12-02', { crew: 4, power: 0, manager: 1, done: [] }),
+    report('4', '2026-11-30', { crew: 9, power: 9, manager: 9, done: [] }),
+    { id: 'draft-only' },
+  ];
+  const reports = latestFormalReports(saved);
+  assert.equal(reports.length, 3);
+  const stats = peopleStats(reports, '2026-12');
+  assert.deepEqual(stats.dates, ['2026-12-01', '2026-12-02']);
+  assert.deepEqual(stats.rows.map(row => [row.label, row.total, row.days]), [['帷幕組', 10, 2], ['水電', 4, 2], ['管理人員', 2, 2]]);
+  assert.equal(stats.total, 16);
+  const csv = peopleCsv(stats);
+  assert.ok(csv.startsWith('﻿日期,帷幕組,水電,管理人員,合計\r\n2026/12/01,6,3,1,10'));
+  assert.match(csv, /合計（人日）,10,4,2,16/);
+});
+
+test('進度與估驗：完成數量是累計，本期完成＝月底累計－上月底累計，乘上單價算估驗金額', () => {
+  const { latestFormalReports, quantityStats, quantityCsv, monthRange, shiftMonth } = lib('daily-report/stats');
+  const reports = latestFormalReports([
+    report('1', '2026-11-28', { crew: 1, power: 0, manager: 0, done: [['單元板安裝', 40, 144]] }),
+    report('2', '2026-12-05', { crew: 1, power: 0, manager: 0, done: [['單元板安裝', 70, 144], ['打膠', 10, 50]] }),
+    report('3', '2026-12-20', { crew: 1, power: 0, manager: 0, done: [['單元板安裝', 135, 144]] }),
+    report('4', '2027-01-03', { crew: 1, power: 0, manager: 0, done: [['單元板安裝', 144, 144]] }),
+  ]);
+  const rows = quantityStats(reports, '2026-12');
+  assert.deepEqual(rows.map(row => [row.label, row.before, row.done, row.period, Math.floor(row.percent)]),
+    [['打膠', 0, 10, 10, 20], ['單元板安裝', 40, 135, 95, 93]]);
+  const csv = quantityCsv(rows, { 單元板安裝: 1200.5 }, '2026-12');
+  assert.match(csv, /單元板安裝,片,144,40,95,135,93\.7,1200\.5,114048,162068,2026\/12\/20/);
+  assert.match(csv, /合計,,,,,,,,114048,162068,/);
+  assert.match(csv, /^﻿2026 年 12 月 進度與估驗數量表/);
+  assert.deepEqual(monthRange('2026-02'), { start: '2026-02-01', end: '2026-02-28', days: 28 });
+  assert.equal(shiftMonth('2026-01', -1), '2025-12');
+  assert.equal(shiftMonth('2026-12', 1), '2027-01');
+});
+
+test('CSV：有逗號、引號或換行的格子會加上引號', () => {
+  const { buildCsv } = lib('daily-report/stats');
+  assert.equal(buildCsv([['a,b', 'say "hi"', '兩\n行', 3]]), '﻿"a,b","say ""hi""","兩\n行",3\r\n');
+});
+
+test('戶外模式：字和行高一起放大，沒有字的樣式不動', () => {
+  const { scaleStyleFonts } = load(path.join(root, 'constants', 'display-mode.ts'));
+  const styles = scaleStyleFonts({ title: { fontSize: 20, lineHeight: 25, color: 'red' }, box: { padding: 4 }, small: { fontSize: 13 } }, 1.12);
+  assert.deepEqual(styles.title, { fontSize: 22.5, lineHeight: 28, color: 'red' });
+  assert.deepEqual(styles.box, { padding: 4 });
+  assert.equal(styles.small.fontSize, 14.5);
+});

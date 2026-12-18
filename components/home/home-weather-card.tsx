@@ -2,11 +2,20 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Location from 'expo-location';
-import { useCallback, useRef, useState } from 'react';
+import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AppTheme as theme } from '@/constants/app-theme';
 import { getLocalDateString } from '@/lib/dateUtils';
 import { fetchWeather, HOME_WEATHER_CACHE_KEY, HomeWeather, weatherLabel } from '@/lib/homeWeather';
+import {
+  DEFAULT_WEATHER_ALERT_SETTINGS, forecastAlerts, loadWeatherAlertSettings, shortAlertText, subscribeWeatherAlertSettings,
+  syncWeatherNotices, type WeatherAlertKind, type WeatherAlertSettings,
+} from '@/lib/weatherAlerts';
+
+const alertIcons: Record<WeatherAlertKind, 'flag-outline' | 'thunderstorm-outline' | 'rainy-outline' | 'thermometer-outline'> = {
+  wind: 'flag-outline', thunder: 'thunderstorm-outline', rain: 'rainy-outline', heat: 'thermometer-outline',
+};
 
 const cacheKey = HOME_WEATHER_CACHE_KEY;
 const refreshInterval = 30 * 60_000;
@@ -24,6 +33,17 @@ export function HomeWeatherCard() {
   const [now, setNow] = useState(Date.now);
   const active = useRef<AbortController | null>(null);
   const latest = useRef<HomeWeather | null>(null);
+  const router = useRouter();
+  const [alertSettings, setAlertSettings] = useState<WeatherAlertSettings>(DEFAULT_WEATHER_ALERT_SETTINGS);
+  useEffect(() => {
+    let active = true;
+    void loadWeatherAlertSettings().then(value => { if (active) setAlertSettings(value); });
+    const unsubscribe = subscribeWeatherAlertSettings(value => {
+      setAlertSettings(value);
+      void syncWeatherNotices(latest.current);
+    });
+    return () => { active = false; unsubscribe(); };
+  }, []);
 
   const load = useCallback(async (manual: boolean) => {
     if (active.current) return;
@@ -61,6 +81,7 @@ export function HomeWeatherCard() {
       setData(weather);
       setNow(Date.now());
       await AsyncStorage.setItem(cacheKey, JSON.stringify(weather)).catch(() => {});
+      void syncWeatherNotices(weather);
     } catch {
       if (active.current === controller) setMessage('暫時無法更新天氣，請稍後重試。');
     } finally {
@@ -84,6 +105,13 @@ export function HomeWeatherCard() {
   const minutes = data && Math.max(0, Math.floor((now - data.fetched) / 60000));
   const age = busy ? '更新中' : minutes === null ? '' : minutes === 0 ? '剛剛更新' : minutes < 60 ? minutes + ' 分鐘前更新' : Math.floor(minutes / 60) + ' 小時前更新';
   const today = data?.days.find(day => day.date === getLocalDateString(new Date(now)));
+  const alertDays = forecastAlerts(data, alertSettings, new Date(now));
+  const soon = alertDays.slice(0, 2).filter(day => day.alerts.length);
+  const alertStrip = soon.length > 0 && <Pressable style={s.alertStrip} onPress={() => expand(true)} accessibilityRole="button"
+    accessibilityLabel={'施工天氣提醒：' + soon.map(day => day.label + shortAlertText(day.alerts)).join('，')}>
+    <Ionicons name="warning" size={16} color={theme.warning}/>
+    <Text style={s.alertStripText} numberOfLines={2}>{soon.map(day => day.label + '：' + shortAlertText(day.alerts)).join('　')}</Text>
+  </Pressable>;
   const refreshButton = <Pressable accessibilityRole="button" onPress={() => settings ? void Linking.openSettings() : void load(true)} disabled={busy}>
     <Text style={s.link}>{busy ? '更新中…' : settings ? '開啟定位設定' : data ? '更新天氣' : '取得目前位置天氣'}</Text>
   </Pressable>;
@@ -118,6 +146,22 @@ export function HomeWeatherCard() {
         return <View key={title} style={s.row}><Text style={s.text}>{title}</Text><Ionicons name={weatherLabel(day?.symbol)[1]} size={15} color={theme.accentSoft}/><Text style={s.text}>{day?.high ?? '—'}° / {day?.rain ?? '—'}</Text></View>;
       })}</View>
     </>}
+    {!expanded && alertStrip}
+    {expanded && data && <View style={s.alerts}>
+      <View style={s.alertsHead}>
+        <Text style={s.alertsTitle}>施工天氣提醒</Text>
+        <Pressable onPress={() => router.push('/modal')} accessibilityRole="button" hitSlop={8}><Text style={s.link}>提醒設定</Text></Pressable>
+      </View>
+      {!alertSettings.enabled ? <Text style={s.dim}>天氣提醒已關閉，可以在「提醒設定」打開。</Text>
+        : alertDays.every(day => !day.alerts.length) ? <Text style={s.dim}>這三天沒有強風、雷雨、大雨或高溫，適合施工。</Text>
+        : alertDays.filter(day => day.alerts.length).map(day => <View key={day.date} style={s.alertDay}>
+          <Text style={s.alertDayLabel}>{day.label}</Text>
+          {day.alerts.map(alert => <View key={alert.kind} style={s.alertItem}>
+            <Ionicons name={alertIcons[alert.kind]} size={16} color={theme.warning} style={s.alertIcon}/>
+            <View style={s.flex}><Text style={s.alertTitle}>{alert.title}</Text><Text style={s.alertAdvice}>{alert.advice}</Text></View>
+          </View>)}
+        </View>)}
+    </View>}
     {!data && (expanded || busy) && <Text style={s.dim}>{message || (busy ? '正在取得天氣…' : '查看目前位置的天氣')}</Text>}
     {expanded && data && !!message && <Text style={s.dim}>{message}</Text>}
     {!expanded && !data && !busy && refreshButton}
@@ -137,5 +181,17 @@ const s = StyleSheet.create({
   label:{color:theme.text, fontSize:18, fontWeight:'600'}, metrics:{alignItems:'flex-end',gap:1},
   text:{color:theme.textSecondary,fontSize:13}, dim:{color:theme.textMuted,fontSize:12}, link:{color:theme.accentSoft,fontWeight:'600',paddingVertical:6},
   forecast:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-around',borderTopWidth:StyleSheet.hairlineWidth,borderColor:theme.borderMuted,paddingTop:8},
-  details:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:6}
+  details:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:6},
+  flex:{flex:1},
+  alertStrip:{flexDirection:'row',alignItems:'center',gap:6,paddingHorizontal:10,paddingVertical:8,borderRadius:12,backgroundColor:theme.warningSoft},
+  alertStripText:{flex:1,color:theme.text,fontSize:14,fontWeight:'600',lineHeight:19},
+  alerts:{gap:8,borderTopWidth:StyleSheet.hairlineWidth,borderColor:theme.borderMuted,paddingTop:8},
+  alertsHead:{flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
+  alertsTitle:{color:theme.text,fontSize:15,fontWeight:'700'},
+  alertDay:{gap:6,padding:10,borderRadius:12,backgroundColor:theme.warningSoft},
+  alertDayLabel:{color:theme.warning,fontSize:13,fontWeight:'700'},
+  alertItem:{flexDirection:'row',gap:6},
+  alertIcon:{marginTop:2},
+  alertTitle:{color:theme.text,fontSize:14,fontWeight:'700'},
+  alertAdvice:{color:theme.textSecondary,fontSize:13,lineHeight:19}
 });

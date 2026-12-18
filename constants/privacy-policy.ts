@@ -8,7 +8,7 @@
  */
 
 export const PRIVACY_APP_NAME = '工地管理';
-export const PRIVACY_POLICY_EFFECTIVE_DATE = '2026 年 12 月 15 日';
+export const PRIVACY_POLICY_EFFECTIVE_DATE = '2026 年 12 月 18 日';
 
 /** Fill in before submitting to the App Store. Leave empty to show the fallback line. */
 export const PRIVACY_CONTACT_EMAIL = 'rannix1009@icloud.com';
@@ -71,6 +71,7 @@ export const PRIVACY_POLICY_SECTIONS: PrivacyPolicySection[] = [
       '天氣：把四捨五入到約 1 公里精度的經緯度傳給挪威氣象局（MET Norway）以取得天氣預報。',
       '地名：iPhone 內建的定位服務（Apple）會把座標轉成地名顯示在天氣卡片上。',
       'App 更新：App 會向 Expo 的更新伺服器查詢是否有新版本，只會送出 App 版本與平台等技術資訊。',
+      '錯誤回報：App 出錯或當掉時，會把錯誤訊息、發生錯誤的畫面名稱、App 版本與手機系統版本傳到我們的轉送伺服器，讓開發者修正問題；不包含你的日報、待辦、照片或錄音等內容。你可以在「設定 → 錯誤回報」關閉自動傳送。',
       '部分表單頁面會從公開的程式庫網站（CDN）下載排版與試算表元件。',
       '轉送伺服器與上述服務都會看到你的網路 IP 位址，這是網路連線本身的需要。',
     ],

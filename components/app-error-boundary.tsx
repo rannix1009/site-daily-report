@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { ErrorBoundaryProps } from 'expo-router';
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/app-button';
 import { AppTheme } from '@/constants/app-theme';
 import { reloadApp } from '@/lib/appReload';
+import { recordCrash } from '@/lib/crashReport';
 
 /**
  * Shown by Expo Router instead of closing the app when a screen throws while
@@ -13,6 +14,8 @@ import { reloadApp } from '@/lib/appReload';
  * the phone and untouched, so the user can retry or restart.
  */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  // 畫面出錯也記下來，讓開發者知道要修哪裡
+  useEffect(() => { recordCrash(error, { fatal: false, source: 'screen' }); }, [error]);
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.content}>

@@ -24,6 +24,9 @@ import { AppButton } from '@/components/ui/app-button';
 import { AI_CHAT_MODEL_LABEL } from '@/constants/ai-model';
 import { AiPrivacySettings } from '@/components/ai-privacy-settings';
 import { DataBackupSettings } from '@/components/data-backup-settings';
+import { CrashReportSettings } from '@/components/crash-report-settings';
+import { DisplayModeSettings } from '@/components/display-mode-settings';
+import { WeatherAlertSettingsSection } from '@/components/weather-alert-settings';
 
 type VocabularyItem = {
   id: string;
@@ -136,6 +139,24 @@ function SettingsForm() {
             contentInsetAdjustmentBehavior="automatic"
             showsVerticalScrollIndicator
           >
+            <DisplayModeSettings />
+
+            <TouchableOpacity
+              style={styles.welcomeRow}
+              onPress={() => router.push('/welcome')}
+              accessibilityRole="button"
+            >
+              <Ionicons name="compass-outline" size={20} color={AppTheme.accent} />
+              <Text style={styles.welcomeText}>重新設定工程類別、專案名稱和棟別（新手引導）</Text>
+              <Ionicons name="chevron-forward" size={18} color={AppTheme.textMuted} />
+            </TouchableOpacity>
+
+            <View style={styles.divider} />
+
+            <WeatherAlertSettingsSection />
+
+            <View style={styles.divider} />
+
             <TouchableOpacity
               style={styles.sectionToggle}
               onPress={() => {
@@ -238,6 +259,10 @@ function SettingsForm() {
             <View style={styles.divider} />
 
             <AiPrivacySettings onOpenPolicy={() => router.push('/privacy')} />
+
+            <View style={styles.divider} />
+
+            <CrashReportSettings />
 
             <View style={styles.divider} />
 
@@ -450,6 +475,12 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     marginTop: 10,
   },
+  welcomeRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: AppTheme.control.minimumHitSize,
+    marginTop: 10, paddingHorizontal: 13, paddingVertical: 10, borderRadius: 12,
+    backgroundColor: AppTheme.card, borderWidth: StyleSheet.hairlineWidth, borderColor: AppTheme.border,
+  },
+  welcomeText: { flex: 1, color: AppTheme.text, fontSize: 14, lineHeight: 20 },
   divider: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: AppTheme.border,
