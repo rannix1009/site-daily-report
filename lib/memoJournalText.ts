@@ -132,3 +132,11 @@ export function fillJournalRecording(body: string, marker: string, text: string)
   if (at < 0) return insertJournalText(body, piece, null).body;
   return body.slice(0, at) + piece + body.slice(at + marker.length);
 }
+
+/** 清單卡片上、標題前面的日期：今年的寫「12/18（五）」，別年的加上年份「2025/12/18（四）」 */
+export function formatJournalShortDate(date: string, today: string) {
+  const parts = dateParts(date);
+  if (!parts) return date;
+  const year = today.slice(0, 4) === String(parts.year) ? '' : `${parts.year}/`;
+  return `${year}${parts.month}/${parts.day}（${parts.weekday}）`;
+}

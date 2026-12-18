@@ -57,12 +57,24 @@ export const DateStripCalendarModal = memo(function DateStripCalendarModal({
   accentColor,
   onSelect,
   onClose,
+  title = '選擇日期（可連點）',
+  hint,
+  markedDates,
+  markedLabel = '有資料',
 }: {
   visible: boolean;
   selectedDate: string | null;
   accentColor: string;
   onSelect: (dateStr: string) => void;
   onClose: () => void;
+  /** 上方的標題 */
+  title?: string;
+  /** 標題下方的小字說明 */
+  hint?: string;
+  /** 這些日子在數字下方加一個小圓點（例如：那天有備忘錄） */
+  markedDates?: ReadonlySet<string>;
+  /** 有圓點的日子，讀螢幕時多念的字 */
+  markedLabel?: string;
 }) {
   const anchor = selectedDate || getLocalDateString(new Date());
   const pager = useRef<DatePagerHandle>(null);
@@ -78,7 +90,8 @@ export const DateStripCalendarModal = memo(function DateStripCalendarModal({
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
         <View style={styles.modalContent}>
-          <Text style={styles.modalTitle}>選擇日期（可連點）</Text>
+          <Text style={styles.modalTitle}>{title}</Text>
+          {!!hint && <Text style={styles.modalHint}>{hint}</Text>}
           <View style={styles.monthNavRow}>
             <TouchableOpacity onPress={() => pager.current?.move(-1)} accessibilityLabel="上個月">
               <Text style={[styles.monthNavButton, { color: accentColor }]}>‹</Text>
@@ -106,12 +119,13 @@ export const DateStripCalendarModal = memo(function DateStripCalendarModal({
                   const isCurrentMonth = d.getMonth() === page.getMonth();
                   const isSelected = dateStr === selectedDate;
                   const isToday = dateStr === todayStr;
+                  const isMarked = markedDates?.has(dateStr) ?? false;
                   return (
                     <TouchableOpacity
                       key={dateStr}
                       style={[styles.calendarDay, isSelected && { backgroundColor: accentColor }]}
                       onPress={() => onSelect(dateStr)}
-                      accessibilityLabel={dateStr}
+                      accessibilityLabel={isMarked ? `${dateStr}，${markedLabel}` : dateStr}
                       accessibilityRole="button"
                       accessibilityState={{ selected: isSelected }}
                     >
@@ -125,6 +139,9 @@ export const DateStripCalendarModal = memo(function DateStripCalendarModal({
                       >
                         {d.getDate()}
                       </Text>
+                      {isMarked && <View style={[styles.calendarMark, {
+                        backgroundColor: isSelected ? contrastingTextOn(accentColor, AppTheme.textOnPrimary) : accentColor,
+                      }, !isCurrentMonth && styles.calendarMarkFaded]} />}
                     </TouchableOpacity>
                   );
                 })}
@@ -536,6 +553,9 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '500',
   },
+  calendarMark: { position: 'absolute', bottom: '14%', width: 6, height: 6, borderRadius: 3 },
+  calendarMarkFaded: { opacity: 0.45 },
+  modalHint: { color: AppTheme.textMuted, fontSize: 13, lineHeight: 19, marginTop: -6, marginBottom: 10 },
   modalCancelBtn: {
     backgroundColor: AppTheme.border,
     paddingVertical: 14,

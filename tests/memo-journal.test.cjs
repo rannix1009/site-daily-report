@@ -85,3 +85,10 @@ test('放棄錄音：拿掉記號和它那一行', () => {
   assert.equal(text.removeJournalMarker('前' + marker + '後', marker), '前後');
   assert.equal(text.removeJournalMarker('沒有記號', marker), '沒有記號');
 });
+
+test('清單卡片的日期：今年不寫年份，別年加上年份', () => {
+  assert.equal(text.formatJournalShortDate('2026-12-18', '2026-12-18'), '12/18（五）');
+  assert.equal(text.formatJournalShortDate('2026-01-05', '2026-12-18'), '1/5（一）');
+  assert.equal(text.formatJournalShortDate('2025-12-18', '2026-12-18'), '2025/12/18（四）');
+  assert.equal(text.formatJournalShortDate('壞掉', '2026-12-18'), '壞掉');
+});

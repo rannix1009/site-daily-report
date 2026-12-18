@@ -1,14 +1,24 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { DateStripCalendarModal } from '@/components/site/ReportDateStrip';
 import { AppTheme } from '@/constants/app-theme';
 import { loadJournalRecordings } from '@/lib/journalRecordings';
 import {
-  countJournalChars, formatJournalDate, journalPreview, journalTitle, searchJournals, type MemoJournal,
+  countJournalChars, formatJournalDate, formatJournalShortDate, journalPreview, journalTitle, searchJournals, type MemoJournal,
 } from '@/lib/memoJournalText';
 
 const DOCK_HEIGHT = 76;
+
+/** 問要不要做某件事（網頁版用瀏覽器的確認視窗） */
+function ask(title: string, message: string, action: string, onYes: () => void) {
+  if (Platform.OS === 'web') {
+    if (window.confirm(title + '\n' + message)) onYes();
+    return;
+  }
+  Alert.alert(title, message, [{ text: '取消', style: 'cancel' }, { text: action, onPress: onYes }]);
+}
 
 /** 「整篇備忘錄」的清單：搜尋、一篇一張卡片，下面只有一顆「建立新的備忘錄」（今天那篇從清單點開） */
 export function JournalList({ journals, loaded, today, bottomInset, editing, onOpen, onCreate }: {
@@ -20,11 +30,41 @@ export function JournalList({ journals, loaded, today, bottomInset, editing, onO
   /** 有一篇打開著；關起來時重新算每篇還沒轉的錄音 */
   editing: boolean;
   onOpen: (journal: MemoJournal) => void;
-  /** 新的一篇（日期是今天） */
-  onCreate: () => void;
+  /** 新的一篇（沒給日期就是今天） */
+  onCreate: (date?: string) => void;
 }) {
   const [query, setQuery] = useState('');
-  const shown = useMemo(() => searchJournals(journals, query), [journals, query]);
+  /** 從月曆選了一天、那天有好幾篇：清單只顯示那一天 */
+  const [day, setDay] = useState<string | null>(null);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const shown = useMemo(() => {
+    const found = searchJournals(journals, query);
+    return day ? found.filter(journal => journal.date === day) : found;
+  }, [journals, query, day]);
+  /** 月曆上有備忘錄的日子會有小圓點 */
+  const journalDays = useMemo(() => new Set(journals.map(journal => journal.date)), [journals]);
+  useEffect(() => {
+    if (day && !journalDays.has(day)) setDay(null);
+  }, [day, journalDays]);
+
+  /** 月曆選了一天：只有一篇就直接打開；好幾篇就只列出那天的；沒有就問要不要建立 */
+  const pickDay = (date: string) => {
+    setCalendarOpen(false);
+    const matches = journals.filter(journal => journal.date === date);
+    if (matches.length === 1) {
+      setDay(null);
+      onOpen(matches[0]);
+      return;
+    }
+    if (matches.length > 1) {
+      setQuery('');
+      setDay(date);
+      return;
+    }
+    // 等月曆關好再跳出詢問（iPhone 上同時開兩個視窗會看不到）
+    setTimeout(() => ask(`${formatJournalDate(date)} 還沒有備忘錄`, '要建立這一天的備忘錄嗎？', '建立',
+      () => onCreate(date)), Platform.OS === 'ios' ? 450 : 0);
+  };
   /** 每一篇還有幾段錄音等網路轉成文字 */
   const [waiting, setWaiting] = useState<Record<string, number>>({});
   useEffect(() => {
@@ -40,7 +80,7 @@ export function JournalList({ journals, loaded, today, bottomInset, editing, onO
   }, [journals, editing]);
 
   const dock = <View style={[styles.dock, { paddingBottom: bottomInset }]}>
-    <Pressable onPress={onCreate} accessibilityRole="button" accessibilityLabel="建立新的備忘錄"
+    <Pressable onPress={() => onCreate()} accessibilityRole="button" accessibilityLabel="建立新的備忘錄"
       style={({ pressed }) => [styles.primary, pressed && styles.pressed]}>
       <Ionicons name="add" size={22} color={AppTheme.textOnPrimary} />
       <Text style={styles.primaryText}>建立新的備忘錄</Text>
@@ -67,11 +107,26 @@ export function JournalList({ journals, loaded, today, bottomInset, editing, onO
   </View>;
 
   return <View style={styles.fill}>
-    <View style={styles.searchRow}>
-      <Ionicons name="search" size={15} color={AppTheme.textDim} />
-      <TextInput style={styles.search} value={query} onChangeText={setQuery} placeholder="搜尋名稱或內容…"
-        placeholderTextColor={AppTheme.textMuted} clearButtonMode="while-editing" accessibilityLabel="搜尋整篇備忘錄" />
+    <View style={styles.searchBar}>
+      <View style={styles.searchRow}>
+        <Ionicons name="search" size={15} color={AppTheme.textDim} />
+        <TextInput style={styles.search} value={query} onChangeText={setQuery} placeholder="搜尋名稱或內容…"
+          placeholderTextColor={AppTheme.textMuted} clearButtonMode="while-editing" accessibilityLabel="搜尋整篇備忘錄" />
+      </View>
+      <Pressable onPress={() => setCalendarOpen(true)} accessibilityRole="button" accessibilityLabel="用月曆找某一天的備忘錄"
+        style={({ pressed }) => [styles.calendarButton, day && styles.calendarButtonActive, pressed && styles.pressed]}>
+        <Ionicons name="calendar-outline" size={18} color={AppTheme.accentSoft} />
+        <Text style={styles.calendarButtonText}>月曆</Text>
+      </Pressable>
     </View>
+    {day && <View style={styles.dayFilter}>
+      <Ionicons name="calendar" size={15} color={AppTheme.accentSoft} />
+      <Text style={styles.dayFilterText} numberOfLines={1}>只顯示 {formatJournalDate(day)} 的備忘錄</Text>
+      <Pressable onPress={() => setDay(null)} accessibilityRole="button" accessibilityLabel="顯示全部備忘錄" hitSlop={8}
+        style={({ pressed }) => [styles.dayFilterClear, pressed && styles.pressed]}>
+        <Text style={styles.dayFilterClearText}>看全部</Text>
+      </Pressable>
+    </View>}
     <Text style={styles.heading}>整篇備忘錄（{shown.length}）</Text>
     <FlatList
       data={shown}
@@ -84,14 +139,18 @@ export function JournalList({ journals, loaded, today, bottomInset, editing, onO
         const preview = journalPreview(item.body);
         const recordings = waiting[item.id] ?? 0;
         return <Pressable onPress={() => onOpen(item)} accessibilityRole="button"
-          accessibilityLabel={`${journalTitle(item)}，${formatJournalDate(item.date)}，${countJournalChars(item.body)} 字${recordings ? `，${recordings} 段錄音等網路轉成文字` : ''}，點一下打開`}
+          accessibilityLabel={`${formatJournalDate(item.date)}，${journalTitle(item)}，${countJournalChars(item.body)} 字${recordings ? `，${recordings} 段錄音等網路轉成文字` : ''}，點一下打開`}
           style={({ pressed }) => [styles.card, item.date === today && styles.cardToday, pressed && styles.pressed]}>
+          {/* 先日期、再標題；沒取名稱的只寫「備忘錄」，不會和日期重複 */}
           <View style={styles.cardTop}>
-            <Text style={styles.cardTitle} numberOfLines={1}>{journalTitle(item)}</Text>
+            <Text style={styles.cardDate}>{formatJournalShortDate(item.date, today)}</Text>
+            <Text style={[styles.cardTitle, !item.title.trim() && styles.cardTitleDefault]} numberOfLines={1}>
+              {item.title.trim() || '備忘錄'}
+            </Text>
             {item.date === today && <Text style={styles.todayBadge}>今天</Text>}
             <Ionicons name="chevron-forward" size={18} color={AppTheme.textMuted} />
           </View>
-          <Text style={styles.cardMeta}>{formatJournalDate(item.date)}・{countJournalChars(item.body)} 字</Text>
+          <Text style={styles.cardMeta}>{countJournalChars(item.body)} 字</Text>
           <Text style={[styles.cardPreview, !preview && styles.cardEmpty]} numberOfLines={2}>{preview || '（還沒有內容）'}</Text>
           {recordings > 0 && <View style={styles.waiting}>
             <Ionicons name="cloud-offline-outline" size={14} color={AppTheme.warning} />
@@ -101,6 +160,9 @@ export function JournalList({ journals, loaded, today, bottomInset, editing, onO
       }}
     />
     {dock}
+    <DateStripCalendarModal visible={calendarOpen} selectedDate={day ?? today} accentColor={AppTheme.accent}
+      title="用月曆找備忘錄" hint="有小圓點的日子有備忘錄。點一天就會打開那天的備忘錄；沒有的話可以直接建立。"
+      markedDates={journalDays} markedLabel="有備忘錄" onSelect={pickDay} onClose={() => setCalendarOpen(false)} />
   </View>;
 }
 
@@ -115,10 +177,24 @@ const styles = StyleSheet.create({
   emptyTitle: { alignSelf: 'center', color: AppTheme.text, fontSize: 19, fontWeight: '700', marginBottom: 4 },
   feature: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   featureText: { flex: 1, color: AppTheme.textSecondary, fontSize: 15, lineHeight: 21 },
+  searchBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 4 },
   searchRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 4, paddingHorizontal: 12,
-    minHeight: 40, borderRadius: 10, backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft,
+    flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12,
+    minHeight: 44, borderRadius: 10, backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft,
   },
+  calendarButton: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingHorizontal: 12, borderRadius: 10,
+    backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft,
+  },
+  calendarButtonActive: { borderColor: AppTheme.accentBorder, backgroundColor: AppTheme.accentMuted },
+  calendarButtonText: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '700' },
+  dayFilter: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 8, paddingLeft: 12,
+    paddingRight: 6, minHeight: 40, borderRadius: 10, backgroundColor: AppTheme.accentMuted,
+  },
+  dayFilterText: { flex: 1, color: AppTheme.text, fontSize: 14, fontWeight: '600' },
+  dayFilterClear: { minHeight: 32, paddingHorizontal: 10, borderRadius: 8, justifyContent: 'center', backgroundColor: AppTheme.card },
+  dayFilterClearText: { color: AppTheme.accentSoft, fontSize: 13, fontWeight: '700' },
   search: { flex: 1, color: AppTheme.text, fontSize: 15, paddingVertical: 8 },
   heading: { marginHorizontal: 16, marginTop: 12, marginBottom: 6, color: AppTheme.textSecondary, fontSize: 14, fontWeight: '700' },
   list: { paddingHorizontal: 16, gap: 10 },
@@ -128,7 +204,9 @@ const styles = StyleSheet.create({
   },
   cardToday: { borderColor: AppTheme.accentBorder },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  cardDate: { color: AppTheme.accentSoft, fontSize: 16, fontWeight: '700', fontVariant: ['tabular-nums'] },
   cardTitle: { flex: 1, color: AppTheme.text, fontSize: 17, fontWeight: '700' },
+  cardTitleDefault: { color: AppTheme.textSecondary, fontWeight: '600' },
   todayBadge: {
     color: AppTheme.textOnPrimary, backgroundColor: AppTheme.accent, fontSize: 12, fontWeight: '700',
     paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, overflow: 'hidden',

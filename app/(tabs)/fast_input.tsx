@@ -277,7 +277,7 @@ export default function FastInputScreen() {
         title="快速輸入"
         right={
           <IosNavIconButton
-            accessibilityLabel="快速輸入設定"
+            accessibilityLabel="預設值設定"
             onPress={() => setShowSettings(true)}
           >
             <Ionicons name="settings-outline" size={22} color={AppTheme.accentSoft} />

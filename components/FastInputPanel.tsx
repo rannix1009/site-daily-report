@@ -27,52 +27,15 @@ import {
   sortCategories,
   type SitePresetCategory,
 } from '@/lib/sitePresets';
-import {
-  clampNum,
-  MaterialCodeKind,
-  UnitDir,
-  UNIT_DIR_LABEL,
-  UNIT_DIRS,
-} from '@/lib/materialTypes';
+import { clampNum } from '@/lib/materialTypes';
+import { CODE_DIR_LABEL, CODE_DIRS } from '@/lib/materialCodeFormat';
+import { useMaterialCodePicker } from '@/lib/materialCodeSettings';
 
-const MATERIAL_CODE_META: Record<
-  MaterialCodeKind,
-  { label: string; prefix: string; max: number }
-> = {
-  embed: { label: '預埋件', prefix: 'M', max: 144 },
-  secondary: { label: '二次件', prefix: 'L', max: 144 },
-  /** 單元每一方位序號上限 50（TC1-N13-01~TC1-N13-50） */
-  unit: { label: '單元', prefix: 'TC1', max: 50 },
-};
-
-const UNIT_SEQ_MAX = 50;
 const FLOOR_MAX = 50;
 const PROGRESS_MAX = 152;
 
 const pad2 = (n: number) => n.toString().padStart(2, '0');
-const pad3 = (n: number) => n.toString().padStart(3, '0');
 const timeText = (hour: number, minute: number) => `${pad2(hour)}:${pad2(minute)}`;
-
-const formatMLRange = (prefix: 'M' | 'L', start: number, end: number): string => {
-  const a = Math.min(start, end);
-  const b = Math.max(start, end);
-  if (a === b) return `${prefix}${pad3(a)}`;
-  return `${prefix}${pad3(a)}~${prefix}${pad3(b)}`;
-};
-
-const formatUnitCodes = (dirs: UnitDir[], floor: number, startNum: number, endNum: number): string => {
-  const a = Math.min(startNum, endNum);
-  const b = Math.max(startNum, endNum);
-  const parts: string[] = [];
-  for (const d of dirs) {
-    if (a === b) {
-      parts.push(`TC1-${d}${floor}-${pad2(a)}`);
-    } else {
-      parts.push(`TC1-${d}${floor}-${pad2(a)}~TC1-${d}${floor}-${pad2(b)}`);
-    }
-  }
-  return parts.join(' ');
-};
 
 const CodeStepper = memo(function CodeStepper({
   label,
@@ -233,13 +196,6 @@ export function FastInputPanel({
   const [floorEnd, setFloorEnd] = useState(floorNumber);
   const [floorRangeMode, setFloorRangeMode] = useState<'single' | 'range'>('single');
   const [currentBuilding, setCurrentBuilding] = useState('');
-  const [codeKind, setCodeKind] = useState<MaterialCodeKind>('embed');
-  const [codeRangeMode, setCodeRangeMode] = useState<'single' | 'range'>('single');
-  const [mlStart, setMlStart] = useState(1);
-  const [mlEnd, setMlEnd] = useState(1);
-  const [unitDir, setUnitDir] = useState<UnitDir>('N');
-  const [unitStart, setUnitStart] = useState(1);
-  const [unitEnd, setUnitEnd] = useState(1);
   const [progressNum, setProgressNum] = useState(1);
   const [progressTotal, setProgressTotal] = useState(PROGRESS_MAX);
   /** 百分比目前的 %數（滑桿、±5、±10） */
@@ -299,38 +255,8 @@ export function FastInputPanel({
     lastDateYearRef.current = year;
   };
 
-  const materialCodePreview = useMemo(() => {
-    if (codeKind === 'embed' || codeKind === 'secondary') {
-      const meta = MATERIAL_CODE_META[codeKind];
-      const s = clampNum(mlStart, 1, meta.max);
-      const e = codeRangeMode === 'single' ? s : clampNum(mlEnd, 1, meta.max);
-      return formatMLRange(meta.prefix as 'M' | 'L', s, e);
-    }
-    const floor = parseInt(floorNumber, 10);
-    if (isNaN(floor) || floor < 1) return '';
-    const s = clampNum(unitStart, 1, UNIT_SEQ_MAX);
-    const e = codeRangeMode === 'single' ? s : clampNum(unitEnd, 1, UNIT_SEQ_MAX);
-    return formatUnitCodes([unitDir], floor, s, e);
-  }, [codeKind, codeRangeMode, mlStart, mlEnd, unitDir, unitStart, unitEnd, floorNumber]);
-
-  const setCodeRangeModeSafe = (mode: 'single' | 'range') => {
-    setCodeRangeMode(mode);
-    if (mode === 'range') {
-      setMlEnd(mlStart);
-      setUnitEnd(unitStart);
-    }
-  };
-  const mlMax = MATERIAL_CODE_META[codeKind === 'secondary' ? 'secondary' : 'embed'].max;
-  const setMlStartSafe = (v: number) => {
-    const next = clampNum(v, 1, mlMax);
-    setMlStart(next);
-    if (codeRangeMode === 'single') setMlEnd(next);
-  };
-  const setUnitStartSafe = (v: number) => {
-    const next = clampNum(v, 1, UNIT_SEQ_MAX);
-    setUnitStart(next);
-    if (codeRangeMode === 'single') setUnitEnd(next);
-  };
+  /** 材料編號：材料和格式在「預設值設定」裡設定（和相機回報共用） */
+  const code = useMaterialCodePicker(parseInt(floorNumber, 10) || null);
 
   const writeProgress = (source: string) => {
     if (progressTotal === 0) {
@@ -353,14 +279,14 @@ export function FastInputPanel({
     if (!shown) return null;
     if (cat.kind === 'floor') return <TitleButton label="寫入" accessibilityLabel={`寫入${cat.title}`}
       onPress={() => write(floorWritePhrase, cat.id)} disabled={!floorWritePhrase} />;
-    if (cat.kind === 'materialCode') return <TitleButton label="寫入" accessibilityLabel={`寫入${cat.title}`}
-      disabled={!materialCodePreview} onPress={() => {
-        if (!materialCodePreview) {
-          notify(codeKind === 'unit' ? '請先設定樓層' : '編號無效',
-            codeKind === 'unit' ? '單元編號需要樓層（例如 TC1-N13-05）' : '請檢查起迄與方位');
+    if (cat.kind === 'materialCode') return <TitleButton label="寫入" accessibilityLabel={`寫入${cat.title} ${code.preview}`}
+      disabled={!code.preview} onPress={() => {
+        if (!code.preview) {
+          notify(code.missingFloor ? '請先設定樓層' : '編號無效',
+            code.missingFloor ? `「${code.material?.name ?? '材料'}」的編號會用到樓層，請先在「樓層」選好。` : '請檢查起迄號碼。');
           return;
         }
-        write(materialCodePreview, cat.id);
+        write(code.preview, cat.id);
       }} />;
     if (cat.kind === 'progress') return <TitleButton label="寫入" accessibilityLabel={`寫入${cat.title}`}
       onPress={() => writeProgress(cat.id)} />;
@@ -443,56 +369,42 @@ export function FastInputPanel({
     if (cat.kind === 'materialCode') return (
       <>
         <View style={styles.codeKindRow}>
-          {(['embed', 'secondary', 'unit'] as MaterialCodeKind[]).map((k) => {
-            const active = codeKind === k;
+          {code.materials.map((material) => {
+            const active = code.material?.id === material.id;
             return (
-              <TouchableOpacity key={k} style={[styles.codeKindChip, active && styles.codeKindChipActive]}
-                onPress={() => setCodeKind(k)} accessibilityRole="button" accessibilityState={{ selected: active }}>
-                <Text style={[styles.codeKindChipText, active && styles.codeKindChipTextActive]}>
-                  {MATERIAL_CODE_META[k].label}
+              <TouchableOpacity key={material.id} style={[styles.codeKindChip, active && styles.codeKindChipActive]}
+                onPress={() => code.select(material.id)} accessibilityRole="button" accessibilityState={{ selected: active }}>
+                <Text style={[styles.codeKindChipText, active && styles.codeKindChipTextActive]} numberOfLines={1}>
+                  {material.name}
                 </Text>
               </TouchableOpacity>
             );
           })}
         </View>
-        <RangeModeChips mode={codeRangeMode} onChange={setCodeRangeModeSafe} />
-        {(codeKind === 'embed' || codeKind === 'secondary') && (
-          <View style={styles.codeControls}>
-            <CodeStepper label={codeRangeMode === 'single' ? '編號' : '起'} value={mlStart} min={1} max={mlMax}
-              formatDisplay={(n) => `${MATERIAL_CODE_META[codeKind].prefix}${pad3(clampNum(n, 1, 144))}`}
-              onDelta={(d) => setMlStartSafe(mlStart + d)} onCommit={setMlStartSafe} />
-            {codeRangeMode === 'range' && (
-              <CodeStepper label="迄" value={mlEnd} min={1} max={mlMax}
-                formatDisplay={(n) => `${MATERIAL_CODE_META[codeKind].prefix}${pad3(clampNum(n, 1, 144))}`}
-                onDelta={(d) => setMlEnd((v) => clampNum(v + d, 1, mlMax))}
-                onCommit={(v) => setMlEnd(clampNum(v, 1, mlMax))} />
-            )}
+        <RangeModeChips mode={code.rangeMode} onChange={code.setRangeMode} />
+        {code.usesDir && (
+          <View style={styles.unitDirRow}>
+            {CODE_DIRS.map((d) => {
+              const active = code.dir === d;
+              return (
+                <TouchableOpacity key={d} style={[styles.unitDirChip, active && styles.unitDirChipActive]}
+                  onPress={() => code.setDir(d)} accessibilityRole="button" accessibilityState={{ selected: active }}>
+                  <Text style={[styles.unitDirChipText, active && styles.unitDirChipTextActive]}>{CODE_DIR_LABEL[d]}</Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
         )}
-        {codeKind === 'unit' && (
-          <View style={styles.codeControls}>
-            <View style={styles.unitDirRow}>
-              {UNIT_DIRS.map((d) => {
-                const active = unitDir === d;
-                return (
-                  <TouchableOpacity key={d} style={[styles.unitDirChip, active && styles.unitDirChipActive]}
-                    onPress={() => setUnitDir(d)} accessibilityRole="button" accessibilityState={{ selected: active }}>
-                    <Text style={[styles.unitDirChipText, active && styles.unitDirChipTextActive]}>{UNIT_DIR_LABEL[d]}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-            <CodeStepper label={codeRangeMode === 'single' ? '序號' : '起'} value={clampNum(unitStart, 1, UNIT_SEQ_MAX)}
-              min={1} max={UNIT_SEQ_MAX} formatDisplay={(n) => pad2(clampNum(n, 1, UNIT_SEQ_MAX))}
-              onDelta={(d) => setUnitStartSafe(unitStart + d)} onCommit={setUnitStartSafe} />
-            {codeRangeMode === 'range' && (
-              <CodeStepper label="迄" value={clampNum(unitEnd, 1, UNIT_SEQ_MAX)} min={1} max={UNIT_SEQ_MAX}
-                formatDisplay={(n) => pad2(clampNum(n, 1, UNIT_SEQ_MAX))}
-                onDelta={(d) => setUnitEnd((v) => clampNum(v + d, 1, UNIT_SEQ_MAX))}
-                onCommit={(v) => setUnitEnd(clampNum(v, 1, UNIT_SEQ_MAX))} />
-            )}
-          </View>
-        )}
+        <View style={styles.codeControls}>
+          <CodeStepper label={code.rangeMode === 'single' ? '編號' : '起'} value={code.start} min={1} max={code.max}
+            formatDisplay={code.display} onDelta={(d) => code.setStart(code.start + d)} onCommit={code.setStart} />
+          {code.rangeMode === 'range' && (
+            <CodeStepper label="迄" value={code.end} min={1} max={code.max} formatDisplay={code.display}
+              onDelta={(d) => code.setEnd(code.end + d)} onCommit={code.setEnd} />
+          )}
+        </View>
+        {code.missingFloor && <Text style={styles.floorHint}>這種材料的編號會用到樓層，請先在「樓層」選好。</Text>}
+        {editable && <Text style={styles.floorHint}>要改材料名稱、新增材料或編號格式：右上角 ⚙「預設值設定」→「材料編號」</Text>}
       </>
     );
     return <SitePresetItemChoices category={cat} onAppend={(text) => write(text, cat.id)} onEdit={openEditor} />;
@@ -571,9 +483,10 @@ const styles = StyleSheet.create({
   presetButtonText: { color: AppTheme.text, fontSize: 12, fontWeight: '700' },
   presetButtonTextActive: { color: AppTheme.accentSoft },
   floorHint: { color: AppTheme.textMuted, fontSize: 12, marginTop: 2, marginBottom: 2 },
-  codeKindRow: { flexDirection: 'row', gap: 6, marginBottom: 6 },
+  codeKindRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 },
   codeKindChip: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: '30%',
     paddingVertical: 6,
     paddingHorizontal: 8,
     borderRadius: 8,

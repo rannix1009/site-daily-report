@@ -204,9 +204,9 @@ export default function VoiceLogScreen() {
       .finally(() => { if (active) setJournalsLoaded(true); });
     return () => { active = false; };
   }, [memoView]);
-  const createJournal = () => {
+  const createJournal = (date?: string) => {
     const now = Date.now();
-    setOpenJournal({ id: 'journal-' + now, title: '', date: today, body: '', createdAt: now, updatedAt: now });
+    setOpenJournal({ id: 'journal-' + now, title: '', date: date ?? today, body: '', createdAt: now, updatedAt: now });
   };
   const journalSaved = useCallback((list: MemoJournal[]) => setJournals(list), []);
   const closeJournal = useCallback(() => setOpenJournal(null), []);

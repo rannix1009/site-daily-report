@@ -84,15 +84,10 @@ import {
   type SitePresetCategory,
 } from '@/lib/sitePresets';
 import { PERCENT_DEFAULT, PercentControl, percentText } from '@/components/site/PercentControl';
-import {
-  clampNum,
-  MaterialCodeKind,
-  pad2,
-  pad3,
-  UnitDir,
-  UNIT_DIR_LABEL,
-  UNIT_DIRS,
-} from '@/lib/materialTypes';
+import { clampNum, pad2 } from '@/lib/materialTypes';
+import { CODE_DIR_LABEL, CODE_DIRS, materialCodeStampPattern } from '@/lib/materialCodeFormat';
+import { useMaterialCodePicker } from '@/lib/materialCodeSettings';
+import { MaterialCodeSettingsSection } from '@/components/material/MaterialCodeSettingsSection';
 import { addCameraReportToVoiceLogs } from '@/lib/voiceLogStorage';
 import { getImageAsset, makeImageAttachment, releaseImageAsset } from '@/lib/siteImageAssets';
 import { findSiteImage, importSiteImage } from '@/lib/siteImageLibrary';
@@ -116,18 +111,6 @@ const FLOOR_RANGE_TOKEN_RE = /\b\d{1,3}F(?:~\d{1,3}F)?\b/g;
 /** 開頭的樓層（不加空格時樓層後面直接接文字，例如 12F裙樓） */
 const LEADING_FLOOR_TOKEN_RE = /^\s*\d{1,3}F(?:~\d{1,3}F)?/;
 const FLOOR_MAX = 50;
-const UNIT_SEQ_MAX = 50;
-
-/** 材料編號類型 */
-
-const MATERIAL_CODE_META: Record<
-  MaterialCodeKind,
-  { label: string; prefix: string; max: number }
-> = {
-  embed: { label: '預埋件', prefix: 'M', max: 144 },
-  secondary: { label: '二次件', prefix: 'L', max: 144 },
-  unit: { label: '單元', prefix: 'TC1', max: UNIT_SEQ_MAX },
-};
 
 /**
  * 編號滑桿：拖曳中只更新本地顯示，放手才回寫父層，避免連續 setState 造成發熱
@@ -199,34 +182,6 @@ const CodeStepper = memo(function CodeStepper({
     </View>
   );
 });
-
-/** M/L：單號或區間 M010~M015 */
-const formatMLRange = (prefix: 'M' | 'L', start: number, end: number): string => {
-  const a = Math.min(start, end);
-  const b = Math.max(start, end);
-  if (a === b) return `${prefix}${pad3(a)}`;
-  return `${prefix}${pad3(a)}~${prefix}${pad3(b)}`;
-};
-
-/** 單元：TC1-N13-05；同向連續序號可縮成 TC1-N13-05~TC1-N13-16 */
-const formatUnitCodes = (
-  dirs: UnitDir[],
-  floor: number,
-  startNum: number,
-  endNum: number
-): string => {
-  const a = Math.min(startNum, endNum);
-  const b = Math.max(startNum, endNum);
-  const parts: string[] = [];
-  for (const d of dirs) {
-    if (a === b) {
-      parts.push(`TC1-${d}${floor}-${pad2(a)}`);
-    } else {
-      parts.push(`TC1-${d}${floor}-${pad2(a)}~TC1-${d}${floor}-${pad2(b)}`);
-    }
-  }
-  return parts.join(' ');
-};
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -464,15 +419,10 @@ export default function DailyReportScreen() {
   /** 預設關閉：只有使用者按「僅存相簿」才寫入系統相簿。 */
   const [autoSaveCompositedPhotos, setAutoSaveCompositedPhotos] = useState(false);
 
-  // 材料編號選擇器（數字用滑桿／±；預設單號，可切區間）
-  const [codeKind, setCodeKind] = useState<MaterialCodeKind>('embed');
-  const [codeRangeMode, setCodeRangeMode] = useState<'single' | 'range'>('single');
-  const [mlStart, setMlStart] = useState(1);
-  const [mlEnd, setMlEnd] = useState(1);
-  /** 單元方位：一次只能選一個 */
-  const [unitDir, setUnitDir] = useState<UnitDir>('N');
-  const [unitStart, setUnitStart] = useState(1);
-  const [unitEnd, setUnitEnd] = useState(1);
+  // 材料編號選擇器（數字用滑桿／±；預設單號，可切區間）：材料和格式在「預設值設定」裡設定，和快速輸入共用
+  const code = useMaterialCodePicker(parseInt(floorNumber, 10) || null);
+  /** 浮水印把材料編號拿出來時，照設定的格式來找 */
+  const codeStampPattern = useMemo(() => materialCodeStampPattern(code.materials), [code.materials]);
   const [progressNum, setProgressNum] = useState(1);
   const [progressTotal, setProgressTotal] = useState(152);
   /** 時間項目的時、分（和快速輸入一樣） */
@@ -728,9 +678,9 @@ export default function DailyReportScreen() {
   /** 照片文字 → 浮水印文字：棟別、加入的項目卡片（樓層、百分比…）各自拿出來，剩下的是工項說明 */
   const stampTextFor = useCallback((text: string, date: string, project: string) => {
     const { found, rest } = extractBuildingPrefix(text);
-    const { rest: caption, values } = splitStampItemFields(rest, activeStampLayout, siteCategories);
+    const { rest: caption, values } = splitStampItemFields(rest, activeStampLayout, siteCategories, codeStampPattern);
     return buildStampText(activeStampLayout, { ...values, date, project, building: found || '', caption });
-  }, [activeStampLayout, extractBuildingPrefix, siteCategories]);
+  }, [activeStampLayout, extractBuildingPrefix, siteCategories, codeStampPattern]);
 
   const updateWorkItemContent = (updater: (rest: string) => string, opts?: { undo?: boolean }) => {
     const recordUndo = opts?.undo !== false;
@@ -762,73 +712,16 @@ export default function DailyReportScreen() {
     });
   };
 
-  const materialCodePreview = useMemo(() => {
-    if (codeKind === 'embed' || codeKind === 'secondary') {
-      const meta = MATERIAL_CODE_META[codeKind];
-      const s = clampNum(mlStart, 1, meta.max);
-      // 單號：只用起號；區間：起～迄
-      const e = codeRangeMode === 'single' ? s : clampNum(mlEnd, 1, meta.max);
-      return formatMLRange(meta.prefix as 'M' | 'L', s, e);
-    }
-    const floor = parseInt(floorNumber, 10);
-    if (isNaN(floor) || floor < 1) return '';
-    const s = clampNum(unitStart, 1, UNIT_SEQ_MAX);
-    const e = codeRangeMode === 'single' ? s : clampNum(unitEnd, 1, UNIT_SEQ_MAX);
-    return formatUnitCodes([unitDir], floor, s, e);
-  }, [codeKind, codeRangeMode, mlStart, mlEnd, unitDir, unitStart, unitEnd, floorNumber]);
-
-  const setCodeRangeModeSafe = (mode: 'single' | 'range') => {
-    setCodeRangeMode(mode);
-    if (mode === 'range') {
-      // 切入區間時迄＝起，避免亂跳
-      setMlEnd(mlStart);
-      setUnitEnd(unitStart);
-    }
-  };
-
-  const nudgeMlStart = (delta: number) => {
-    const max = MATERIAL_CODE_META[codeKind === 'secondary' ? 'secondary' : 'embed'].max;
-    setMlStart((v) => {
-      const next = clampNum(v + delta, 1, max);
-      if (codeRangeMode === 'single') setMlEnd(next);
-      return next;
-    });
-  };
-  const setMlStartSafe = (v: number) => {
-    const max = MATERIAL_CODE_META[codeKind === 'secondary' ? 'secondary' : 'embed'].max;
-    const next = clampNum(v, 1, max);
-    setMlStart(next);
-    if (codeRangeMode === 'single') setMlEnd(next);
-  };
-  const nudgeMlEnd = (delta: number) => {
-    const max = MATERIAL_CODE_META[codeKind === 'secondary' ? 'secondary' : 'embed'].max;
-    setMlEnd((v) => clampNum(v + delta, 1, max));
-  };
-  const nudgeUnitStart = (delta: number) => {
-    setUnitStart((v) => {
-      const next = clampNum(v + delta, 1, UNIT_SEQ_MAX);
-      if (codeRangeMode === 'single') setUnitEnd(next);
-      return next;
-    });
-  };
-  const setUnitStartSafe = (v: number) => {
-    const next = clampNum(v, 1, UNIT_SEQ_MAX);
-    setUnitStart(next);
-    if (codeRangeMode === 'single') setUnitEnd(next);
-  };
-  const nudgeUnitEnd = (delta: number) =>
-    setUnitEnd((v) => clampNum(v + delta, 1, UNIT_SEQ_MAX));
-
   const handleWriteMaterialCode = () => {
-    if (!materialCodePreview) {
-      if (codeKind === 'unit' && !floorNumber) {
-        Alert.alert('請先設定樓層', '單元編號需要樓層（例如 TC1-N13-05）');
+    if (!code.preview) {
+      if (code.missingFloor) {
+        Alert.alert('請先設定樓層', `「${code.material?.name ?? '材料'}」的編號會用到樓層，請先在「樓層」選好。`);
         return;
       }
-      Alert.alert('編號無效', '請檢查起迄與方位');
+      Alert.alert('編號無效', '請檢查起迄號碼。');
       return;
     }
-    appendPhraseToWorkItem(materialCodePreview);
+    appendPhraseToWorkItem(code.preview);
   };
 
   /** 將樓層 token（如 12F）寫入／更新工項說明（自動，不必再按加入） */
@@ -961,7 +854,7 @@ export default function DailyReportScreen() {
     if (!shown) return null;
     if (cat.kind === 'floor') return titleButton('寫入', handleWriteFloor, !floorWritePhrase, `寫入${cat.title}`);
     if (cat.kind === 'materialCode') {
-      return titleButton('寫入', handleWriteMaterialCode, !materialCodePreview, `寫入${cat.title}`);
+      return titleButton('寫入', handleWriteMaterialCode, !code.preview, `寫入${cat.title} ${code.preview}`);
     }
     if (cat.kind === 'progress') return titleButton('寫入', writeProgress, false, `寫入${cat.title}`);
     if (cat.kind === 'percent') {
@@ -1063,112 +956,84 @@ export default function DailyReportScreen() {
     if (cat.kind === 'materialCode') return (
                       <>
                         <View style={styles.codeKindRow}>
-                          {(['embed', 'secondary', 'unit'] as MaterialCodeKind[]).map((k) => {
-                            const active = codeKind === k;
+                          {code.materials.map((material) => {
+                            const active = code.material?.id === material.id;
                             return (
                               <TouchableOpacity
-                                key={k}
+                                key={material.id}
                                 style={[styles.codeKindChip, active && styles.codeKindChipActive]}
-                                onPress={() => setCodeKind(k)}
+                                onPress={() => code.select(material.id)}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected: active }}
                               >
-                                <Text style={[styles.codeKindChipText, active && styles.codeKindChipTextActive]}>
-                                  {MATERIAL_CODE_META[k].label}
+                                <Text style={[styles.codeKindChipText, active && styles.codeKindChipTextActive]} numberOfLines={1}>
+                                  {material.name}
                                 </Text>
                               </TouchableOpacity>
                             );
                           })}
                         </View>
                         <View style={styles.codeModeRow}>
-                          <TouchableOpacity
-                            style={[styles.codeModeChip, codeRangeMode === 'single' && styles.codeModeChipActive]}
-                            onPress={() => setCodeRangeModeSafe('single')}
-                          >
-                            <Text style={[styles.codeModeChipText, codeRangeMode === 'single' && styles.codeModeChipTextActive]}>
-                              單號
-                            </Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={[styles.codeModeChip, codeRangeMode === 'range' && styles.codeModeChipActive]}
-                            onPress={() => setCodeRangeModeSafe('range')}
-                          >
-                            <Text style={[styles.codeModeChipText, codeRangeMode === 'range' && styles.codeModeChipTextActive]}>
-                              區間
-                            </Text>
-                          </TouchableOpacity>
+                          {(['single', 'range'] as const).map((mode) => (
+                            <TouchableOpacity
+                              key={mode}
+                              style={[styles.codeModeChip, code.rangeMode === mode && styles.codeModeChipActive]}
+                              onPress={() => code.setRangeMode(mode)}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: code.rangeMode === mode }}
+                            >
+                              <Text style={[styles.codeModeChipText, code.rangeMode === mode && styles.codeModeChipTextActive]}>
+                                {mode === 'single' ? '單號' : '區間'}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
                         </View>
-
-                        {(codeKind === 'embed' || codeKind === 'secondary') && (
-                          <View style={styles.codeControls}>
-                            <CodeStepper
-                              label={codeRangeMode === 'single' ? '編號' : '起'}
-                              value={mlStart}
-                              min={1}
-                              max={MATERIAL_CODE_META[codeKind].max}
-                              formatDisplay={(n) =>
-                                `${MATERIAL_CODE_META[codeKind].prefix}${pad3(clampNum(n, 1, 144))}`
-                              }
-                              onDelta={nudgeMlStart}
-                              onCommit={setMlStartSafe}
-                            />
-                            {codeRangeMode === 'range' && (
-                              <CodeStepper
-                                label="迄"
-                                value={mlEnd}
-                                min={1}
-                                max={MATERIAL_CODE_META[codeKind].max}
-                                formatDisplay={(n) =>
-                                  `${MATERIAL_CODE_META[codeKind].prefix}${pad3(clampNum(n, 1, 144))}`
-                                }
-                                onDelta={nudgeMlEnd}
-                                onCommit={(v) => setMlEnd(clampNum(v, 1, MATERIAL_CODE_META[codeKind].max))}
-                              />
-                            )}
+                        {code.usesDir && (
+                          <View style={styles.unitDirRow}>
+                            {CODE_DIRS.map((d) => {
+                              const active = code.dir === d;
+                              return (
+                                <TouchableOpacity
+                                  key={d}
+                                  style={[styles.unitDirChip, active && styles.unitDirChipActive]}
+                                  onPress={() => code.setDir(d)}
+                                  accessibilityRole="button"
+                                  accessibilityState={{ selected: active }}
+                                >
+                                  <Text style={[styles.unitDirChipText, active && styles.unitDirChipTextActive]}>
+                                    {CODE_DIR_LABEL[d]}
+                                  </Text>
+                                </TouchableOpacity>
+                              );
+                            })}
                           </View>
                         )}
-
-                        {codeKind === 'unit' && (
-                          <View style={styles.codeControls}>
-                            <View style={styles.unitDirRow}>
-                              {UNIT_DIRS.map((d) => {
-                                const active = unitDir === d;
-                                return (
-                                  <TouchableOpacity
-                                    key={d}
-                                    style={[styles.unitDirChip, active && styles.unitDirChipActive]}
-                                    onPress={() => setUnitDir(d)}
-                                  >
-                                    <Text style={[styles.unitDirChipText, active && styles.unitDirChipTextActive]}>
-                                      {UNIT_DIR_LABEL[d]}
-                                    </Text>
-                                  </TouchableOpacity>
-                                );
-                              })}
-                            </View>
+                        <View style={styles.codeControls}>
+                          <CodeStepper
+                            label={code.rangeMode === 'single' ? '編號' : '起'}
+                            value={code.start}
+                            min={1}
+                            max={code.max}
+                            formatDisplay={code.display}
+                            onDelta={(d) => code.setStart(code.start + d)}
+                            onCommit={code.setStart}
+                          />
+                          {code.rangeMode === 'range' && (
                             <CodeStepper
-                              label={codeRangeMode === 'single' ? '序號' : '起'}
-                              value={clampNum(unitStart, 1, UNIT_SEQ_MAX)}
+                              label="迄"
+                              value={code.end}
                               min={1}
-                              max={UNIT_SEQ_MAX}
-                              formatDisplay={(n) => pad2(clampNum(n, 1, UNIT_SEQ_MAX))}
-                              onDelta={nudgeUnitStart}
-                              onCommit={setUnitStartSafe}
+                              max={code.max}
+                              formatDisplay={code.display}
+                              onDelta={(d) => code.setEnd(code.end + d)}
+                              onCommit={code.setEnd}
                             />
-                            {codeRangeMode === 'range' && (
-                              <CodeStepper
-                                label="迄"
-                                value={clampNum(unitEnd, 1, UNIT_SEQ_MAX)}
-                                min={1}
-                                max={UNIT_SEQ_MAX}
-                                formatDisplay={(n) => pad2(clampNum(n, 1, UNIT_SEQ_MAX))}
-                                onDelta={nudgeUnitEnd}
-                                onCommit={(v) => setUnitEnd(clampNum(v, 1, UNIT_SEQ_MAX))}
-                              />
-                            )}
-                            {!floorNumber && (
-                              <Text style={styles.floorHint}>單元編號需先設定樓層</Text>
-                            )}
-                          </View>
-                        )}
+                          )}
+                          {code.missingFloor && (
+                            <Text style={styles.floorHint}>這種材料的編號會用到樓層，請先在「樓層」選好</Text>
+                          )}
+                          <Text style={styles.floorHint}>要改材料名稱、新增材料或編號格式：右上角 ⚙「預設值設定」→「材料編號」</Text>
+                        </View>
 
                         {cat.items.length > 0 && (
                           <View style={[styles.chipRow, { marginTop: 12 }]}>
@@ -2323,8 +2188,11 @@ export default function DailyReportScreen() {
         initialAutoSaveCompositedPhotos={autoSaveCompositedPhotos}
         initialSpaced={workSpaced}
         extraSettings={(onDragActiveChange) => (
-          <PhotoStampLayoutSettings layout={draftStampLayout} categories={siteCategories}
-            appearance={stampAppearance} change={setDraftStampLayout} onDragActiveChange={onDragActiveChange} />
+          <>
+            <PhotoStampLayoutSettings layout={draftStampLayout} categories={siteCategories}
+              appearance={stampAppearance} change={setDraftStampLayout} onDragActiveChange={onDragActiveChange} />
+            <MaterialCodeSettingsSection />
+          </>
         )}
         onSave={async ({ categories, prefs, autoSaveCompositedPhotos: nextAutoSave, spaced }) => {
           if (spaced !== undefined && spaced !== workSpaced) changeWorkSpaced(spaced);
@@ -2458,11 +2326,13 @@ const styles = StyleSheet.create({
   },
   codeKindRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 6,
     marginBottom: 6,
   },
   codeKindChip: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: '30%',
     paddingVertical: 6,
     paddingHorizontal: 8,
     borderRadius: 8,

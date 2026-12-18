@@ -286,6 +286,8 @@ export function splitStampItemFields(
   text: string,
   layout: Pick<StampLayout, 'order'>,
   categories: StampItemSource[],
+  /** 材料編號的找法（照「預設值設定」裡的編號格式產生）；沒給就用原本的 M001／L001／TC1-N13-05 */
+  materialCodePattern?: string,
 ): { rest: string; values: Partial<Record<StampField, string>> } {
   const wanted = new Map<string, ItemStampField>();
   for (const field of layout.order) if (isItemStampField(field)) wanted.set(stampItemCategoryId(field), field);
@@ -301,7 +303,8 @@ export function splitStampItemFields(
     { field: fieldOfKind('progress'), pattern: PROGRESS_PATTERN },
     ...KIND_PATTERNS.flatMap(([kind, pattern]) => {
       const field = fieldOfKind(kind);
-      return field ? [{ field, pattern }] : [];
+      const used = kind === 'materialCode' && materialCodePattern ? materialCodePattern : pattern;
+      return field ? [{ field, pattern: used }] : [];
     }),
     ...shown.flatMap((category) => {
       if (category.kind !== 'preset' && category.kind !== 'materialCode') return [];

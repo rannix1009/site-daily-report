@@ -1,11 +1,13 @@
 /**
- * 快速輸入設定（右上角齒輪）：
+ * 快速輸入的「預設值設定」（右上角齒輪，名稱和相機回報的一樣）：
  * - 選項之間加空格（開：C棟 3F 灌漿／關：C棟3F灌漿）
  * - 日期的連接符號（115.12.17／115/12/17／115-12-17／115 12 17）
+ * - 材料編號：材料改名、新增、刪除、編號格式（和相機回報共用）
  * - 排列順序：把項目「固定」後，每次輸入都會排在最前面（第 1、第 2、第 3…），長按 ≡ 可拖曳調整；
  *   沒固定的項目照點選的順序接在後面。上方的預覽會照設定排出範例。
  * 每個項目一張卡片，顏色和它的選項相同。
  */
+import { MaterialCodeSettingsSection } from '@/components/material/MaterialCodeSettingsSection';
 import { DraggableSettingsRow } from '@/components/site/SitePresetsSettingsModal';
 import { SpacingSwitchRow } from '@/components/site/SpacingSwitchRow';
 import { AppStyles } from '@/constants/app-styles';
@@ -124,7 +126,7 @@ export function FastInputSettingsSheet({ visible, onClose, categories, settings,
           <View style={styles.sheet}>
             <View style={styles.grabber} />
             <View style={styles.header}>
-              <Text style={styles.title}>快速輸入設定</Text>
+              <Text style={styles.title}>預設值設定</Text>
               <TouchableOpacity onPress={onClose} style={AppStyles.sheetCloseButton} hitSlop={8} accessibilityLabel="關閉">
                 <Ionicons name="close" size={20} color={AppTheme.textSecondary} />
               </TouchableOpacity>
@@ -149,6 +151,8 @@ export function FastInputSettingsSheet({ visible, onClose, categories, settings,
                 })}
               </View>
               <Text style={styles.hint}>點上方的日期會寫入「{example}」，連續點同一年的日期只寫月日。</Text>
+
+              <MaterialCodeSettingsSection />
 
               <Text style={styles.section}>排列順序</Text>
               <Text style={styles.hint}>
