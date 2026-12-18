@@ -1574,7 +1574,7 @@ export default function VoiceLogScreen() {
         </View>
 
         {memoView === 'journal' ? <JournalList journals={journals} loaded={journalsLoaded} today={today}
-          bottomInset={bottomInset} onOpen={setOpenJournal} onCreate={createJournal} /> : <>
+          bottomInset={bottomInset} editing={Boolean(openJournal)} onOpen={setOpenJournal} onCreate={createJournal} /> : <>
         {focusedMemoId && (
           <View style={styles.sourceMemoBar}>
             <Text style={styles.sourceMemoTitle}>{fromCalendar === '1' ? '日曆備忘錄' : '來源備忘錄'}</Text>

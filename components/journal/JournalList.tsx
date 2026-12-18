@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AppTheme } from '@/constants/app-theme';
+import { loadJournalRecordings } from '@/lib/journalRecordings';
 import {
   countJournalChars, formatJournalDate, journalPreview, journalTitle, searchJournals, type MemoJournal,
 } from '@/lib/memoJournalText';
@@ -10,18 +11,33 @@ import {
 const DOCK_HEIGHT = 76;
 
 /** 「整篇備忘錄」的清單：搜尋、一篇一張卡片，下面只有一顆「建立新的備忘錄」（今天那篇從清單點開） */
-export function JournalList({ journals, loaded, today, bottomInset, onOpen, onCreate }: {
+export function JournalList({ journals, loaded, today, bottomInset, editing, onOpen, onCreate }: {
   journals: MemoJournal[];
   loaded: boolean;
   /** 今天的日期 YYYY-MM-DD */
   today: string;
   bottomInset: number;
+  /** 有一篇打開著；關起來時重新算每篇還沒轉的錄音 */
+  editing: boolean;
   onOpen: (journal: MemoJournal) => void;
   /** 新的一篇（日期是今天） */
   onCreate: () => void;
 }) {
   const [query, setQuery] = useState('');
   const shown = useMemo(() => searchJournals(journals, query), [journals, query]);
+  /** 每一篇還有幾段錄音等網路轉成文字 */
+  const [waiting, setWaiting] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (editing) return;
+    let active = true;
+    loadJournalRecordings().then(list => {
+      if (!active) return;
+      const counts: Record<string, number> = {};
+      for (const item of list) counts[item.journalId] = (counts[item.journalId] ?? 0) + 1;
+      setWaiting(counts);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [journals, editing]);
 
   const dock = <View style={[styles.dock, { paddingBottom: bottomInset }]}>
     <Pressable onPress={onCreate} accessibilityRole="button" accessibilityLabel="建立新的備忘錄"
@@ -66,8 +82,9 @@ export function JournalList({ journals, loaded, today, bottomInset, onOpen, onCr
       ListEmptyComponent={<Text style={styles.noMatch}>找不到符合「{query.trim()}」的備忘錄</Text>}
       renderItem={({ item }) => {
         const preview = journalPreview(item.body);
+        const recordings = waiting[item.id] ?? 0;
         return <Pressable onPress={() => onOpen(item)} accessibilityRole="button"
-          accessibilityLabel={`${journalTitle(item)}，${formatJournalDate(item.date)}，${countJournalChars(item.body)} 字，點一下打開`}
+          accessibilityLabel={`${journalTitle(item)}，${formatJournalDate(item.date)}，${countJournalChars(item.body)} 字${recordings ? `，${recordings} 段錄音等網路轉成文字` : ''}，點一下打開`}
           style={({ pressed }) => [styles.card, item.date === today && styles.cardToday, pressed && styles.pressed]}>
           <View style={styles.cardTop}>
             <Text style={styles.cardTitle} numberOfLines={1}>{journalTitle(item)}</Text>
@@ -76,6 +93,10 @@ export function JournalList({ journals, loaded, today, bottomInset, onOpen, onCr
           </View>
           <Text style={styles.cardMeta}>{formatJournalDate(item.date)}・{countJournalChars(item.body)} 字</Text>
           <Text style={[styles.cardPreview, !preview && styles.cardEmpty]} numberOfLines={2}>{preview || '（還沒有內容）'}</Text>
+          {recordings > 0 && <View style={styles.waiting}>
+            <Ionicons name="cloud-offline-outline" size={14} color={AppTheme.warning} />
+            <Text style={styles.waitingText}>{recordings} 段錄音等網路轉成文字</Text>
+          </View>}
         </Pressable>;
       }}
     />
@@ -115,6 +136,11 @@ const styles = StyleSheet.create({
   cardMeta: { color: AppTheme.textMuted, fontSize: 13 },
   cardPreview: { color: AppTheme.textSecondary, fontSize: 14, lineHeight: 20 },
   cardEmpty: { color: AppTheme.textDim },
+  waiting: {
+    alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, paddingHorizontal: 8,
+    paddingVertical: 3, borderRadius: 8, backgroundColor: AppTheme.warningSoft,
+  },
+  waitingText: { color: AppTheme.warning, fontSize: 12, fontWeight: '700' },
   dock: {
     position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 12,
     backgroundColor: AppTheme.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1,

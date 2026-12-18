@@ -18,10 +18,13 @@ import { useGlobalContext } from '@/context/GlobalContext';
 import { askAiConsent } from '@/lib/aiConsent';
 import { fetchAiChat } from '@/lib/aiProxy';
 import { transcribeAiAudioFile } from '@/lib/aiTranscription';
+import {
+  keepJournalRecording, loadJournalRecordings, removeJournalRecordings, removeJournalRecordingsOf, type JournalRecording,
+} from '@/lib/journalRecordings';
 import { deleteMemoJournal, saveMemoJournal } from '@/lib/memoJournalStorage';
 import {
-  countJournalChars, defaultJournalTitle, formatJournalDate, insertJournalText, journalTitle, MEMO_JOURNAL_MAX_LENGTH,
-  parseOrganizedJournal, type MemoJournal,
+  countJournalChars, defaultJournalTitle, fillJournalRecording, formatJournalDate, insertJournalText, journalRecordingMarker,
+  journalTitle, MEMO_JOURNAL_MAX_LENGTH, parseOrganizedJournal, removeJournalMarker, type MemoJournal,
 } from '@/lib/memoJournalText';
 
 /** 生成工作日誌時一次最多帶幾個字（工作日誌的 AI 填入上限） */
@@ -41,10 +44,21 @@ function confirm(title: string, message: string, action: string, destructive = f
     { text: action, style: destructive ? 'destructive' : 'default', onPress: () => resolve(true) },
   ], { cancelable: true, onDismiss: () => resolve(false) }));
 }
+/** 沒網路、網路太慢這類「等一下再試就會好」的錯誤 */
+function isNetworkError(error: unknown) {
+  const lower = String((error as Error)?.message || error || '').toLowerCase();
+  return (error as Error)?.name === 'AbortError' || lower.includes('network') || lower.includes('failed to fetch')
+    || lower.includes('timed out') || lower.includes('timeout') || lower.includes('504') || lower.includes('aborted');
+}
+/** 錄音裡沒有聽到任何話（再試也一樣） */
+function isEmptyTranscript(error: unknown) {
+  return String((error as Error)?.message || error || '').includes('沒有辨識到文字');
+}
 function explainAiError(error: unknown) {
   const message = String((error as Error)?.message || error || '');
   const lower = message.toLowerCase();
   if (lower.includes('network request failed') || lower.includes('failed to fetch')) return '網路連線失敗，請確認手機網路後再試。';
+  if ((error as Error)?.name === 'AbortError' || lower.includes('aborted')) return '網路太慢，等了很久都沒有回應。';
   if (lower.includes('429') || lower.includes('quota')) return 'AI 使用量太多，請稍後再試。';
   if (lower.includes('504') || lower.includes('timed out')) return 'AI 回應太慢，請稍後再試。你的內容都還在。';
   return message || 'AI 處理失敗，請稍後再試。';
@@ -95,7 +109,10 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
   const [body, setBody] = useState(journal.body);
   const [saved, setSaved] = useState<Draft>({ title: journal.title, date: journal.date, body: journal.body });
   const [status, setStatus] = useState<Status>('idle');
-  const [failedRecording, setFailedRecording] = useState<string | null>(null);
+  /** 沒網路時先存起來、還沒轉成文字的錄音 */
+  const [pending, setPending] = useState<JournalRecording[]>([]);
+  /** 「全部轉成文字」進行到第幾段 */
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [aiResult, setAiResult] = useState<{ title: string; text: string } | null>(null);
   const [undo, setUndo] = useState<Draft | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -113,6 +130,19 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
   const statusRef = useRef(status);
   statusRef.current = status;
   const exists = useRef(Boolean(journal.body || journal.title));
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
+  /** 這段錄音是幾點開始說的（記號上顯示這個時間） */
+  const recordedAt = useRef(new Date());
+  /** 正在刪除這篇：不要再把錄音存起來 */
+  const discarding = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    loadJournalRecordings(journal.id).then(list => { if (active) setPending(list); })
+      .catch(error => console.warn('讀取待轉文字的錄音失敗', error));
+    return () => { active = false; };
+  }, [journal.id]);
 
   const dirty = title !== saved.title || date !== saved.date || body !== saved.body;
   // 新的一篇還沒寫東西時，不要顯示「已儲存」
@@ -193,26 +223,109 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
     setBody(next.body.slice(0, MEMO_JOURNAL_MAX_LENGTH));
     cursor.current = next.cursor;
   };
+  const speechPrompt = () => `${WHISPER_PROMPT_VOCABULARY} ${userVocabulary || ''}`;
+  /** 錄音先存進手機，文字裡放一個記號，有網路時再轉成文字放回記號的位置 */
+  const keepForLater = async (uri: string) => {
+    const marker = journalRecordingMarker(recordedAt.current, [latest.current.body, ...pendingRef.current.map(item => item.marker)]);
+    const kept = await keepJournalRecording(uri, journal.id, marker);
+    setPending(list => [...list, kept]);
+    putText(marker);
+  };
   const transcribe = async (uri: string) => {
     setStatus('transcribing');
-    setFailedRecording(null);
     const job = new AbortController();
     controller.current = job;
     try {
       const transcript = await transcribeAiAudioFile({
-        uri, uploadName: 'memo-journal.m4a', language: 'zh',
-        prompt: `${WHISPER_PROMPT_VOCABULARY} ${userVocabulary || ''}`, signal: job.signal,
+        uri, uploadName: 'memo-journal.m4a', language: 'zh', prompt: speechPrompt(), signal: job.signal,
       });
-      if (job.signal.aborted) return;
+      if (discarding.current) return;
       if (transcript.trim()) putText(transcript);
       else notify('沒有聽到內容', '這段錄音沒有辨識出文字，請靠近手機再說一次。');
     } catch (error) {
-      if ((error as Error).name === 'AbortError') return;
-      setFailedRecording(uri);
-      notify('語音轉文字失敗', explainAiError(error) + '\n\n錄音還留著，可以按「再試一次」。');
+      if (discarding.current) return;
+      if (isEmptyTranscript(error)) {
+        notify('沒有聽到內容', '這段錄音沒有辨識出文字，請靠近手機再說一次。');
+        return;
+      }
+      // 沒網路、太慢、或按了「晚點再轉」：錄音存起來，不會不見
+      try {
+        await keepForLater(uri);
+      } catch (keepError) {
+        notify('錄音沒有存好', String((keepError as Error)?.message || keepError) || '請再錄一次。');
+        return;
+      }
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      // 沒網路就不跳視窗（下方會顯示「等網路轉成文字」），其他問題才提醒
+      if (!job.signal.aborted && !isNetworkError(error)) {
+        notify('語音轉文字失敗', explainAiError(error) + '\n\n錄音已經存好，之後按「全部轉成文字」再試。');
+      }
     } finally {
       if (controller.current === job) controller.current = null;
       setStatus(current => current === 'transcribing' ? 'idle' : current);
+    }
+  };
+  /** 把存起來的錄音依先後一段一段轉成文字。全部轉完回傳 true。 */
+  const convertPending = async () => {
+    const queue = [...pendingRef.current].sort((a, b) => a.createdAt - b.createdAt);
+    if (!queue.length) return true;
+    if (statusRef.current !== 'idle') return false;
+    Keyboard.dismiss();
+    if (!(await askAiConsent())) return false;
+    setStatus('transcribing');
+    setUndo(null);
+    const job = new AbortController();
+    controller.current = job;
+    let silent = 0;
+    try {
+      for (let index = 0; index < queue.length; index += 1) {
+        const item = queue[index];
+        setProgress({ done: index, total: queue.length });
+        let text = '';
+        try {
+          text = await transcribeAiAudioFile({
+            uri: item.uri, uploadName: 'memo-journal.m4a', language: 'zh', prompt: speechPrompt(), signal: job.signal,
+          });
+        } catch (error) {
+          if (job.signal.aborted || discarding.current) return false;
+          if (!isEmptyTranscript(error)) {
+            const left = queue.length - index;
+            notify('還沒辦法轉成文字', explainAiError(error)
+              + `\n\n還有 ${left} 段錄音存在手機裡，等網路好一點再按「全部轉成文字」。`);
+            return false;
+          }
+          silent += 1;
+        }
+        if (discarding.current) return false;
+        const next = fillJournalRecording(latest.current.body, item.marker, text).slice(0, MEMO_JOURNAL_MAX_LENGTH);
+        latest.current = { ...latest.current, body: next };
+        setBody(next);
+        cursor.current = null;
+        await removeJournalRecordings([item.id]);
+        setPending(list => list.filter(recording => recording.id !== item.id));
+      }
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (silent) notify('有錄音沒有聽到內容', `${silent} 段錄音沒有辨識出文字，已經拿掉這段的記號。`);
+      return true;
+    } finally {
+      if (controller.current === job) controller.current = null;
+      setProgress(null);
+      setStatus(current => current === 'transcribing' ? 'idle' : current);
+    }
+  };
+  const discardPending = async () => {
+    setMenuOpen(false);
+    const list = pendingRef.current;
+    if (!list.length) return;
+    const ok = await confirm('放棄還沒轉成文字的錄音？',
+      `${list.length} 段錄音會刪除，文字裡的「〔錄音…待轉文字〕」記號也會拿掉。刪除後無法復原。`, '放棄錄音', true);
+    if (!ok) return;
+    try {
+      await removeJournalRecordings(list.map(item => item.id));
+      setBody(current => list.reduce((text, item) => removeJournalMarker(text, item.marker), current));
+      setPending([]);
+    } catch (error) {
+      notify('刪除失敗', String((error as Error)?.message || error));
     }
   };
   const toggleRecording = async () => {
@@ -241,7 +354,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
       recorder.record();
-      setFailedRecording(null);
+      recordedAt.current = new Date();
       setStatus('recording');
     } catch (error) {
       setStatus('idle');
@@ -252,12 +365,14 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
 
   /* ---------- AI 整理 ---------- */
   const organize = async () => {
-    const source = body.trim();
-    if (!source) {
+    if (!body.trim()) {
       notify('還沒有內容', '先打字或用語音輸入，再請 AI 整理。');
       return;
     }
     Keyboard.dismiss();
+    // 還有錄音沒轉成文字：先轉，AI 才看得到錄音的內容
+    if (pendingRef.current.length && !(await convertPending())) return;
+    const source = latest.current.body.trim();
     setStatus('organizing');
     const job = new AbortController();
     controller.current = job;
@@ -310,7 +425,9 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
       return;
     }
     Keyboard.dismiss();
-    const tooLong = body.trim().length > JOURNAL_REPORT_LIMIT;
+    if (pendingRef.current.length && !(await convertPending())) return;
+    const text = latest.current.body;
+    const tooLong = text.trim().length > JOURNAL_REPORT_LIMIT;
     const ok = await confirm('生成工作日誌？',
       `會打開「工作日誌」，並把這篇內容放進「AI 填入」（日期：${formatJournalDate(date)}）。`
       + '\n\n選好「填入方式」後，按「AI 分析並填入」就會整理成表格。'
@@ -319,7 +436,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
     await stopAll();
     exists.current = true;
     if (!(await save())) return;
-    onMakeReport({ ...journal, title, date, body });
+    onMakeReport({ ...journal, ...latest.current });
   };
   const fullText = () => `${journalTitle({ title, date })}\n${formatJournalDate(date)}\n\n${body.trim()}`;
   const copyAll = async () => {
@@ -334,10 +451,13 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
   };
   const remove = async () => {
     setMenuOpen(false);
-    if (!(await confirm('刪除這篇備忘錄？', `「${journalTitle({ title, date })}」刪除後無法復原。`, '刪除', true))) return;
+    const recordings = pendingRef.current.length ? `\n還沒轉成文字的 ${pendingRef.current.length} 段錄音也會一起刪除。` : '';
+    if (!(await confirm('刪除這篇備忘錄？', `「${journalTitle({ title, date })}」刪除後無法復原。${recordings}`, '刪除', true))) return;
+    discarding.current = true;
     await stopAll();
     try {
       const list = await deleteMemoJournal(journal.id);
+      await removeJournalRecordingsOf(journal.id).catch(error => console.warn('刪除待轉文字的錄音失敗', error));
       // 關掉時不要再存回去
       savedRef.current = latest.current;
       exists.current = false;
@@ -345,6 +465,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
       onSaved(list);
       onClose();
     } catch (error) {
+      discarding.current = false;
       notify('刪除失敗', String((error as Error)?.message || error));
     }
   };
@@ -352,7 +473,9 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
   const keyboardSpace = useAnimatedStyle(() => ({ paddingBottom: Math.max(0, -keyboard.height.value) }));
   const count = countJournalChars(body);
   const statusLine = status === 'recording' ? { icon: 'radio-button-on' as const, text: '錄音中…說完按「停止」，會自動轉成文字放進內文。' }
-    : status === 'transcribing' ? { icon: null, text: '正在把語音轉成文字…' }
+    : status === 'transcribing' ? progress
+      ? { icon: null, text: `正在把存起來的錄音轉成文字（第 ${progress.done + 1} / ${progress.total} 段）…`, stop: '停止' }
+      : { icon: null, text: '正在把語音轉成文字…網路慢的話，可以先存起來晚點再轉。', stop: '晚點再轉' }
       : status === 'organizing' ? { icon: null, text: 'AI 正在整理這篇備忘錄…' } : null;
 
   return <Animated.View style={[styles.screen, { paddingTop: insets.top }, keyboardSpace]} accessibilityViewIsModal>
@@ -411,18 +534,19 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
       {statusLine.icon ? <Ionicons name={statusLine.icon} size={16} color={AppTheme.dangerBright} />
         : <ActivityIndicator size="small" color={AppTheme.accentSoft} />}
       <Text style={styles.statusText}>{statusLine.text}</Text>
-      <Pressable onPress={() => void stopAll()} accessibilityRole="button" accessibilityLabel="取消" hitSlop={8}>
-        <Text style={styles.statusLink}>取消</Text>
+      <Pressable onPress={() => void stopAll()} accessibilityRole="button" accessibilityLabel={statusLine.stop ?? '取消'} hitSlop={8}>
+        <Text style={styles.statusLink}>{statusLine.stop ?? '取消'}</Text>
       </Pressable>
     </View>}
-    {!statusLine && failedRecording && <View style={styles.status}>
-      <Ionicons name="cloud-offline-outline" size={16} color={AppTheme.warning} />
-      <Text style={styles.statusText}>上一段語音還沒轉成文字</Text>
-      <Pressable onPress={() => void transcribe(failedRecording)} accessibilityRole="button" accessibilityLabel="再試一次" hitSlop={8}>
-        <Text style={styles.statusLink}>再試一次</Text>
-      </Pressable>
-      <Pressable onPress={() => setFailedRecording(null)} accessibilityRole="button" accessibilityLabel="不要這段錄音" hitSlop={8}>
-        <Ionicons name="close" size={18} color={AppTheme.textMuted} />
+    {!statusLine && pending.length > 0 && <View style={[styles.status, styles.statusPending]} accessibilityLiveRegion="polite">
+      <Ionicons name="cloud-offline-outline" size={20} color={AppTheme.warning} />
+      <View style={styles.pendingInfo}>
+        <Text style={styles.pendingTitle}>{pending.length} 段錄音等網路轉成文字</Text>
+        <Text style={styles.pendingHint}>已經存在手機裡。轉好的文字會放在「〔錄音…待轉文字〕」的位置。</Text>
+      </View>
+      <Pressable onPress={() => void convertPending()} accessibilityRole="button" accessibilityLabel="全部轉成文字"
+        style={({ pressed }) => [styles.pendingButton, pressed && styles.pressed]}>
+        <Text style={styles.pendingButtonText}>全部轉成文字</Text>
       </Pressable>
     </View>}
 
@@ -472,6 +596,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
         {([
           ['copy-outline', '複製全文', copyAll, false],
           ['share-outline', Platform.OS === 'web' ? '分享（複製全文）' : '分享到 LINE、Email…', shareAll, false],
+          ...(pending.length ? [['mic-off-outline', `放棄還沒轉的 ${pending.length} 段錄音`, discardPending, true] as const] : []),
           ['trash-outline', '刪除這篇備忘錄', remove, true],
         ] as const).map(([icon, label, action, danger]) => <Pressable key={label} onPress={() => void action()}
           accessibilityRole="button" accessibilityLabel={label}
@@ -534,6 +659,15 @@ const styles = StyleSheet.create({
     paddingVertical: 9, borderRadius: 10, backgroundColor: AppTheme.accentMuted,
   },
   statusRecording: { backgroundColor: AppTheme.dangerSoft },
+  statusPending: { backgroundColor: AppTheme.warningSoft, alignItems: 'center' },
+  pendingInfo: { flex: 1, gap: 2 },
+  pendingTitle: { color: AppTheme.text, fontSize: 14, fontWeight: '700' },
+  pendingHint: { color: AppTheme.textSecondary, fontSize: 12, lineHeight: 17 },
+  pendingButton: {
+    minHeight: 40, paddingHorizontal: 12, borderRadius: 10, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: AppTheme.primaryFill,
+  },
+  pendingButtonText: { color: AppTheme.textOnPrimary, fontSize: 14, fontWeight: '700' },
   statusText: { flex: 1, color: AppTheme.text, fontSize: 13, lineHeight: 18 },
   statusLink: { color: AppTheme.accentSoft, fontSize: 14, fontWeight: '700' },
   toolbar: {

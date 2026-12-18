@@ -95,3 +95,40 @@ export function parseOrganizedJournal(content: string): { title: string; text: s
   }
   return { title: '', text: cleaned.replace(/\*\*/g, '').replace(/^#+\s*/gm, '') };
 }
+
+/* ---------- 沒網路時先存起來的錄音 ---------- */
+
+/**
+ * 文字裡標出「這裡有一段錄音還沒轉成文字」的記號，例如「〔錄音 14:05 待轉文字〕」。
+ * 同一分鐘錄了好幾段時加上（2）（3），不會和內文或其他記號重複。
+ */
+export function journalRecordingMarker(at: Date, taken: readonly string[]) {
+  const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+  for (let n = 1; ; n += 1) {
+    const marker = `〔錄音 ${time}${n > 1 ? `（${n}）` : ''} 待轉文字〕`;
+    if (!taken.some(text => text.includes(marker))) return marker;
+  }
+}
+
+/** 拿掉記號（放棄這段錄音時），連同它自己占的那一行 */
+export function removeJournalMarker(body: string, marker: string) {
+  const at = body.indexOf(marker);
+  if (at < 0) return body;
+  let start = at;
+  let end = at + marker.length;
+  const ownLine = (start === 0 || body[start - 1] === '\n') && (end === body.length || body[end] === '\n');
+  if (ownLine) {
+    if (end < body.length) end += 1;
+    else if (start > 0) start -= 1;
+  }
+  return body.slice(0, start) + body.slice(end);
+}
+
+/** 轉好的文字放回記號的位置；記號被刪掉了就加在最後面；沒有文字就把記號拿掉 */
+export function fillJournalRecording(body: string, marker: string, text: string) {
+  const piece = text.trim();
+  if (!piece) return removeJournalMarker(body, marker);
+  const at = body.indexOf(marker);
+  if (at < 0) return insertJournalText(body, piece, null).body;
+  return body.slice(0, at) + piece + body.slice(at + marker.length);
+}

@@ -61,3 +61,27 @@ test('生成工作日誌：內容只交給表單一次', () => {
   assert.deepEqual(handoff.takeDailyReportHandoff(), { text: '今天吊裝', date: '2026-12-17' });
   assert.equal(handoff.takeDailyReportHandoff(), null);
 });
+
+test('沒網路的錄音：記號不重複、轉好放回原位、記號被刪就加在最後', () => {
+  const at = new Date(2026, 11, 18, 9, 5);
+  const first = text.journalRecordingMarker(at, ['早上吊裝']);
+  assert.equal(first, '〔錄音 09:05 待轉文字〕');
+  const second = text.journalRecordingMarker(at, ['早上吊裝\n' + first]);
+  assert.equal(second, '〔錄音 09:05（2） 待轉文字〕');
+  assert.equal(text.journalRecordingMarker(at, ['', first, second]), '〔錄音 09:05（3） 待轉文字〕');
+
+  const body = 'A\n' + first + '\nB';
+  assert.equal(text.fillJournalRecording(body, first, ' 15F 灌漿 '), 'A\n15F 灌漿\nB');
+  assert.equal(text.fillJournalRecording('A\nB', first, '補充'), 'A\nB\n補充');
+  assert.equal(text.fillJournalRecording(body, first, ''), 'A\nB');
+});
+
+test('放棄錄音：拿掉記號和它那一行', () => {
+  const marker = '〔錄音 14:00 待轉文字〕';
+  assert.equal(text.removeJournalMarker('A\n' + marker + '\nB', marker), 'A\nB');
+  assert.equal(text.removeJournalMarker('A\n' + marker, marker), 'A');
+  assert.equal(text.removeJournalMarker(marker + '\nB', marker), 'B');
+  assert.equal(text.removeJournalMarker(marker, marker), '');
+  assert.equal(text.removeJournalMarker('前' + marker + '後', marker), '前後');
+  assert.equal(text.removeJournalMarker('沒有記號', marker), '沒有記號');
+});
