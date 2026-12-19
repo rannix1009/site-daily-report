@@ -12,7 +12,7 @@ import {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { FadeIn, FadeOut, LinearTransition, runOnJS, useAnimatedStyle, useReducedMotion,
   useSharedValue, withTiming } from 'react-native-reanimated';
-import { IosNavBar, IosNavTextButton, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
+import { IosNavBar, IosNavIconButton, IosNavTextButton, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { PhoneLibraryBatchSheet } from '@/components/site/PhoneLibraryBatchSheet';
 import { SiteImageCrop } from '@/components/site/SiteImageCrop';
 import PhotoEditorModal from '@/components/photo/PhotoEditorModal';
@@ -42,7 +42,7 @@ import {
   savePhoneAlbumSelection, type GalleryImage, type PhoneImage,
 } from '@/lib/sitePhoneAlbums';
 
-type SheetName = 'albums' | 'phoneAlbums' | 'phoneBatch' | 'filters' | 'photo' | 'edit' | 'search' | 'import' | 'remove' | 'move' | 'pdf';
+type SheetName = 'add' | 'albums' | 'phoneAlbums' | 'phoneBatch' | 'filters' | 'photo' | 'edit' | 'search' | 'import' | 'remove' | 'move' | 'pdf';
 type PdfLayout = { orientation: PhotoPdfOrientation; perPage: PhotoPdfPerPage; captions: boolean };
 type Scope = string | null;
 const allAlbums = 'all';
@@ -55,6 +55,27 @@ const densityPreviewIn = FadeIn.duration(145);
 const densityPreviewOut = FadeOut.duration(145);
 const emptyCatalog: SiteImageCatalog = { albums: [], photos: [] };
 const normalize = (value: string) => value.normalize('NFKC').trim().toLocaleLowerCase();
+
+/** 「新增」選單的一列：圖示、名稱、一句說明 */
+function MenuRow({ icon, title, detail, onPress, disabled }: {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  title: string;
+  detail: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityHint={detail} disabled={disabled}
+      onPress={onPress} style={({ pressed }) => [styles.menuRow, pressed && styles.pressed, disabled && styles.disabled]}>
+      <View style={styles.menuIcon}><Ionicons name={icon} size={20} color={AppTheme.accentSoft} /></View>
+      <View style={styles.resultText}>
+        <Text style={styles.label}>{title}</Text>
+        <Text style={styles.hint}>{detail}</Text>
+      </View>
+      <Ionicons name="chevron-forward" size={18} color={AppTheme.textMuted} />
+    </Pressable>
+  );
+}
 
 function Action({ label, icon, onPress, primary, disabled, danger, grow }: {
   label: string;
@@ -190,6 +211,7 @@ export default function SiteImageLibraryScreen() {
   const [ready, setReady] = useState(false);
   const [scope, setScope] = useState<Scope>(allAlbums);
   const [keyword, setKeyword] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [month, setMonth] = useState('');
   const [draftMonth, setDraftMonth] = useState('');
   const [sheet, setSheet] = useState<SheetName | null>(null);
@@ -430,6 +452,12 @@ export default function SiteImageLibraryScreen() {
       setPhoneAlbums(snapshot);
       setPhoneAlbumDraft(snapshot.selectedIds);
     });
+  };
+
+  /** 從「新增」選單開相機、相簿或全螢幕畫面：先關選單，等它收好再開，iPhone 才不會卡住 */
+  const afterSheet = (work: () => void) => {
+    showSheet(null);
+    setTimeout(work, Platform.OS === 'ios' ? 450 : 0);
   };
 
   const requestPhoneAccess = () => void run('正在確認相片權限…', async () => {
@@ -859,10 +887,11 @@ export default function SiteImageLibraryScreen() {
   const phoneRemovalCount = removalTargets.filter((photo) => !!photo.phone).length;
   const batchRemovalCount = removalTargets.filter((photo) => photo.phone?.albumIds.includes(phoneLibraryScope)).length;
   const localRemovalCount = removalTargets.length - phoneRemovalCount;
-  const title = sheet === 'albums' ? '管理相簿' : sheet === 'phoneAlbums' ? '指定 iPhone 相簿' : sheet === 'filters' ? '篩選照片' :
+  const title = sheet === 'add' ? '新增' : sheet === 'albums' ? '管理相簿' : sheet === 'phoneAlbums' ? '指定 iPhone 相簿' : sheet === 'filters' ? '篩選照片' :
     sheet === 'edit' ? '編輯照片資訊' : sheet === 'search' ? '以圖搜圖' : sheet === 'import' ? '匯入照片' :
-    sheet === 'remove' ? '刪除照片' : sheet === 'move' ? '移到相簿' : sheet === 'pdf' ? '建立 PDF' : '照片詳情';
+    sheet === 'remove' ? '刪除照片' : sheet === 'move' ? '移到相簿' : sheet === 'pdf' ? '建立 PDF' : sheet === 'photo' ? '照片詳情' : '';
   const searchBlocked = !imageSearchAvailable || !eligiblePhotos.length || !!busy;
+  const filtered = !!keyword.trim() || !!month;
   const pdfPages = photoPdfPageCount(Math.min(pdfPhotos.photos.length, PHOTO_PDF_MAX_PHOTOS), pdfLayout.perPage);
   const previewColumns = densityPreview?.columns ?? columns;
   const previewStart = densityPreview ? Math.floor(densityPreview.index / previewColumns) * previewColumns : 0;
@@ -871,12 +900,18 @@ export default function SiteImageLibraryScreen() {
   return (
     <IosScreen>
       <IosNavBar title={selection ? `已選取 ${selectedPhotos.length} 張` : '工地影像資料庫'}
+        subtitle={selection || !ready ? undefined : `${ranking ? '相似照片' : scope === allAlbums ? '所有照片' : albumTitle(scope)} · ${photos.length} 張`}
         showHome={!selection}
-        right={<IosNavTextButton label={selection ? '完成' : '選取'} bold={!!selection}
-          disabled={!!busy || (!selection && !photos.length)} onPress={() => {
-            Keyboard.dismiss();
-            setSelection(selection ? null : new Set());
-          }} />} />
+        right={selection ? <IosNavTextButton label="完成" bold disabled={!!busy} onPress={() => setSelection(null)} />
+          : <View style={styles.navActions}>
+            <IosNavIconButton accessibilityLabel="新增" disabled={!!busy} onPress={() => showSheet('add')}>
+              <Ionicons name="add" size={30} color={AppTheme.accent} />
+            </IosNavIconButton>
+            <IosNavTextButton label="選取" disabled={!!busy || !photos.length} onPress={() => {
+              Keyboard.dismiss();
+              setSelection(new Set());
+            }} />
+          </View>} />
       <View style={styles.galleryViewport}>
       <Animated.View style={[styles.list, densityMotion]}>
       <GestureDetector gesture={galleryGesture} touchAction="pan-y">
@@ -898,7 +933,7 @@ export default function SiteImageLibraryScreen() {
             galleryOffset.current = offset;
           });
         }}
-        style={styles.list} contentContainerStyle={[styles.listBody, { maxWidth: galleryWidth, paddingBottom: selection ? 12 : bottom }]}
+        style={styles.list} contentContainerStyle={[styles.listBody, { maxWidth: galleryWidth, paddingBottom: 12 }]}
         columnWrapperStyle={columns > 1 ? { gap: tileGap, marginBottom: tileGap } : undefined} keyboardShouldPersistTaps="handled"
         ListHeaderComponent={<View onLayout={event => { galleryHeader.current = event.nativeEvent.layout.height; }}>
           {selection ? <View style={styles.header}>
@@ -910,55 +945,13 @@ export default function SiteImageLibraryScreen() {
           </View>
         </View> : (
           <View style={styles.header}>
-            <View style={styles.hero}>
-              <View style={styles.heroHead}>
-                <View style={styles.heroIcon}><Ionicons name="scan" size={24} color={AppTheme.textOnPrimary} /></View>
-                <View style={styles.resultText}>
-                  <Text accessibilityRole="header" style={styles.heroTitle}>以圖搜圖</Text>
-                  <Text style={styles.heroText}>拍一張或選一張照片，馬上找出資料庫裡長得像的工地照片。</Text>
-                </View>
-              </View>
-              <View style={styles.heroActions}>
-                {Platform.OS !== 'web' && <Action label="拍照搜尋" icon="camera" primary grow disabled={searchBlocked}
-                  onPress={() => pickPhotos('search', true)} />}
-                <Action label="選照片搜尋" icon="images" primary={Platform.OS === 'web'} grow disabled={searchBlocked}
-                  onPress={() => pickPhotos('search')} />
-              </View>
-              <Text style={styles.heroTip}>{!imageSearchAvailable ? '以圖搜圖需要裝有 Vision 模組的 iPhone 版本。'
-                : !eligiblePhotos.length ? '先加入照片，就能搜尋長得像的照片。'
-                : '小技巧：長按任一張照片，就能直接找相似照片；也可以只框選要找的構件。'}</Text>
-            </View>
-            <View style={styles.row}>
-              <Action label="加入照片" icon="images-outline" disabled={!ready || !!busy} onPress={() => pickPhotos('import')} />
-              {Platform.OS !== 'web' && (
-                <Action label="拍照存入" icon="camera-outline" disabled={!ready || !!busy} onPress={() => pickPhotos('import', true)} />
-              )}
-              <Action label="建立 PDF" icon="document-text-outline" disabled={!ready || !!busy || !photos.length}
-                onPress={() => openPdf(photos, false)} />
-            </View>
-            {linkedPhoneImagesAvailable && <View style={styles.row}>
-              <Action label="圖庫批次加入" icon="albums-outline" disabled={!!busy} onPress={() => showSheet('phoneBatch')} />
-              <Action label="指定 iPhone 相簿" icon="folder-open-outline" disabled={!!busy} onPress={openPhoneSettings} />
-            </View>}
-            {!!batchPhotos.length && (indexState !== 'ready' || scope === phoneLibraryScope) && <View style={styles.row}>
-              <Text style={styles.hint}>批次照片 {batchPhotos.length} 張{indexState === 'ready' ? ' · 索引完成' : ''}</Text>
-              {indexState === 'running' ? <Action label="暫停索引" icon="pause-outline" onPress={() => indexAbort.current?.abort()} />
-                : indexState !== 'ready' && <Action label={indexState === 'paused' ? '繼續建立索引' : '建立／繼續索引'}
-                  disabled={!!busy} icon="play-outline" onPress={() => startBatchIndex(batchPhotos)} />}
-            </View>}
-            {!!phoneAlbums.libraryIds.length && !hasFullPhotoAccess(phoneAlbums.permission) &&
-              <Text style={styles.hint}>批次照片需要完整相片取用權限。</Text>}
-            <View style={styles.searchRow}>
-              <Ionicons name="search" size={19} color={AppTheme.accentSoft} />
-              <TextInput accessibilityLabel="搜尋照片" value={keyword} onChangeText={setKeyword} editable={!busy} style={styles.searchInput}
-                placeholder="搜尋名稱、樓層、標籤…" placeholderTextColor={AppTheme.textMuted} />
-              {!!keyword && <Pressable onPress={() => setKeyword('')} hitSlop={8} accessibilityRole="button" accessibilityLabel="清除關鍵字">
-                <Ionicons name="close-circle-outline" size={21} color={AppTheme.textMuted} />
-              </Pressable>}
-              <Action label={month ? '月份 ' + month : '篩選'} icon="options-outline" disabled={!!busy}
-                onPress={() => { setDraftMonth(month); showSheet('filters'); }} />
-            </View>
             <View style={styles.albumRow}>
+              <Pressable accessibilityRole="button" accessibilityLabel={searchOpen ? '收起搜尋' : '搜尋與篩選'}
+                aria-expanded={searchOpen} disabled={!!busy}
+                style={({ pressed }) => [styles.chip, styles.iconChip, (searchOpen || filtered) && styles.chipActive, pressed && styles.pressed]}
+                onPress={() => { if (searchOpen) Keyboard.dismiss(); setSearchOpen(!searchOpen); }}>
+                <Ionicons name={searchOpen ? 'chevron-up' : 'search'} size={18} color={AppTheme.accentSoft} />
+              </Pressable>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.albumScroll}
                 contentContainerStyle={styles.albumChips} keyboardShouldPersistTaps="handled">
                 {[{ id: allAlbums, name: '全部照片' }, { id: null, name: '未分類' }, ...catalog.albums, ...phoneChips].map((album) => (
@@ -971,10 +964,32 @@ export default function SiteImageLibraryScreen() {
                   </Pressable>
                 ))}
               </ScrollView>
-              <Action label="相簿管理" icon="folder-outline" disabled={!ready || !!busy} onPress={() => {
-                setAlbumName(''); setEditingAlbum(null); showSheet('albums');
-              }} />
             </View>
+            {searchOpen ? <View style={styles.searchRow}>
+              <Ionicons name="search" size={19} color={AppTheme.accentSoft} />
+              <TextInput accessibilityLabel="搜尋照片" autoFocus={!keyword} value={keyword} onChangeText={setKeyword} editable={!busy}
+                style={styles.searchInput} returnKeyType="search" onSubmitEditing={() => Keyboard.dismiss()}
+                placeholder="搜尋名稱、樓層、標籤…" placeholderTextColor={AppTheme.textMuted} />
+              {!!keyword && <Pressable onPress={() => setKeyword('')} hitSlop={8} accessibilityRole="button" accessibilityLabel="清除關鍵字">
+                <Ionicons name="close-circle-outline" size={21} color={AppTheme.textMuted} />
+              </Pressable>}
+              <Action label={month ? '月份 ' + month : '篩選'} icon="options-outline" disabled={!!busy}
+                onPress={() => { setDraftMonth(month); showSheet('filters'); }} />
+            </View> : filtered && <View style={styles.filterLine}>
+              <Ionicons name="funnel-outline" size={15} color={AppTheme.accentSoft} />
+              <Text style={[styles.hint, styles.resultText]} numberOfLines={1}>
+                篩選中：{[keyword.trim() && `「${keyword.trim()}」`, month && '月份 ' + month].filter(Boolean).join('、')}
+              </Text>
+              <Action label="清除篩選" disabled={!!busy} onPress={() => { setKeyword(''); setMonth(''); }} />
+            </View>}
+            {!!batchPhotos.length && (indexState !== 'ready' || scope === phoneLibraryScope) && <View style={styles.row}>
+              <Text style={styles.hint}>批次照片 {batchPhotos.length} 張{indexState === 'ready' ? ' · 索引完成' : ''}</Text>
+              {indexState === 'running' ? <Action label="暫停索引" icon="pause-outline" onPress={() => indexAbort.current?.abort()} />
+                : indexState !== 'ready' && <Action label={indexState === 'paused' ? '繼續建立索引' : '建立／繼續索引'}
+                  disabled={!!busy} icon="play-outline" onPress={() => startBatchIndex(batchPhotos)} />}
+            </View>}
+            {!!phoneAlbums.libraryIds.length && !hasFullPhotoAccess(phoneAlbums.permission) &&
+              <Text style={styles.hint}>批次照片需要完整相片取用權限。</Text>}
             {!!phoneAlbums.failedAlbums && <Text style={styles.hint}>{phoneAlbums.failedAlbums} 個指定相簿未能讀取。</Text>}
             {phoneAlbums.failedLibrary && <Action label="重新讀取批次照片" disabled={!!busy} onPress={() => void refreshPhoneAlbums()} />}
             {!sheet && feedback}
@@ -988,10 +1003,9 @@ export default function SiteImageLibraryScreen() {
                     {ranking.skipped ? ` · ${ranking.skipped} 張未能比對` : ''}
                   </Text>
                 </View>
-                <Action label="換一張搜尋" icon="scan-outline" disabled={searchBlocked} onPress={() => pickPhotos('search')} />
                 <Action label="清除圖搜" onPress={() => setRanking(null)} />
               </View>
-            ) : <Text style={styles.label}>{scope === allAlbums ? '所有照片' : albumTitle(scope)} · {photos.length} 張</Text>}
+            ) : null}
             {density === null && photos.length > 1 && Platform.OS !== 'web' &&
               <Text style={styles.hint}>兩指捏合可以調整每排張數（1–{maxGalleryColumns} 張）。</Text>}
           </View>
@@ -999,7 +1013,7 @@ export default function SiteImageLibraryScreen() {
         ListEmptyComponent={ready ? (
           <AppEmptyState icon="images-outline"
             title={ranking || catalog.photos.length || phoneChips.length ? '沒有符合條件的照片' : '還沒有工地照片'}
-            message={ranking || catalog.photos.length || phoneChips.length ? '可調整相簿、關鍵字或日期篩選。' : '加入照片後就能搜尋相似的工地影像。'} />
+            message={ranking || catalog.photos.length || phoneChips.length ? '可調整相簿、關鍵字或日期篩選。' : '按右上角「＋」加入照片，就能用以圖搜圖找出相似的工地照片。'} />
         ) : !notice ? <ActivityIndicator color={AppTheme.accentSoft} /> : null}
         renderItem={({ item }) => {
           const checked = selection?.has(item.id) ?? false;
@@ -1049,6 +1063,19 @@ export default function SiteImageLibraryScreen() {
         </View>
       </Animated.View>}
       </View>
+      {!selection && <View style={[styles.searchDock, { paddingBottom: bottom }]}>
+        <View style={styles.searchDockInner}>
+          <View style={styles.dockLabel}>
+            <Text style={styles.dockTitle}>以圖搜圖</Text>
+            <Text style={styles.dockHint} numberOfLines={1}>{!imageSearchAvailable ? '這個版本不支援'
+              : !eligiblePhotos.length ? '先加入照片' : '長按照片也能找'}</Text>
+          </View>
+          {Platform.OS !== 'web' && <Action label="拍照搜尋" icon="camera" primary grow disabled={searchBlocked}
+            onPress={() => pickPhotos('search', true)} />}
+          <Action label="選照片搜尋" icon="images" primary={Platform.OS === 'web'} grow disabled={searchBlocked}
+            onPress={() => pickPhotos('search')} />
+        </View>
+      </View>}
       {selection && <View style={[styles.selectionBar, { paddingBottom: bottom }]}>
         {imageSharingAvailable && <Action label="分享" icon="share-outline" disabled={!selectedPhotos.length || !!busy} onPress={() => sharePhotos(selectedPhotos)} />}
         {!!selectedPhonePhotos.length && <Action label="存入資料庫" icon="save-outline" disabled={!!busy} onPress={() => retainPhotos(selectedPhonePhotos)} />}
@@ -1067,6 +1094,27 @@ export default function SiteImageLibraryScreen() {
             </View>
             <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
               {feedback}
+              {sheet === 'add' && (
+                <>
+                  <Text style={styles.menuSection}>加入照片</Text>
+                  <MenuRow icon="images-outline" title="從手機相簿挑選" detail="可以一次選很多張，存進資料庫"
+                    disabled={!ready} onPress={() => afterSheet(() => pickPhotos('import'))} />
+                  {Platform.OS !== 'web' && <MenuRow icon="camera-outline" title="拍照存入" detail="拍一張馬上存進資料庫"
+                    disabled={!ready} onPress={() => afterSheet(() => pickPhotos('import', true))} />}
+                  {linkedPhoneImagesAvailable && <>
+                    <MenuRow icon="albums-outline" title="圖庫批次加入" detail="把 iPhone 圖庫的照片一次加入搜尋範圍"
+                      onPress={() => afterSheet(() => showSheet('phoneBatch'))} />
+                    <MenuRow icon="folder-open-outline" title="指定 iPhone 相簿" detail="選幾個 iPhone 相簿，直接在這裡瀏覽和搜尋"
+                      onPress={openPhoneSettings} />
+                  </>}
+                  <Text style={styles.menuSection}>整理與輸出</Text>
+                  <MenuRow icon="document-text-outline" title="建立 PDF"
+                    detail={photos.length ? `把目前顯示的 ${photos.length} 張照片排成 A4 PDF；也可以先「選取」照片再建立` : '還沒有照片可以做成 PDF'}
+                    disabled={!photos.length} onPress={() => openPdf(photos, false)} />
+                  <MenuRow icon="folder-outline" title="相簿管理" detail="新增、改名或刪除資料庫的相簿"
+                    disabled={!ready} onPress={() => { setAlbumName(''); setEditingAlbum(null); showSheet('albums'); }} />
+                </>
+              )}
               {sheet === 'import' && (
                 <>
                   <Text style={styles.label}>已選 {importAssets.length} 張照片</Text>
@@ -1365,18 +1413,6 @@ const styles = StyleSheet.create({
   primary: { backgroundColor: AppTheme.primaryFill, borderColor: AppTheme.primaryFill },
   actionGrow: { flex: 1, minHeight: 48 },
   actionText: { fontSize: 13, fontWeight: '700' },
-  hero: {
-    gap: 10, padding: 12, borderRadius: AppTheme.radius.lg, borderWidth: 1,
-    borderColor: AppTheme.borderMuted, backgroundColor: AppTheme.accentMuted,
-  },
-  heroHead: { flexDirection: 'row', alignItems: 'center', gap: 11 },
-  heroIcon: {
-    width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: AppTheme.primaryFill,
-  },
-  heroTitle: { color: AppTheme.text, fontSize: 20, fontWeight: '800' },
-  heroText: { color: AppTheme.textSecondary, fontSize: 13, lineHeight: 18 },
-  heroActions: { flexDirection: 'row', gap: 8 },
-  heroTip: { color: AppTheme.textSecondary, fontSize: 12, lineHeight: 17 },
   moveCurrent: { opacity: .55 },
   pdfChoice: { minWidth: 86, justifyContent: 'center' },
   pdfCountRow: { flexDirection: 'row', gap: 5 },
@@ -1395,6 +1431,23 @@ const styles = StyleSheet.create({
   },
   searchInput: { minWidth: 0, minHeight: 42, flex: 1, fontSize: 16, color: AppTheme.text },
   albumRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  iconChip: { width: 39, paddingHorizontal: 0 },
+  filterLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  navActions: { flexDirection: 'row', alignItems: 'center' },
+  searchDock: {
+    paddingTop: 8, paddingHorizontal: 12,
+    backgroundColor: AppTheme.surface, borderTopWidth: StyleSheet.hairlineWidth, borderColor: AppTheme.border,
+  },
+  searchDockInner: { width: '100%', maxWidth: 640, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dockLabel: { flexShrink: 1, gap: 1 },
+  dockTitle: { color: AppTheme.text, fontSize: 15, fontWeight: '800' },
+  dockHint: { color: AppTheme.textMuted, fontSize: 11 },
+  menuSection: { color: AppTheme.textMuted, fontSize: 13, fontWeight: '700', marginTop: 2 },
+  menuRow: {
+    minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 11, paddingVertical: 8,
+    borderRadius: AppTheme.radius.md, borderWidth: 1, borderColor: AppTheme.borderMuted, backgroundColor: AppTheme.card,
+  },
+  menuIcon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: AppTheme.accentMuted },
   albumScroll: { flex: 1 },
   albumChips: { alignItems: 'center', gap: 6 },
   chip: {
