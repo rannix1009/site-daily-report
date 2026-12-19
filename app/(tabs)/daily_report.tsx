@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import type { ComponentProps } from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AppEmptyState } from '@/components/ui/app-empty-state';
 import { AppButton } from '@/components/ui/app-button';
@@ -313,6 +313,9 @@ export default function DailyReportScreen() {
     if (page.kind === 'preview' && work) return generateDailyReport(work.value);
     return '';
   }, [page.kind, work]);
+  // 填寫頁最下方的即時預覽：打字時延後一點再更新，輸入才不會卡
+  const fillingReport = useDeferredValue(page.kind === 'fill' ? work?.value : undefined);
+  const fillPreview = useMemo(() => fillingReport ? generateDailyReport(fillingReport) : '', [fillingReport]);
 
   function chooseTemplate(value: ReportTemplate, previous?: DailyReport) {
     if (canFill(value)) void startNewReport(previous ? createReportFromPrevious(value, previous) : createReport(value));
@@ -657,6 +660,8 @@ export default function DailyReportScreen() {
     }
     if (page.kind === 'fill' && work) {
       return <ReportPage title="填寫施工日報" subtitle={work.value.template.name} back={back} notice={notice}
+        rightAction={{ title: '格式設定', icon: 'options-outline', disabled: busy,
+          onPress: () => push({ kind: 'output', source: 'report' }) }}
         footer={<View style={homeStyles.footerRow}>
           <View style={styles.grow}><AppButton title="儲存草稿" variant="secondary" fullWidth loading={busy} onPress={saveDraft} /></View>
           <View style={styles.grow}><AppButton title="預覽及儲存" fullWidth disabled={busy}
@@ -672,8 +677,8 @@ export default function DailyReportScreen() {
           </View>
         </Panel>}
         <DynamicReportForm report={work.value} change={changeReport} />
-        <Panel><MenuRow icon="options-outline" tone="muted" title="這份日報的輸出格式" detail="只改這一份的日期、標題、編號樣式" last
-          press={() => push({ kind: 'output', source: 'report' })} /></Panel>
+        <PreviewText title="日報預覽" text={fillPreview} empty="填寫上面的內容後，這裡會顯示日報文字。"
+          hint="會跟著上面填的內容即時更新。日期、標題、編號的樣式可以按右上角「格式設定」調整；按下方「預覽及儲存」可以複製、分享或存成正式日報。" />
       </ReportPage>;
     }
     if (page.kind === 'output') {
@@ -681,7 +686,7 @@ export default function DailyReportScreen() {
       const Editor = source?.simple ? SimpleOutputSettings : OutputEditor;
       return <ReportPage title="輸出格式設定" back={back} scrollable={!!source?.simple}
         footer={page.source === 'template' ? <AppButton title="完成" onPress={back} />
-          : <AppButton title="預覽文字" onPress={() => push({ kind: 'preview' })} />}>
+          : <AppButton title="完成，回到填寫" onPress={back} />}>
         {source && <Editor value={source.output} change={output => page.source === 'template'
           ? template && changeTemplate({ ...template.value, output })
           : work && changeReport(withOutput(work.value, output))} />}
