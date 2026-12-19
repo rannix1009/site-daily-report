@@ -10,8 +10,12 @@ export const MAX_COUNTER_LOG = 1000;
 export const MAX_COUNTERS = 20;
 export const COUNTER_UNITS = ['次', '吊', '台', '車', '片', '支', '人', '組'] as const;
 export const COUNTER_STEPS = [1, 2, 5, 10] as const;
+/** 數字前面／後面的字最多幾個字 */
+export const MAX_FORMAT_TEXT = 20;
 
 export type CounterEntry = { at: number; delta: number; total: number; kind: 'tap' | 'reset' };
+/** 每一次紀錄的文字：數字夾在 before 和 after 中間，例如「單元吊裝第」3「吊」 */
+export type CounterFormat = { before: string; after: string };
 export type TapCounter = {
   id: string;
   name: string;
@@ -19,6 +23,8 @@ export type TapCounter = {
   count: number;
   step: number;
   target: number | null;
+  /** 自己改過數字的位置才有；沒有就用「名稱第幾單位」，改名稱、單位會跟著變 */
+  format?: CounterFormat;
   /** 最近的點擊紀錄（新的在後面） */
   log: CounterEntry[];
   /** 每天加了多少（歸零不算），key 是 YYYY-MM-DD */
@@ -63,6 +69,7 @@ export function parseCounterStore(raw: string | null, now = Date.now()): Counter
     const counters = Array.isArray(data?.counters) ? data.counters.filter(validCounter).map(counter => ({
       ...counter,
       unit: typeof counter.unit === 'string' ? counter.unit : '次',
+      format: parseFormat(counter.format),
       log: counter.log.filter(entry => entry && typeof entry.at === 'number' && typeof entry.delta === 'number'),
     })) : [];
     if (counters.length) {
@@ -77,6 +84,12 @@ export function parseCounterStore(raw: string | null, now = Date.now()): Counter
     // 讀不到就重新開始
   }
   return createCounterStore(now);
+}
+
+function parseFormat(value: unknown): CounterFormat | undefined {
+  const item = value as CounterFormat | undefined;
+  if (!item || typeof item !== 'object' || typeof item.before !== 'string' || typeof item.after !== 'string') return undefined;
+  return { before: item.before.slice(0, MAX_FORMAT_TEXT), after: item.after.slice(0, MAX_FORMAT_TEXT) };
 }
 
 function withLog(counter: TapCounter, entry: CounterEntry): CounterEntry[] {
@@ -135,28 +148,77 @@ export function reachedTarget(before: TapCounter, after: TapCounter) {
 }
 
 const pad = (value: number) => String(value).padStart(2, '0');
-const slashDate = (at: number) => getLocalDateString(new Date(at)).replace(/-/g, '/');
+/** 2026/12/19 */
+export const counterDay = (at: number) => getLocalDateString(new Date(at)).replace(/-/g, '/');
+const slashDate = counterDay;
 const clock = (at: number) => { const date = new Date(at); return pad(date.getHours()) + ':' + pad(date.getMinutes()); };
 
-/** 一次按下的那一行：「2026/12/19 單元吊裝第3吊 10:20」 */
-export function counterTapLine(counter: Pick<TapCounter, 'name' | 'unit'>, total: number, at: number) {
-  return `${slashDate(at)} ${counter.name}第${total}${counter.unit} ${clock(at)}`;
+type FormatSource = Pick<TapCounter, 'name' | 'unit' | 'format'>;
+
+/** 預設：名稱第幾單位（單元吊裝第3吊） */
+export function defaultCounterFormat(counter: Pick<TapCounter, 'name' | 'unit'>): CounterFormat {
+  return { before: counter.name + '第', after: counter.unit };
 }
 
+/** 數字前面和後面的字 */
+export function counterFormat(counter: FormatSource): CounterFormat {
+  return counter.format ?? defaultCounterFormat(counter);
+}
+
+/** 常用的幾種放法（設定畫面點一下就套用） */
+export function counterFormatPresets(counter: Pick<TapCounter, 'name' | 'unit'>): CounterFormat[] {
+  return [
+    defaultCounterFormat(counter),
+    { before: '第', after: counter.unit + ' ' + counter.name },
+    { before: counter.name + ' ', after: counter.unit },
+    { before: counter.name + ' No.', after: '' },
+  ];
+}
+
+/** 名稱加數字：「單元吊裝第3吊」 */
+export function counterLabel(counter: FormatSource, total: number) {
+  const { before, after } = counterFormat(counter);
+  return before + total + after;
+}
+
+/** 一次按下的那一行：「2026/12/19 單元吊裝第3吊 10:20」 */
+export function counterTapLine(counter: FormatSource, total: number, at: number) {
+  return `${slashDate(at)} ${counterLabel(counter, total)} ${clock(at)}`;
+}
+
+export type CounterTimelineItem =
+  | { kind: 'tap'; total: number; at: number }
+  /** 歸零：from 是歸零前的數字 */
+  | { kind: 'reset'; from: number; at: number };
+
 /**
- * 每一次按下的紀錄（舊的在前面）。
+ * 每一次按下的紀錄和歸零（舊的在前面），和複製「每一次的時間」用的是同一份：
  * 按「-」修正時會拿掉多出來的那幾次；歸零後從第 1 重新數，歸零前的紀錄照樣保留。
  */
-export function counterTaps(counter: TapCounter, range: CounterCopyRange = 'all', now = Date.now()) {
-  const segments: { total: number; at: number }[][] = [[]];
+export function counterTimeline(counter: TapCounter): CounterTimelineItem[] {
+  const items: CounterTimelineItem[] = [];
+  let segmentStart = 0;
   for (const entry of counter.log) {
-    const current = segments[segments.length - 1];
-    if (entry.kind === 'reset') { segments.push([]); continue; }
-    if (entry.delta > 0) current.push({ total: entry.total, at: entry.at });
-    else while (current.length && current[current.length - 1].total > entry.total) current.pop();
+    if (entry.kind === 'reset') {
+      items.push({ kind: 'reset', from: -entry.delta, at: entry.at });
+      segmentStart = items.length;
+      continue;
+    }
+    if (entry.delta > 0) { items.push({ kind: 'tap', total: entry.total, at: entry.at }); continue; }
+    while (items.length > segmentStart) {
+      const lastItem = items[items.length - 1];
+      if (lastItem.kind !== 'tap' || lastItem.total <= entry.total) break;
+      items.pop();
+    }
   }
+  return items;
+}
+
+/** 每一次按下的紀錄（舊的在前面），只算點擊、不含歸零 */
+export function counterTaps(counter: TapCounter, range: CounterCopyRange = 'all', now = Date.now()) {
   const today = getLocalDateString(new Date(now));
-  return segments.flat().filter(tap => range === 'all' || getLocalDateString(new Date(tap.at)) === today);
+  return counterTimeline(counter).flatMap(item => item.kind === 'tap'
+    && (range === 'all' || getLocalDateString(new Date(item.at)) === today) ? [{ total: item.total, at: item.at }] : []);
 }
 
 /** 複製「每一次的時間」的文字，一次一行 */

@@ -161,6 +161,37 @@ test('點擊計數器：複製每一次的時間，一次一行「日期 名稱�
   assert.equal(parseCounterStore(JSON.stringify({ version: 1, selectedId: counter.id, counters: [counter] })).copyMode, 'result');
 });
 
+test('點擊計數器：數字可以放在文字的任何位置；紀錄列表和複製的每一行一樣，歸零會另外標出來', () => {
+  const { createCounter, changeCount, resetCount, counterTapLine, counterLabel, counterFormatPresets, counterTimeline, counterTapsText, parseCounterStore } = lib('tapCounter');
+  const at = (hour, minute) => new Date(2026, 11, 19, hour, minute).getTime();
+  let counter = { ...createCounter('單元吊裝', at(9, 0)), unit: '吊' };
+  assert.equal(counterLabel(counter, 3), '單元吊裝第3吊', '沒改過就是名稱第幾單位');
+  assert.equal(counterLabel({ ...counter, name: '鋼梁吊裝' }, 3), '鋼梁吊裝第3吊', '沒改過會跟著名稱變');
+  assert.deepEqual(counterFormatPresets(counter).map(format => format.before + 3 + format.after),
+    ['單元吊裝第3吊', '第3吊 單元吊裝', '單元吊裝 3吊', '單元吊裝 No.3']);
+  counter = { ...counter, format: { before: '單元', after: '吊裝' } };
+  assert.equal(counterTapLine(counter, 12, at(10, 10)), '2026/12/19 單元12吊裝 10:10');
+  counter = changeCount(counter, 1, at(10, 10));
+  counter = changeCount(counter, 1, at(10, 20));
+  counter = changeCount(counter, 1, at(10, 25));
+  counter = changeCount(counter, -1, at(10, 26));
+  counter = resetCount(counter, at(11, 0));
+  counter = changeCount(counter, 1, at(11, 5));
+  assert.deepEqual(counterTimeline(counter), [
+    { kind: 'tap', total: 1, at: at(10, 10) },
+    { kind: 'tap', total: 2, at: at(10, 20) },
+    { kind: 'reset', from: 2, at: at(11, 0) },
+    { kind: 'tap', total: 1, at: at(11, 5) },
+  ]);
+  assert.equal(counterTapsText(counter, 'today', at(18, 0)),
+    '2026/12/19 單元1吊裝 10:10\n2026/12/19 單元2吊裝 10:20\n2026/12/19 單元1吊裝 11:05');
+  const saved = parseCounterStore(JSON.stringify({ version: 1, selectedId: counter.id, counters: [counter] }));
+  assert.deepEqual(saved.counters[0].format, { before: '單元', after: '吊裝' });
+  const broken = parseCounterStore(JSON.stringify({ version: 1, selectedId: counter.id, counters: [{ ...counter, format: { before: 3 } }] }));
+  assert.equal(broken.counters[0].format, undefined, '壞掉的設定用預設');
+  assert.equal(counterLabel(broken.counters[0], 5), '單元吊裝第5吊');
+});
+
 test('共用標籤：備忘錄和待辦讀同一組；壞掉或空的用預設，舊顏色換成新色票，名稱有問題會說原因', () => {
   const { parseSharedTags, DEFAULT_SHARED_TAGS, sharedTagNameProblem, getSharedTagColor } = lib('siteTags');
   const defaults = parseSharedTags(null, null);

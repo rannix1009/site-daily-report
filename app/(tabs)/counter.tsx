@@ -15,10 +15,14 @@ import { AppTheme as c, colorWithAlpha } from '@/constants/app-theme';
 import { AppStyles } from '@/constants/app-styles';
 import { showToast } from '@/lib/toast';
 import {
-  changeCount, COUNTER_STEPS, COUNTER_UNITS, counterSummaryText, counterTapLine, counterTaps, counterTapsText, createCounter,
-  MAX_COUNTER_LOG, MAX_COUNTERS, parseCounterStore, reachedTarget, recentDays, resetCount, TAP_COUNTER_KEY, todayCount, undoLast,
-  type CounterCopyMode, type CounterCopyRange, type CounterStore, type TapCounter,
+  changeCount, COUNTER_STEPS, COUNTER_UNITS, counterDay, counterFormatPresets, counterSummaryText, counterTapLine, counterTaps,
+  counterTapsText, counterTimeline, createCounter, defaultCounterFormat, MAX_COUNTER_LOG, MAX_COUNTERS, MAX_FORMAT_TEXT,
+  parseCounterStore, reachedTarget, recentDays, resetCount, TAP_COUNTER_KEY, todayCount, undoLast,
+  type CounterCopyMode, type CounterCopyRange, type CounterFormat, type CounterStore, type TapCounter,
 } from '@/lib/tapCounter';
+
+/** 紀錄裡最多列幾筆（全部的文字用「複製到 LINE」的「全部紀錄」） */
+const LOG_ROWS = 60;
 
 // 計數時螢幕不要自動變暗鎖定（只在這頁開著時）
 const keepAwake = Platform.OS === 'ios' ? requireOptionalNativeModule<{
@@ -108,9 +112,9 @@ export default function CounterScreen() {
     updateCounter(counter.id, undoLast);
     setNotice(last.kind === 'reset' ? `已復原歸零，回到 ${last.delta * -1}` : '已復原上一步');
   };
-  const copyText = async (text: string) => {
+  const copyText = async (text: string, done = '已複製，可以貼到 LINE') => {
     const ok = await Clipboard.setStringAsync(text).catch(() => false);
-    if (ok) { setShowCopy(false); showToast('已複製，可以貼到 LINE'); }
+    if (ok) { setShowCopy(false); showToast(done); }
     else showToast('複製失敗，請再試一次', 'error');
   };
   const copySheet = showCopy && <CopySheet counter={counter} mode={store.copyMode ?? 'result'} range={store.copyRange ?? 'today'}
@@ -196,11 +200,7 @@ export default function CounterScreen() {
                 <Text style={s.logValue}>{value > 0 ? '+' : ''}{value} {counter.unit}</Text></View>)
               : <Text style={s.empty}>還沒有紀錄</Text>}
             <Text style={s.section}>最近的點擊</Text>
-            {counter.log.length ? counter.log.slice(-40).reverse().map((entry, index) =>
-              <View key={entry.at + '-' + index} style={s.logRow}>
-                <Text style={s.logText}>{new Date(entry.at).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' })} {time.format(entry.at)}</Text>
-                <Text style={s.logValue}>{entry.kind === 'reset' ? '歸零' : (entry.delta > 0 ? '+' : '') + entry.delta} → {entry.total}</Text>
-              </View>) : <Text style={s.empty}>還沒有紀錄</Text>}
+            <RecentTaps counter={counter} onCopyLine={line => void copyText(line, '已複製這一行')} />
           </ScrollView>
           <View style={s.sheetFoot}><AppButton title="複製到 LINE" onPress={() => setShowCopy(true)} fullWidth /></View>
         </View>
@@ -250,7 +250,7 @@ function CopySheet({ counter, mode, range, onChange, onCopy, onClose }: {
                 <Text style={[s.chipText, range === key && s.chipTextSelected]}>{label}</Text>
               </Pressable>)}
           </View>
-          <Text style={s.hint}>「第幾」後面接的是單位，名稱和單位可以在計數器設定改（例如名稱「單元吊裝」、單位「吊」）。按「-1」修正時，多算的那幾次會一起拿掉；每個計數器保留最近 {MAX_COUNTER_LOG} 筆。</Text>
+          <Text style={s.hint}>數字要放在文字的哪裡，可以在計數器設定的「每一次的紀錄文字」改。按「-1」修正時，多算的那幾次會一起拿掉；每個計數器保留最近 {MAX_COUNTER_LOG} 筆。</Text>
         </>}
         <Text style={s.section}>會貼上的文字</Text>
         <View style={s.preview}>
@@ -261,6 +261,72 @@ function CopySheet({ counter, mode, range, onChange, onCopy, onClose }: {
       <View style={s.sheetFoot}><AppButton title="複製" onPress={() => onCopy(text)} disabled={!text} fullWidth /></View>
     </View>
   </Modal>;
+}
+
+/** 最近的點擊：每一行就是複製「每一次的時間」會貼上的文字，新的在上面；點一行只複製那一行 */
+function RecentTaps({ counter, onCopyLine }: { counter: TapCounter; onCopyLine: (line: string) => void }) {
+  const items = counterTimeline(counter);
+  if (!items.length) return <Text style={s.empty}>還沒有點擊紀錄，按「點一下 +{counter.step}」之後就會出現</Text>;
+  const shown = items.slice(-LOG_ROWS).reverse();
+  return <>
+    <Text style={s.hint}>和複製到 LINE 的「每一次的時間」一樣。點一行可以只複製那一行。</Text>
+    {shown.map((item, index) => {
+      if (item.kind === 'reset') return <View key={'r' + item.at + '-' + index} style={s.resetRow}>
+        <Text style={s.resetText}>{counterDay(item.at)} {time.format(item.at)} 歸零（原本 {item.from} {counter.unit}），之後從第 1 重新數</Text>
+      </View>;
+      const line = counterTapLine(counter, item.total, item.at);
+      return <Pressable key={'t' + item.at + '-' + index} onPress={() => onCopyLine(line)}
+        style={({ pressed }) => [s.tapRow, pressed && s.tapRowPressed]}
+        accessibilityRole="button" accessibilityLabel={line} accessibilityHint="點一下複製這一行">
+        <Text style={s.tapLine}>{line}</Text>
+        <Ionicons name="copy-outline" size={16} color={c.textMuted} />
+      </Pressable>;
+    })}
+    {items.length > LOG_ROWS && <Text style={s.hint}>只列出最近 {LOG_ROWS} 筆。要全部的文字，按下面「複製到 LINE」選「每一次的時間」→「全部紀錄」。</Text>}
+  </>;
+}
+
+/** 每一次的紀錄文字：數字夾在兩個輸入框中間，前後的字都可以自己改 */
+function FormatEditor({ name, unit, format, sample, onChange }: {
+  name: string; unit: string; format: CounterFormat | undefined; sample: number; onChange: (format: CounterFormat | undefined) => void;
+}) {
+  const current = format ?? defaultCounterFormat({ name, unit });
+  const presets = counterFormatPresets({ name, unit });
+  const same = (a: CounterFormat, b: CounterFormat) => a.before === b.before && a.after === b.after;
+  return <>
+    <Text style={s.section}>每一次的紀錄文字</Text>
+    <Text style={s.hint}>數字要放在哪裡：點常用的放法，或直接改數字前面、後面的字。</Text>
+    <View style={s.chips}>
+      {presets.map((preset, index) => {
+        const selected = index === 0 ? !format : !!format && same(format, preset);
+        const label = preset.before + sample + preset.after;
+        return <Pressable key={index} style={[s.chip, selected && s.chipSelected]} accessibilityRole="radio"
+          accessibilityState={{ selected }} accessibilityLabel={'數字放法：' + label}
+          onPress={() => onChange(index === 0 ? undefined : preset)}>
+          <Text style={[s.chipText, selected && s.chipTextSelected]} numberOfLines={1}>{label}</Text>
+        </Pressable>;
+      })}
+    </View>
+    <View style={s.formatRow}>
+      <View style={s.formatBefore}>
+        <TextInput style={[s.input, s.formatInput]} value={current.before} maxLength={MAX_FORMAT_TEXT}
+          onChangeText={before => onChange({ ...current, before })} placeholder="（不加字）" placeholderTextColor={c.textDim}
+          accessibilityLabel="數字前面的字" />
+        <Text style={s.formatLabel}>數字前面的字</Text>
+      </View>
+      <View style={s.formatNumber}><Text style={s.formatNumberText}>{sample}</Text></View>
+      <View style={s.formatAfter}>
+        <TextInput style={[s.input, s.formatInput]} value={current.after} maxLength={MAX_FORMAT_TEXT}
+          onChangeText={after => onChange({ ...current, after })} placeholder="（不加字）" placeholderTextColor={c.textDim}
+          accessibilityLabel="數字後面的字" />
+        <Text style={s.formatLabel}>數字後面的字</Text>
+      </View>
+    </View>
+    <View style={s.preview}>
+      <Text style={s.previewText}>{counterTapLine({ name, unit, format }, sample, Date.now())}</Text>
+    </View>
+    <Text style={s.hint}>{format ? '自己改過的文字不會跟著名稱、單位變；點第一個「' + presets[0].before + sample + presets[0].after + '」可以回到預設。' : '目前用預設：名稱、單位改了會跟著變。'}</Text>
+  </>;
 }
 
 function SmallButton({ icon, label, onPress, disabled }: {
@@ -279,9 +345,12 @@ function CounterSettings({ counter, canDelete, onClose, onSave, onDelete }: {
   const [unit, setUnit] = useState(counter.unit);
   const [step, setStep] = useState(counter.step);
   const [target, setTarget] = useState(counter.target ? String(counter.target) : '');
+  const [format, setFormat] = useState<CounterFormat | undefined>(counter.format);
   const targetNumber = Number.parseInt(target.replace(/\D/g, ''), 10);
-  const save = () => onSave({ ...counter, name: name.trim() || counter.name, unit: unit.trim() || '次', step,
-    target: Number.isFinite(targetNumber) && targetNumber > 0 ? targetNumber : null });
+  const shownName = name.trim() || counter.name;
+  const shownUnit = unit.trim() || '次';
+  const save = () => onSave({ ...counter, name: shownName, unit: shownUnit, step,
+    target: Number.isFinite(targetNumber) && targetNumber > 0 ? targetNumber : null, format });
   const chip = (label: string, selected: boolean, onPress: () => void) =>
     <Pressable key={label} style={[s.chip, selected && s.chipSelected]} onPress={onPress} accessibilityRole="radio"
       accessibilityState={{ selected }}><Text style={[s.chipText, selected && s.chipTextSelected]}>{label}</Text></Pressable>;
@@ -300,7 +369,7 @@ function CounterSettings({ counter, canDelete, onClose, onSave, onDelete }: {
         <View style={s.chips}>{COUNTER_UNITS.map(item => chip(item, unit === item, () => setUnit(item)))}</View>
         <TextInput style={s.input} value={unit} onChangeText={setUnit} maxLength={4} placeholder="或自己輸入單位"
           placeholderTextColor={c.textDim} accessibilityLabel="自訂單位" />
-        <Text style={s.hint}>複製「每一次的時間」會是：{counterTapLine({ name: name.trim() || counter.name, unit: unit.trim() || '次' }, 1, Date.now())}</Text>
+        <FormatEditor name={shownName} unit={shownUnit} format={format} sample={Math.max(1, counter.count)} onChange={setFormat} />
         <Text style={s.section}>每點一下加</Text>
         <View style={s.chips}>{COUNTER_STEPS.map(item => chip(String(item), step === item, () => setStep(item)))}</View>
         <Text style={s.section}>目標數量（可以不填）</Text>
@@ -362,6 +431,20 @@ const s = StyleSheet.create({
   chipSelected: { backgroundColor: c.selectedFill, borderColor: c.selectedBorder },
   chipText: { color: c.textSecondary, fontSize: 16, fontWeight: '600' },
   chipTextSelected: { color: c.selectedText },
+  tapRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.hairline },
+  tapRowPressed: { backgroundColor: c.elevated },
+  tapLine: { flex: 1, color: c.text, fontSize: 15, lineHeight: 21, fontVariant: ['tabular-nums'] },
+  resetRow: { paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.hairline },
+  resetText: { color: c.textMuted, fontSize: 13, lineHeight: 18, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  formatRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  formatBefore: { flex: 3, gap: 4 },
+  formatAfter: { flex: 2, gap: 4 },
+  formatInput: { paddingHorizontal: 10 },
+  formatLabel: { color: c.textMuted, fontSize: 12, textAlign: 'center' },
+  formatNumber: { minWidth: 44, height: c.control.fieldHeight, paddingHorizontal: 8, borderRadius: 12, alignItems: 'center',
+    justifyContent: 'center', backgroundColor: c.primaryFill },
+  formatNumberText: { color: c.textOnPrimary, fontSize: 20, fontWeight: '800', fontVariant: ['tabular-nums'] },
   logRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 9,
     borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.hairline },
   logText: { color: c.textSecondary, fontSize: 15, fontVariant: ['tabular-nums'] },
