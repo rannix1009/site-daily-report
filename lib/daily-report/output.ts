@@ -1,6 +1,6 @@
 import {
   dateParts, isNumericSource, isTime, numberFromInput, NUMBERING, OTHER_OPTION_PREFIX, SIMPLE_HEADING_FORMATS, SIMPLE_WEEKDAY_FORMATS,
-  simpleReportShowsTime,
+  simpleFlatText, simpleReportShowsTime,
   type CrewLine, type DailyReport, type EntryValue, type InputField, type Numbering,
   type OutputSettings, type RatioValue, type ReportField, type ReportRow, type ReportTemplate,
 } from './model';
@@ -247,7 +247,7 @@ export function generateSimpleReportParts(report: DailyReport, examples?: Readon
 
   let heading = 0;
   const numberedRowsByList = new Map<string, number>();
-  return renderPattern(template.simple.text, token => {
+  return renderPattern(simpleFlatText(template.simple), token => {
     const dateText = dateCards.get(token);
     if (dateText !== undefined) return [{ text: dateText }];
     if (token === '標題') return [{ text: formatSimpleHeading(++heading, settings) }];

@@ -15,7 +15,7 @@ import { OutputActions, PreviewText, SectionOutputPreview, SimpleCardOutputPrevi
 import { SimpleTemplateImport } from '@/components/daily-report/simple-template-import';
 import {
   SIMPLE_SETTING_TITLES, SimpleAutomaticCardPreview, SimpleDateSettings, SimpleDateTimeSettings, SimpleFieldSettings,
-  SimpleHeadingSettings, SimpleItemNumberingSettings, SimpleListEditor, SimpleOutputSettings,
+  SimpleBlockEditor, SimpleHeadingSettings, SimpleItemNumberingSettings, SimpleListEditor, SimpleOutputSettings,
   SimpleTemplateEditor, SimpleWeekdaySettings, type SimpleSettingCard,
 } from '@/components/daily-report/simple-template-editor';
 import { FieldSettings, SectionSettings } from '@/components/daily-report/template-editor';
@@ -44,6 +44,7 @@ type Page =
   | { kind: 'section'; sectionId: string }
   | { kind: 'field'; sectionId: string; fieldId: string; groupId?: string }
   | { kind: 'simpleList'; sectionId: string }
+  | { kind: 'simpleBlock'; token: string }
   | { kind: 'simpleImport' }
   | { kind: 'simpleModules' | 'simpleModule' }
   | { kind: 'simpleField'; sectionId: string; fieldId: string }
@@ -532,6 +533,7 @@ export default function DailyReportScreen() {
           modules={{ items: modules, create: () => openModule(), manage: () => push({ kind: 'simpleModules' }) }}
           editField={(sectionId, fieldId) => push({ kind: 'simpleField', sectionId, fieldId })}
           editList={sectionId => push({ kind: 'simpleList', sectionId })}
+          editBlock={token => push({ kind: 'simpleBlock', token })}
           editAutomatic={(card, ordinal) => push({ kind: 'simpleCardSetting', card, ordinal })} />
       </ReportPage>;
       return <ReportPage title="模板編輯" back={back} notice={notice} scrollable={false}
@@ -542,6 +544,13 @@ export default function DailyReportScreen() {
           open={sectionId => push({ kind: 'section', sectionId })} />
       </ReportPage>;
     }
+    if (page.kind === 'simpleBlock' && template) return <ReportPage title="編輯單筆格式" back={back} sortable
+      footer={<AppButton title="完成" onPress={back} />}>
+      <SimpleBlockEditor template={template.value} token={page.token} change={changeTemplate} history={simpleHistory()}
+        editField={(sectionId, fieldId) => push({ kind: 'simpleField', sectionId, fieldId })}
+        editList={sectionId => push({ kind: 'simpleList', sectionId })}
+        editAutomatic={(card, ordinal) => push({ kind: 'simpleCardSetting', card, ordinal })} />
+    </ReportPage>;
     if (page.kind === 'simpleModules') return <ReportPage title="管理卡片模組" back={back} notice={notice}>
       {modules.length ? <Panel>{modules.map(module => <MenuRow key={module.id} title={module.name}
         press={() => openModule(module)} right={<IconAction icon="trash-outline" label={'刪除模組 ' + module.name}

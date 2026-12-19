@@ -105,8 +105,24 @@ export type ReportTemplate = {
   name: string;
   sections: ReportSection[];
   output: OutputSettings;
-  simple?: { text: string };
+  simple?: SimpleText;
 };
+
+/**
+ * 放進簡易模板的卡片模組：日報文字裡只有一張〔token〕卡片，
+ * 裡面的卡片和文字放在 text（點卡片進「編輯單筆格式」修改）。
+ */
+export type SimpleBlock = { token: string; name: string; text: string };
+export type SimpleText = { text: string; blocks?: SimpleBlock[] };
+
+/** 把模組卡片換成它裡面的內容，輸出、檢查、找欄位都用這份 */
+export function simpleFlatText(simple: SimpleText | undefined) {
+  if (!simple) return '';
+  const blocks = simple.blocks;
+  if (!blocks?.length) return simple.text;
+  return simple.text.replace(/〔([^〔〕\r\n]+)〕/g, (marker, token: string) =>
+    blocks.find(block => block.token === token)?.text ?? marker);
+}
 
 export type ReportLink = { module: 'material' | 'todo' | 'photo'; id: string };
 export type EntryValue = string | boolean | string[] | RatioValue | ReportRow[];
@@ -181,7 +197,7 @@ export function duplicateTemplate(template: ReportTemplate): ReportTemplate {
     ...createTemplate(template.name + ' 副本'),
     sections: template.sections.map(duplicateSection),
     output: { ...template.output },
-    ...(template.simple && { simple: { ...template.simple } }),
+    ...(template.simple && { simple: cloneData(template.simple) }),
   };
 }
 
@@ -211,7 +227,7 @@ export function localReportTime(date = new Date()) {
 }
 
 export function simpleReportShowsTime(template: ReportTemplate) {
-  const text = template.simple?.text;
+  const text = template.simple && simpleFlatText(template.simple);
   return !!template.output.simpleShowTime && !!text && (text.includes('〔日期〕') || template.sections.some(section => {
     const list = section.simpleList;
     return !!list && text.includes('〔' + list.token + '〕') && list.pattern.includes('〔日期〕');

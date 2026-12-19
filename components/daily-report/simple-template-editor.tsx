@@ -7,13 +7,13 @@ import { useLocalToday } from '@/hooks/use-local-today';
 import { findPatternInsertion, type LayoutPoint, type LayoutRect, type PatternDropPart, type PatternDropRow,
   type PatternInsertion } from '@/lib/daily-report/layout';
 import { dateParts, localReportTime, newReportId, NUMBERING, OTHER_OPTION_PREFIX, SIMPLE_HEADING_FORMATS, SIMPLE_WEEKDAY_FORMATS, type InputField, type OutputSettings,
-  type ReportSection, type ReportTemplate, type SimpleHeadingFormat, type SimpleWeekdayFormat } from '@/lib/daily-report/model';
+  type ReportSection, type ReportTemplate, type SimpleBlock, type SimpleHeadingFormat, type SimpleWeekdayFormat } from '@/lib/daily-report/model';
 import { formatReportNumber, formatReportPercent, formatSimpleDate, formatSimpleHeading, formatSimpleWeekday } from '@/lib/daily-report/output';
 import {
   createSimpleField, createSimpleList, createToolboxExample, insertSimpleCard, insertSimpleModule, isSimplePeopleField,
   isSimplePeopleRange, moveSimpleCard,
-  simpleCardNumbers, simpleMarker, simplePatternParts, simplePeopleRange, simpleRemarksBlock, simpleTokenBase, simpleTokens,
-  uniqueSimpleToken,
+  simpleCardNumbers, simpleFlatPositions, simpleMarker, simplePatternParts, simplePeopleRange, simpleRemarksBlock, simpleTokenBase,
+  simpleTokens, uniqueSimpleToken, usedSimpleTokens,
   MAX_SIMPLE_PEOPLE_SLIDER, SIMPLE_FIELDS, SIMPLE_ITEM_TOKENS, SIMPLE_LISTS,
   type SimpleCardModule, type SimpleFieldKind, type SimpleListKind, type SimpleSelection,
 } from '@/lib/daily-report/simple-template';
@@ -319,13 +319,24 @@ function PatternInput<T extends Chip | ModuleChip>({ text, onChange, chips, card
 }
 
 type CardSetting = { title: string; example?: string; open: (ordinal?: number) => void };
-type PlacedCard = PatternCard & { group: string; setting?: CardSetting; isList: boolean };
+/** isList：清單；isBlock：卡片模組。兩種裡面都還能再加卡片，點了進「編輯單筆格式」 */
+type PlacedCard = PatternCard & { group: string; setting?: CardSetting; isList: boolean; isBlock?: boolean };
+/** 卡片編號要連模組裡的卡片一起算（和輸出的順序一樣）：flat 是展開後的文字，at 把這段文字的位置換成展開後的位置 */
+type CardNumbering = { flat: string; at: (start: number) => number | undefined };
 
-function patternCards(text: string, chips: Chip[], section: ReportSection | undefined, { editField, editList, lists = [], automaticSettings }: {
+function patternCards(text: string, chips: Chip[], section: ReportSection | undefined, {
+  editField, editList, lists = [], automaticSettings, blocks = [], editBlock, numbering,
+}: {
   editField?: (sectionId: string, fieldId: string) => void; editList?: (sectionId: string) => void;
   lists?: ReportSection[]; automaticSettings?: ReadonlyMap<string, CardSetting>;
+  blocks?: readonly SimpleBlock[]; editBlock?: (token: string) => void; numbering?: CardNumbering;
 }) {
-  const cards = new Map(simpleTokens(text).map(token => {
+  function cardFor(token: string): PlacedCard {
+    const block = blocks.find(item => item.token === token);
+    if (block) return {
+      label: block.name || '卡片模組', color: c.accent, icon: 'layers-outline', group: 'block:' + simpleTokenBase(token),
+      isList: false, isBlock: true, edit: editBlock && (() => editBlock(token)),
+    };
     const base = simpleTokenBase(token);
     const field = section?.fields.find(item => item.simpleToken === token);
     const list = lists.find(item => item.simpleList?.token === token);
@@ -336,27 +347,64 @@ function patternCards(text: string, chips: Chip[], section: ReportSection | unde
     const setting = automaticSettings?.get(token);
     const edit = setting?.open ?? (field && section && editField ? () => editField(section.id, field.id)
       : list && editList ? () => editList(list.id) : undefined);
-    const card: PlacedCard = {
+    return {
       label: field?.label || list?.title || preset?.label || base,
       color: chip?.color ?? c.textDim, icon: chip?.icon ?? 'text-outline',
       group: chip?.value ?? base, setting, isList: !!list, edit,
     };
-    return [token, card];
-  }));
-  const numbers = simpleCardNumbers(text, token => cards.get(token)?.group ?? simpleTokenBase(token));
+  }
+  const cards = new Map(simpleTokens(text).map(token => [token, cardFor(token)] as const));
+  const groups = new Map<string, string>();
+  const groupFor = (token: string) => {
+    let group = groups.get(token);
+    if (group === undefined) groups.set(token, group = cards.get(token)?.group ?? cardFor(token).group);
+    return group;
+  };
+  const own = simpleCardNumbers(text, groupFor);
+  const flat = numbering ? simpleCardNumbers(numbering.flat, groupFor) : own;
+  const numbers = new Map<number, number>();
   for (const part of simplePatternParts(text)) {
     if (part.kind !== 'card') continue;
     const card = cards.get(part.token);
-    if (card && !card.setting) card.number ??= numbers.get(part.start);
+    const at = numbering && !card?.isBlock ? numbering.at(part.start) : part.start;
+    const number = numbering && !card?.isBlock && at !== undefined ? flat.get(at) : own.get(part.start);
+    if (number !== undefined) numbers.set(part.start, number);
+    if (card && !card.setting) card.number ??= number;
   }
   return { cards, numbers };
+}
+
+/** 插入一張卡片：欄位、清單要先建好，回傳新的模板和要放進文字的〔卡片〕 */
+function addChipCard(template: ReportTemplate, chip: Chip): { template: ReportTemplate; marker: string } {
+  if (chip.kind === 'automatic') return { template, marker: simpleMarker(chip.value) };
+  const [header, ...lists] = template.sections;
+  const token = uniqueSimpleToken(chip.label, usedSimpleTokens(template));
+  const sections = chip.kind === 'field' ? [
+    { ...header, fields: [...header.fields, createSimpleField(chip.value as SimpleFieldKind, token)] }, ...lists,
+  ] : [...template.sections, createSimpleList(chip.value as SimpleListKind, token)];
+  return { template: { ...template, sections }, marker: chip.value === 'remarks' ? simpleRemarksBlock(token) : simpleMarker(token) };
+}
+
+/** 日期、星期、標題編號的設定按鈕 */
+function automaticCardSettings(template: ReportTemplate, today: string,
+  editAutomatic?: (card: SimpleSettingCard, ordinal?: number) => void): ReadonlyMap<string, CardSetting> | undefined {
+  if (!editAutomatic) return undefined;
+  const date = template.output.simpleDefaultDate ?? today;
+  const examples = {
+    日期: formatSimpleDate(date, template.output, template.output.simpleDefaultTime ?? localReportTime()),
+    星期: formatSimpleWeekday(date, template.output) || '不顯示',
+    標題: headingExample(template.output),
+  };
+  return new Map((Object.keys(examples) as (keyof typeof examples)[]).map(card => [card, {
+    title: SIMPLE_SETTING_TITLES[card], example: examples[card], open: (ordinal?: number) => editAutomatic(card, ordinal),
+  }]));
 }
 
 export function SimpleTemplateCardPreview({ template, text = template.simple?.text ?? '', title }: {
   template: ReportTemplate; text?: string; title?: string;
 }) {
   const [header, ...lists] = template.sections;
-  const { cards, numbers } = patternCards(text, headerChips, header, { lists });
+  const { cards, numbers } = patternCards(text, headerChips, header, { lists, blocks: template.simple?.blocks });
   return <Panel>
     {title && <Heading>{title}</Heading>}
     <SimplePatternPreview text={text} cards={cards} numbers={numbers} />
@@ -389,7 +437,7 @@ function PlacedSettings({ cards }: { cards: ReadonlyMap<string, PlacedCard> }) {
     if (!card.edit) return [];
     const title = card.setting?.title ?? patternCardLabel(card);
     return [<Pressable key={token} accessibilityRole="button"
-      accessibilityLabel={card.setting ? title : (card.isList ? '編輯單筆格式 ' : '設定欄位 ') + title}
+      accessibilityLabel={card.setting ? title : (card.isList || card.isBlock ? '編輯單筆格式 ' : '設定欄位 ') + title}
       style={({ pressed }) => [local.settingCard, { borderColor: card.color,
         backgroundColor: colorWithAlpha(card.color, pressed ? 0.22 : 0.10) }]}
       onPress={() => card.edit?.()}>
@@ -402,10 +450,12 @@ function PlacedSettings({ cards }: { cards: ReadonlyMap<string, PlacedCard> }) {
   return settings.length ? <View style={styles.field}>{settings}</View> : null;
 }
 
-export function SimpleTemplateEditor({ template, change, confirm, importReport, editField, editList, editAutomatic, modules, history }: {
+export function SimpleTemplateEditor({ template, change, confirm, importReport, editField, editList, editBlock, editAutomatic, modules, history }: {
   template: ReportTemplate; change: (value: ReportTemplate) => void; confirm: Confirm;
   importReport?: () => void;
   editField: (sectionId: string, fieldId: string) => void; editList: (sectionId: string) => void;
+  /** 點模組卡片：進「編輯單筆格式」改模組裡的內容 */
+  editBlock?: (token: string) => void;
   editAutomatic?: (card: SimpleSettingCard, ordinal?: number) => void;
   history: HistoryActions;
   modules?: { items: readonly SimpleCardModule[]; create: () => void; manage: () => void };
@@ -422,17 +472,8 @@ export function SimpleTemplateEditor({ template, change, confirm, importReport, 
       change(insertSimpleModule(template, chip.module, put));
       return;
     }
-    if (chip.kind === 'automatic') {
-      change({ ...template, simple: { text: put(simpleMarker(chip.value)) } });
-      return;
-    }
-    const taken = [...header.fields.map(field => field.simpleToken ?? ''), ...lists.map(list => list.simpleList?.token ?? '')];
-    const token = uniqueSimpleToken(chip.label, taken);
-    const sections = chip.kind === 'field' ? [
-      { ...header, fields: [...header.fields, createSimpleField(chip.value as SimpleFieldKind, token)] }, ...lists,
-    ] : [...template.sections, createSimpleList(chip.value as SimpleListKind, token)];
-    const marker = chip.value === 'remarks' ? simpleRemarksBlock(token) : simpleMarker(token);
-    change({ ...template, sections, simple: { text: put(marker) } });
+    const added = addChipCard(template, chip);
+    change({ ...added.template, simple: { ...template.simple, text: put(added.marker) } });
   }
   function applyExample() {
     change(createToolboxExample(template));
@@ -444,16 +485,12 @@ export function SimpleTemplateEditor({ template, change, confirm, importReport, 
     else confirm({ title: '要套用工具箱會議範例嗎？', message: '目前編輯的日報文字及欄位會換成範例。',
       action: '套用範例', confirm: applyExample });
   }
-  const date = template.output.simpleDefaultDate ?? today;
-  const examples = {
-    日期: formatSimpleDate(date, template.output, template.output.simpleDefaultTime ?? localReportTime()),
-    星期: formatSimpleWeekday(date, template.output) || '不顯示',
-    標題: headingExample(template.output),
-  };
-  const automaticSettings = editAutomatic && new Map((Object.keys(examples) as (keyof typeof examples)[]).map(card => [card, {
-    title: SIMPLE_SETTING_TITLES[card], example: examples[card], open: (ordinal?: number) => editAutomatic(card, ordinal),
-  }]));
-  const { cards, numbers } = patternCards(text, headerChips, header, { lists, editField, editList, automaticSettings });
+  const automaticSettings = automaticCardSettings(template, today, editAutomatic);
+  const positions = simpleFlatPositions(template.simple ?? { text });
+  const { cards, numbers } = patternCards(text, headerChips, header, {
+    lists, editField, editList, automaticSettings, blocks: template.simple?.blocks, editBlock,
+    numbering: { flat: positions.flat, at: start => positions.top.get(start) },
+  });
   const moduleChips: ModuleChip[] = modules?.items.map(module => ({
     kind: 'module', module, label: module.name, color: c.accent, icon: 'layers-outline',
   })) ?? [];
@@ -469,12 +506,54 @@ export function SimpleTemplateEditor({ template, change, confirm, importReport, 
     </View> : <Hint>組合常用的卡片、固定文字和換行。日期、星期與編號會沿用插入後的模板設定。</Hint>}
     <PatternInput key={exampleRevision} text={text} label={modules ? '日報文字' : '模組內容'}
       placeholder={modules ? '貼上你的回報格式，或直接輸入固定文字' : '加入卡片，或輸入要一併帶入的文字'}
-      onChange={value => change({ ...template, simple: { text: value } })} chips={[...headerChips, ...moduleChips]} cards={cards}
+      onChange={value => change({ ...template, simple: { ...template.simple, text: value } })} chips={[...headerChips, ...moduleChips]} cards={cards}
       cardNumbers={numbers} onInsert={insert} modules={modules} history={history} />
     <PlacedSettings cards={cards} />
     {modules && <AppButton title={expanded ? '收起預覽' : '顯示預覽'} variant="plain" size="compact"
       onPress={() => setExpanded(value => !value)} />}
     {modules && expanded && <SimpleTemplateOutputPreview title="日報預覽" template={template} />}
+    {quickFill.sheet}
+  </>;
+}
+
+/** 模組卡片的「編輯單筆格式」：改這張模組卡片裡的卡片和文字 */
+export function SimpleBlockEditor({ template, token, change, editField, editList, editAutomatic, history }: {
+  template: ReportTemplate; token: string; change: (value: ReportTemplate) => void;
+  editField: (sectionId: string, fieldId: string) => void; editList: (sectionId: string) => void;
+  editAutomatic?: (card: SimpleSettingCard, ordinal?: number) => void; history: HistoryActions;
+}) {
+  const quickFill = useReportQuickFill();
+  const today = useLocalToday();
+  const [header, ...lists] = template.sections;
+  const simple = template.simple;
+  const block = simple?.blocks?.find(item => item.token === token);
+  if (!header || !simple || !block) return <Hint>找不到這個模組，可能已經從日報文字移除。</Hint>;
+  const current = simple;
+  function withBlock(base: ReportTemplate, next: Partial<SimpleBlock>): ReportTemplate {
+    const source = base.simple ?? current;
+    return { ...base, simple: { ...source, blocks: (source.blocks ?? []).map(item => item.token === token ? { ...item, ...next } : item) } };
+  }
+  function insert(chip: Chip, put: (replacement: string) => string) {
+    const added = addChipCard(template, chip);
+    change(withBlock(added.template, { text: put(added.marker) }));
+  }
+  const positions = simpleFlatPositions(current);
+  const start = positions.blockStart.get(token);
+  const { cards, numbers } = patternCards(block.text, headerChips, header, {
+    lists, editField, editList, automaticSettings: automaticCardSettings(template, today, editAutomatic),
+    numbering: start === undefined ? undefined : { flat: positions.flat, at: offset => start + offset },
+  });
+  const changeName = (name: string) => change(withBlock(template, { name }));
+  const preview = { ...template, simple: { ...current, text: simpleMarker(token) } };
+  return <>
+    <ReportInput label="模組名稱" required value={block.name} onChangeText={changeName}
+      quickFill={() => quickFill.open({ label: '模組名稱', value: block.name, apply: changeName })} />
+    <Hint>這張模組卡片裡面的內容：可以加入卡片、輸入固定文字。日報輸出時，會放在「{block.name || '卡片模組'}」卡片的位置。</Hint>
+    <PatternInput text={block.text} onChange={text => change(withBlock(template, { text }))}
+      label="模組內容" placeholder="加入卡片，或輸入要一併帶入的文字" chips={headerChips} cards={cards} cardNumbers={numbers}
+      onInsert={insert} history={history} />
+    <PlacedSettings cards={cards} />
+    <SimpleTemplateOutputPreview title="卡片文字預覽" template={preview} />
     {quickFill.sheet}
   </>;
 }

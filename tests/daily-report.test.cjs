@@ -33,7 +33,7 @@ const {
   createSimpleField, createSimpleList, createSimpleTemplate, createToolboxExample, insertSimpleCard, insertSimpleModule,
   estimateSimpleTextWidth, minimumSimpleTextHeight, moveSimpleCard, replaceSimpleSelection,
   isSimplePeopleField, isSimplePeopleRange, simpleCardCaretStops, simpleCardNumbers, simpleEditLine, simplePatternParts, simplePeopleRange,
-  simpleRemarksBlock, simpleTextCharacters, simpleTextLines, uniqueSimpleToken,
+  simpleRemarksBlock, simpleTextCharacters, simpleTextLines, uniqueSimpleToken, simpleFlatPositions, placedSimpleBlocks, placedSimpleSections,
 } = load('simple-template');
 const DATE = '2026-12-02';
 const { createField, createReport, createRow, createTemplate, duplicateTemplate, duplicateSection, createCrewLine } = model;
@@ -796,7 +796,7 @@ const toolboxImportSource = [
   '2. C1-31F一次鋁繫件二級查驗',
 ].join('\n');
 
-test('卡片模組可重複插入且保留換行、欄位設定及各自的清單資料', async () => {
+test('卡片模組可重複插入，日報文字裡只有一張模組卡片，保留換行、欄位設定及各自的清單資料', async () => {
   const disk = localStorage();
   const store = createDailyReportStorage(disk);
   const module = createSimpleTemplate();
@@ -812,7 +812,12 @@ test('卡片模組可重複插入且保留換行、欄位設定及各自的清�
   template.output = { ...template.output, calendar: 'western' };
   const first = insertSimpleModule(template, saved, pattern => template.simple.text + pattern);
   const second = insertSimpleModule(first, saved, pattern => first.simple.text + '\n\n' + pattern);
-  assert.equal(second.simple.text, '日期：〔日期〕\n人數：〔人數〕\n〔工項清單〕\n\n人數：〔人數 2〕\n〔工項清單 2〕');
+  assert.equal(second.simple.text, '日期：〔日期〕\n〔每日現場〕\n\n〔每日現場 2〕', '模組放進去只是一張卡片');
+  assert.deepEqual(JSON.parse(JSON.stringify(second.simple.blocks)), [
+    { token: '每日現場', name: '每日現場', text: '人數：〔人數〕\n〔工項清單〕' },
+    { token: '每日現場 2', name: '每日現場', text: '人數：〔人數 2〕\n〔工項清單 2〕' },
+  ]);
+  assert.equal(model.simpleFlatText(second.simple), '日期：〔日期〕\n人數：〔人數〕\n〔工項清單〕\n\n人數：〔人數 2〕\n〔工項清單 2〕');
   const [header, primaryList, secondaryList] = second.sections;
   assert.notEqual(header.fields[0].id, header.fields[1].id);
   assert.notEqual(primaryList.id, secondaryList.id);
@@ -829,6 +834,53 @@ test('卡片模組可重複插入且保留換行、欄位設定及各自的清�
   assert.equal((await store.loadSimpleModules()).length, 0);
   const reloaded = (await store.loadTemplates()).find(item => item.id === target.id);
   assert.equal(reloaded.simple.text, second.simple.text);
+  assert.equal(JSON.stringify(reloaded.simple.blocks), JSON.stringify(second.simple.blocks));
+});
+
+test('模組卡片：輸出時換成裡面的內容；裡面可以再加卡片；空的模組會提醒；拿掉的模組儲存時一起清掉', async () => {
+  const module = createSimpleTemplate();
+  module.name = 'C棟出工';
+  module.simple.text = '〔標題〕C棟管理：〔人數〕';
+  module.sections[0].fields = [{ ...createSimpleField('people'), label: 'C棟管理' }];
+  const base = createSimpleTemplate();
+  base.simple.text = '〔標題〕日期：〔日期〕\n';
+  base.output = { ...base.output, calendar: 'western' };
+  let template = insertSimpleModule(base, module, marker => base.simple.text + marker);
+  assert.equal(template.simple.text, '〔標題〕日期：〔日期〕\n〔C棟出工〕');
+  // 在模組裡再加一張文字卡片
+  const extra = { ...createSimpleField('text', '備註'), label: '備註' };
+  template = {
+    ...template, sections: [{ ...template.sections[0], fields: [...template.sections[0].fields, extra] }],
+    simple: { ...template.simple, blocks: template.simple.blocks.map(block => ({ ...block, text: block.text + '\n備註：〔備註〕' })) },
+  };
+  assert.equal(templateIssue(template), null);
+  assert.equal(placedSimpleSections(template)[0].fields.map(field => field.label).join('、'), 'C棟管理、備註');
+  const report = createReport(template, DATE);
+  const header = template.sections[0];
+  report.entries[header.id].rows[0].values[header.fields[0].id] = '3';
+  report.entries[header.id].rows[0].values[extra.id] = '吊車進場';
+  assert.equal(render(report), '（一）日期：2026/12/02\n（二）C棟管理：3人\n備註：吊車進場', '標題編號連模組裡的一起算');
+
+  // 卡片編號：模組裡的標題是第 2 個
+  const positions = simpleFlatPositions(template.simple);
+  const start = positions.blockStart.get('C棟出工');
+  assert.equal(positions.flat.slice(start, start + '〔標題〕'.length), '〔標題〕');
+  assert.equal([...simpleCardNumbers(positions.flat).entries()].filter(([at]) => at === 0 || at === start).map(([, n]) => n).join(), '1,2');
+
+  const empty = { ...template, simple: { ...template.simple, blocks: [{ ...template.simple.blocks[0], text: '  ' }] } };
+  assert.match(templateIssue(empty), /「C棟出工」裡面還沒有內容/u);
+
+  // 從日報文字拿掉模組卡片：儲存時模組和它的欄位一起清掉
+  const removed = { ...template, simple: { ...template.simple, text: '〔標題〕日期：〔日期〕\n' } };
+  assert.deepEqual(JSON.parse(JSON.stringify(placedSimpleBlocks(removed.simple))), { text: '〔標題〕日期：〔日期〕\n' });
+  const saved = await createDailyReportStorage(localStorage()).saveTemplate(removed);
+  assert.equal(saved.simple.blocks, undefined);
+  assert.equal(saved.sections[0].fields.length, 0);
+
+  // 複製模板：模組卡片一起複製，不會共用同一份
+  const copy = duplicateTemplate(template);
+  copy.simple.blocks[0].text = '改掉';
+  assert.notEqual(template.simple.blocks[0].text, '改掉');
 });
 
 test('空白卡片模組無法存入，模組資料毀損時原有模板仍可讀取', async () => {

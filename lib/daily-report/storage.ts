@@ -4,7 +4,7 @@ import {
   type SavedReport,
 } from './model';
 import { generateDailyReport, templateIssue, validateDailyReport } from './output';
-import { isSimplePeopleRange, placedSimpleSections, simpleTokens, type SimpleCardModule } from './simple-template';
+import { isSimplePeopleRange, placedSimpleBlocks, placedSimpleSections, simpleTokens, type SimpleCardModule } from './simple-template';
 import { BUILTIN_TEMPLATES } from './templates';
 
 export const TEMPLATES_KEY = '@site_daily_report/templates/v1';
@@ -82,7 +82,8 @@ function formRow(row: unknown, allowGroup = true): boolean {
 
 function templateRecord(value: unknown): value is ReportTemplate {
   return record(value) && typeof value.id === 'string' && typeof value.name === 'string'
-    && (value.simple === undefined || (record(value.simple) && isString(value.simple.text)))
+    && (value.simple === undefined || (record(value.simple) && isString(value.simple.text)
+      && (value.simple.blocks === undefined || rowsOf(value.simple.blocks, block => record(block) && stringKeys(block, ['token', 'name', 'text'])))))
     && Number.isInteger(value.version) && formatRecord(value.output) && Array.isArray(value.sections)
     && value.sections.every(section => record(section) && typeof section.id === 'string'
       && typeof section.title === 'string' && (section.mode === 'fixed' || section.mode === 'repeat') && isBool(section.visible)
@@ -203,7 +204,8 @@ export function createDailyReportStorage(storage: Storage, clock = Date.now) {
         const templates = await readTemplates();
         const index = templates.findIndex(item => item.id === current.id);
         if ((templates[index]?.version ?? 0) !== current.version) throw new Error('模板已變更，請重新開啟。');
-        const saved = { ...current, sections: placedSimpleSections(current), name: current.name.trim(), version: current.version + 1 };
+        const saved = { ...current, sections: placedSimpleSections(current), name: current.name.trim(), version: current.version + 1,
+          ...(current.simple && { simple: placedSimpleBlocks(current.simple) }) };
         if (index === -1) templates.push(saved);
         else templates[index] = saved;
         await put(TEMPLATES_KEY, templates);

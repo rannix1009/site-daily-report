@@ -1,6 +1,6 @@
 import {
-  createField, createSection, createTemplate, duplicateSection, newReportId, type InputField, type OutputSettings, type ReportField,
-  type ReportSection, type ReportTemplate, type SimplePeopleRange,
+  createField, createSection, createTemplate, duplicateSection, newReportId, simpleFlatText, type InputField, type OutputSettings,
+  type ReportField, type ReportSection, type ReportTemplate, type SimplePeopleRange, type SimpleText,
 } from './model';
 
 export const SIMPLE_FIELDS = {
@@ -230,13 +230,56 @@ export function createSimpleTemplate() {
 
 export type SimpleCardModule = ReportTemplate & { simple: { text: string } };
 
+/** 模板裡已經用掉的卡片名稱（欄位、清單、模組卡片、模組裡面的卡片、日期等自動卡片） */
+export function usedSimpleTokens(template: ReportTemplate) {
+  const [header, ...lists] = template.sections;
+  const occupied = new Set<string>([...SIMPLE_HEADER_TOKENS, ...SIMPLE_ITEM_TOKENS]);
+  for (const token of simpleTokens(simpleFlatText(template.simple))) occupied.add(token);
+  for (const block of template.simple?.blocks ?? []) occupied.add(block.token);
+  for (const field of header?.fields ?? []) if (field.simpleToken) occupied.add(field.simpleToken);
+  for (const list of lists) if (list.simpleList) occupied.add(list.simpleList.token);
+  return occupied;
+}
+
+/**
+ * 展開模組卡片後的文字，以及每張卡片在展開後的位置（算卡片編號用）：
+ * top：日報文字裡每張卡片（不含模組卡片）→ 展開後的位置；blockStart：模組卡片的內容從哪裡開始。
+ */
+export function simpleFlatPositions(simple: SimpleText) {
+  const top = new Map<number, number>();
+  const blockStart = new Map<string, number>();
+  let flat = '';
+  for (const part of simplePatternParts(simple.text)) {
+    if (part.kind === 'text') { flat += part.text; continue; }
+    const block = simple.blocks?.find(item => item.token === part.token);
+    if (block) {
+      if (!blockStart.has(block.token)) blockStart.set(block.token, flat.length);
+      flat += block.text;
+      continue;
+    }
+    top.set(part.start, flat.length);
+    flat += simpleMarker(part.token);
+  }
+  return { flat, top, blockStart };
+}
+
+/** 只留下日報文字裡還有用到的模組卡片 */
+export function placedSimpleBlocks(simple: SimpleText): SimpleText {
+  if (!simple.blocks) return simple;
+  const tokens = new Set(simpleTokens(simple.text));
+  const blocks = simple.blocks.filter(block => tokens.has(block.token));
+  return blocks.length ? { text: simple.text, blocks } : { text: simple.text };
+}
+
+/**
+ * 放進卡片模組：日報文字裡只會出現一張模組卡片，
+ * 模組裡的欄位、清單複製一份（名稱重複時自動加編號），內容存在 simple.blocks。
+ */
 export function insertSimpleModule(template: ReportTemplate, module: SimpleCardModule, put: (text: string) => string) {
   const [header, ...lists] = template.sections;
   if (!header) return template;
 
-  const occupied = new Set(simpleTokens(template.simple?.text ?? ''));
-  for (const field of header.fields) if (field.simpleToken) occupied.add(field.simpleToken);
-  for (const list of lists) if (list.simpleList) occupied.add(list.simpleList.token);
+  const occupied = usedSimpleTokens(template);
   const replacements = new Map<string, string>();
   function copyToken(old: string) {
     const token = uniqueSimpleToken(simpleTokenBase(old), occupied);
@@ -251,9 +294,12 @@ export function insertSimpleModule(template: ReportTemplate, module: SimpleCardM
   const copies = moduleLists.map(list => list.simpleList
     ? { ...list, simpleList: { ...list.simpleList, token: copyToken(list.simpleList.token) } } : list);
 
-  const pattern = fillSimpleText(module.simple.text, token => simpleMarker(replacements.get(token) ?? token));
+  const pattern = fillSimpleText(simpleFlatText(module.simple), token => simpleMarker(replacements.get(token) ?? token));
+  const name = module.name.trim() || '卡片模組';
+  const token = uniqueSimpleToken(name, occupied);
+  const blocks = [...(template.simple?.blocks ?? []), { token, name, text: pattern }];
   return { ...template, sections: [{ ...header, fields: [...header.fields, ...fields] }, ...lists, ...copies],
-    simple: { text: put(pattern) } };
+    simple: { text: put(simpleMarker(token)), blocks } };
 }
 
 export function createToolboxExample(template: ReportTemplate) {
@@ -295,7 +341,7 @@ export function placedSimpleSections(template: ReportTemplate): ReportSection[] 
   if (!template.simple) return template.sections;
   const [header, ...lists] = template.sections;
   if (!header) return [];
-  const tokens = simpleTokens(template.simple.text);
+  const tokens = simpleTokens(simpleFlatText(template.simple));
   const usedLists = tokens.flatMap(token => {
     const list = lists.find(candidate => candidate.simpleList?.token === token);
     return list?.simpleList ? [{ ...list, fields: placedFields(list.fields, simpleTokens(list.simpleList.pattern)) }] : [];
@@ -306,6 +352,9 @@ export function placedSimpleSections(template: ReportTemplate): ReportSection[] 
 export function simpleTemplateIssue(template: ReportTemplate) {
   if (!template.simple) return null;
   if (!template.simple.text.trim()) return '請輸入日報的固定文字，或加入可填寫欄位。';
+  const placedTokens = new Set(simpleTokens(template.simple.text));
+  const emptyBlock = template.simple.blocks?.find(block => placedTokens.has(block.token) && !block.text.trim());
+  if (emptyBlock) return '「' + emptyBlock.name + '」裡面還沒有內容，請點它加入卡片或文字。';
   const [header, ...lists] = placedSimpleSections(template);
   if (!header) return '簡易模板缺少基本資料。';
   const allowed = new Set<string>(SIMPLE_HEADER_TOKENS);
@@ -319,6 +368,6 @@ export function simpleTemplateIssue(template: ReportTemplate) {
     if (unknown) return '「' + list.title + '」找不到欄位 ' + simpleMarker(unknown) + '。';
     if (!list.fields.length) return '請在「' + list.title + '」的單筆格式加入至少一個可填寫欄位。';
   }
-  const unknown = simpleTokens(template.simple.text).find(token => !allowed.has(token));
+  const unknown = simpleTokens(simpleFlatText(template.simple)).find(token => !allowed.has(token));
   return unknown ? '找不到欄位 ' + simpleMarker(unknown) + '，請從欄位列加入或修改文字。' : null;
 }
