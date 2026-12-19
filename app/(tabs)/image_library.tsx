@@ -23,7 +23,11 @@ import { AppTheme } from '@/constants/app-theme';
 import { useAppWindowDimensions } from '@/hooks/use-app-window-dimensions';
 import { getLocalDateString } from '@/lib/dateUtils';
 import { captureGalleryAnchor, galleryColumns, galleryGridMetrics, galleryOffsetForAnchor, galleryPinchTarget,
-  type GalleryAnchor, type GalleryColumns } from '@/lib/siteGalleryDensity';
+  maxGalleryColumns, type GalleryAnchor, type GalleryColumns } from '@/lib/siteGalleryDensity';
+import {
+  PHOTO_PDF_MAX_PHOTOS, PHOTO_PDF_PER_PAGE, photoPdfPageCount, photoPdfSlots, type PhotoPdfOrientation, type PhotoPdfPerPage,
+} from '@/lib/photoPdf';
+import { exportPhotoPdf } from '@/lib/photoPdfExport';
 import {
   clearPhoneImageIndex, getImageAsset, getImageEditorState, imageSearchAvailable, imageSharingAvailable, linkedPhoneImagesAvailable,
   openGalleryImage, preparePhoneImageIndex, releaseImageAsset, searchImageAssets, shareGalleryImages,
@@ -38,10 +42,13 @@ import {
   savePhoneAlbumSelection, type GalleryImage, type PhoneImage,
 } from '@/lib/sitePhoneAlbums';
 
-type SheetName = 'albums' | 'phoneAlbums' | 'phoneBatch' | 'filters' | 'photo' | 'edit' | 'search' | 'import' | 'remove';
+type SheetName = 'albums' | 'phoneAlbums' | 'phoneBatch' | 'filters' | 'photo' | 'edit' | 'search' | 'import' | 'remove' | 'move' | 'pdf';
+type PdfLayout = { orientation: PhotoPdfOrientation; perPage: PhotoPdfPerPage; captions: boolean };
 type Scope = string | null;
 const allAlbums = 'all';
 const galleryDensityKey = '@site_image_gallery_columns_v1';
+const pdfLayoutKey = '@site_image_pdf_layout_v1';
+const defaultPdfLayout: PdfLayout = { orientation: 'portrait', perPage: 4, captions: true };
 const galleryTopPadding = 12;
 const densityTileTransition = LinearTransition.duration(165);
 const densityPreviewIn = FadeIn.duration(145);
@@ -49,23 +56,51 @@ const densityPreviewOut = FadeOut.duration(145);
 const emptyCatalog: SiteImageCatalog = { albums: [], photos: [] };
 const normalize = (value: string) => value.normalize('NFKC').trim().toLocaleLowerCase();
 
-function Action({ label, icon, onPress, primary, disabled, danger }: {
+function Action({ label, icon, onPress, primary, disabled, danger, grow }: {
   label: string;
   icon?: React.ComponentProps<typeof Ionicons>['name'];
   onPress: () => void;
   primary?: boolean;
   disabled?: boolean;
   danger?: boolean;
+  /** 撐滿一列的大按鈕 */
+  grow?: boolean;
 }) {
   const color = primary ? AppTheme.textOnPrimary : danger ? AppTheme.dangerBright : AppTheme.accentSoft;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled}
       onPress={onPress} style={({ pressed }) => [
-        styles.action, primary && styles.primary, pressed && styles.pressed, disabled && styles.disabled,
+        styles.action, grow && styles.actionGrow, primary && styles.primary, pressed && styles.pressed, disabled && styles.disabled,
       ]}>
-      {icon && <Ionicons name={icon} size={18} color={color} />}
+      {icon && <Ionicons name={icon} size={grow ? 20 : 18} color={color} />}
       <Text style={[styles.actionText, { color }]}>{label}</Text>
     </Pressable>
+  );
+}
+
+/** A4 版面小預覽：照片會放在哪裡 */
+function PdfLayoutPreview({ orientation, perPage }: { orientation: PhotoPdfOrientation; perPage: PhotoPdfPerPage }) {
+  const { columns, rows, slots } = photoPdfSlots(perPage, orientation);
+  const [width, height] = orientation === 'portrait' ? [106, 150] : [150, 106];
+  const pad = 7;
+  const gap = 3;
+  const header = 7;
+  const cellWidth = (width - pad * 2 - gap * (columns - 1)) / columns;
+  const cellHeight = (height - pad * 2 - header - gap * (rows - 1)) / rows;
+  return (
+    <View style={styles.pdfPreviewBox} accessibilityLabel={`A4 ${orientation === 'portrait' ? '直式' : '橫式'}，每頁 ${perPage} 張照片`}>
+      <View style={[styles.pdfPage, { width, height }]}>
+        <View style={[styles.pdfPageHeader, { left: pad, right: pad, top: pad }]} />
+        {slots.map((slot, index) => (
+          <View key={index} style={[styles.pdfCell, {
+            width: cellWidth, height: cellHeight,
+            left: pad + (slot.column + slot.offset) * (cellWidth + gap), top: pad + header + slot.row * (cellHeight + gap),
+          }]}>
+            <Text style={styles.pdfCellText}>{index + 1}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
   );
 }
 
@@ -169,6 +204,10 @@ export default function SiteImageLibraryScreen() {
   const [phoneAlbumDraft, setPhoneAlbumDraft] = useState<string[]>([]);
   const [selection, setSelection] = useState<Set<string> | null>(null);
   const [removalTargets, setRemovalTargets] = useState<GalleryImage[]>([]);
+  const [moveTargets, setMoveTargets] = useState<GalleryImage[]>([]);
+  const [pdfPhotos, setPdfPhotos] = useState<{ photos: GalleryImage[]; selected: boolean }>({ photos: [], selected: false });
+  const [pdfTitle, setPdfTitle] = useState('');
+  const [pdfLayout, setPdfLayout] = useState<PdfLayout>(defaultPdfLayout);
   const [query, setQuery] = useState<(ImageSource & { id?: string }) | null>(null);
   const [importAssets, setImportAssets] = useState<ImagePicker.ImagePickerAsset[]>([]);
   const [batch, setBatch] = useState<{ albumId: string | null; location: string; tags: string; date: string; camera: boolean }>({
@@ -187,6 +226,15 @@ export default function SiteImageLibraryScreen() {
   const [indexState, setIndexState] = useState<'idle' | 'running' | 'paused' | 'ready'>('idle');
   useEffect(() => {
     let mounted = true;
+    AsyncStorage.getItem(pdfLayoutKey).then((saved) => {
+      const value = saved ? JSON.parse(saved) as Partial<PdfLayout> : {};
+      if (!mounted) return;
+      setPdfLayout({
+        orientation: value.orientation === 'landscape' ? 'landscape' : 'portrait',
+        perPage: PHOTO_PDF_PER_PAGE.find((count) => count === value.perPage) ?? defaultPdfLayout.perPage,
+        captions: value.captions !== false,
+      });
+    }).catch(() => {});
     AsyncStorage.getItem(galleryDensityKey).then(saved => {
       const value = Number(saved) as GalleryColumns;
       if (mounted && !userSetDensity.current && galleryColumns.includes(value)) setDensity(value);
@@ -359,7 +407,7 @@ export default function SiteImageLibraryScreen() {
     setSheet(next);
   };
   const dismissSheet = () => {
-    if (!busy) showSheet(sheet === 'remove' && !selection && active ? 'photo' : null);
+    if (!busy) showSheet((sheet === 'remove' || sheet === 'move') && !selection && active ? 'photo' : null);
   };
   const run = async (label: string, work: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -633,12 +681,99 @@ export default function SiteImageLibraryScreen() {
     setNotice('已另存到資料庫，原照未變更。可再點「編輯照片」調整標記。');
   };
 
-  const openLibrarySearch = () => {
-    if (!active) return;
+  /** 用資料庫裡的一張照片當作搜尋照片（照片詳情的「找相似照片」或長按照片） */
+  const searchFrom = (photo: GalleryImage) => {
+    if (!imageSearchAvailable) return;
     void run('正在讀取搜尋照片…', async () => {
-      const uri = await openGalleryImage(active, true);
-      const size = active.phone ? await NativeImage.getSize(uri).catch(() => active) : active;
-      showSheet('search'); setQuery({ uri, id: active.id, width: size.width, height: size.height }); setSelecting(false); setRegion(null);
+      const uri = await openGalleryImage(photo, true);
+      const size = photo.phone ? await NativeImage.getSize(uri).catch(() => photo) : photo;
+      showSheet('search'); setQuery({ uri, id: photo.id, width: size.width, height: size.height }); setSelecting(false); setRegion(null);
+    });
+  };
+  const openLibrarySearch = () => { if (active) searchFrom(active); };
+
+  const openMove = (targets: GalleryImage[]) => {
+    if (!targets.length) return;
+    setMoveTargets(targets);
+    setAlbumName('');
+    showSheet('move');
+  };
+
+  /** 移到相簿：資料庫照片直接換相簿；iPhone 相簿的照片先存一份到資料庫再放進去（原照不動） */
+  const movePhotos = (albumId: string | null, newAlbumName?: string) => void run('正在移動照片…', async () => {
+    const targets = moveTargets;
+    if (!targets.length) return;
+    let target = albumId;
+    let targetName = albumId === null ? '未分類' : albumTitle(albumId);
+    if (newAlbumName !== undefined) {
+      const name = newAlbumName.trim();
+      if (!name) throw new Error('請輸入相簿名稱。');
+      if (name === '全部照片' || name === '未分類') throw new Error('請使用自訂的相簿名稱。');
+      const id = makeSiteImageId();
+      let existing: string | undefined;
+      setCatalog(await changeSiteImageCatalog((current) => {
+        existing = current.albums.find((row) => normalize(row.name) === normalize(name))?.id;
+        return existing ? current : { ...current, albums: [...current.albums, { id, name }] };
+      }));
+      target = existing ?? id;
+      targetName = name;
+    }
+    const phone = targets.filter((photo): photo is PhoneImage => !!photo.phone);
+    let copied = 0;
+    let failed = 0;
+    for (const [index, photo] of phone.entries()) {
+      setBusy(`正在存入 iPhone 照片 ${index + 1} / ${phone.length}…`);
+      let uri: string | undefined;
+      try {
+        uri = await openGalleryImage(photo);
+        const result = await importSiteImage({
+          source: { uri, width: photo.width, height: photo.height }, name: photo.name, date: photo.date, tags: '', location: '',
+          albumId: target, sourcePhoneAssetId: photo.phone.assetId,
+        });
+        if (result.added) copied++;
+      } catch {
+        failed++;
+      } finally {
+        if (uri) releaseImageAsset(uri);
+      }
+    }
+    const local = new Set(targets.filter((photo) => !photo.phone).map((photo) => photo.id));
+    const assets = new Set(phone.map((photo) => photo.phone.assetId));
+    setCatalog(await changeSiteImageCatalog((current) => ({
+      ...current, photos: current.photos.map((photo) => local.has(photo.id) ||
+        (!!photo.sourcePhoneAssetId && assets.has(photo.sourcePhoneAssetId)) ? { ...photo, albumId: target } : photo),
+    })));
+    setSelection(null);
+    setMoveTargets([]);
+    setAlbumName('');
+    showSheet(null);
+    setNotice(`已把 ${targets.length - failed} 張照片移到「${targetName}」${copied ? `，其中 ${copied} 張 iPhone 照片已存一份到資料庫` : ''}${failed ? `，${failed} 張無法讀取` : ''}。`);
+  });
+
+  /** 建立 PDF：沒有選照片時用目前顯示的照片 */
+  const openPdf = (targets: GalleryImage[], selected: boolean) => {
+    if (!targets.length) return;
+    setPdfPhotos({ photos: targets, selected });
+    setPdfTitle(ranking ? '相似照片' : scope === allAlbums ? '工地照片' : albumTitle(scope));
+    showSheet('pdf');
+  };
+  const changePdfLayout = (change: Partial<PdfLayout>) => setPdfLayout((current) => {
+    const next = { ...current, ...change };
+    AsyncStorage.setItem(pdfLayoutKey, JSON.stringify(next)).catch(() => {});
+    return next;
+  });
+  const makePdf = () => {
+    const targets = pdfPhotos.photos.slice(0, PHOTO_PDF_MAX_PHOTOS);
+    if (!targets.length) return;
+    const selected = pdfPhotos.selected;
+    showSheet(null);
+    void run('正在準備照片…', async () => {
+      const message = await exportPhotoPdf({
+        photos: targets, title: pdfTitle, ...pdfLayout,
+        progress: (done, total) => setBusy(done < total ? `正在準備照片 ${done} / ${total}…` : '正在排版 PDF…'),
+      });
+      if (selected) setSelection(null);
+      setNotice(message);
     });
   };
 
@@ -726,7 +861,9 @@ export default function SiteImageLibraryScreen() {
   const localRemovalCount = removalTargets.length - phoneRemovalCount;
   const title = sheet === 'albums' ? '管理相簿' : sheet === 'phoneAlbums' ? '指定 iPhone 相簿' : sheet === 'filters' ? '篩選照片' :
     sheet === 'edit' ? '編輯照片資訊' : sheet === 'search' ? '以圖搜圖' : sheet === 'import' ? '匯入照片' :
-    sheet === 'remove' ? '刪除照片' : '照片詳情';
+    sheet === 'remove' ? '刪除照片' : sheet === 'move' ? '移到相簿' : sheet === 'pdf' ? '建立 PDF' : '照片詳情';
+  const searchBlocked = !imageSearchAvailable || !eligiblePhotos.length || !!busy;
+  const pdfPages = photoPdfPageCount(Math.min(pdfPhotos.photos.length, PHOTO_PDF_MAX_PHOTOS), pdfLayout.perPage);
   const previewColumns = densityPreview?.columns ?? columns;
   const previewStart = densityPreview ? Math.floor(densityPreview.index / previewColumns) * previewColumns : 0;
   const previewTile = Math.min(96, (Math.min(galleryWidth - 64, 248) - (previewColumns - 1) * 4) / previewColumns);
@@ -740,18 +877,6 @@ export default function SiteImageLibraryScreen() {
             Keyboard.dismiss();
             setSelection(selection ? null : new Set());
           }} />} />
-      <View style={[styles.densityBar, { maxWidth: galleryWidth }]}>
-        <Text style={styles.hint}>每排張數</Text>
-        <View style={styles.densityOptions}>
-          {galleryColumns.map(count => (
-            <Pressable key={count} accessibilityRole="button" accessibilityLabel={`每排 ${count} 張照片`}
-              accessibilityState={{ selected: count === columns }} onPress={() => changeDensity(count)}
-              style={[styles.densityOption, count === previewColumns && styles.chipActive]}>
-              <Text style={styles.chipText}>{count}</Text>
-            </Pressable>
-          ))}
-        </View>
-      </View>
       <View style={styles.galleryViewport}>
       <Animated.View style={[styles.list, densityMotion]}>
       <GestureDetector gesture={galleryGesture} touchAction="pan-y">
@@ -785,13 +910,31 @@ export default function SiteImageLibraryScreen() {
           </View>
         </View> : (
           <View style={styles.header}>
+            <View style={styles.hero}>
+              <View style={styles.heroHead}>
+                <View style={styles.heroIcon}><Ionicons name="scan" size={24} color={AppTheme.textOnPrimary} /></View>
+                <View style={styles.resultText}>
+                  <Text accessibilityRole="header" style={styles.heroTitle}>以圖搜圖</Text>
+                  <Text style={styles.heroText}>拍一張或選一張照片，馬上找出資料庫裡長得像的工地照片。</Text>
+                </View>
+              </View>
+              <View style={styles.heroActions}>
+                {Platform.OS !== 'web' && <Action label="拍照搜尋" icon="camera" primary grow disabled={searchBlocked}
+                  onPress={() => pickPhotos('search', true)} />}
+                <Action label="選照片搜尋" icon="images" primary={Platform.OS === 'web'} grow disabled={searchBlocked}
+                  onPress={() => pickPhotos('search')} />
+              </View>
+              <Text style={styles.heroTip}>{!imageSearchAvailable ? '以圖搜圖需要裝有 Vision 模組的 iPhone 版本。'
+                : !eligiblePhotos.length ? '先加入照片，就能搜尋長得像的照片。'
+                : '小技巧：長按任一張照片，就能直接找相似照片；也可以只框選要找的構件。'}</Text>
+            </View>
             <View style={styles.row}>
-              <Action label="以圖搜圖" icon="scan-outline"
-                disabled={!imageSearchAvailable || !eligiblePhotos.length || !!busy} onPress={() => pickPhotos('search')} />
               <Action label="加入照片" icon="images-outline" disabled={!ready || !!busy} onPress={() => pickPhotos('import')} />
               {Platform.OS !== 'web' && (
-                <Action label="拍照" icon="camera-outline" disabled={!ready || !!busy} onPress={() => pickPhotos('import', true)} />
+                <Action label="拍照存入" icon="camera-outline" disabled={!ready || !!busy} onPress={() => pickPhotos('import', true)} />
               )}
+              <Action label="建立 PDF" icon="document-text-outline" disabled={!ready || !!busy || !photos.length}
+                onPress={() => openPdf(photos, false)} />
             </View>
             {linkedPhoneImagesAvailable && <View style={styles.row}>
               <Action label="圖庫批次加入" icon="albums-outline" disabled={!!busy} onPress={() => showSheet('phoneBatch')} />
@@ -832,7 +975,6 @@ export default function SiteImageLibraryScreen() {
                 setAlbumName(''); setEditingAlbum(null); showSheet('albums');
               }} />
             </View>
-            {!imageSearchAvailable && <Text style={styles.hint}>以圖搜圖需要裝有 Vision 模組的 iPhone 版本。</Text>}
             {!!phoneAlbums.failedAlbums && <Text style={styles.hint}>{phoneAlbums.failedAlbums} 個指定相簿未能讀取。</Text>}
             {phoneAlbums.failedLibrary && <Action label="重新讀取批次照片" disabled={!!busy} onPress={() => void refreshPhoneAlbums()} />}
             {!sheet && feedback}
@@ -846,9 +988,12 @@ export default function SiteImageLibraryScreen() {
                     {ranking.skipped ? ` · ${ranking.skipped} 張未能比對` : ''}
                   </Text>
                 </View>
+                <Action label="換一張搜尋" icon="scan-outline" disabled={searchBlocked} onPress={() => pickPhotos('search')} />
                 <Action label="清除圖搜" onPress={() => setRanking(null)} />
               </View>
             ) : <Text style={styles.label}>{scope === allAlbums ? '所有照片' : albumTitle(scope)} · {photos.length} 張</Text>}
+            {density === null && photos.length > 1 && Platform.OS !== 'web' &&
+              <Text style={styles.hint}>兩指捏合可以調整每排張數（1–{maxGalleryColumns} 張）。</Text>}
           </View>
         )}</View>}
         ListEmptyComponent={ready ? (
@@ -861,18 +1006,26 @@ export default function SiteImageLibraryScreen() {
           return <Pressable accessibilityRole={selection ? 'checkbox' : 'button'}
             accessibilityState={selection ? { checked } : undefined}
             accessibilityLabel={selection ? item.name : '開啟照片 ' + item.name}
+            accessibilityHint={selection || !imageSearchAvailable ? undefined : '長按可找相似照片'}
             disabled={!!busy}
             onPress={() => {
               if (pinchAnchor.current || Date.now() - lastPinchEnd.current < 260) return;
               if (selection) togglePhoto(item.id);
               else { setActiveId(item.id); showSheet('photo'); }
             }}
-            style={({ pressed }) => [styles.tile, { width: tile, borderRadius: columns >= 4 ? 5 : 10,
+            delayLongPress={450}
+            onLongPress={selection || !imageSearchAvailable ? undefined : () => {
+              if (pinchAnchor.current || Date.now() - lastPinchEnd.current < 260) return;
+              setActiveId(item.id);
+              searchFrom(item);
+            }}
+            style={({ pressed }) => [styles.tile, { width: tile, borderRadius: columns >= 7 ? 2 : columns >= 4 ? 4 : 8,
               marginBottom: columns === 1 ? tileGap : 0 }, checked && styles.tileSelected, pressed && styles.pressed]}>
             <View style={[styles.tilePhoto, { height: tileHeight }]}>
               <GalleryPhoto key={item.phone?.revision} photo={item} thumbnail />
-              {selection && <View style={[styles.selectBadge, columns >= 4 && styles.selectBadgeCompact, checked && styles.selectBadgeOn]}>
-                {checked && <Ionicons name="checkmark" size={columns >= 4 ? 14 : 19} color={AppTheme.textOnPrimary} />}
+              {selection && <View style={[styles.selectBadge, columns >= 4 && styles.selectBadgeCompact,
+                columns >= 7 && styles.selectBadgeTiny, checked && styles.selectBadgeOn]}>
+                {checked && <Ionicons name="checkmark" size={columns >= 7 ? 10 : columns >= 4 ? 14 : 19} color={AppTheme.textOnPrimary} />}
               </View>}
             </View>
           </Pressable>;
@@ -899,6 +1052,8 @@ export default function SiteImageLibraryScreen() {
       {selection && <View style={[styles.selectionBar, { paddingBottom: bottom }]}>
         {imageSharingAvailable && <Action label="分享" icon="share-outline" disabled={!selectedPhotos.length || !!busy} onPress={() => sharePhotos(selectedPhotos)} />}
         {!!selectedPhonePhotos.length && <Action label="存入資料庫" icon="save-outline" disabled={!!busy} onPress={() => retainPhotos(selectedPhonePhotos)} />}
+        <Action label="移到相簿" icon="folder-open-outline" disabled={!selectedPhotos.length || !!busy} onPress={() => openMove(selectedPhotos)} />
+        <Action label="建立 PDF" icon="document-text-outline" disabled={!selectedPhotos.length || !!busy} onPress={() => openPdf(selectedPhotos, true)} />
         <Action label="刪除" icon="trash-outline" danger disabled={!selectedPhotos.length || !!busy} onPress={() => confirmRemoval(selectedPhotos)} />
       </View>}
       {sheet === 'phoneBatch' && <PhoneLibraryBatchSheet linkedCount={phoneAlbums.libraryIds.length}
@@ -1050,11 +1205,83 @@ export default function SiteImageLibraryScreen() {
                   </View>
                   <View style={styles.row}>
                     {!active.phone && <Action label="編輯資訊" icon="create-outline" onPress={() => { setDraft({ ...active }); showSheet('edit'); }} disabled={!!busy} />}
+                    <Action label="移到相簿" icon="folder-open-outline" onPress={() => openMove([active])} disabled={!!busy} />
                     <Action label="刪除照片" icon="trash-outline" danger onPress={() => confirmRemoval([active])} disabled={!!busy} />
                   </View>
                 </>
               )}
               {sheet === 'photo' && !active && <Text style={styles.hint}>這張照片目前無法讀取。</Text>}
+              {sheet === 'move' && (
+                <>
+                  <Text style={styles.label}>{moveTargets.length === 1 ? `把「${moveTargets[0].name}」移到：` : `把 ${moveTargets.length} 張照片移到：`}</Text>
+                  {moveTargets.some((photo) => !!photo.phone) &&
+                    <Text style={styles.hint}>iPhone 相簿的照片會存一份到這個相簿，iPhone 原照不會移動。</Text>}
+                  {[{ id: null, name: '未分類' }, ...catalog.albums].map((album) => {
+                    const here = moveTargets.every((photo) => !photo.phone && photo.albumId === album.id);
+                    const count = catalog.photos.filter((photo) => photo.albumId === album.id).length;
+                    return (
+                      <Pressable key={album.id ?? 'uncategorized'} accessibilityRole="button" accessibilityLabel={'移到 ' + album.name}
+                        accessibilityState={{ disabled: here || !!busy }} disabled={here || !!busy} onPress={() => movePhotos(album.id)}
+                        style={({ pressed }) => [styles.resultBar, styles.albumOption, here && styles.moveCurrent, pressed && styles.pressed]}>
+                        <Ionicons name={album.id ? 'folder-outline' : 'file-tray-outline'} size={21} color={AppTheme.accentSoft} />
+                        <View style={styles.resultText}>
+                          <Text style={styles.label}>{album.name}</Text>
+                          <Text style={styles.hint}>{here ? '目前就在這個相簿' : `${count} 張照片`}</Text>
+                        </View>
+                        <Ionicons name={here ? 'checkmark' : 'chevron-forward'} size={19} color={AppTheme.textMuted} />
+                      </Pressable>
+                    );
+                  })}
+                  <Field label="或建立新相簿" value={albumName} onChange={setAlbumName} placeholder="例如 C1 帷幕工程" maxLength={40} />
+                  <Action label="建立相簿並移入" icon="add-circle-outline" disabled={!albumName.trim() || !!busy} onPress={() => movePhotos(null, albumName)} />
+                </>
+              )}
+              {sheet === 'pdf' && (
+                <>
+                  <Text style={styles.label}>{pdfPhotos.selected ? `已選取的 ${pdfPhotos.photos.length} 張照片` : `目前顯示的 ${pdfPhotos.photos.length} 張照片`}</Text>
+                  {pdfPhotos.photos.length > PHOTO_PDF_MAX_PHOTOS &&
+                    <Text style={styles.hint}>一次最多 {PHOTO_PDF_MAX_PHOTOS} 張，會使用前 {PHOTO_PDF_MAX_PHOTOS} 張。</Text>}
+                  {!pdfPhotos.selected && <Action label="改成自己挑選照片" icon="checkmark-circle-outline" disabled={!!busy} onPress={() => {
+                    showSheet(null);
+                    setSelection(new Set());
+                    setNotice('點照片選好後，按下方「建立 PDF」。');
+                  }} />}
+                  <Field label="PDF 標題（印在每頁上方）" value={pdfTitle} onChange={setPdfTitle} placeholder="例如 C1 帷幕工程 12 月照片" maxLength={60} />
+                  <Text style={styles.label}>A4 紙張方向</Text>
+                  <View style={styles.row}>
+                    {(['portrait', 'landscape'] as const).map((orientation) => (
+                      <Pressable key={orientation} accessibilityRole="button" aria-pressed={pdfLayout.orientation === orientation}
+                        accessibilityLabel={orientation === 'portrait' ? 'A4 直式' : 'A4 橫式'}
+                        disabled={!!busy} onPress={() => changePdfLayout({ orientation })}
+                        style={[styles.chip, styles.pdfChoice, pdfLayout.orientation === orientation && styles.chipActive]}>
+                        <Ionicons name={orientation === 'portrait' ? 'phone-portrait-outline' : 'phone-landscape-outline'} size={16} color={AppTheme.accentSoft} />
+                        <Text style={styles.chipText}>{orientation === 'portrait' ? '直式' : '橫式'}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <Text style={styles.label}>每頁張數</Text>
+                  <View style={styles.pdfCountRow}>
+                    {PHOTO_PDF_PER_PAGE.map((count) => (
+                      <Pressable key={count} accessibilityRole="button" accessibilityLabel={`每頁 ${count} 張`} aria-pressed={pdfLayout.perPage === count}
+                        disabled={!!busy} onPress={() => changePdfLayout({ perPage: count })}
+                        style={[styles.chip, styles.pdfCount, pdfLayout.perPage === count && styles.chipActive]}>
+                        <Text style={styles.chipText}>{count}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <PdfLayoutPreview orientation={pdfLayout.orientation} perPage={pdfLayout.perPage} />
+                  <Text style={[styles.hint, styles.center]}>A4 {pdfLayout.orientation === 'portrait' ? '直式' : '橫式'} · 每頁 {pdfLayout.perPage} 張 · 共 {pdfPages} 頁</Text>
+                  <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: pdfLayout.captions }} disabled={!!busy}
+                    onPress={() => changePdfLayout({ captions: !pdfLayout.captions })} style={[styles.resultBar, styles.albumOption]}>
+                    <View style={styles.resultText}>
+                      <Text style={styles.label}>照片下方加上說明</Text>
+                      <Text style={styles.hint}>照片名稱、棟別樓層和日期</Text>
+                    </View>
+                    <Ionicons name={pdfLayout.captions ? 'checkbox' : 'square-outline'} size={23} color={AppTheme.accentSoft} />
+                  </Pressable>
+                  <Action label="建立 PDF" icon="document-text" primary disabled={!!busy || !pdfPhotos.photos.length} onPress={makePdf} />
+                </>
+              )}
               {sheet === 'remove' && (
                 <>
                   {!!batchRemovalCount && (
@@ -1136,7 +1363,30 @@ const styles = StyleSheet.create({
     borderRadius: AppTheme.radius.md, paddingHorizontal: 9, justifyContent: 'center', alignItems: 'center', flexDirection: 'row', gap: 5,
   },
   primary: { backgroundColor: AppTheme.primaryFill, borderColor: AppTheme.primaryFill },
+  actionGrow: { flex: 1, minHeight: 48 },
   actionText: { fontSize: 13, fontWeight: '700' },
+  hero: {
+    gap: 10, padding: 12, borderRadius: AppTheme.radius.lg, borderWidth: 1,
+    borderColor: AppTheme.borderMuted, backgroundColor: AppTheme.accentMuted,
+  },
+  heroHead: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  heroIcon: {
+    width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: AppTheme.primaryFill,
+  },
+  heroTitle: { color: AppTheme.text, fontSize: 20, fontWeight: '800' },
+  heroText: { color: AppTheme.textSecondary, fontSize: 13, lineHeight: 18 },
+  heroActions: { flexDirection: 'row', gap: 8 },
+  heroTip: { color: AppTheme.textSecondary, fontSize: 12, lineHeight: 17 },
+  moveCurrent: { opacity: .55 },
+  pdfChoice: { minWidth: 86, justifyContent: 'center' },
+  pdfCountRow: { flexDirection: 'row', gap: 5 },
+  pdfCount: { flex: 1, minWidth: 0, paddingHorizontal: 0, justifyContent: 'center' },
+  pdfPreviewBox: { alignItems: 'center', paddingVertical: 4 },
+  pdfPage: { backgroundColor: AppTheme.white, borderRadius: 3, borderWidth: 1, borderColor: AppTheme.borderMuted },
+  pdfPageHeader: { position: 'absolute', height: 3, borderRadius: 2, backgroundColor: '#d6c8bb' },
+  pdfCell: { position: 'absolute', borderRadius: 2, backgroundColor: '#e7ddd3', alignItems: 'center', justifyContent: 'center' },
+  pdfCellText: { color: '#665b51', fontSize: 11, fontWeight: '700' },
+  center: { textAlign: 'center' },
   pressed: { opacity: .74 },
   disabled: { opacity: .43 },
   searchRow: {
@@ -1154,11 +1404,6 @@ const styles = StyleSheet.create({
   },
   chipActive: AppStyles.chipSelected,
   chipText: { color: AppTheme.text, fontSize: 13, fontWeight: '600' },
-  densityBar: { width: '100%', alignSelf: 'center', flexDirection: 'row', flexWrap: 'wrap',
-    alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 4, gap: 4 },
-  densityOptions: { flexDirection: 'row', gap: 3, padding: 2, borderRadius: AppTheme.radius.md, backgroundColor: AppTheme.surface },
-  densityOption: { minWidth: 41, minHeight: 38, alignItems: 'center', justifyContent: 'center', borderRadius: AppTheme.radius.sm,
-    borderWidth: 1, borderColor: 'transparent' },
   densityPreview: { position: 'absolute', bottom: 14, alignSelf: 'center', gap: 7, padding: 10,
     borderRadius: AppTheme.radius.lg, borderWidth: 1, borderColor: AppTheme.borderMuted, backgroundColor: AppTheme.surface },
   densityPreviewText: { textAlign: 'center', color: AppTheme.text, fontSize: 13, fontWeight: '700' },
@@ -1173,6 +1418,7 @@ const styles = StyleSheet.create({
   },
   selectBadgeOn: { backgroundColor: AppTheme.primaryFill, borderColor: AppTheme.primaryFill },
   selectBadgeCompact: { top: 3, right: 3, width: 21, height: 21 },
+  selectBadgeTiny: { top: 2, right: 2, width: 15, height: 15, borderWidth: 1 },
   selectionBar: {
     flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, paddingTop: 8, paddingHorizontal: 12,
     backgroundColor: AppTheme.surface, borderTopWidth: StyleSheet.hairlineWidth, borderColor: AppTheme.border,

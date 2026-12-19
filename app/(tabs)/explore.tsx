@@ -1422,14 +1422,14 @@ export default function DailyReportScreen() {
   /** 相機／相簿共用：加入照片並走同一條浮水印管線 */
   const addPhotoAssets = useCallback(async (
     assets: PhotoAssetInput[],
-    options?: { saveToAlbum?: boolean; libraryPhotoId?: string; caption?: string }
+    options?: { saveToAlbum?: boolean; libraryPhotoId?: string }
   ) => {
     if (!assets.length || isImportingPhotosRef.current) return 0;
     isImportingPhotosRef.current = true;
     setIsImportingPhotos(true);
     pushUndo();
     const saveToAlbum = options?.saveToAlbum !== false;
-    const text = options?.caption || floorWorkItem.trim();
+    const text = floorWorkItem.trim();
     const now = Date.now();
     let failedCount = 0;
     const newItems: PhotoItem[] = [];
@@ -1517,9 +1517,10 @@ export default function DailyReportScreen() {
         skipNextDraftSaveRef.current = false;
         const imported = await addPhotoAssets([{
           uri: await makeImageAttachment(uri, 'report'), width: photo.width, height: photo.height,
-        }], { saveToAlbum: false, libraryPhotoId: photo.id, caption: photo.name });
+        // 浮水印用相機回報目前填好的內容（日期、專案、樓層、工項…），和剛拍的照片一樣
+        }], { saveToAlbum: false, libraryPhotoId: photo.id });
         if (!imported) throw new Error('照片未能加入目前回報，請再試一次。');
-        setLibraryMessage('已加入目前回報。確認內容後按「新增備忘錄」。');
+        setLibraryMessage('已加入目前回報，並套用目前的浮水印。確認內容後按「新增備忘錄」。');
       } catch (error) {
         setLibraryMessage(error instanceof Error ? error.message : '無法加入資料庫照片。');
       } finally {
