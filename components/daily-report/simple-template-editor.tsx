@@ -11,10 +11,10 @@ import { isNumericSource, localReportTime, newReportId, NUMBERING, OTHER_OPTION_
 import { formatReportNumber, formatReportPercent, formatSimpleDate, formatSimpleHeading, formatSimpleWeekday } from '@/lib/daily-report/output';
 import {
   createSimpleField, createSimpleList, createToolboxExample, insertSimpleCard, insertSimpleModule, isSimplePeopleField,
-  isSimplePeopleRange, moveSimpleCard,
-  simpleCardNumbers, simpleFlatPositions, simpleMarker, simplePatternParts, simplePeopleRange, simpleRemarksBlock, simpleTokenBase,
+  moveSimpleCard,
+  simpleCardNumbers, simpleFlatPositions, simpleMarker, simplePatternParts, simpleRemarksBlock, simpleTokenBase,
   simpleTokens, uniqueSimpleToken, usedSimpleTokens,
-  MAX_SIMPLE_PEOPLE_SLIDER, SIMPLE_FIELDS, SIMPLE_ITEM_TOKENS, SIMPLE_LISTS,
+  SIMPLE_FIELDS, SIMPLE_ITEM_TOKENS, SIMPLE_LISTS,
   type SimpleCardModule, type SimpleFieldKind, type SimpleListKind, type SimpleSelection,
 } from '@/lib/daily-report/simple-template';
 import { DRAG_HOLD_MS, measureDragView, ReportDragGrip, type DragView, type ReportDrag } from './drag-target';
@@ -730,36 +730,6 @@ export function SimpleWeekdaySettings({ value, change, showExample = true }: Aut
   </Panel>;
 }
 
-function SimplePeopleRangeSettings({ value, change }: {
-  value: OutputSettings; change: (settings: OutputSettings) => void;
-}) {
-  const range = simplePeopleRange(value);
-  const [minimum, setMinimum] = useState(String(range.min));
-  const [maximum, setMaximum] = useState(String(range.max));
-  const valid = (min: string, max: string) => min !== '' && max !== ''
-    && isSimplePeopleRange({ min: Number(min), max: Number(max) });
-  function setBound(bound: 'min' | 'max', input: string) {
-    const text = input.normalize('NFKC').trim();
-    if (!/^\d*$/.test(text)) return;
-    if (bound === 'min') setMinimum(text);
-    else setMaximum(text);
-    const nextMin = bound === 'min' ? text : minimum;
-    const nextMax = bound === 'max' ? text : maximum;
-    if (valid(nextMin, nextMax)) change({ ...value, simplePeopleRange: { min: Number(nextMin), max: Number(nextMax) } });
-  }
-  return <Panel>
-    <Heading>人數滑桿範圍</Heading>
-    <View style={styles.rowEnd}>
-      <View style={styles.grow}><ReportInput label="最小人數" keyboardType="number-pad" inputMode="numeric"
-        value={minimum} onChangeText={text => setBound('min', text)} /></View>
-      <View style={styles.grow}><ReportInput label="最大人數" keyboardType="number-pad" inputMode="numeric"
-        value={maximum} onChangeText={text => setBound('max', text)} /></View>
-    </View>
-    <Hint>{valid(minimum, maximum) ? '套用至這份模板的人數欄位及每日填報。' :
-      `請輸入有效的範圍，上限需大於下限且不超過 ${MAX_SIMPLE_PEOPLE_SLIDER.toLocaleString('zh-TW')}。目前使用 ${range.min}～${range.max}。`}</Hint>
-  </Panel>;
-}
-
 export function SimpleOutputSettings({ value, change }: {
   value: OutputSettings; change: (settings: OutputSettings) => void;
 }) {
@@ -768,7 +738,6 @@ export function SimpleOutputSettings({ value, change }: {
     <SimpleWeekdaySettings value={value} change={change} />
     <SimpleHeadingSettings value={value} change={change} />
     <SimpleItemNumberingSettings value={value} change={change} />
-    <SimplePeopleRangeSettings value={value} change={change} />
     <Panel>
       <Heading>完成率</Heading>
       <Hint>135 / 144 → {formatReportPercent(135 / 144 * 100, value)}</Hint>

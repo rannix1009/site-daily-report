@@ -4,7 +4,7 @@ import * as Sharing from 'expo-sharing';
 import { getLocalDateString } from './dateUtils';
 import { persistGeneratedPdf } from './generatedExports';
 import {
-  photoPdfCaption, photoPdfFilename, photoPdfHtml, photoPdfImageSize,
+  photoPdfFilename, photoPdfHtml, photoPdfImageSize,
   type PhotoPdfOrientation, type PhotoPdfPerPage,
 } from './photoPdf';
 import { openGalleryImage, releaseImageAsset } from './siteImageAssets';
@@ -15,7 +15,8 @@ export type PhotoPdfRequest = {
   title: string;
   orientation: PhotoPdfOrientation;
   perPage: PhotoPdfPerPage;
-  captions: boolean;
+  /** 每張照片下方的說明（照片 id → 文字），空白就不印 */
+  captions: Record<string, string>;
   /** 照片填滿每一格（會裁掉邊緣） */
   fill: boolean;
   progress: (done: number, total: number) => void;
@@ -35,7 +36,7 @@ export async function exportPhotoPdf({ photos, title, orientation, perPage, capt
         .resize(photo.width >= photo.height ? { width: size } : { height: size }).renderAsync();
       const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.72, base64: true });
       if (!saved.base64) throw new Error('照片無法讀取。');
-      images.push({ src: 'data:image/jpeg;base64,' + saved.base64, caption: captions ? photoPdfCaption(photo) : undefined });
+      images.push({ src: 'data:image/jpeg;base64,' + saved.base64, caption: captions[photo.id]?.trim() || undefined });
     } catch {
       failed++;
     } finally {

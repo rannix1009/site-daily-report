@@ -1,4 +1,4 @@
-import { photoPdfCaption, photoPdfHtml, photoPdfImageSize } from './photoPdf';
+import { photoPdfHtml, photoPdfImageSize } from './photoPdf';
 import type { PhotoPdfRequest } from './photoPdfExport';
 import { openGalleryImage } from './siteImageAssets';
 
@@ -27,7 +27,7 @@ export async function exportPhotoPdf({ photos, title, orientation, perPage, capt
     let uri: string | undefined;
     try {
       uri = await openGalleryImage(photo);
-      images.push({ src: await shrink(uri, photoPdfImageSize(perPage)), caption: captions ? photoPdfCaption(photo) : undefined });
+      images.push({ src: await shrink(uri, photoPdfImageSize(perPage)), caption: captions[photo.id]?.trim() || undefined });
     } catch {
       failed++;
     } finally {

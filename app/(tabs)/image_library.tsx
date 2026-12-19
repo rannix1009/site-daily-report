@@ -25,8 +25,10 @@ import { getLocalDateString } from '@/lib/dateUtils';
 import { captureGalleryAnchor, galleryColumns, galleryGridMetrics, galleryOffsetForAnchor, galleryPinchTarget,
   maxGalleryColumns, type GalleryAnchor, type GalleryColumns } from '@/lib/siteGalleryDensity';
 import {
-  PHOTO_PDF_MAX_PHOTOS, PHOTO_PDF_PER_PAGE, photoPdfPageCount, photoPdfSlots, type PhotoPdfOrientation, type PhotoPdfPerPage,
+  PHOTO_PDF_MAX_PHOTOS, PHOTO_PDF_PER_PAGE, photoPdfCaption, photoPdfPageCount, photoPdfSlots, type PhotoPdfOrientation,
+  type PhotoPdfPerPage,
 } from '@/lib/photoPdf';
+import { useReportQuickFill } from '@/components/daily-report/quick-fill';
 import { exportPhotoPdf } from '@/lib/photoPdfExport';
 import {
   clearPhoneImageIndex, getImageAsset, getImageEditorState, imageSearchAvailable, imageSharingAvailable, linkedPhoneImagesAvailable,
@@ -43,12 +45,14 @@ import {
 } from '@/lib/sitePhoneAlbums';
 
 type SheetName = 'add' | 'albums' | 'phoneAlbums' | 'phoneBatch' | 'filters' | 'photo' | 'edit' | 'search' | 'import' | 'remove' | 'move' | 'pdf';
-type PdfLayout = { orientation: PhotoPdfOrientation; perPage: PhotoPdfPerPage; captions: boolean; fill: boolean };
+type PdfLayout = { orientation: PhotoPdfOrientation; perPage: PhotoPdfPerPage; fill: boolean };
 type Scope = string | null;
 const allAlbums = 'all';
 const galleryDensityKey = '@site_image_gallery_columns_v1';
 const pdfLayoutKey = '@site_image_pdf_layout_v1';
-const defaultPdfLayout: PdfLayout = { orientation: 'portrait', perPage: 4, captions: true, fill: false };
+const defaultPdfLayout: PdfLayout = { orientation: 'portrait', perPage: 4, fill: false };
+/** 建立 PDF 的說明一次先列幾張，太多張再按「顯示全部」 */
+const pdfCaptionPreview = 12;
 const galleryTopPadding = 12;
 const densityTileTransition = LinearTransition.duration(165);
 const densityPreviewIn = FadeIn.duration(145);
@@ -233,6 +237,10 @@ export default function SiteImageLibraryScreen() {
   const [pdfPhotos, setPdfPhotos] = useState<{ photos: GalleryImage[]; selected: boolean }>({ photos: [], selected: false });
   const [pdfTitle, setPdfTitle] = useState('');
   const [pdfLayout, setPdfLayout] = useState<PdfLayout>(defaultPdfLayout);
+  /** 使用者改過的照片說明（照片 id → 文字）；沒改過的用照片名稱、樓層和日期 */
+  const [pdfCaptions, setPdfCaptions] = useState<Record<string, string>>({});
+  const [pdfCaptionsAll, setPdfCaptionsAll] = useState(false);
+  const captionQuickFill = useReportQuickFill();
   const [query, setQuery] = useState<(ImageSource & { id?: string }) | null>(null);
   const [importAssets, setImportAssets] = useState<ImagePicker.ImagePickerAsset[]>([]);
   const [batch, setBatch] = useState<{ albumId: string | null; location: string; tags: string; date: string; camera: boolean }>({
@@ -257,7 +265,6 @@ export default function SiteImageLibraryScreen() {
       setPdfLayout({
         orientation: value.orientation === 'landscape' ? 'landscape' : 'portrait',
         perPage: PHOTO_PDF_PER_PAGE.find((count) => count === value.perPage) ?? defaultPdfLayout.perPage,
-        captions: value.captions !== false,
         fill: value.fill === true,
       });
     }).catch(() => {});
@@ -786,6 +793,7 @@ export default function SiteImageLibraryScreen() {
   const openPdf = (targets: GalleryImage[], selected: boolean) => {
     if (!targets.length) return;
     setPdfPhotos({ photos: targets, selected });
+    setPdfCaptionsAll(false);
     setPdfTitle(ranking ? '相似照片' : scope === allAlbums ? '工地照片' : albumTitle(scope));
     showSheet('pdf');
   };
@@ -813,14 +821,16 @@ export default function SiteImageLibraryScreen() {
     AsyncStorage.setItem(pdfLayoutKey, JSON.stringify(next)).catch(() => {});
     return next;
   });
+  const pdfCaptionOf = (photo: GalleryImage) => pdfCaptions[photo.id] ?? photoPdfCaption(photo);
   const makePdf = () => {
     const targets = pdfPhotos.photos.slice(0, PHOTO_PDF_MAX_PHOTOS);
     if (!targets.length) return;
     const selected = pdfPhotos.selected;
+    const captions = Object.fromEntries(targets.map((photo) => [photo.id, pdfCaptionOf(photo).trim()]));
     showSheet(null);
     void run('正在準備照片…', async () => {
       const message = await exportPhotoPdf({
-        photos: targets, title: pdfTitle, ...pdfLayout,
+        photos: targets, title: pdfTitle, ...pdfLayout, captions,
         progress: (done, total) => setBusy(done < total ? `正在準備照片 ${done} / ${total}…` : '正在排版 PDF…'),
       });
       if (selected) setSelection(null);
@@ -1360,14 +1370,37 @@ export default function SiteImageLibraryScreen() {
                   <Text style={styles.hint}>{pdfLayout.fill ? '每一格都填滿照片，照片邊緣可能會被裁掉一點。' : '照片完整不裁切，形狀和格子不同時兩側會留白。'}</Text>
                   <PdfLayoutPreview orientation={pdfLayout.orientation} perPage={pdfLayout.perPage} />
                   <Text style={[styles.hint, styles.center]}>A4 {pdfLayout.orientation === 'portrait' ? '直式' : '橫式'} · 每頁 {pdfLayout.perPage} 張 · 共 {pdfPages} 頁</Text>
-                  <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: pdfLayout.captions }} disabled={!!busy}
-                    onPress={() => changePdfLayout({ captions: !pdfLayout.captions })} style={[styles.resultBar, styles.albumOption]}>
+                  <View style={styles.captionHead}>
                     <View style={styles.resultText}>
-                      <Text style={styles.label}>照片下方加上說明</Text>
-                      <Text style={styles.hint}>照片名稱、棟別樓層和日期</Text>
+                      <Text style={styles.label}>照片說明</Text>
+                      <Text style={styles.hint}>印在每張照片下方，留空就不印。</Text>
                     </View>
-                    <Ionicons name={pdfLayout.captions ? 'checkbox' : 'square-outline'} size={23} color={AppTheme.accentSoft} />
-                  </Pressable>
+                  </View>
+                  <View style={styles.row}>
+                    <Action label="清空全部說明" icon="close-circle-outline" disabled={!!busy}
+                      onPress={() => setPdfCaptions(Object.fromEntries(pdfPhotos.photos.map((photo) => [photo.id, ''])))} />
+                    <Action label="自動填入照片資訊" icon="refresh-outline" disabled={!!busy} onPress={() => setPdfCaptions({})} />
+                  </View>
+                  {pdfPhotos.photos.slice(0, pdfCaptionsAll ? PHOTO_PDF_MAX_PHOTOS : pdfCaptionPreview).map((photo, index) => {
+                    const caption = pdfCaptionOf(photo);
+                    const setCaption = (text: string) => setPdfCaptions((current) => ({ ...current, [photo.id]: text }));
+                    return <View key={photo.id} style={styles.captionRow}>
+                      <View style={styles.captionThumb}><GalleryPhoto photo={photo} thumbnail /></View>
+                      <Text style={styles.captionIndex}>{index + 1}</Text>
+                      <TextInput accessibilityLabel={`第 ${index + 1} 張照片的說明`} value={caption} onChangeText={setCaption}
+                        editable={!busy} style={[styles.input, styles.captionInput]} maxLength={80}
+                        placeholder="不印說明" placeholderTextColor={AppTheme.textMuted} />
+                      <Pressable accessibilityRole="button" accessibilityLabel={`快速輸入第 ${index + 1} 張照片的說明`} disabled={!!busy}
+                        hitSlop={4} style={({ pressed }) => [styles.captionQuick, pressed && styles.pressed]}
+                        onPress={() => { Keyboard.dismiss(); captionQuickFill.open({ label: `第 ${index + 1} 張照片說明`, value: caption, apply: setCaption }); }}>
+                        <Ionicons name="flash" size={20} color={AppTheme.accent} />
+                      </Pressable>
+                    </View>;
+                  })}
+                  {!pdfCaptionsAll && pdfPhotos.photos.length > pdfCaptionPreview &&
+                    <Action label={`顯示全部 ${Math.min(pdfPhotos.photos.length, PHOTO_PDF_MAX_PHOTOS)} 張的說明`} icon="chevron-down"
+                      onPress={() => setPdfCaptionsAll(true)} />}
+                  {captionQuickFill.sheet}
                   <Action label="建立 PDF" icon="document-text" primary disabled={!!busy || !pdfPhotos.photos.length} onPress={makePdf} />
                 </>
               )}
@@ -1464,6 +1497,12 @@ const styles = StyleSheet.create({
   pdfCell: { position: 'absolute', borderRadius: 2, backgroundColor: '#e7ddd3', alignItems: 'center', justifyContent: 'center' },
   pdfCellText: { color: '#665b51', fontSize: 11, fontWeight: '700' },
   center: { textAlign: 'center' },
+  captionHead: { flexDirection: 'row', alignItems: 'center', marginTop: 4 },
+  captionRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  captionThumb: { width: 44, height: 44, borderRadius: AppTheme.radius.sm, overflow: 'hidden', backgroundColor: AppTheme.bg },
+  captionIndex: { width: 20, textAlign: 'center', color: AppTheme.textMuted, fontSize: 13, fontWeight: '700' },
+  captionInput: { flex: 1, minWidth: 0 },
+  captionQuick: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   pressed: { opacity: .74 },
   disabled: { opacity: .43 },
   searchRow: {

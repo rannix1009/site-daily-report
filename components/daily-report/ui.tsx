@@ -77,8 +77,10 @@ export function ReportInput({ label, required, style, quickFill, ...props }: Tex
   </View>;
 }
 
-export function ReportDateInput({ label, value, onChange, required }: {
+export function ReportDateInput({ label, value, onChange, required, extra }: {
   label: string; value: string; onChange: (text: string) => void; required?: boolean;
+  /** 放在日曆按鈕後面的按鈕（例如「今天」） */
+  extra?: ReactNode;
 }) {
   const [calendar, setCalendar] = useState(false);
   return (
@@ -87,18 +89,24 @@ export function ReportDateInput({ label, value, onChange, required }: {
         <ReportInput label={label} required={required} value={value} onChangeText={onChange} placeholder="西元 YYYY-MM-DD" autoCorrect={false} />
       </View>
       <IconAction icon="calendar-outline" label={'選擇' + label} onPress={() => setCalendar(true)} />
+      {extra}
       {calendar && <DateStripCalendarModal visible selectedDate={dateParts(value) ? value : null}
         accentColor={c.accent} onClose={() => setCalendar(false)} onSelect={ date => { onChange(date); setCalendar(false); }} />}
     </View>
   );
 }
 
-export function ReportTimeInput({ label, value, onChange }: {
+export function ReportTimeInput({ label, value, onChange, extra }: {
   label: string; value: string; onChange: (time: string) => void;
+  /** 放在輸入框後面的按鈕（例如「現在」） */
+  extra?: ReactNode;
 }) {
   return <View style={styles.field}>
-    <ReportInput label={label} required value={value} placeholder="例如 08:30" autoCorrect={false}
-      onChangeText={text => onChange(text.normalize('NFKC').trim())} />
+    <View style={styles.rowEnd}>
+      <View style={styles.grow}><ReportInput label={label} required value={value} placeholder="例如 08:30" autoCorrect={false}
+        onChangeText={text => onChange(text.normalize('NFKC').trim())} /></View>
+      {extra}
+    </View>
     {!isTime(value) && <Hint>請輸入 24 小時制時間，例如 08:30。</Hint>}
   </View>;
 }
@@ -153,16 +161,26 @@ export function Reorder({ label, index, length, move }: {
   </View>;
 }
 
-export function MenuRow({ title, detail, press, right, accessibilityLabel }: {
+export function MenuRow({ title, detail, press, right, accessibilityLabel, icon, tone = 'accent', last }: {
   title: string; detail?: string; press: () => void; right?: ReactNode; accessibilityLabel?: string;
+  /** 左邊的小圓圖示 */
+  icon?: ComponentProps<typeof Ionicons>['name'];
+  /** 圖示和說明文字的顏色：accent 黃、success 綠（已完成）、muted 灰 */
+  tone?: 'accent' | 'success' | 'muted';
+  /** 一組裡的最後一列：不畫底線 */
+  last?: boolean;
 }) {
+  const color = tone === 'success' ? c.success : tone === 'muted' ? c.textMuted : c.accent;
   return (
-    <View style={styles.menuRow}>
+    <View style={[styles.menuRow, last && styles.menuRowLast]}>
       <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={press}
         style={({ pressed }) => [styles.menuButton, pressed && styles.dim]}>
+        {icon && <View style={[styles.menuIcon, tone === 'success' && styles.menuIconSuccess, tone === 'muted' && styles.menuIconMuted]}>
+          <Ionicons name={icon} size={19} color={color} />
+        </View>}
         <View style={styles.grow}>
           <Text style={styles.label}>{title}</Text>
-          {!!detail && <Hint>{detail}</Hint>}
+          {!!detail && <Text style={[styles.hint, tone === 'success' && { color: c.success }]}>{detail}</Text>}
         </View>
         <Ionicons name="chevron-forward" size={16} color={c.textMuted} />
       </Pressable>
@@ -226,7 +244,11 @@ export const styles = StyleSheet.create({
   icon: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   dim: { opacity: 0.38 },
   menuRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.borderSoft },
+  menuRowLast: { borderBottomWidth: 0 },
   menuButton: { flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: c.spacing.xs, paddingVertical: 5 },
+  menuIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: c.accentMuted },
+  menuIconSuccess: { backgroundColor: c.successSoft },
+  menuIconMuted: { backgroundColor: c.inset },
   scrim: { flex: 1, justifyContent: 'center', padding: c.spacing.lg, backgroundColor: c.overlay },
   dialog: { alignSelf: 'center', width: '100%', maxWidth: 420, padding: c.spacing.lg,
     gap: c.spacing.sm, backgroundColor: c.panel, borderRadius: c.radius.xl, borderWidth: 1, borderColor: c.border },

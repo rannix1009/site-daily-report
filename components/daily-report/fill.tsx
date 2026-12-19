@@ -1,7 +1,6 @@
-import Slider from '@react-native-community/slider';
 import type { Ionicons } from '@expo/vector-icons';
 import { useState, type ComponentProps } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppButton } from '@/components/ui/app-button';
 import { AppTheme as c } from '@/constants/app-theme';
 import { getLocalDateString } from '@/lib/dateUtils';
@@ -11,51 +10,45 @@ import {
   type ReportField, type ReportRow, type ReportSection,
 } from '@/lib/daily-report/model';
 import { crewCount, crewTotals, formatReportPercent, ratioNumbers, ratioValue, rowsValue, sumValue } from '@/lib/daily-report/output';
-import { isSimplePeopleField, simplePeopleRange, simpleTokenBase, SIMPLE_FIELDS } from '@/lib/daily-report/simple-template';
-import type { OpenReportQuickFill } from './quick-fill';
+import { isSimplePeopleField, simpleTokenBase, SIMPLE_FIELDS } from '@/lib/daily-report/simple-template';
+import { useReportQuickFill, type OpenReportQuickFill } from './quick-fill';
 import { Choices, Heading, Hint, IconAction, MenuRow, Panel, Reorder, ReportDateInput, ReportInput, ReportTimeInput, Toggle, styles } from './ui';
 
-const peopleSteps = [-10, -5, -1, 1, 5, 10];
 const weatherIcons = new Map<string, ComponentProps<typeof Ionicons>['name']>([
   ['晴', 'sunny-outline'], ['多雲', 'partly-sunny-outline'], ['陰', 'cloudy-outline'],
   ['雨', 'rainy-outline'], ['雷陣雨', 'thunderstorm-outline'], ['自訂', 'create-outline'],
 ]);
 
-function PeopleCountInput({ label, value, change, settings, required, quickFill }: {
-  label: string; value: string; change: (value: string) => void; settings: OutputSettings; required: boolean;
+/** 人數：一列「名稱　−　數字　＋」，點數字可以直接打 */
+function PeopleCountInput({ label, value, change, required, quickFill }: {
+  label: string; value: string; change: (value: string) => void; required: boolean;
   quickFill?: () => void;
 }) {
   const count = Math.round(numberFromInput(value) ?? 0);
-  const { min, max } = simplePeopleRange(settings);
-  const sliderCount = Math.min(max, Math.max(min, count));
-  return <View style={styles.field}>
-    <ReportInput label={label} value={value} required={required} keyboardType="number-pad" inputMode="numeric" placeholder="輸入人數"
-      quickFill={quickFill}
+  const step = (amount: number) => change(String(Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, count + amount))));
+  return <View style={peopleStyles.row}>
+    <Text style={[styles.label, styles.grow]} numberOfLines={2}>{label}{required && <Text style={styles.required}> ＊</Text>}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={label + ' 減少 1'} disabled={count === 0}
+      accessibilityState={{ disabled: count === 0 }} onPress={() => step(-1)} hitSlop={2}
+      style={({ pressed }) => [peopleStyles.step, (count === 0 || pressed) && styles.dim]}>
+      <Text style={peopleStyles.stepText}>−</Text>
+    </Pressable>
+    <TextInput accessibilityLabel={label} value={value} keyboardType="number-pad" inputMode="numeric" placeholder="0"
+      placeholderTextColor={c.textDim} selectTextOnFocus maxLength={6} style={peopleStyles.count}
       onChangeText={input => {
         const normalized = input.normalize('NFKC').trim();
         if (normalized === '' || (/^\d+$/.test(normalized) && Number.isSafeInteger(Number(normalized)))) change(normalized);
       }} />
-    <View style={peopleStyles.steps}>
-      {peopleSteps.map(step => {
-        const disabled = step < 0 ? count === 0 : count >= Number.MAX_SAFE_INTEGER;
-        return <Pressable key={step} accessibilityRole="button" accessibilityLabel={label + (step < 0 ? ' 減少 ' : ' 增加 ') + Math.abs(step)}
-          disabled={disabled} accessibilityState={{ disabled }}
-          onPress={() => change(String(Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, count + step))))}
-          style={({ pressed }) => [peopleStyles.step, (disabled || pressed) && styles.dim]}>
-          <Text style={peopleStyles.stepText}>{step > 0 ? '+' : '−'}{Math.abs(step)}</Text>
-        </Pressable>;
-      })}
-    </View>
-    <View style={peopleStyles.sliderRow}>
-      <Hint>{min}</Hint>
-      <Slider accessibilityLabel={label + '滑桿'} style={peopleStyles.slider} minimumValue={min} maximumValue={max}
-        accessibilityValue={{ min, max, now: sliderCount }} value={sliderCount} step={1}
-        minimumTrackTintColor={c.accent} maximumTrackTintColor={c.controlBorder} thumbTintColor={c.accent}
-        onValueChange={number => change(String(Math.round(number)))} />
-      <Hint>{max}</Hint>
-    </View>
+    <Pressable accessibilityRole="button" accessibilityLabel={label + ' 增加 1'} onPress={() => step(1)} hitSlop={2}
+      style={({ pressed }) => [peopleStyles.step, pressed && styles.dim]}>
+      <Text style={peopleStyles.stepText}>＋</Text>
+    </Pressable>
+    {quickFill && <IconAction icon="flash" label={'快速填入' + label} onPress={quickFill} />}
   </View>;
 }
+
+/** 填日報時哪些格子有閃電快速輸入：要打名稱、內容的文字格 */
+const quickFillKind = (field: ReportField) => field.kind === 'text' || field.kind === 'multiline';
 
 export function ValueInput({ field, value, change, settings, label = field.label, quickFill }: {
   field: Exclude<InputField, { kind: 'sum' }>; value: EntryValue | undefined; change: (value: EntryValue) => void;
@@ -65,7 +58,7 @@ export function ValueInput({ field, value, change, settings, label = field.label
   if (isSimplePeopleField(field)) {
     return <PeopleCountInput label={label + (field.unit ? '（' + field.unit + '）' : '')} value={text}
       quickFill={quickFill && (() => quickFill({ label, value: text, number: 'numeric', apply: change }))}
-      required={field.required} settings={settings} change={change} />;
+      required={field.required} change={change} />;
   }
   if (field.kind === 'checkbox') return <Toggle label={label} value={value === true} change={change} />;
   if (field.kind === 'date') return <ReportDateInput label={label} required={field.required} value={text} onChange={change} />;
@@ -130,15 +123,18 @@ export function ValueInput({ field, value, change, settings, label = field.label
 }
 
 const peopleStyles = StyleSheet.create({
-  steps: { flexDirection: 'row', flexWrap: 'wrap', gap: c.spacing.xxs },
+  row: { flexDirection: 'row', alignItems: 'center', gap: c.spacing.xs, minHeight: 48 },
+  total: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.borderSoft, paddingRight: c.spacing.xs },
   step: {
-    minWidth: c.control.minimumHitSize, minHeight: c.control.minimumHitSize, paddingHorizontal: c.spacing.xxs,
-    alignItems: 'center', justifyContent: 'center', backgroundColor: c.inset,
-    borderRadius: c.radius.sm, borderWidth: StyleSheet.hairlineWidth, borderColor: c.borderMuted,
+    width: c.control.minimumHitSize, height: c.control.minimumHitSize, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: c.inset, borderRadius: c.radius.sm, borderWidth: StyleSheet.hairlineWidth, borderColor: c.borderMuted,
   },
-  stepText: { ...c.typography.footnote, color: c.accentSoft, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  sliderRow: { flexDirection: 'row', gap: c.spacing.xs, alignItems: 'center' },
-  slider: { minHeight: c.control.minimumHitSize, flex: 1 },
+  stepText: { ...c.typography.headline, color: c.accentSoft },
+  count: {
+    ...c.typography.headline, width: 58, height: c.control.minimumHitSize, textAlign: 'center', color: c.text,
+    backgroundColor: c.inset, borderRadius: c.radius.sm, borderWidth: StyleSheet.hairlineWidth, borderColor: c.controlBorder,
+    fontVariant: ['tabular-nums'],
+  },
 });
 
 function rowTitle(fields: ReportField[], row: ReportRow, index: number) {
@@ -147,8 +143,9 @@ function rowTitle(fields: ReportField[], row: ReportRow, index: number) {
   return (index + 1) + '. ' + (typeof name === 'string' ? name.trim().slice(0, 45) : '項目');
 }
 
-function RowFields({ fields, row, date, settings, change }: {
+function RowFields({ fields, row, date, settings, change, quickFill }: {
   fields: ReportField[]; row: ReportRow; date: string; settings: OutputSettings; change: (row: ReportRow) => void;
+  quickFill?: OpenReportQuickFill;
 }) {
   function set(id: string, value: EntryValue) { change({ ...row, values: { ...row.values, [id]: value } }); }
   return <View style={styles.field}>
@@ -157,19 +154,25 @@ function RowFields({ fields, row, date, settings, change }: {
       if (field.kind === 'date' && field.reportDate) return null;
       if (field.kind === 'group') return <View key={field.id} style={styles.field}>
         <Heading>{field.label}{field.required ? ' ＊' : ''}</Heading>
-        <RepeatedRows fields={field.fields} rows={rowsValue(value)} date={date} settings={settings} change={rows => set(field.id, rows)} />
+        <RepeatedRows fields={field.fields} rows={rowsValue(value)} date={date} settings={settings} quickFill={quickFill}
+          change={rows => set(field.id, rows)} />
       </View>;
       if (field.kind === 'sum') {
         const total = sumValue(field, fields, row);
-        return <Hint key={field.id}>{field.label}　{total === null ? '待計算' : total.toLocaleString('zh-TW') + field.unit}</Hint>;
+        return <View key={field.id} style={[peopleStyles.row, peopleStyles.total]}>
+          <Text style={[styles.label, styles.grow]}>{field.label}</Text>
+          <Text style={styles.heading}>{total === null ? '待計算' : total.toLocaleString('zh-TW') + ' ' + field.unit}</Text>
+        </View>;
       }
-      return <ValueInput key={field.id} field={field} value={value} change={value => set(field.id, value)} settings={settings} />;
+      return <ValueInput key={field.id} field={field} value={value} change={value => set(field.id, value)} settings={settings}
+        quickFill={quickFillKind(field) ? quickFill : undefined} />;
     })}
   </View>;
 }
 
-function RepeatedRows({ fields, rows, date, settings, change }: {
+function RepeatedRows({ fields, rows, date, settings, change, quickFill }: {
   fields: ReportField[]; rows: ReportRow[]; date: string; settings: OutputSettings; change: (rows: ReportRow[]) => void;
+  quickFill?: OpenReportQuickFill;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   return <View style={styles.field}>
@@ -179,7 +182,7 @@ function RepeatedRows({ fields, rows, date, settings, change }: {
         <MenuRow title={title} detail={open === row.id ? '填寫中' : undefined}
           press={() => setOpen(open === row.id ? null : row.id)} />
         {open === row.id && <View style={styles.field}>
-          <RowFields fields={fields} row={row} date={date} settings={settings}
+          <RowFields fields={fields} row={row} date={date} settings={settings} quickFill={quickFill}
             change={updated => change(rows.map(item => item.id === row.id ? updated : item))} />
           <View style={styles.actions}>
             <Reorder label={title} index={index} length={rows.length} move={step => change(moveReportItem(rows, index, step))} />
@@ -197,7 +200,9 @@ function RepeatedRows({ fields, rows, date, settings, change }: {
   </View>;
 }
 
-export function CrewEditor({ lines, change, totals }: { lines: CrewLine[]; change: (lines: CrewLine[]) => void; totals: boolean }) {
+export function CrewEditor({ lines, change, totals, quickFill }: {
+  lines: CrewLine[]; change: (lines: CrewLine[]) => void; totals: boolean; quickFill?: OpenReportQuickFill;
+}) {
   const [open, setOpen] = useState<string | null>(null);
   return <View style={styles.field}>
     {lines.map((line, index) => {
@@ -208,7 +213,8 @@ export function CrewEditor({ lines, change, totals }: { lines: CrewLine[]; chang
         <MenuRow title={title} detail={count === null ? '未填數量' : String(count) + line.unit} press={() => setOpen(open === line.id ? null : line.id)} />
         {open === line.id && <View style={styles.field}>
           <View style={styles.rowEnd}>
-            <View style={styles.grow}><ReportInput label="工種名稱" value={line.label} onChangeText={label => patch({ label })} /></View>
+            <View style={styles.grow}><ReportInput label="工種名稱" value={line.label} onChangeText={label => patch({ label })}
+              quickFill={quickFill && (() => quickFill({ label: '工種名稱', value: line.label, apply: label => patch({ label }) }))} /></View>
             <View style={{ width: 96 }}><ReportInput label="單位" placeholder="人／工／台" value={line.unit} onChangeText={unit => patch({ unit })} /></View>
           </View>
           {line.children.length ? <Hint>子分類合計 {count === null ? '待計算' : count + line.unit}</Hint>
@@ -223,7 +229,8 @@ export function CrewEditor({ lines, change, totals }: { lines: CrewLine[]; chang
           </View>)}
           <AppButton title="＋ 新增子分類" variant="secondary" size="compact"
             onPress={() => patch({ children: [...line.children, { id: newReportId(), label: '', count: '' }] })} />
-          <ReportInput label="備註或人員姓名" value={line.note} onChangeText={note => patch({ note })} placeholder="例如 玄修/靜傑" />
+          <ReportInput label="備註或人員姓名" value={line.note} onChangeText={note => patch({ note })} placeholder="例如 玄修/靜傑"
+            quickFill={quickFill && (() => quickFill({ label: '備註或人員姓名', value: line.note, apply: note => patch({ note }) }))} />
           <View style={styles.actions}>
             <Reorder label={title} index={index} length={lines.length} move={step => change(moveReportItem(lines, index, step))} />
             <AppButton title="移除工種" variant="destructive" size="compact"
@@ -241,34 +248,41 @@ export function CrewEditor({ lines, change, totals }: { lines: CrewLine[]; chang
   </View>;
 }
 
-function FillSection({ section, entry, date, settings, change }: {
+function FillSection({ section, entry, date, settings, change, quickFill }: {
   section: ReportSection; entry: ReportEntry; date: string; settings: OutputSettings; change: (entry: ReportEntry) => void;
+  quickFill: OpenReportQuickFill;
 }) {
   return <Panel>
-    <Heading>{section.title}</Heading>
+    {!!section.title.trim() && <Heading>{section.title}</Heading>}
     {section.mode === 'repeat' ? <RepeatedRows fields={section.fields} rows={entry.rows} date={date} settings={settings}
-      change={rows => change({ ...entry, rows })} />
+      quickFill={quickFill} change={rows => change({ ...entry, rows })} />
       : entry.rows[0] && <RowFields fields={section.fields} row={entry.rows[0]} date={date} settings={settings}
-        change={row => change({ ...entry, rows: [row] })} />}
-    {section.crew && <CrewEditor lines={entry.crew} totals={section.crew.showTotals} change={crew => change({ ...entry, crew })} />}
+        quickFill={quickFill} change={row => change({ ...entry, rows: [row] })} />}
+    {section.crew && <CrewEditor lines={entry.crew} totals={section.crew.showTotals} quickFill={quickFill}
+      change={crew => change({ ...entry, crew })} />}
   </Panel>;
 }
 
 export function DynamicReportForm({ report, change }: { report: DailyReport; change: (next: DailyReport) => void }) {
+  const quickFill = useReportQuickFill();
+  const today = getLocalDateString(new Date());
   return <>
-    <ReportDateInput label="填報日期" required value={report.date} onChange={date => change({ ...report, date })} />
-    <AppButton title="使用今日日期" size="compact" variant="plain"
-      onPress={() => change({ ...report, date: getLocalDateString(new Date()) })} />
-    {simpleReportShowsTime(report.template) && <>
-      <ReportTimeInput label="填報時間" value={report.time ?? ''} onChange={time => change({ ...report, time })} />
-      <AppButton title="使用現在時間" size="compact" variant="plain"
-        onPress={() => change({ ...report, time: localReportTime() })} />
-    </>}
+    <Panel>
+      <ReportDateInput label="填報日期" required value={report.date} onChange={date => change({ ...report, date })}
+        extra={report.date !== today && <AppButton title="今天" size="compact" variant="secondary"
+          accessibilityLabel="改成今天的日期" onPress={() => change({ ...report, date: today })} />} />
+      {simpleReportShowsTime(report.template) &&
+        <ReportTimeInput label="填報時間" value={report.time ?? ''} onChange={time => change({ ...report, time })}
+          extra={<AppButton title="現在" size="compact" variant="secondary" accessibilityLabel="改成現在的時間"
+            onPress={() => change({ ...report, time: localReportTime() })} />} />}
+    </Panel>
     {report.template.sections.filter(section => section.visible && !section.layout
       && (!report.template.simple || section.fields.length > 0)).map(section => {
       const entry = report.entries[section.id];
       return entry && <FillSection key={section.id} section={section} entry={entry} date={report.date} settings={report.template.output}
+        quickFill={quickFill.open}
         change={value => change({ ...report, entries: { ...report.entries, [section.id]: value } })} />;
     })}
+    {quickFill.sheet}
   </>;
 }
