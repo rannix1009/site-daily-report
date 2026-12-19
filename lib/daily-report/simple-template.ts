@@ -176,9 +176,10 @@ export function simplePeopleRange(settings: OutputSettings): SimplePeopleRange {
   return settings.simplePeopleRange ?? defaultPeopleRange;
 }
 
+// 單位是「人」或「工」（人工）的數字，填寫時都用人數加減按鈕
 export function isSimplePeopleField(field: ReportField) {
   return field.kind === 'number' && !!field.simpleToken
-    && (field.unit === '人' || ['人數', '施工人員'].includes(simpleTokenBase(field.simpleToken)));
+    && (field.unit === '人' || field.unit === '工' || ['人數', '施工人員'].includes(simpleTokenBase(field.simpleToken)));
 }
 
 export function uniqueSimpleToken(label: string, existing: Iterable<string>) {

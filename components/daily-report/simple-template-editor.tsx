@@ -6,8 +6,8 @@ import { AppTheme as c, colorWithAlpha } from '@/constants/app-theme';
 import { useLocalToday } from '@/hooks/use-local-today';
 import { findPatternInsertion, type LayoutPoint, type LayoutRect, type PatternDropPart, type PatternDropRow,
   type PatternInsertion } from '@/lib/daily-report/layout';
-import { dateParts, localReportTime, newReportId, NUMBERING, OTHER_OPTION_PREFIX, SIMPLE_HEADING_FORMATS, SIMPLE_WEEKDAY_FORMATS, type InputField, type OutputSettings,
-  type ReportSection, type ReportTemplate, type SimpleBlock, type SimpleHeadingFormat, type SimpleWeekdayFormat } from '@/lib/daily-report/model';
+import { isNumericSource, localReportTime, newReportId, NUMBERING, OTHER_OPTION_PREFIX, SIMPLE_HEADING_FORMATS, SIMPLE_WEEKDAY_FORMATS, type InputField, type OutputSettings,
+  type ReportField, type ReportSection, type ReportTemplate, type SimpleBlock, type SimpleHeadingFormat, type SimpleWeekdayFormat } from '@/lib/daily-report/model';
 import { formatReportNumber, formatReportPercent, formatSimpleDate, formatSimpleHeading, formatSimpleWeekday } from '@/lib/daily-report/output';
 import {
   createSimpleField, createSimpleList, createToolboxExample, insertSimpleCard, insertSimpleModule, isSimplePeopleField,
@@ -23,7 +23,7 @@ import { PreviewText, SimpleTemplateOutputPreview } from './preview';
 import { useReportQuickFill } from './quick-fill';
 import { patternCardLabel, SimplePatternDocument, SimplePatternPreview,
   type PatternCard, type RegisterPatternDropPart } from './simple-pattern-document';
-import { Choices, Heading, Hint, Panel, ReportDateInput, ReportInput, ReportTimeInput, Toggle, styles, type Confirm } from './ui';
+import { Choices, Heading, Hint, Panel, ReportInput, ReportTimeInput, Toggle, styles, type Confirm } from './ui';
 
 type ChipAppearance = { color: string; icon: ComponentProps<typeof Ionicons>['name'] };
 // block：插入時自成一段（前後自動換行），例如「備註事項」
@@ -340,6 +340,11 @@ function patternCards(text: string, chips: Chip[], section: ReportSection | unde
     const base = simpleTokenBase(token);
     const field = section?.fields.find(item => item.simpleToken === token);
     const list = lists.find(item => item.simpleList?.token === token);
+    // 自動加總的「合計」卡片
+    if (field?.kind === 'sum') return {
+      label: field.label || base, color: '#9ED0B5', icon: 'calculator-outline', group: 'sum', isList: false,
+      edit: section && editField ? () => editField(section.id, field.id) : undefined,
+    };
     const fallback = field?.kind === 'number' ? (isSimplePeopleField(field) ? 'people' : 'number')
       : field?.kind === 'choice' ? 'weather' : field?.kind === 'ratio' ? 'quantity' : 'text';
     const preset = chips.find(item => item.label === base || item.value === base);
@@ -389,7 +394,7 @@ function addChipCard(template: ReportTemplate, chip: Chip): { template: ReportTe
 function automaticCardSettings(template: ReportTemplate, today: string,
   editAutomatic?: (card: SimpleSettingCard, ordinal?: number) => void): ReadonlyMap<string, CardSetting> | undefined {
   if (!editAutomatic) return undefined;
-  const date = template.output.simpleDefaultDate ?? today;
+  const date = today;
   const examples = {
     日期: formatSimpleDate(date, template.output, template.output.simpleDefaultTime ?? localReportTime()),
     星期: formatSimpleWeekday(date, template.output) || '不顯示',
@@ -417,8 +422,7 @@ export const SIMPLE_SETTING_TITLES = { 日期: '日期設定', 星期: '星期�
 export function SimpleAutomaticCardPreview({ card, settings, ordinal }: {
   card: SimpleSettingCard; settings: OutputSettings; ordinal?: number;
 }) {
-  const today = useLocalToday();
-  const date = settings.simpleDefaultDate ?? today;
+  const date = useLocalToday();
   const text = {
     日期: formatSimpleDate(date, settings, settings.simpleDefaultTime ?? localReportTime()),
     星期: formatSimpleWeekday(date, settings),
@@ -589,18 +593,35 @@ export function SimpleListEditor({ section, change, editField, editAutomatic, hi
   </>;
 }
 
-export function SimpleFieldSettings({ field, settings, change }: {
-  field: InputField; settings: OutputSettings; change: (value: InputField) => void;
+export function SimpleFieldSettings({ field, settings, change, fields = [] }: {
+  field: InputField; settings: OutputSettings; change: (value: InputField) => void; fields?: readonly ReportField[];
 }) {
   const hasOptions = field.kind === 'choice' || field.kind === 'multiple';
   const [choices, setChoices] = useState(() => hasOptions ? field.options.map(option => option.label).join('\n') : '');
   const quickFill = useReportQuickFill();
-  if (field.kind === 'sum') return null;
+  const changeName = (label: string) => change({ ...field, label });
+  const changeUnit = (unit: string) => change({ ...field, unit });
+  if (field.kind === 'sum') {
+    const sources = fields.filter(item => item.id !== field.id && isNumericSource(item));
+    return <>
+      <ReportInput label="填寫時的名稱" required value={field.label} onChangeText={changeName}
+        quickFill={() => quickFill.open({ label: '填寫時的名稱', value: field.label, apply: changeName })} />
+      <ReportInput label="單位" value={field.unit} placeholder="例如 人" onChangeText={changeUnit}
+        quickFill={() => quickFill.open({ label: '單位', value: field.unit, suggestions: ['人', '工', '組'], apply: changeUnit })} />
+      <Panel>
+        <Heading>自動加總</Heading>
+        <Hint>填日報時不用自己算，會把下面選到的數字加起來。單位是「工」的也會算進人數。</Hint>
+        {sources.length ? <Choices label="要加總的卡片" multi items={sources.map(item => ({ id: item.id, label: item.label }))}
+          active={field.sourceIds} select={id => change({
+            ...field, sourceIds: field.sourceIds.includes(id) ? field.sourceIds.filter(item => item !== id) : [...field.sourceIds, id],
+          })} /> : <Hint>日報文字裡還沒有數字卡片。</Hint>}
+      </Panel>
+      {quickFill.sheet}
+    </>;
+  }
   const people = isSimplePeopleField(field);
   const names = !!field.simpleToken && simpleTokenBase(field.simpleToken) === SIMPLE_FIELDS.name.label;
   const choicesLabel = names ? '常用人名（每行一個）' : '選項（每行一項）';
-  const changeName = (label: string) => change({ ...field, label });
-  const changeUnit = (unit: string) => change({ ...field, unit });
   function changeChoices(text: string) {
     if (field.kind !== 'choice' && field.kind !== 'multiple') return;
     setChoices(text);
@@ -640,19 +661,10 @@ const HEADING_OPTIONS = (Object.keys(SIMPLE_HEADING_FORMATS) as SimpleHeadingFor
 type AutomaticSettingsProps = { value: OutputSettings; change: (settings: OutputSettings) => void; showExample?: boolean };
 
 export function SimpleDateTimeSettings({ value, change }: AutomaticSettingsProps) {
-  const today = useLocalToday();
-  const fixedDate = value.simpleDefaultDate !== undefined;
   const fixedTime = value.simpleDefaultTime !== undefined;
   return <Panel>
     <Heading>填報日期與時間</Heading>
-    <Choices label="預設日期" items={[{ id: 'today', label: '帶入當天' }, { id: 'fixed', label: '指定日期' }]}
-      active={[fixedDate ? 'fixed' : 'today']}
-      select={source => change({ ...value, simpleDefaultDate: source === 'fixed' ? value.simpleDefaultDate ?? today : undefined })} />
-    {fixedDate && <>
-      <ReportDateInput label="指定日期" required value={value.simpleDefaultDate ?? ''}
-        onChange={simpleDefaultDate => change({ ...value, simpleDefaultDate })} />
-      {!dateParts(value.simpleDefaultDate) && <Hint>請輸入西元 YYYY-MM-DD，或用日曆選擇。</Hint>}
-    </>}
+    <Hint>填寫日報時，日期一律帶入當天。要補報其他天，可以在填報畫面改日期。</Hint>
     <Toggle label="日期附上時間" value={!!value.simpleShowTime} change={simpleShowTime => change({ ...value, simpleShowTime })} />
     {value.simpleShowTime && <>
       <Choices label="預設時間" items={[{ id: 'now', label: '帶入填報當下時間' }, { id: 'fixed', label: '指定時間' }]}
@@ -661,7 +673,7 @@ export function SimpleDateTimeSettings({ value, change }: AutomaticSettingsProps
       {fixedTime && <ReportTimeInput label="指定時間" value={value.simpleDefaultTime ?? ''}
         onChange={simpleDefaultTime => change({ ...value, simpleDefaultTime })} />}
     </>}
-    <Hint>日期和星期會一起更新。建立日報後，也可以在填報畫面更改日期和時間。</Hint>
+    <Hint>日期和星期會一起更新。</Hint>
   </Panel>;
 }
 
@@ -693,7 +705,7 @@ export function SimpleDateSettings({ value, change, showExample = true }: Automa
   const showYear = value.simpleShowYear !== false;
   return <Panel>
     <Heading>日期顯示</Heading>
-    {showExample && <Hint>{formatSimpleDate(value.simpleDefaultDate ?? today, value, value.simpleDefaultTime ?? localReportTime())}</Hint>}
+    {showExample && <Hint>{formatSimpleDate(today, value, value.simpleDefaultTime ?? localReportTime())}</Hint>}
     <Toggle label="顯示年份" value={showYear} change={simpleShowYear => change({ ...value, simpleShowYear })} />
     {showYear && <Choices label="紀年方式" items={[{ id: 'roc', label: '民國' }, { id: 'western', label: '西元' }]}
       active={[value.calendar]} select={calendar => change({ ...value, calendar })} />}
@@ -711,7 +723,7 @@ export function SimpleWeekdaySettings({ value, change, showExample = true }: Aut
   const today = useLocalToday();
   return <Panel>
     <Heading>星期顯示</Heading>
-    {showExample && <Hint>{formatSimpleWeekday(value.simpleDefaultDate ?? today, value) || '不顯示'}</Hint>}
+    {showExample && <Hint>{formatSimpleWeekday(today, value) || '不顯示'}</Hint>}
     <Toggle label="顯示星期" value={value.weekday} change={weekday => change({ ...value, weekday })} />
     {value.weekday && <Choices label="星期格式" items={WEEKDAY_OPTIONS}
       active={[value.simpleWeekdayFormat ?? 'full']} select={simpleWeekdayFormat => change({ ...value, simpleWeekdayFormat })} />}

@@ -24,8 +24,8 @@ const model = load('model');
 const output = load('output');
 const { formatOutputExample } = load('format-example');
 const { findLayoutInsertSlot, findPatternInsertion } = load('layout');
-const { BUILTIN_TEMPLATES, createPresetSection, SECTION_PRESETS } = load('templates');
-const { createDailyReportStorage, REPORT_PREFIX, TEMPLATES_KEY, SIMPLE_MODULES_KEY } = load('storage');
+const { BUILTIN_TEMPLATES, LEGACY_TEMPLATES, createPresetSection, SECTION_PRESETS } = load('templates');
+const { createDailyReportStorage, REPORT_PREFIX, TEMPLATES_KEY, SIMPLE_MODULES_KEY, SIMPLE_ONLY_KEY } = load('storage');
 const { buildSimpleImport, reviewSimpleImport } = load('simple-import');
 const { openTemplateWork, recordTemplateEdit, stepTemplateHistory } = load('template-history');
 const { getLocalDateString } = load('../dateUtils');
@@ -39,7 +39,7 @@ const DATE = '2026-12-02';
 const { createField, createReport, createRow, createTemplate, duplicateTemplate, duplicateSection, createCrewLine } = model;
 const { generateDailyReport: render, validateDailyReport: problems, templateIssue } = output;
 
-test('簡易模板預設帶入當天，也可指定日期和時間，日期與星期在補報時同步更新', async () => {
+test('填寫日報的日期一律帶入當天（舊的指定日期設定不再使用），可指定時間，日期與星期在補報時同步更新', async () => {
   const template = createSimpleTemplate();
   template.simple.text = '日期：〔日期〕 〔星期〕';
   const today = createReport(template);
@@ -50,7 +50,9 @@ test('簡易模板預設帶入當天，也可指定日期和時間，日期與�
   const disk = localStorage();
   const store = createDailyReportStorage(disk);
   const saved = await store.saveTemplate(template);
-  const report = createReport(saved);
+  assert.equal(saved.output.simpleDefaultDate, undefined, '儲存時拿掉舊的指定日期');
+  assert.equal(createReport(template).date, getLocalDateString(new Date()), '舊模板就算有指定日期，也帶入當天');
+  const report = createReport(saved, '2026-12-11');
   assert.equal(render(report), '日期：115/12/11 08:30 （五）');
   assert.equal(render(createReport(saved, DATE)), '日期：115/12/02 08:30 （三）');
   const changed = { ...report, date: '2026-12-12', time: '14:20' };
@@ -59,9 +61,9 @@ test('簡易模板預設帶入當天，也可指定日期和時間，日期與�
   assert.equal(render(reloaded.draft.report), '日期：115/12/12 14:20 （六）');
   assert.equal((await store.publish(changed, 0)).snapshot.text, '日期：115/12/12 14:20 （六）');
   assert.equal(problems({ ...report, time: '25:00' }).length, 1);
-  assert.match(templateIssue({ ...saved, output: { ...saved.output, simpleDefaultDate: '2026-02-30' } }), /預設日期/u);
+  assert.equal(templateIssue({ ...saved, output: { ...saved.output, simpleDefaultDate: '2026-02-30' } }), null);
   assert.match(templateIssue({ ...saved, output: { ...saved.output, simpleDefaultTime: '24:00' } }), /預設時間/u);
-  const noClock = createReport({ ...saved, output: { ...saved.output, simpleShowTime: false } });
+  const noClock = createReport({ ...saved, output: { ...saved.output, simpleShowTime: false } }, '2026-12-11');
   assert.equal(render(noClock), '日期：115/12/11 （五）');
   assert.equal(problems(noClock).length, 0);
   const currentClock = createReport({ ...saved, output: { ...saved.output, simpleDefaultTime: undefined } });
@@ -186,7 +188,7 @@ function pushRow(report, id, values) {
   report.entries[id].rows.push({ ...createRow(section.fields, report.date), values });
 }
 function subcontractor() {
-  const report = createReport(BUILTIN_TEMPLATES[0], DATE);
+  const report = createReport(LEGACY_TEMPLATES[0], DATE);
   setFixed(report, 'a.head', { 'a.head.project': '台北雙星', 'a.head.weather': ['weather-0'] });
   const [manager, onSite] = report.entries['a.crew'].crew;
   Object.assign(manager, { count: '2', note: '玄修/靜傑' });
@@ -216,7 +218,7 @@ test('案例 A 可完整生成分包商施工日報的 LINE 文字', () => {
 });
 
 test('案例 B 使用相同引擎，工項只列施工人數', () => {
-  const report = createReport(BUILTIN_TEMPLATES[1], DATE);
+  const report = createReport(LEGACY_TEMPLATES[1], DATE);
   setFixed(report, 'b.head', { 'b.head.weather': ['weather-0'] });
   report.entries['b.crew'].crew[0].count = '2';
   report.entries['b.crew'].crew[1].count = '15';
@@ -234,7 +236,7 @@ test('案例 B 使用相同引擎，工項只列施工人數', () => {
 });
 
 test('案例 C 支援案籍、工種、工種子分類、零值、機具、時程與多筆施工', () => {
-  const report = createReport(BUILTIN_TEMPLATES[2], DATE);
+  const report = createReport(LEGACY_TEMPLATES[2], DATE);
   setFixed(report, 'c.info', {
     'c.info.name': '綜合營造工程', 'c.info.parcel': 'A-120',
     'c.info.permit': '2024-04-08', 'c.info.completion': '2027-01-01', 'c.info.occupancy': '2027-09-30',
@@ -881,6 +883,104 @@ test('模組卡片：輸出時換成裡面的內容；裡面可以再加卡片�
   const copy = duplicateTemplate(template);
   copy.simple.blocks[0].text = '改掉';
   assert.notEqual(template.simple.blocks[0].text, '改掉');
+});
+
+function fillExample(template, date, header, lists) {
+  const report = createReport(template, date);
+  const [base, ...sections] = template.sections;
+  const byToken = token => base.fields.find(field => field.simpleToken === token);
+  const values = Object.fromEntries(Object.entries(header).map(([token, value]) => {
+    const field = byToken(token);
+    assert.ok(field, token);
+    return [field.id, field.kind === 'choice' ? [field.options.find(option => option.label === value).id] : value];
+  }));
+  setFixed(report, base.id, values);
+  sections.forEach((section, index) => {
+    for (const row of lists[index] ?? []) pushRow(report, section.id, Object.fromEntries(section.fields.map((field, column) =>
+      [field.id, row[column]])));
+  });
+  return report;
+}
+
+test('內建的三份簡易模板範本，填好後輸出的文字和原本的日報一模一樣', () => {
+  assert.equal(BUILTIN_TEMPLATES.map(template => template.name).join('、'), '工具箱會議日報、台北雙星工作分配、漾漾TAIPEI施工日報');
+  for (const template of BUILTIN_TEMPLATES) {
+    assert.ok(template.simple, template.name + ' 是簡易模板');
+    assert.equal(templateIssue(template), null, template.name);
+  }
+  const [toolbox, assignment, site] = BUILTIN_TEMPLATES;
+
+  const first = fillExample(toolbox, '2026-12-19', { 天氣: '晴', C棟管理人員: '1', C1棟帷幕實際出工數: '11' }, [
+    [['C1-31F北向回補區單元吊裝', '9'], ['C1-44F預埋件安裝', '2']],
+    [['31F單元吊裝', { done: '87', total: '144' }], ['30F單元吊裝', { done: '144', total: '144' }]],
+    [['C1-43F預埋件一級查驗']],
+  ]);
+  assert.equal(problems(first).length, 0);
+  assert.equal(render(first), [
+    'C1棟帷幕工程_工具箱會議', '日期：115/12/19(六) 天氣：晴', '（一）出工人數', 'C棟管理人員：1人', 'C1棟帷幕實際出工數：11人', '',
+    '（二）工項：', '1. C1-31F北向回補區單元吊裝', '施工人員：9人', '2. C1-44F預埋件安裝', '施工人員：2人', '',
+    '（三）目前已完成工作', '1. 31F單元吊裝 87/144（60%）', '2. 30F單元吊裝 144/144（100%）', '',
+    '（四）待辦事項：', '1. C1-43F預埋件一級查驗',
+  ].join('\n'));
+
+  const second = fillExample(assignment, '2026-12-19', { 天氣: '晴', C棟管理人員: '1', CW總出工數: '11' }, [
+    [['C1-31F單元吊裝', '70', '12/19'], ['C1-22F梁下件滿焊', '65', '12/25'], ['C1-44F預埋件安裝', '50', '12/21']],
+    [['C1-31F單元吊裝', { done: '87', total: '144' }], ['C1-30F單元吊裝', { done: '144', total: '144' }]],
+    [['C1-31F回補區一級查驗'], ['C1-43F預埋件一級查驗']],
+  ]);
+  assert.equal(problems(second).length, 0);
+  assert.equal(render(second), [
+    '115/12/19（六）晴 台北雙星', '',
+    '(一)人數統計：', 'C棟管理人員：1人（玄修）', 'CW總出工數：11人+溫經理+麒翔', '',
+    '(二)今日工作分配：', '1. C1-31F單元吊裝', '目前完成：70%', '預計完成日期：12/19',
+    '2. C1-22F梁下件滿焊', '目前完成：65%', '預計完成日期：12/25', '3. C1-44F預埋件安裝', '目前完成：50%', '預計完成日期：12/21', '',
+    '(三)前日已完成工作：', '1. C1-31F單元吊裝 87/144（60%）', '2. C1-30F單元吊裝 144/144（100%）', '備註：', '',
+    'C棟待辦事項：', '1. C1-31F回補區一級查驗', '2. C1-43F預埋件一級查驗',
+  ].join('\n'));
+
+  const counts = { 點工: '9', 水電: '11', 鋼筋: '10', 打石工: '3', 泥作: '8', 施工電梯: '1', 防水: '2', 石材: '8', 砌磚: '4', 油漆: '1', 導水板: '3', 垃圾管道機具打石: '1' };
+  const work = [
+    ['打石', '1F及1MF外牆土屎打石、10F室內隔間牆電管打石。'], ['水電', '10F水電吊管及壓接管加工、14FL消防放樣、5F梯廳管道電立管施作。'],
+    ['泥作', '7F室內粉刷、B5F複壁牆及導水板粉刷。'], ['石材', '1F-3F外牆石材安裝鎖固、骨料焊燒。'], ['油漆', '3F室內平頂批土。'],
+    ['模板', '無。'], ['砌磚', '9F室內隔間牆砌磚。'], ['導水板', 'B4-B5連續壁補導水板。'], ['防水', 'BF邊溝二次防水。'],
+    ['鋼筋', '14FL梁筋吊料及綁紮。'], ['其他', '垃圾管道間小乖乖打石。'],
+  ];
+  const third = fillExample(site, '2024-05-11', {
+    天氣: '晴', ...counts, 水電明細: '水*4、電*4、消防*3', 打石工明細: '模板*0、公司*3', 泥作明細: '室內*5+3、外牆*0、貼條*0',
+  }, [work]);
+  assert.equal(problems(third).length, 0);
+  const trades = ['壓送', '點工', '放樣', '水電', '鋼筋', '模板', '施工架', '續接器', '打石工', '泥作', '抓漏', '施工電梯', '吊料', '防水', '崁縫',
+    '木門', '石材', '砌磚', '防火門', '鋁窗', '油漆', '導水板', '植筋', '木工', '垃圾管道機具打石'];
+  const notes = { 水電: '水*4、電*4、消防*3', 打石工: '模板*0、公司*3', 泥作: '室內*5+3、外牆*0、貼條*0' };
+  assert.equal(render(third), [
+    '案名：漾漾TAIPEI', '日期：113/05/11（六）', '三重區三重段373地號 天氣：晴', '建照取得日期：111年2月15日', '法定完工日期：117年11月8日',
+    '預計取得使照日期：114年12月1日', '今日進度：', '本日出工人數',
+    ...trades.map(name => name + '：' + (counts[name] ?? '0') + (['吊料', '防水', '崁縫'].includes(name) ? '工' : '人')
+      + (notes[name] ? '（' + notes[name] + '）' : '')),
+    '合計：61人', '', '機具：無', '13FL施工時程：4/14-4/30', '————————————',
+    ...work.map(([trade, content], index) => (index + 1) + '. ' + trade + '：' + content),
+  ].join('\n'), '合計自動加總，「工」也算進人數');
+  const lift = site.sections[0].fields.find(field => field.simpleToken === '防水');
+  assert.equal(isSimplePeopleField(lift), true, '單位是「工」也用人數按鈕');
+});
+
+test('更新後「我的模板」只留簡易模板，並放入三份範本；只做一次，刪掉的範本不會再出現', async () => {
+  const disk = localStorage();
+  const mine = { ...createSimpleTemplate(), id: 'mine', name: '我的簡易模板', simple: { text: '日期：〔日期〕' } };
+  const oldBlock = { ...createTemplate('日進學'), id: 'old-block' };
+  await disk.setItem(TEMPLATES_KEY, JSON.stringify({ schema: 1, data: [...LEGACY_TEMPLATES, oldBlock, mine] }));
+  const store = createDailyReportStorage(disk);
+  const templates = await store.loadTemplates();
+  assert.equal(templates.map(item => item.name).join('、'), '我的簡易模板、工具箱會議日報、台北雙星工作分配、漾漾TAIPEI施工日報');
+  assert.ok(await disk.getItem(SIMPLE_ONLY_KEY));
+  await store.deleteTemplate(BUILTIN_TEMPLATES[2].id);
+  const again = await createDailyReportStorage(disk).loadTemplates();
+  assert.equal(again.length, 3);
+  assert.ok(!again.some(item => item.id === BUILTIN_TEMPLATES[2].id), '刪掉的範本不會再加回來');
+
+  const fresh = await createDailyReportStorage(localStorage()).loadTemplates();
+  assert.equal(fresh.map(item => item.id).join(), BUILTIN_TEMPLATES.map(item => item.id).join());
+  assert.ok(fresh.every(item => item.simple));
 });
 
 test('空白卡片模組無法存入，模組資料毀損時原有模板仍可讀取', async () => {

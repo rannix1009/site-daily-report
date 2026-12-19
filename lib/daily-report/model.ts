@@ -25,6 +25,7 @@ export type OutputSettings = {
   dateFormat: DateFormat;
   weekday: boolean;
   simpleShowYear?: boolean;
+  /** 舊版「指定日期」設定，已不使用：填寫日報一律帶入當天 */
   simpleDefaultDate?: string;
   simpleShowTime?: boolean;
   simpleDefaultTime?: string;
@@ -236,8 +237,8 @@ export function simpleReportShowsTime(template: ReportTemplate) {
 
 export function createReport(template: ReportTemplate, date?: string): DailyReport {
   const now = new Date();
-  const configuredDate = template.simple ? template.output.simpleDefaultDate : undefined;
-  const reportDate = date ?? configuredDate ?? getLocalDateString(now);
+  // 填寫施工日報時，日期一律預設當天（要補報可以在填報畫面改日期）
+  const reportDate = date ?? getLocalDateString(now);
   return {
     id: newReportId(),
     date: reportDate,

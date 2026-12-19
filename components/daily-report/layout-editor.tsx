@@ -5,7 +5,7 @@ import { AppTheme as c, colorWithAlpha } from '@/constants/app-theme';
 import { findLayoutInsertSlot, type LayoutInsertSlot, type LayoutPoint, type LayoutRect } from '@/lib/daily-report/layout';
 import { createSection, type ReportSection, type ReportTemplate } from '@/lib/daily-report/model';
 import { generateDailyReportBlocks } from '@/lib/daily-report/output';
-import { BUILTIN_TEMPLATES, createPresetSection, SECTION_PRESETS } from '@/lib/daily-report/templates';
+import { createPresetSection, LEGACY_TEMPLATES, SECTION_PRESETS } from '@/lib/daily-report/templates';
 import { measureDragView, ReportDragTarget, type ReportDrag } from './drag-target';
 import { previewFromTemplate } from './preview';
 import { SortableList } from './sortable-list';
@@ -25,7 +25,7 @@ const COLORS: Record<PaletteItem, string> = {
 
 const PALETTE = Object.entries(PALETTE_LABELS).map(([id, label]) => ({ id: id as PaletteItem, label }));
 const PRESETS = PALETTE.filter(item => item.id !== 'fixedText' && item.id !== 'lineBreak');
-const BUILTIN_PRESETS = new Map(BUILTIN_TEMPLATES.flatMap(template =>
+const BUILTIN_PRESETS = new Map(LEGACY_TEMPLATES.flatMap(template =>
   template.sections.map(section => [section.id, section.preset] as const)));
 
 function sectionColor(section: ReportSection) {

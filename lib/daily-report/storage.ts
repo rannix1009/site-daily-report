@@ -10,6 +10,8 @@ import { BUILTIN_TEMPLATES } from './templates';
 export const TEMPLATES_KEY = '@site_daily_report/templates/v1';
 export const SIMPLE_MODULES_KEY = '@site_daily_report/simple-modules/v1';
 export const REPORT_PREFIX = '@site_daily_report/report/v1/';
+/** 改成只用簡易模板：舊的區塊模板移除、加入三份簡易模板範本（只做一次） */
+export const SIMPLE_ONLY_KEY = '@site_daily_report/templates-simple-only/v1';
 
 type Storage = {
   getItem(key: string): Promise<string | null>;
@@ -129,10 +131,30 @@ export function createDailyReportStorage(storage: Storage, clock = Date.now) {
     const value: Envelope<T> = { schema: 1, data };
     return storage.setItem(key, JSON.stringify(value));
   }
+  const isTemplates = (data: unknown): data is ReportTemplate[] => Array.isArray(data) && data.every(templateRecord);
+  // 只用簡易模板：舊的區塊模板（例如以前的內建模板）從「我的模板」移除，並放入三份簡易模板範本。
+  // 以前存的日報和草稿各自帶著當時的模板，不受影響。只做一次，之後刪掉範本也不會再出現。
+  let migration: Promise<void> | undefined;
+  function migrateToSimpleOnly() {
+    migration ??= (async () => {
+      if (await storage.getItem(SIMPLE_ONLY_KEY) !== null) return;
+      const raw = await storage.getItem(TEMPLATES_KEY);
+      const current = raw === null ? [] : readEnvelope(raw, isTemplates);
+      const kept = current.filter(item => item.simple);
+      const examples = BUILTIN_TEMPLATES.filter(example => !kept.some(item => item.id === example.id));
+      if (raw === null || kept.length !== current.length || examples.length) await put(TEMPLATES_KEY, [...kept, ...cloneData(examples)]);
+      await put(SIMPLE_ONLY_KEY, true);
+    })().catch(error => {
+      migration = undefined;
+      throw error;
+    });
+    return migration;
+  }
   async function readTemplates() {
+    await migrateToSimpleOnly();
     const raw = await storage.getItem(TEMPLATES_KEY);
     if (raw === null) return cloneData(BUILTIN_TEMPLATES);
-    return readEnvelope(raw, (data): data is ReportTemplate[] => Array.isArray(data) && data.every(templateRecord));
+    return readEnvelope(raw, isTemplates);
   }
   async function readSimpleModules() {
     const raw = await storage.getItem(SIMPLE_MODULES_KEY);
@@ -204,7 +226,8 @@ export function createDailyReportStorage(storage: Storage, clock = Date.now) {
         const templates = await readTemplates();
         const index = templates.findIndex(item => item.id === current.id);
         if ((templates[index]?.version ?? 0) !== current.version) throw new Error('模板已變更，請重新開啟。');
-        const saved = { ...current, sections: placedSimpleSections(current), name: current.name.trim(), version: current.version + 1,
+        const { simpleDefaultDate: _unusedDate, ...output } = current.output;
+        const saved = { ...current, output, sections: placedSimpleSections(current), name: current.name.trim(), version: current.version + 1,
           ...(current.simple && { simple: placedSimpleBlocks(current.simple) }) };
         if (index === -1) templates.push(saved);
         else templates[index] = saved;

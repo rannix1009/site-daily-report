@@ -24,7 +24,7 @@ import {
 } from '@/components/daily-report/ui';
 import { AppTheme as c } from '@/constants/app-theme';
 import {
-  createReport, createTemplate, duplicateTemplate, type DailyReport, type ReportDraft, type ReportField,
+  createReport, duplicateTemplate, type DailyReport, type ReportDraft, type ReportField,
   type ReportSection, type ReportTemplate, type SavedReport,
 } from '@/lib/daily-report/model';
 import { formatReportDate, generateDailyReport, validateDailyReport } from '@/lib/daily-report/output';
@@ -432,8 +432,6 @@ export default function DailyReportScreen() {
         <View style={homeStyles.creationRow}>
           <TemplateCreationCard title="內建模板" detail="套用現成格式" icon="layers-outline"
             onPress={() => push({ kind: 'presets' })} />
-          <TemplateCreationCard title="空白模板" detail="自行組合區塊" icon="document-outline"
-            onPress={() => openTemplate(createTemplate())} />
           <TemplateCreationCard title="簡易模板" detail="貼日報、插欄位" icon="create-outline"
             onPress={() => openTemplate(createSimpleTemplate())} />
         </View>
@@ -600,9 +598,9 @@ export default function DailyReportScreen() {
       const field = section.fields.find(item => item.id === page.fieldId);
       return <ReportPage title="欄位設定" back={back} footer={<AppButton title="完成" onPress={back} />}>
         {field && field.kind !== 'group' ? <>
-          <SimpleFieldSettings key={field.id} field={field} settings={simpleValue.output}
+          <SimpleFieldSettings key={field.id} field={field} settings={simpleValue.output} fields={section.fields}
             change={value => updateSection({ ...section, fields: section.fields.map(item => item.id === value.id ? value : item) })} />
-          <SimpleCardOutputPreview template={simpleValue} section={section} field={field} />
+          {field.kind !== 'sum' && <SimpleCardOutputPreview template={simpleValue} section={section} field={field} />}
         </> : <Hint>找不到這個欄位。</Hint>}
       </ReportPage>;
     }

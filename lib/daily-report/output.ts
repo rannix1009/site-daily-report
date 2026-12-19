@@ -105,9 +105,15 @@ function sumSources(field: InputField & { kind: 'sum' }, fields: ReportField[]) 
   return fields.filter(source => ids.has(source.id) && isNumericSource(source));
 }
 
+// 「工」是人工，和「人」一起加總（例如 防水 2工 算進合計人數）
+const sumUnit = (unit: string) => {
+  const normalized = unit.trim().normalize('NFKC');
+  return normalized === '工' ? '人' : normalized;
+};
+
 function validSumUnits(unit: string, sources: ReportField[]) {
-  const units = new Set(sources.map(source => source.unit.trim().normalize('NFKC') || (source.kind === 'percent' ? '%' : '')));
-  const target = unit.trim().normalize('NFKC');
+  const units = new Set(sources.map(source => sumUnit(source.unit) || (source.kind === 'percent' ? '%' : '')));
+  const target = sumUnit(unit);
   return units.size <= 1 && (!target || units.has('') || units.has(target));
 }
 
@@ -392,10 +398,7 @@ export function validateDailyReport(report: DailyReport): ReportIssue[] {
 
 export function templateIssue(template: ReportTemplate): string | null {
   if (!template.name.trim()) return '請填寫模板名稱。';
-  const { simpleDefaultDate, simpleDefaultTime, simpleShowTime } = template.output;
-  if (template.simple && simpleDefaultDate !== undefined && !dateParts(simpleDefaultDate)) {
-    return '請設定有效的預設日期（西元 YYYY-MM-DD）。';
-  }
+  const { simpleDefaultTime, simpleShowTime } = template.output;
   if (template.simple && simpleShowTime && simpleDefaultTime !== undefined && !isTime(simpleDefaultTime)) {
     return '請設定有效的預設時間（24 小時制 HH:mm）。';
   }
