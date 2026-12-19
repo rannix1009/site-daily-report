@@ -32,7 +32,7 @@ import { createSimpleTemplate, type SimpleCardModule } from '@/lib/daily-report/
 import { dailyReportStorage as store } from '@/lib/daily-report/storage';
 import { openTemplateWork, recordTemplateEdit, stepTemplateHistory, type TemplateWork } from '@/lib/daily-report/template-history';
 import { BUILTIN_TEMPLATES } from '@/lib/daily-report/templates';
-import { createReportFromPrevious, latestReportsByTemplate } from '@/lib/daily-report/carry-over';
+import { createReportFromPrevious, latestReportsByTemplate, templatesToday } from '@/lib/daily-report/carry-over';
 import { applyWeatherToReport } from '@/lib/daily-report/weather';
 import { fillReportWithAi } from '@/lib/daily-report/ai-fill-request';
 import { askAiConsent } from '@/lib/aiConsent';
@@ -40,7 +40,7 @@ import { getLocalDateString } from '@/lib/dateUtils';
 import { HOME_WEATHER_CACHE_KEY, todayWeatherSymbol } from '@/lib/homeWeather';
 
 type Page =
-  | { kind: 'home' | 'choose' | 'presets' | 'template' | 'fill' | 'history' | 'preview' }
+  | { kind: 'home' | 'presets' | 'template' | 'fill' | 'history' | 'preview' }
   | { kind: 'section'; sectionId: string }
   | { kind: 'field'; sectionId: string; fieldId: string; groupId?: string }
   | { kind: 'simpleList'; sectionId: string }
@@ -316,7 +316,7 @@ export default function DailyReportScreen() {
 
   function chooseTemplate(value: ReportTemplate, previous?: DailyReport) {
     if (canFill(value)) void startNewReport(previous ? createReportFromPrevious(value, previous) : createReport(value));
-    else setNotice('請返回施工日報首頁，編輯這份模板並加入欄位或固定文字。');
+    else setNotice('這份模板還沒有內容，請在下方「編輯模板」加入欄位或固定文字。');
   }
 
   // 首頁 AI 總機帶來的日報內容：用最近使用的模板建立今天的日報，交給 AI 填入欄位，再讓使用者檢查。
@@ -425,17 +425,44 @@ export default function DailyReportScreen() {
     if (page.kind === 'home') {
       const drafts = orderedReports(records, 'draft');
       const history = orderedReports(records, 'snapshot');
-      return <ReportPage key="home" title="施工日報" notice={notice}
-        footer={<AppButton title="＋ 新增今日施工日報" disabled={busy || !templates.length}
-          onPress={() => push({ kind: 'choose' })} />}>
-        <SectionTitle>模板管理</SectionTitle>
+      const today = templatesToday(records, getLocalDateString(new Date()));
+      const reusable = templates.some(item => today.get(item.id)?.previous && !today.get(item.id)?.draft);
+      return <ReportPage key="home" title="施工日報" notice={notice}>
+        <SectionTitle>新增今天的日報</SectionTitle>
+        {templates.length ? <>
+          <Hint>點一下模板，就會建立今天的日報。</Hint>
+          <Panel>{templates.map(item => {
+            const status = today.get(item.id);
+            const draft = status?.draft;
+            const previous = !draft && canFill(item) ? status?.previous : undefined;
+            const detail = draft ? '今天的草稿還沒完成，點一下繼續填寫'
+              : status?.saved ? '今天已儲存正式日報'
+              : status?.previous ? '上次：' + showDate(status.previous) : '還沒填過';
+            return <MenuRow key={item.id} title={item.name} detail={detail}
+              accessibilityLabel={(draft ? '繼續填寫今天的日報 ' : '新增今天的日報 ') + item.name}
+              press={() => draft ? openDraft(draft) : chooseTemplate(item)}
+              right={previous && <AppButton title="沿用上次" size="compact" variant="secondary" disabled={busy}
+                accessibilityLabel={'沿用上次 ' + item.name} onPress={() => chooseTemplate(item, previous)} />} />;
+          })}</Panel>
+          {reusable && <Hint>「沿用上次」會複製上一份日報的內容，日期改成今天，只要修改有變的地方。</Hint>}
+        </> : <Hint>還沒有模板，請先在下方「建立模板」新增一份。</Hint>}
+        <SectionTitle>草稿</SectionTitle>
+        {drafts.length ? <Panel>{drafts.map(item => item.draft && <MenuRow key={item.id}
+          title={item.draft.report.template.name} detail={showDate(item.draft.report) + (item.snapshot ? ' · 更新草稿' : '')}
+          press={() => { if (item.draft) openDraft(item.draft); }}
+          right={<IconAction icon="trash-outline" label={'刪除草稿 ' + item.draft.report.template.name}
+            danger disabled={busy} onPress={() => deleteDraft(item)} />} />)}</Panel>
+          : <AppEmptyState title="還沒有草稿" icon="document-text-outline" message="填日報時按「儲存草稿」，沒寫完的日報會放在這裡" />}
+        <Panel><MenuRow title="歷史日報" detail={history.length + ' 份正式日報'} press={() => push({ kind: 'history' })} />
+          <MenuRow title="出工與進度統計" detail="每月出工人日、完成數量、估驗金額，可匯出 Excel" press={() => router.push('/report_stats')} /></Panel>
+        <SectionTitle>建立模板</SectionTitle>
         <View style={homeStyles.creationRow}>
           <TemplateCreationCard title="內建模板" detail="套用現成格式" icon="layers-outline"
             onPress={() => push({ kind: 'presets' })} />
           <TemplateCreationCard title="簡易模板" detail="貼日報、插欄位" icon="create-outline"
             onPress={() => openTemplate(createSimpleTemplate())} />
         </View>
-        <SectionTitle>我的模板</SectionTitle>
+        <SectionTitle>編輯模板</SectionTitle>
         {templates.length ? <Panel>{templates.map(item => {
           const expanded = templateActionsId === item.id;
           return <View key={item.id}>
@@ -450,39 +477,15 @@ export default function DailyReportScreen() {
                 disabled={busy} onPress={() => deleteTemplate(item)} />
             </View>}
           </View>;
-        })}</Panel> : <Hint>從上方選擇一種方式建立模板，即可開始填報。</Hint>}
-        <Panel><MenuRow title="歷史日報" detail={history.length + ' 份正式日報'} press={() => push({ kind: 'history' })} />
-          <MenuRow title="出工與進度統計" detail="每月出工人日、完成數量、估驗金額，可匯出 Excel" press={() => router.push('/report_stats')} /></Panel>
-        <SectionTitle>草稿</SectionTitle>
-        {drafts.length ? <Panel>{drafts.map(item => item.draft && <MenuRow key={item.id}
-          title={item.draft.report.template.name} detail={showDate(item.draft.report) + (item.snapshot ? ' · 更新草稿' : '')}
-          press={() => { if (item.draft) openDraft(item.draft); }}
-          right={<IconAction icon="trash-outline" label={'刪除草稿 ' + item.draft.report.template.name}
-            danger disabled={busy} onPress={() => deleteDraft(item)} />} />)}</Panel>
-          : <AppEmptyState title="還沒有草稿" icon="document-text-outline" message="填日報時按「儲存草稿」，沒寫完的日報會放在這裡" />}
+        })}</Panel> : <Hint>從上方選擇一種方式建立模板。</Hint>}
       </ReportPage>;
     }
-    if (page.kind === 'choose' || page.kind === 'presets') {
-      const choosing = page.kind === 'choose';
-      const source = choosing ? templates : BUILTIN_TEMPLATES;
-      const latest = choosing ? latestReportsByTemplate(records) : new Map<string, { report: DailyReport }>();
-      const reusable = source.flatMap(item => {
-        const previous = latest.get(item.id)?.report;
-        return previous && canFill(item) ? [{ item, previous }] : [];
-      });
-      return <ReportPage key={page.kind} title={choosing ? '選擇填報模板' : '從內建模板建立'} back={back} notice={notice}>
-        {!!reusable.length && <>
-          <SectionTitle>沿用上一份</SectionTitle>
-          <Hint>複製上一份日報的內容，日期改成今天，只要修改有變的地方。</Hint>
-          <Panel>{reusable.map(({ item, previous }) => <MenuRow key={'reuse-' + item.id} title={item.name}
-            detail={'沿用 ' + showDate(previous) + ' 的內容'}
-            accessibilityLabel={'沿用上一份 ' + item.name}
-            press={() => chooseTemplate(item, previous)} />)}</Panel>
-          <SectionTitle>空白日報</SectionTitle>
-        </>}
-        <Panel>{source.map(item => <MenuRow key={item.id} title={item.name}
+    if (page.kind === 'presets') {
+      return <ReportPage key={page.kind} title="從內建模板建立" back={back} notice={notice}>
+        <Hint>選一份範本，複製成你自己的模板，再依需要修改。</Hint>
+        <Panel>{BUILTIN_TEMPLATES.map(item => <MenuRow key={item.id} title={item.name}
           detail={item.simple ? '簡易模板' : item.sections.length + ' 個區塊'}
-          press={() => choosing ? chooseTemplate(item) : openTemplate({ ...duplicateTemplate(item), name: item.name })} />)}</Panel>
+          press={() => openTemplate({ ...duplicateTemplate(item), name: item.name })} />)}</Panel>
       </ReportPage>;
     }
     if (page.kind === 'aiFill') {

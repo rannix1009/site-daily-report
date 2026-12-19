@@ -1,6 +1,6 @@
 import {
   cloneData, createReport, createRow, newReportId,
-  type CrewLine, type DailyReport, type EntryValue, type ReportField, type ReportRow, type ReportTemplate, type SavedReport,
+  type CrewLine, type DailyReport, type EntryValue, type ReportDraft, type ReportField, type ReportRow, type ReportTemplate, type SavedReport,
 } from './model';
 
 /** The newest saved report (draft or formal) of each template, for「沿用上一份日報」. */
@@ -15,6 +15,34 @@ export function latestReportsByTemplate(records: readonly SavedReport[]) {
     }
   }
   return latest;
+}
+
+export type TemplateToday = {
+  /** 今天還沒寫完的草稿：點模板就繼續填這份，不會多建一份 */
+  draft?: ReportDraft;
+  /** 今天已經存了正式日報 */
+  saved: boolean;
+  /** 最近一份日報，給「沿用上次」用 */
+  previous?: DailyReport;
+};
+
+/** 施工日報首頁：每個模板今天的狀態 */
+export function templatesToday(records: readonly SavedReport[], today: string) {
+  const status = new Map<string, TemplateToday>();
+  const of = (templateId: string) => {
+    let item = status.get(templateId);
+    if (!item) status.set(templateId, item = { saved: false });
+    return item;
+  };
+  for (const [templateId, { report }] of latestReportsByTemplate(records)) of(templateId).previous = report;
+  for (const record of records) {
+    const { draft, snapshot } = record;
+    if (snapshot?.report.date === today) of(snapshot.report.template.id).saved = true;
+    if (draft?.report.date !== today) continue;
+    const item = of(draft.report.template.id);
+    if (!item.draft || draft.savedAt > item.draft.savedAt) item.draft = draft;
+  }
+  return status;
 }
 
 function refreshRowIds(rows: ReportRow[]): ReportRow[] {

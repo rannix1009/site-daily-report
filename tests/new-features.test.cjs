@@ -38,7 +38,7 @@ const { parsePendingRecordings } = load('lib/pendingRecordings');
 const { periodRange, collectSummarySource, buildSummaryMessages, trimSummarySource, summarySourceCount } = load('lib/periodSummary');
 const model = load('lib/daily-report/model');
 const { createPresetSection } = load('lib/daily-report/templates');
-const { createReportFromPrevious, latestReportsByTemplate } = load('lib/daily-report/carry-over');
+const { createReportFromPrevious, latestReportsByTemplate, templatesToday } = load('lib/daily-report/carry-over');
 const { applyWeatherToReport, weatherChoicesForSymbol } = load('lib/daily-report/weather');
 const { applyAiFill, convertAiValue, describeReportForAi } = load('lib/daily-report/ai-fill');
 
@@ -162,6 +162,29 @@ test('a new report can carry over the previous one, with today\'s date', () => {
     { id: 'b', draft: { savedAt: 9, report: { ...previous, date: '2026-12-13' }, baseRevision: 0 } },
   ]);
   assert.equal(latest.get(template.id).report.date, '2026-12-13');
+});
+
+test('施工日報首頁：點模板時，今天有草稿就繼續填，沒有就新增；也記得上一份日報', () => {
+  const template = crewTemplate();
+  const other = { ...crewTemplate(), id: 'other' };
+  const old = model.createReport(template, '2026-12-14');
+  const today = model.createReport(template, '2026-12-15');
+  const newer = { ...today, id: 'newer' };
+  const saved = model.createReport(other, '2026-12-15');
+  const status = templatesToday([
+    { id: 'a', snapshot: { savedAt: 5, report: old, revision: 1, text: '' } },
+    { id: 'b', draft: { savedAt: 7, report: today, baseRevision: 0 } },
+    { id: 'c', draft: { savedAt: 8, report: newer, baseRevision: 0 } },
+    { id: 'd', snapshot: { savedAt: 9, report: saved, revision: 1, text: '' } },
+  ], '2026-12-15');
+  assert.equal(status.get(template.id).draft.report.id, 'newer', '同一天有兩份草稿時，打開最新的那份');
+  assert.equal(status.get(template.id).saved, false);
+  assert.equal(status.get(template.id).previous.id, 'newer');
+  assert.equal(status.get('other').saved, true);
+  assert.equal(status.get('other').draft, undefined);
+  assert.equal(templatesToday([{ id: 'a', draft: { savedAt: 5, report: old, baseRevision: 0 } }], '2026-12-15').get(template.id).draft, undefined,
+    '昨天的草稿不算今天的');
+  assert.equal(templatesToday([], '2026-12-15').size, 0);
 });
 
 test('today\'s weather is selected in the weather field', () => {
