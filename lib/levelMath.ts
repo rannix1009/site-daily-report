@@ -6,7 +6,6 @@
  */
 export type Vector3 = { x: number; y: number; z: number };
 export type LevelMode = 'flat' | 'standing';
-export type LevelCalibration = { flatX: number; flatY: number; standing: number };
 
 export type FlatReading = {
   mode: 'flat';
@@ -34,7 +33,6 @@ export type StandingReading = {
 
 export type LevelReading = FlatReading | StandingReading;
 
-export const EMPTY_CALIBRATION: LevelCalibration = { flatX: 0, flatY: 0, standing: 0 };
 /** 差這麼多度以內算水平 */
 export const LEVEL_TOLERANCE = 0.5;
 /** 氣泡跑到圓框邊緣代表傾斜幾度 */
@@ -72,11 +70,11 @@ export function rawAngles(down: Vector3) {
   };
 }
 
-export function readLevel(down: Vector3, mode: LevelMode, calibration: LevelCalibration = EMPTY_CALIBRATION): LevelReading {
+export function readLevel(down: Vector3, mode: LevelMode): LevelReading {
   const raw = rawAngles(down);
   if (mode === 'flat') {
-    const x = raw.flatX - calibration.flatX;
-    const y = raw.flatY - calibration.flatY;
+    const x = raw.flatX;
+    const y = raw.flatY;
     const span = Math.hypot(x, y) / BUBBLE_RANGE;
     const scale = span > 1 ? 1 / span : 1;
     return {
@@ -85,35 +83,13 @@ export function readLevel(down: Vector3, mode: LevelMode, calibration: LevelCali
       level: Math.abs(x) < LEVEL_TOLERANCE && Math.abs(y) < LEVEL_TOLERANCE,
     };
   }
-  const angle = raw.standing - calibration.standing;
+  const angle = raw.standing;
   return {
     mode, angle,
     horizon: -(raw.turn * 90 + angle),
     upright: -raw.turn * 90,
     level: Math.abs(angle) < LEVEL_TOLERANCE,
   };
-}
-
-/** 以目前的擺放當作水平（歸零） */
-export function zeroCalibration(down: Vector3, mode: LevelMode, current: LevelCalibration): LevelCalibration {
-  const raw = rawAngles(down);
-  return mode === 'flat'
-    ? { ...current, flatX: raw.flatX, flatY: raw.flatY }
-    : { ...current, standing: raw.standing };
-}
-
-export function isCalibrated(calibration: LevelCalibration) {
-  return calibration.flatX !== 0 || calibration.flatY !== 0 || calibration.standing !== 0;
-}
-
-export function parseCalibration(value: unknown): LevelCalibration {
-  if (!value || typeof value !== 'object') return EMPTY_CALIBRATION;
-  const item = value as Record<string, unknown>;
-  const angle = (key: string) => {
-    const number = Number(item[key]);
-    return Number.isFinite(number) && Math.abs(number) <= 45 ? number : 0;
-  };
-  return { flatX: angle('flatX'), flatY: angle('flatY'), standing: angle('standing') };
 }
 
 export function formatDegrees(value: number) {

@@ -62,16 +62,12 @@ test('平放和立起之間的角度維持原本模式，不會一直跳', () =>
   assert.equal(level.levelMode(between, 'standing'), 'standing');
 });
 
-test('歸零後同樣的擺放讀成 0 度，校正值可存可讀', () => {
+test('讀數直接用手機原本的數值（沒有歸零校正）', () => {
   const surface = { x: G * Math.sin(rad(0.8)), y: G * Math.sin(rad(-0.4)), z: -G };
-  const calibration = level.zeroCalibration(surface, 'flat', level.EMPTY_CALIBRATION);
-  assert.equal(level.isCalibrated(calibration), true);
-  const reading = level.readLevel(surface, 'flat', calibration);
-  close(reading.x, 0, 'x');
-  close(reading.y, 0, 'y');
-  assert.deepEqual(level.parseCalibration(JSON.parse(JSON.stringify(calibration))), calibration);
-  assert.deepEqual(level.parseCalibration({ flatX: 'x', flatY: 99, standing: null }), level.EMPTY_CALIBRATION);
-  assert.equal(level.isCalibrated(level.EMPTY_CALIBRATION), false);
+  const reading = level.readLevel(surface, 'flat');
+  assert.ok(reading.x > 0.7 && reading.x < 0.9, 'x ' + reading.x);
+  assert.equal(level.zeroCalibration, undefined);
+  assert.equal(level.EMPTY_CALIBRATION, undefined);
 });
 
 test('顯示角度與坡度', () => {

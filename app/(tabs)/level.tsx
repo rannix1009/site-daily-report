@@ -3,27 +3,20 @@ import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import Animated, { SensorType, useAnimatedSensor, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { PdfDockButton } from '@/components/pdf/PdfDockButton';
 import { AppTheme, colorWithAlpha } from '@/constants/app-theme';
 import { useAppWindowDimensions } from '@/hooks/use-app-window-dimensions';
 import {
-  EMPTY_CALIBRATION, LEVEL_TOLERANCE, downVector, formatDegrees, formatSlope, isCalibrated, levelMode, parseCalibration,
-  readLevel, zeroCalibration, type LevelCalibration, type LevelMode, type LevelReading, type Vector3,
+  LEVEL_TOLERANCE, downVector, formatDegrees, formatSlope, levelMode, readLevel,
+  type LevelMode, type LevelReading, type Vector3,
 } from '@/lib/levelMath';
 
-const CALIBRATION_KEY = '@level_calibration';
+/** 舊版「歸零校正」存的偏移值：功能已拿掉，打開水平儀時順手清掉 */
+const OLD_CALIBRATION_KEY = '@level_calibration';
 const BUBBLE = 46;
-
-function confirm(title: string, message: string, action: string) {
-  if (Platform.OS === 'web') return Promise.resolve(window.confirm(title + '\n' + message));
-  return new Promise<boolean>(resolve => Alert.alert(title, message, [
-    { text: '取消', style: 'cancel', onPress: () => resolve(false) },
-    { text: action, onPress: () => resolve(true) },
-  ], { cancelable: true, onDismiss: () => resolve(false) }));
-}
 
 /** 只在這頁開著的時候讀感應器（離開就停止，不耗電） */
 function SensorFeed({ onVector }: { onVector: (vector: Vector3 | null) => void }) {
@@ -54,19 +47,14 @@ export default function LevelScreen() {
   const [reading, setReading] = useState<LevelReading | null>(null);
   const [status, setStatus] = useState<'waiting' | 'ready' | 'missing'>('waiting');
   const [locked, setLocked] = useState(false);
-  const [calibration, setCalibration] = useState<LevelCalibration>(EMPTY_CALIBRATION);
   const smoothed = useRef<Vector3 | null>(null);
   const mode = useRef<LevelMode>('flat');
   const wasLevel = useRef(false);
   const lockedRef = useRef(false);
-  const calibrationRef = useRef(calibration);
   useEffect(() => { lockedRef.current = locked; }, [locked]);
-  useEffect(() => { calibrationRef.current = calibration; }, [calibration]);
 
   useEffect(() => {
-    AsyncStorage.getItem(CALIBRATION_KEY)
-      .then(saved => { if (saved) setCalibration(parseCalibration(JSON.parse(saved))); })
-      .catch(() => {});
+    void AsyncStorage.removeItem(OLD_CALIBRATION_KEY).catch(() => {});
   }, []);
 
   // 進來 2.5 秒都讀不到數值，就說明這台裝置沒有感應器
@@ -88,7 +76,7 @@ export default function LevelScreen() {
     smoothed.current = next;
     if (lockedRef.current) return;
     mode.current = levelMode(next, mode.current);
-    const value = readLevel(next, mode.current, calibrationRef.current);
+    const value = readLevel(next, mode.current);
     setReading(value);
     if (value.level && !wasLevel.current && Platform.OS !== 'web') {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -110,22 +98,6 @@ export default function LevelScreen() {
   }, [bubbleX, bubbleY, horizon, reading, travel]);
   const bubbleStyle = useAnimatedStyle(() => ({ transform: [{ translateX: bubbleX.value }, { translateY: bubbleY.value }] }));
   const horizonStyle = useAnimatedStyle(() => ({ transform: [{ rotate: horizon.value + 'deg' }] }));
-
-  const zero = async () => {
-    const vector = smoothed.current;
-    if (!vector) return;
-    const where = mode.current === 'flat' ? '平放在你確定是水平的地面或桌面上' : '側邊貼在你確定是水平（或垂直）的面上';
-    if (!(await confirm('歸零校正', `請先把手機${where}，放穩後再按「歸零」。之後的讀數會以這個位置當作 0 度。`, '歸零'))) return;
-    const next = zeroCalibration(smoothed.current ?? vector, mode.current, calibrationRef.current);
-    setCalibration(next);
-    setLocked(false);
-    void AsyncStorage.setItem(CALIBRATION_KEY, JSON.stringify(next)).catch(() => {});
-  };
-  const clearCalibration = async () => {
-    if (!(await confirm('清除校正？', '會回到手機原本的讀數。', '清除'))) return;
-    setCalibration(EMPTY_CALIBRATION);
-    void AsyncStorage.removeItem(CALIBRATION_KEY).catch(() => {});
-  };
 
   const level = !!reading?.level;
   const tint = level ? AppTheme.success : AppTheme.accent;
@@ -173,19 +145,12 @@ export default function LevelScreen() {
           {reading?.mode === 'flat' && <Text style={styles.detail}>左右 {formatDegrees(reading.x)}・前後 {formatDegrees(reading.y)}</Text>}
         </View>
 
-        {isCalibrated(calibration) && <View style={styles.calibrated}>
-          <Text style={styles.calibratedText}>已歸零校正</Text>
-          <Pressable onPress={() => void clearCalibration()} accessibilityRole="button" hitSlop={8}>
-            <Text style={styles.clearText}>清除</Text>
-          </Pressable>
-        </View>}
         <Text style={styles.hint}>
           差 {LEVEL_TOLERANCE}° 以內算水平（會變綠色）。手機的感應器適合日常檢查，不能取代專業水平儀或雷射儀。
         </Text>
       </View>
       <View style={[styles.dockArea, { paddingBottom: bottom }]}>
         <View style={styles.dock}>
-          <PdfDockButton icon="locate-outline" label="歸零校正" onPress={() => void zero()} disabled={!reading} />
           <PdfDockButton icon={locked ? 'lock-open-outline' : 'lock-closed-outline'} label={locked ? '解除鎖定' : '鎖定讀數'}
             onPress={() => setLocked(value => !value)} disabled={!reading} primary={locked} />
         </View>
@@ -216,9 +181,6 @@ const styles = StyleSheet.create({
   number: { fontSize: 52, fontWeight: '800', fontVariant: ['tabular-nums'] },
   state: { fontSize: 17, fontWeight: '700' },
   detail: { color: AppTheme.textSecondary, fontSize: 15, fontVariant: ['tabular-nums'] },
-  calibrated: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  calibratedText: { color: AppTheme.textMuted, fontSize: 13 },
-  clearText: { color: AppTheme.accent, fontSize: 13, fontWeight: '700' },
   hint: { color: AppTheme.textDim, fontSize: 12, lineHeight: 17, textAlign: 'center' },
   missing: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 32 },
   missingTitle: { color: AppTheme.text, fontSize: 17, fontWeight: '700' },

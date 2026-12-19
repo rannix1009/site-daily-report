@@ -18,7 +18,7 @@ const stubs = {
   'expo-file-system': { File: class {}, Directory: class {}, Paths: {} },
   'expo-constants': { expoConfig: { version: '1.0.16' } },
   'expo-updates': { updateId: null },
-  './social-break-notifications': { supportsSystemReminder: false, loadNotifications: async () => ({}), ensureAlertPermission: async () => false },
+  './localNotifications': { supportsSystemReminder: false, loadNotifications: async () => ({}), ensureAlertPermission: async () => false },
   './aiProxy': { proxyUrl: value => value, proxyAuthorizationHeaders: () => ({}) },
   './syncStore': { readSyncJson: () => null, writeSyncJson: () => true },
   '@/lib/syncStore': { readSyncJson: () => null, writeSyncJson: () => true },

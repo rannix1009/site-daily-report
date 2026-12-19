@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { getLocalDateString } from './dateUtils';
 import type { DayWeather, HomeWeather } from './homeWeather';
-import { ensureAlertPermission, loadNotifications, supportsSystemReminder } from './social-break-notifications';
+import { ensureAlertPermission, loadNotifications, supportsSystemReminder } from './localNotifications';
 
 /**
  * 施工天氣預警：風太大、可能下雨、打雷或太熱時提醒，

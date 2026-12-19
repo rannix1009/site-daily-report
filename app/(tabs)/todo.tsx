@@ -31,7 +31,7 @@ import {
   readTodoRemindersEnabled, setTodoRemindersEnabled, syncTodoReminders, TODO_REMINDER_HOUR,
 } from '@/lib/todoReminders';
 import { searchTerms, todoMatchesQuery } from '@/lib/todoSearch';
-import { supportsSystemReminder } from '@/lib/social-break-notifications';
+import { supportsSystemReminder } from '@/lib/localNotifications';
 import { getImageAsset, makeImageAttachment, releaseImageAsset } from '@/lib/siteImageAssets';
 import { findSiteImage, type SiteImage } from '@/lib/siteImageLibrary';
 import {

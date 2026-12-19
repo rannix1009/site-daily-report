@@ -114,7 +114,7 @@ const MENU_GROUPS = [
     { id: 'counter', title: '點擊計數器', subtitle: '點一下加一\n數車次、片數', icon: 'add-circle', route: '/counter' },
     { id: 'level', title: '水平儀', subtitle: '量地面牆面水平\n顯示角度和坡度', icon: 'git-commit-outline', route: '/level' },
     { id: 'translate', title: '現場翻譯', subtitle: '泰、越、印尼語等\n雙向翻譯', icon: 'language', route: '/translate' },
-    { id: 'social_break', title: '社交逃離器', subtitle: '一鍵設定\n回電提醒', icon: 'timer-outline', route: '/social_break' },
+    { id: 'compass', title: '指北針', subtitle: '看手機朝哪個方向\n可複製方位', icon: 'compass', route: '/compass' },
   ] },
 ];
 const MENU_ITEMS = MENU_GROUPS.flatMap(group => group.items);
@@ -468,7 +468,7 @@ export default function HomeScreen() {
 9. forms（自訂表單）：表單、電梯申請、車輛進出、輸出 PDF
 10. image_library（工地影像資料庫）：找照片、相簿、以圖搜圖
 11. capture（高畫質圖片擷取）：從 PDF 或照片框選局部圖面、標註與輸出
-12. social_break（社交逃離器）：回電提醒、需要離開一下
+12. compass（指北針）：指北針、指南針、方位、朝向、哪邊是北、坐北朝南
 13. pdf_tools（PDF 工具）：合併 PDF、分割 PDF、刪除 PDF 頁面、預覽 PDF、在 PDF 上標註
 14. level（水平儀）：水平、水平儀、量坡度、傾斜角度、牆或柱有沒有垂直
 15. guide（導覽）：使用說明、怎麼用、功能介紹、導覽

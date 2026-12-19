@@ -13,7 +13,8 @@ import 'react-native-reanimated';
 import { AppUpdateNotice } from '@/components/app-update-notice';
 import { AppToastHost } from '@/components/ui/app-toast';
 import { AppTheme } from '@/constants/app-theme';
-import { initializeSystemReminder } from '@/lib/social-break-notifications';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { initializeSystemReminder } from '@/lib/localNotifications';
 import { handleTodoReminderTaps, syncTodoReminders } from '@/lib/todoReminders';
 import { installCrashReporting, setCrashScreen } from '@/lib/crashReport';
 
@@ -49,6 +50,8 @@ export default function RootLayout() {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(initializeSystemReminder, []);
+  // 已刪除的「社交逃離器」留下的設定，順手清掉
+  useEffect(() => { void AsyncStorage.removeItem('@site_daily_report/social_break/settings/v1').catch(() => {}); }, []);
   useEffect(() => {
     let active = true;
     setFailed(false);

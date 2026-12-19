@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getLocalDateString } from './dateUtils';
 import {
   ensureAlertPermission, loadNotifications, supportsSystemReminder, TODO_REMINDER_PREFIX,
-} from './social-break-notifications';
+} from './localNotifications';
 import { TODO_STORAGE_KEY } from './todoStorage';
 
 /**
