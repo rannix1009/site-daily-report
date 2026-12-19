@@ -11,8 +11,8 @@ export type PhotoPdfOptions = {
   orientation: PhotoPdfOrientation;
   perPage: PhotoPdfPerPage;
   photos: PhotoPdfPhoto[];
-  /** 頁面大小：iPhone 用 pt（595 × 842），瀏覽器列印用 mm（210 × 297） */
-  unit: 'px' | 'mm';
+  /** true：照片填滿每一格（會裁掉邊緣）；false：完整顯示照片 */
+  fill?: boolean;
 };
 
 /** 每頁幾欄幾列：直式往下排，橫式往右排 */
@@ -57,14 +57,15 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => (
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[character] ?? character));
 
-export function photoPdfHtml({ title, orientation, perPage, photos, unit }: PhotoPdfOptions) {
+export function photoPdfHtml({ title, orientation, perPage, photos, fill = false }: PhotoPdfOptions) {
   const { columns, rows } = photoPdfGrid(perPage, orientation);
-  const [shortSide, longSide] = unit === 'px' ? [595, 842] : [210, 297];
-  const [width, height] = orientation === 'portrait' ? [shortSide, longSide] : [longSide, shortSide];
-  // 少 1 個單位，避免手機四捨五入多出空白頁
-  const pageHeight = unit === 'px' ? height - 1 : height - 0.5;
-  const padding = unit === 'px' ? 26 : 9;
-  const gap = unit === 'px' ? 8 : 3;
+  const portrait = orientation === 'portrait';
+  // 每頁都照「紙寬」等比例排：iPhone 產生 PDF 時會先把網頁縮小（約 0.8 倍），
+  // 用固定寬高會只佔頁面左上角。高度少 2 點，避免誤差累積多出空白頁。
+  const ratio = portrait ? '595 / 840' : '842 / 593';
+  // 四周留白約 5 mm
+  const padding = portrait ? '2.4%' : '1.7%';
+  const gap = 6;
   const captions = photos.some((photo) => !!photo.caption?.trim());
   const pages = photoPdfPageCount(photos.length, perPage);
   const body = Array.from({ length: pages }, (_, page) => {
@@ -79,7 +80,7 @@ export function photoPdfHtml({ title, orientation, perPage, photos, unit }: Phot
       <header><span>${escapeHtml(title)}</span><span>第 ${page + 1} / ${pages} 頁</span></header>
       <div class="grid">${rowsHtml}</div></section>`;
   }).join('');
-  const cellWidth = `calc((100% - ${(columns - 1) * gap}${unit}) / ${columns})`;
+  const cellWidth = `calc((100% - ${(columns - 1) * gap}px) / ${columns})`;
   return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title || '工地照片')}</title><style>
@@ -87,17 +88,17 @@ export function photoPdfHtml({ title, orientation, perPage, photos, unit }: Phot
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: #fff; }
 body { color: #241a14; font-family: -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-.page { width: ${width}${unit}; height: ${pageHeight}${unit}; padding: ${padding}${unit}; display: flex; flex-direction: column; overflow: hidden; break-after: page; page-break-after: always; }
+.page { width: 100%; aspect-ratio: ${ratio}; padding: ${padding}; display: flex; flex-direction: column; overflow: hidden; break-after: page; page-break-after: always; }
 .page.last { break-after: auto; page-break-after: auto; }
-header { display: flex; justify-content: space-between; gap: 12px; font-size: 11px; color: #665b51; padding-bottom: ${gap}${unit}; border-bottom: 1px solid #d6c8bb; margin-bottom: ${gap}${unit}; }
+header { flex: none; display: flex; justify-content: space-between; gap: 12px; font-size: 12px; line-height: 1.3; color: #665b51; padding-bottom: 4px; border-bottom: 1px solid #d6c8bb; margin-bottom: ${gap}px; }
 header span:first-child { font-weight: 700; color: #241a14; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 header span:last-child { white-space: nowrap; }
-.grid { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: ${gap}${unit}; }
-.row { flex: 1 1 0; min-height: 0; display: flex; justify-content: center; gap: ${gap}${unit}; }
+.grid { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: ${gap}px; }
+.row { flex: 1 1 0; min-height: 0; display: flex; justify-content: center; gap: ${gap}px; }
 figure { margin: 0; width: ${cellWidth}; min-width: 0; display: flex; flex-direction: column; }
-.frame { flex: 1; min-height: 0; position: relative; background: #f4efea; border-radius: 3px; overflow: hidden; }
-img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; }
-figcaption { flex: none; padding-top: 3px; font-size: 10px; line-height: 1.3; color: #241a14; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 16px; }
+.frame { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: ${fill ? 'cover' : 'contain'}; object-position: center; }
+figcaption { flex: none; padding-top: 3px; font-size: 11px; line-height: 1.3; color: #241a14; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 16px; }
 </style></head><body>${body}</body></html>`;
 }
 

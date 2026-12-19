@@ -43,12 +43,12 @@ import {
 } from '@/lib/sitePhoneAlbums';
 
 type SheetName = 'add' | 'albums' | 'phoneAlbums' | 'phoneBatch' | 'filters' | 'photo' | 'edit' | 'search' | 'import' | 'remove' | 'move' | 'pdf';
-type PdfLayout = { orientation: PhotoPdfOrientation; perPage: PhotoPdfPerPage; captions: boolean };
+type PdfLayout = { orientation: PhotoPdfOrientation; perPage: PhotoPdfPerPage; captions: boolean; fill: boolean };
 type Scope = string | null;
 const allAlbums = 'all';
 const galleryDensityKey = '@site_image_gallery_columns_v1';
 const pdfLayoutKey = '@site_image_pdf_layout_v1';
-const defaultPdfLayout: PdfLayout = { orientation: 'portrait', perPage: 4, captions: true };
+const defaultPdfLayout: PdfLayout = { orientation: 'portrait', perPage: 4, captions: true, fill: false };
 const galleryTopPadding = 12;
 const densityTileTransition = LinearTransition.duration(165);
 const densityPreviewIn = FadeIn.duration(145);
@@ -225,6 +225,9 @@ export default function SiteImageLibraryScreen() {
   const [phoneAlbums, setPhoneAlbums] = useState(emptyPhoneAlbums);
   const [phoneAlbumDraft, setPhoneAlbumDraft] = useState<string[]>([]);
   const [selection, setSelection] = useState<Set<string> | null>(null);
+  /** 從「建立 PDF」進來挑照片：按「完成」要回到建立 PDF，不是取消選取 */
+  const [pickingPdf, setPickingPdf] = useState(false);
+  useEffect(() => { if (!selection) setPickingPdf(false); }, [selection]);
   const [removalTargets, setRemovalTargets] = useState<GalleryImage[]>([]);
   const [moveTargets, setMoveTargets] = useState<GalleryImage[]>([]);
   const [pdfPhotos, setPdfPhotos] = useState<{ photos: GalleryImage[]; selected: boolean }>({ photos: [], selected: false });
@@ -255,6 +258,7 @@ export default function SiteImageLibraryScreen() {
         orientation: value.orientation === 'landscape' ? 'landscape' : 'portrait',
         perPage: PHOTO_PDF_PER_PAGE.find((count) => count === value.perPage) ?? defaultPdfLayout.perPage,
         captions: value.captions !== false,
+        fill: value.fill === true,
       });
     }).catch(() => {});
     AsyncStorage.getItem(galleryDensityKey).then(saved => {
@@ -785,6 +789,25 @@ export default function SiteImageLibraryScreen() {
     setPdfTitle(ranking ? '相似照片' : scope === allAlbums ? '工地照片' : albumTitle(scope));
     showSheet('pdf');
   };
+  /** 建立 PDF 裡的「自己挑選照片」：挑好按「完成」就回到建立 PDF，標題和版面都保留 */
+  const startPdfPick = () => {
+    showSheet(null);
+    setSelection(new Set(pdfPhotos.selected ? pdfPhotos.photos.map((photo) => photo.id) : []));
+    setPickingPdf(true);
+  };
+  const finishPdfPick = () => {
+    if (!selectedPhotos.length) {
+      setNotice('請先點照片，選擇要放進 PDF 的照片。');
+      return;
+    }
+    setPdfPhotos({ photos: selectedPhotos, selected: true });
+    setSelection(null);
+    showSheet('pdf');
+  };
+  const cancelPdfPick = () => {
+    setSelection(null);
+    showSheet('pdf');
+  };
   const changePdfLayout = (change: Partial<PdfLayout>) => setPdfLayout((current) => {
     const next = { ...current, ...change };
     AsyncStorage.setItem(pdfLayoutKey, JSON.stringify(next)).catch(() => {});
@@ -899,10 +922,12 @@ export default function SiteImageLibraryScreen() {
 
   return (
     <IosScreen>
-      <IosNavBar title={selection ? `已選取 ${selectedPhotos.length} 張` : '工地影像資料庫'}
-        subtitle={selection || !ready ? undefined : `${ranking ? '相似照片' : scope === allAlbums ? '所有照片' : albumTitle(scope)} · ${photos.length} 張`}
+      <IosNavBar title={pickingPdf ? '挑選 PDF 照片' : selection ? `已選取 ${selectedPhotos.length} 張` : '工地影像資料庫'}
+        subtitle={pickingPdf ? `已選 ${selectedPhotos.length} 張` : selection || !ready ? undefined : `${ranking ? '相似照片' : scope === allAlbums ? '所有照片' : albumTitle(scope)} · ${photos.length} 張`}
         showHome={!selection}
-        right={selection ? <IosNavTextButton label="完成" bold disabled={!!busy} onPress={() => setSelection(null)} />
+        leftExtra={pickingPdf ? <IosNavTextButton label="取消" disabled={!!busy} onPress={cancelPdfPick} /> : undefined}
+        right={selection ? <IosNavTextButton label="完成" bold disabled={!!busy}
+          onPress={pickingPdf ? finishPdfPick : () => setSelection(null)} />
           : <View style={styles.navActions}>
             <IosNavIconButton accessibilityLabel="新增" disabled={!!busy} onPress={() => showSheet('add')}>
               <Ionicons name="add" size={30} color={AppTheme.accent} />
@@ -939,7 +964,7 @@ export default function SiteImageLibraryScreen() {
           {selection ? <View style={styles.header}>
           {!sheet && feedback}
           <View style={styles.resultBar}>
-            <Text style={[styles.hint, styles.resultText]}>點照片可選取或取消</Text>
+            <Text style={[styles.hint, styles.resultText]}>{pickingPdf ? '點照片選擇要放進 PDF 的照片，選好按「完成」。' : '點照片可選取或取消'}</Text>
             <Action label={photos.length > 0 && selectedPhotos.length === photos.length ? '取消全選' : '全選'}
               disabled={!photos.length || !!busy} onPress={() => setSelection(new Set(selectedPhotos.length === photos.length ? [] : photos.map((photo) => photo.id)))} />
           </View>
@@ -1076,7 +1101,13 @@ export default function SiteImageLibraryScreen() {
             onPress={() => pickPhotos('search')} />
         </View>
       </View>}
-      {selection && <View style={[styles.selectionBar, { paddingBottom: bottom }]}>
+      {selection && pickingPdf && <View style={[styles.searchDock, { paddingBottom: bottom }]}>
+        <View style={styles.searchDockInner}>
+          <Action label={selectedPhotos.length ? `用這 ${selectedPhotos.length} 張建立 PDF` : '先點照片選擇'} icon="document-text" primary grow
+            disabled={!selectedPhotos.length || !!busy} onPress={finishPdfPick} />
+        </View>
+      </View>}
+      {selection && !pickingPdf && <View style={[styles.selectionBar, { paddingBottom: bottom }]}>
         {imageSharingAvailable && <Action label="分享" icon="share-outline" disabled={!selectedPhotos.length || !!busy} onPress={() => sharePhotos(selectedPhotos)} />}
         {!!selectedPhonePhotos.length && <Action label="存入資料庫" icon="save-outline" disabled={!!busy} onPress={() => retainPhotos(selectedPhonePhotos)} />}
         <Action label="移到相簿" icon="folder-open-outline" disabled={!selectedPhotos.length || !!busy} onPress={() => openMove(selectedPhotos)} />
@@ -1289,11 +1320,8 @@ export default function SiteImageLibraryScreen() {
                   <Text style={styles.label}>{pdfPhotos.selected ? `已選取的 ${pdfPhotos.photos.length} 張照片` : `目前顯示的 ${pdfPhotos.photos.length} 張照片`}</Text>
                   {pdfPhotos.photos.length > PHOTO_PDF_MAX_PHOTOS &&
                     <Text style={styles.hint}>一次最多 {PHOTO_PDF_MAX_PHOTOS} 張，會使用前 {PHOTO_PDF_MAX_PHOTOS} 張。</Text>}
-                  {!pdfPhotos.selected && <Action label="改成自己挑選照片" icon="checkmark-circle-outline" disabled={!!busy} onPress={() => {
-                    showSheet(null);
-                    setSelection(new Set());
-                    setNotice('點照片選好後，按下方「建立 PDF」。');
-                  }} />}
+                  <Action label={pdfPhotos.selected ? '重新挑選照片' : '改成自己挑選照片'} icon="checkmark-circle-outline"
+                    disabled={!!busy} onPress={startPdfPick} />
                   <Field label="PDF 標題（印在每頁上方）" value={pdfTitle} onChange={setPdfTitle} placeholder="例如 C1 帷幕工程 12 月照片" maxLength={60} />
                   <Text style={styles.label}>A4 紙張方向</Text>
                   <View style={styles.row}>
@@ -1317,6 +1345,19 @@ export default function SiteImageLibraryScreen() {
                       </Pressable>
                     ))}
                   </View>
+                  <Text style={styles.label}>照片放法</Text>
+                  <View style={styles.row}>
+                    {([false, true] as const).map((fill) => (
+                      <Pressable key={String(fill)} accessibilityRole="button" aria-pressed={pdfLayout.fill === fill}
+                        accessibilityLabel={fill ? '照片填滿格子' : '完整顯示照片'}
+                        disabled={!!busy} onPress={() => changePdfLayout({ fill })}
+                        style={[styles.chip, styles.pdfChoice, pdfLayout.fill === fill && styles.chipActive]}>
+                        <Ionicons name={fill ? 'expand-outline' : 'image-outline'} size={16} color={AppTheme.accentSoft} />
+                        <Text style={styles.chipText}>{fill ? '填滿格子' : '完整照片'}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <Text style={styles.hint}>{pdfLayout.fill ? '每一格都填滿照片，照片邊緣可能會被裁掉一點。' : '照片完整不裁切，形狀和格子不同時兩側會留白。'}</Text>
                   <PdfLayoutPreview orientation={pdfLayout.orientation} perPage={pdfLayout.perPage} />
                   <Text style={[styles.hint, styles.center]}>A4 {pdfLayout.orientation === 'portrait' ? '直式' : '橫式'} · 每頁 {pdfLayout.perPage} 張 · 共 {pdfPages} 頁</Text>
                   <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: pdfLayout.captions }} disabled={!!busy}

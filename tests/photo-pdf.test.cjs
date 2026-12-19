@@ -35,9 +35,12 @@ test('照片 PDF：最後一列不滿時置中', () => {
 
 test('照片 PDF：A4 頁面、每頁頁碼、照片說明，文字不會被當成網頁標籤', () => {
   const photos = Array.from({ length: 5 }, (_, index) => ({ src: 'data:image/jpeg;base64,AAA' + index, caption: '<C1> 33F · 2026-12-19' }));
-  const html = pdf.photoPdfHtml({ title: 'C1 帷幕 & 預埋件', orientation: 'landscape', perPage: 4, photos, unit: 'px' });
+  const html = pdf.photoPdfHtml({ title: 'C1 帷幕 & 預埋件', orientation: 'landscape', perPage: 4, photos });
   assert.match(html, /@page \{ size: A4 landscape; margin: 0; \}/);
-  assert.match(html, /width: 842px; height: 594px/);
+  // 照紙寬等比例排（iPhone 產生 PDF 會縮放網頁，固定尺寸會跑到左上角）
+  assert.match(html, /\.page \{ width: 100%; aspect-ratio: 842 \/ 593;/);
+  assert.doesNotMatch(html, /\.page \{[^}]*(px|mm);/, '頁面本身不用固定尺寸');
+  assert.match(html, /object-fit: contain/);
   assert.equal((html.match(/<section class="page/g) || []).length, 2);
   assert.match(html, /第 1 \/ 2 頁/);
   assert.match(html, /第 2 \/ 2 頁/);
@@ -45,8 +48,9 @@ test('照片 PDF：A4 頁面、每頁頁碼、照片說明，文字不會被當�
   assert.match(html, /C1 帷幕 &amp; 預埋件/);
   assert.match(html, /&lt;C1&gt; 33F · 2026-12-19/);
   assert.doesNotMatch(html, /<C1>/);
-  const plain = pdf.photoPdfHtml({ title: '', orientation: 'portrait', perPage: 1, photos: [{ src: 'x' }], unit: 'mm' });
-  assert.match(plain, /width: 210mm; height: 296.5mm/);
+  const plain = pdf.photoPdfHtml({ title: '', orientation: 'portrait', perPage: 1, photos: [{ src: 'x' }], fill: true });
+  assert.match(plain, /aspect-ratio: 595 \/ 840;/);
+  assert.match(plain, /object-fit: cover/, '填滿格子');
   assert.doesNotMatch(plain, /<figcaption>/, '沒有說明就不留說明列');
 });
 

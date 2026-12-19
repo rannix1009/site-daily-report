@@ -19,7 +19,7 @@ async function shrink(uri: string, size: number) {
 }
 
 /** 瀏覽器版：排好版面後打開列印視窗，選「另存為 PDF」 */
-export async function exportPhotoPdf({ photos, title, orientation, perPage, captions, progress }: PhotoPdfRequest) {
+export async function exportPhotoPdf({ photos, title, orientation, perPage, captions, fill, progress }: PhotoPdfRequest) {
   const images: { src: string; caption?: string }[] = [];
   let failed = 0;
   for (const [index, photo] of photos.entries()) {
@@ -38,7 +38,7 @@ export async function exportPhotoPdf({ photos, title, orientation, perPage, capt
   const frame = document.createElement('iframe');
   frame.title = title || '工地照片';
   Object.assign(frame.style, { position: 'fixed', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none' });
-  frame.srcdoc = photoPdfHtml({ title: title.trim(), orientation, perPage, photos: images, unit: 'mm' });
+  frame.srcdoc = photoPdfHtml({ title: title.trim(), orientation, perPage, photos: images, fill });
   frame.onload = () => {
     const printWindow = frame.contentWindow;
     printWindow?.addEventListener('afterprint', () => frame.remove(), { once: true });

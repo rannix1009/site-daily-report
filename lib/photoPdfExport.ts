@@ -16,11 +16,13 @@ export type PhotoPdfRequest = {
   orientation: PhotoPdfOrientation;
   perPage: PhotoPdfPerPage;
   captions: boolean;
+  /** 照片填滿每一格（會裁掉邊緣） */
+  fill: boolean;
   progress: (done: number, total: number) => void;
 };
 
 /** 把照片排成 A4 PDF，存一份在 App 裡並打開分享 */
-export async function exportPhotoPdf({ photos, title, orientation, perPage, captions, progress }: PhotoPdfRequest) {
+export async function exportPhotoPdf({ photos, title, orientation, perPage, captions, fill, progress }: PhotoPdfRequest) {
   const size = photoPdfImageSize(perPage);
   const images: { src: string; caption?: string }[] = [];
   let failed = 0;
@@ -43,7 +45,7 @@ export async function exportPhotoPdf({ photos, title, orientation, perPage, capt
   if (!images.length) throw new Error('照片都無法讀取，請檢查相片權限後再試。');
   const portrait = orientation === 'portrait';
   const result = await Print.printToFileAsync({
-    html: photoPdfHtml({ title: title.trim(), orientation, perPage, photos: images, unit: 'px' }),
+    html: photoPdfHtml({ title: title.trim(), orientation, perPage, photos: images, fill }),
     width: portrait ? 595 : 842, height: portrait ? 842 : 595,
     margins: { top: 0, bottom: 0, left: 0, right: 0 },
   });
