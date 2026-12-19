@@ -17,7 +17,7 @@ import {
   MAX_SIMPLE_PEOPLE_SLIDER, SIMPLE_FIELDS, SIMPLE_ITEM_TOKENS, SIMPLE_LISTS,
   type SimpleCardModule, type SimpleFieldKind, type SimpleListKind, type SimpleSelection,
 } from '@/lib/daily-report/simple-template';
-import { measureDragView, ReportDragGrip, type DragView, type ReportDrag } from './drag-target';
+import { DRAG_HOLD_MS, measureDragView, ReportDragGrip, type DragView, type ReportDrag } from './drag-target';
 import { ValueInput } from './fill';
 import { PreviewText, SimpleTemplateOutputPreview } from './preview';
 import { useReportQuickFill } from './quick-fill';
@@ -256,7 +256,7 @@ function PatternInput<T extends Chip | ModuleChip>({ text, onChange, chips, card
       pressedStyle={[local.chipPressed, { borderColor: chip.color }]}
       style={[local.chip, { borderColor: colorWithAlpha(chip.color, 0.46) },
         held?.kind === 'insert' && held.chip === chip && [local.chipPressed, { borderColor: chip.color }]]}
-      drag={dragFor({ kind: 'insert', chip })}>
+      drag={dragFor({ kind: 'insert', chip })} holdDuration={DRAG_HOLD_MS}>
       <ChipContent chip={chip} />
     </ReportDragGrip>;
   }

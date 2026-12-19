@@ -5,7 +5,7 @@ import { AppButton } from '@/components/ui/app-button';
 import { AppTheme as c } from '@/constants/app-theme';
 import { moveReportItem } from '@/lib/daily-report/model';
 import { findPresetDropPosition, type DragRowPosition } from '@/lib/sitePresetOrder';
-import { ReportDragGrip, type ReportDrag } from './drag-target';
+import { DRAG_HOLD_MS, ReportDragGrip, type ReportDrag } from './drag-target';
 import { Heading, Hint, styles } from './ui';
 
 type Item = { id: string };
@@ -65,7 +65,7 @@ export function SortableList<T extends Item>({ items, change, render, label, ite
       drop: point => end(item.id, point.y),
       cancel: () => cancel(item.id),
     } : undefined;
-    const handle = dragActions && <ReportDragGrip drag={dragActions} style={local.handle}
+    const handle = dragActions && <ReportDragGrip drag={dragActions} holdDuration={DRAG_HOLD_MS} style={local.handle}
       accessibilityLabel={'移動' + label(item)} accessibilityHint="點一下選位置，或按住拖曳排序"
       onPress={() => setMovingId(item.id)}
       accessibilityActions={[{ name: 'decrement', label: '上移' }, { name: 'increment', label: '下移' }]}

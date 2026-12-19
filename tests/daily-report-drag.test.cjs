@@ -33,6 +33,7 @@ function mountIosTarget() {
   const jsx = (type, props) => ({ type, props });
   let now = 0;
   let cleanup;
+  const timers = [];
   const imports = {
     'expo-haptics': { selectionAsync: async () => { events.push('haptic'); } },
     react: {
@@ -51,7 +52,11 @@ function mountIosTarget() {
     './sortable-scroll': { SortableScrollGesture: {} },
   };
   const exports = {};
-  runInNewContext(outputText, { exports, require: id => imports[id], Date: { now: () => now } });
+  runInNewContext(outputText, {
+    exports, require: id => imports[id], Date: { now: () => now }, Math,
+    setTimeout: (run, delay) => { const timer = { run, at: now + delay }; timers.push(timer); return timer; },
+    clearTimeout: timer => { const index = timers.indexOf(timer); if (index >= 0) timers.splice(index, 1); },
+  });
   const props = {
     onPress: () => events.push('press'),
     drag: {
@@ -64,11 +69,15 @@ function mountIosTarget() {
   return {
     pan: pan.options, tap: tap.options, scroll, events,
     mounted: exports.ReportDragTarget(props),
-    grip: () => {
-      const { type, props: gripProps } = exports.ReportDragGrip(props);
+    exports,
+    grip: (extra = {}) => {
+      const { type, props: gripProps } = exports.ReportDragGrip({ ...props, ...extra });
       return type(gripProps).props;
     },
-    wait: milliseconds => { now += milliseconds; },
+    wait: milliseconds => {
+      now += milliseconds;
+      for (const timer of [...timers]) if (timer.at <= now) { timers.splice(timers.indexOf(timer), 1); timer.run(); }
+    },
     unmount: () => cleanup?.(),
   };
 }
@@ -150,4 +159,55 @@ test('排序把手觸控中斷、多指或離開頁面皆解除捲動鎖定', ()
     ['scroll', true], ['start', 200], 'finish', ['scroll', false],
     ['scroll', true], ['start', 200], ['scroll', false],
   ]);
+});
+
+test('施工日報的卡片要按住一下才開始移動，日報文字裡的卡片也一樣', () => {
+  const { pan, tap, exports } = mountIosTarget();
+  assert.ok(exports.DRAG_HOLD_MS >= 400, '按住時間比以前長');
+  assert.equal(pan.activateAfterLongPress[0], exports.DRAG_HOLD_MS);
+  assert.equal(tap.maxDuration[0], exports.DRAG_HOLD_MS, '沒按到時間就放開，還是算點一下');
+});
+
+test('按住時間到了才鎖住捲動並開始拖曳，放手後依座標放好', () => {
+  const { grip, events, wait, exports } = mountIosTarget();
+  const props = grip({ holdDuration: exports.DRAG_HOLD_MS });
+  props.onResponderGrant(touch(200));
+  props.onResponderMove(touch(204));
+  assert.deepEqual(events, [], '剛按下去不會鎖住捲動');
+  assert.equal(props.onResponderTerminationRequest(), true, '還沒開始拖曳時，畫面可以接手捲動');
+  wait(exports.DRAG_HOLD_MS);
+  assert.deepEqual(events, [['scroll', true], ['start', 200], 'haptic']);
+  assert.equal(props.onResponderTerminationRequest(), false, '拖曳中不讓畫面搶走');
+  props.onResponderMove(touch(277));
+  props.onResponderRelease(touch(284, 0));
+  assert.deepEqual(events, [['scroll', true], ['start', 200], 'haptic', ['move', 277], ['drop', 284], 'finish', ['scroll', false]]);
+});
+
+test('還沒按住到時間就滑動，只捲動畫面，不會拖到卡片也不會插入', () => {
+  const { grip, events, wait, exports } = mountIosTarget();
+  const props = grip({ holdDuration: exports.DRAG_HOLD_MS });
+  props.onResponderGrant(touch(200));
+  wait(120);
+  props.onResponderMove(touch(240));
+  wait(exports.DRAG_HOLD_MS);
+  props.onResponderMove(touch(320));
+  props.onResponderRelease(touch(330, 0));
+  props.onResponderGrant(touch(200));
+  props.onResponderMove(touch(230));
+  props.onResponderTerminate();
+  wait(exports.DRAG_HOLD_MS);
+  assert.deepEqual(events, []);
+});
+
+test('按住模式：輕點一下照樣插入，按住不動再放開不插入', () => {
+  const { grip, events, wait, exports } = mountIosTarget();
+  const props = grip({ holdDuration: exports.DRAG_HOLD_MS });
+  props.onResponderGrant(touch(200));
+  wait(300);
+  props.onResponderRelease(touch(202, 0));
+  assert.deepEqual(events, ['press']);
+  props.onResponderGrant(touch(200));
+  wait(exports.DRAG_HOLD_MS + 100);
+  props.onResponderRelease(touch(201, 0));
+  assert.deepEqual(events, ['press', ['scroll', true], ['start', 200], 'haptic', 'finish', ['scroll', false]]);
 });
