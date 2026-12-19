@@ -5,9 +5,10 @@ import { getLocalDateString } from './dateUtils';
  * 每點一下加一，可以設定一次加幾、目標數量，每天的數量分開記，方便回報。
  */
 export const TAP_COUNTER_KEY = 'site-daily-report.tap-counter.v1';
-export const MAX_COUNTER_LOG = 300;
+/** 每個計數器保留最近幾筆點擊（複製「每一次的時間」會用到） */
+export const MAX_COUNTER_LOG = 1000;
 export const MAX_COUNTERS = 20;
-export const COUNTER_UNITS = ['次', '台', '車', '片', '支', '人', '組'] as const;
+export const COUNTER_UNITS = ['次', '吊', '台', '車', '片', '支', '人', '組'] as const;
 export const COUNTER_STEPS = [1, 2, 5, 10] as const;
 
 export type CounterEntry = { at: number; delta: number; total: number; kind: 'tap' | 'reset' };
@@ -24,7 +25,15 @@ export type TapCounter = {
   days: Record<string, number>;
   createdAt: number;
 };
-export type CounterStore = { version: 1; selectedId: string; counters: TapCounter[] };
+/** 複製到 LINE：目前結果，或每一次按下的時間 */
+export type CounterCopyMode = 'result' | 'times';
+/** 每一次的時間：只複製今天，或全部紀錄 */
+export type CounterCopyRange = 'today' | 'all';
+export type CounterStore = {
+  version: 1; selectedId: string; counters: TapCounter[];
+  /** 上次選的複製方式，下次打開沿用 */
+  copyMode?: CounterCopyMode; copyRange?: CounterCopyRange;
+};
 
 const newId = (now: number) => 'c' + now.toString(36) + Math.random().toString(36).slice(2, 6);
 
@@ -58,7 +67,11 @@ export function parseCounterStore(raw: string | null, now = Date.now()): Counter
     })) : [];
     if (counters.length) {
       const selectedId = counters.some(counter => counter.id === data?.selectedId) ? data!.selectedId! : counters[0].id;
-      return { version: 1, selectedId, counters };
+      return {
+        version: 1, selectedId, counters,
+        copyMode: data?.copyMode === 'times' ? 'times' : 'result',
+        copyRange: data?.copyRange === 'all' ? 'all' : 'today',
+      };
     }
   } catch {
     // 讀不到就重新開始
@@ -121,7 +134,37 @@ export function reachedTarget(before: TapCounter, after: TapCounter) {
   return !!after.target && before.count < after.target && after.count >= after.target;
 }
 
-/** 複製到 LINE 的文字 */
+const pad = (value: number) => String(value).padStart(2, '0');
+const slashDate = (at: number) => getLocalDateString(new Date(at)).replace(/-/g, '/');
+const clock = (at: number) => { const date = new Date(at); return pad(date.getHours()) + ':' + pad(date.getMinutes()); };
+
+/** 一次按下的那一行：「2026/12/19 單元吊裝第3吊 10:20」 */
+export function counterTapLine(counter: Pick<TapCounter, 'name' | 'unit'>, total: number, at: number) {
+  return `${slashDate(at)} ${counter.name}第${total}${counter.unit} ${clock(at)}`;
+}
+
+/**
+ * 每一次按下的紀錄（舊的在前面）。
+ * 按「-」修正時會拿掉多出來的那幾次；歸零後從第 1 重新數，歸零前的紀錄照樣保留。
+ */
+export function counterTaps(counter: TapCounter, range: CounterCopyRange = 'all', now = Date.now()) {
+  const segments: { total: number; at: number }[][] = [[]];
+  for (const entry of counter.log) {
+    const current = segments[segments.length - 1];
+    if (entry.kind === 'reset') { segments.push([]); continue; }
+    if (entry.delta > 0) current.push({ total: entry.total, at: entry.at });
+    else while (current.length && current[current.length - 1].total > entry.total) current.pop();
+  }
+  const today = getLocalDateString(new Date(now));
+  return segments.flat().filter(tap => range === 'all' || getLocalDateString(new Date(tap.at)) === today);
+}
+
+/** 複製「每一次的時間」的文字，一次一行 */
+export function counterTapsText(counter: TapCounter, range: CounterCopyRange = 'today', now = Date.now()) {
+  return counterTaps(counter, range, now).map(tap => counterTapLine(counter, tap.total, tap.at)).join('\n');
+}
+
+/** 複製到 LINE 的文字（目前結果） */
 export function counterSummaryText(counter: TapCounter, now = Date.now()) {
   const date = getLocalDateString(new Date(now)).replace(/-/g, '/');
   const lines = [`${date} ${counter.name}：${counter.count} ${counter.unit}`];

@@ -9,13 +9,15 @@ import {
   Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 
-import { IosNavBar, IosNavIconButton, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
+import { IosNavBar, IosNavTextButton, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppButton } from '@/components/ui/app-button';
 import { AppTheme as c, colorWithAlpha } from '@/constants/app-theme';
 import { AppStyles } from '@/constants/app-styles';
+import { showToast } from '@/lib/toast';
 import {
-  changeCount, COUNTER_STEPS, COUNTER_UNITS, counterSummaryText, createCounter, MAX_COUNTERS, parseCounterStore,
-  reachedTarget, recentDays, resetCount, TAP_COUNTER_KEY, todayCount, undoLast, type CounterStore, type TapCounter,
+  changeCount, COUNTER_STEPS, COUNTER_UNITS, counterSummaryText, counterTapLine, counterTaps, counterTapsText, createCounter,
+  MAX_COUNTER_LOG, MAX_COUNTERS, parseCounterStore, reachedTarget, recentDays, resetCount, TAP_COUNTER_KEY, todayCount, undoLast,
+  type CounterCopyMode, type CounterCopyRange, type CounterStore, type TapCounter,
 } from '@/lib/tapCounter';
 
 // 計數時螢幕不要自動變暗鎖定（只在這頁開著時）
@@ -38,6 +40,7 @@ export default function CounterScreen() {
   const [store, setStore] = useState<CounterStore | null>(null);
   const [editing, setEditing] = useState<TapCounter | null>(null);
   const [showLog, setShowLog] = useState(false);
+  const [showCopy, setShowCopy] = useState(false);
   const [notice, setNotice] = useState('');
   const latest = useRef<CounterStore | null>(null);
 
@@ -105,10 +108,14 @@ export default function CounterScreen() {
     updateCounter(counter.id, undoLast);
     setNotice(last.kind === 'reset' ? `已復原歸零，回到 ${last.delta * -1}` : '已復原上一步');
   };
-  const copy = async () => {
-    const ok = await Clipboard.setStringAsync(counterSummaryText(counter)).catch(() => false);
-    setNotice(ok ? '已複製，可以貼到 LINE' : '複製失敗，請再試一次');
+  const copyText = async (text: string) => {
+    const ok = await Clipboard.setStringAsync(text).catch(() => false);
+    if (ok) { setShowCopy(false); showToast('已複製，可以貼到 LINE'); }
+    else showToast('複製失敗，請再試一次', 'error');
   };
+  const copySheet = showCopy && <CopySheet counter={counter} mode={store.copyMode ?? 'result'} range={store.copyRange ?? 'today'}
+    onChange={(copyMode, copyRange) => save({ ...(latest.current ?? store), copyMode, copyRange })}
+    onCopy={text => void copyText(text)} onClose={() => setShowCopy(false)} />;
   const addCounter = () => {
     if (store.counters.length >= MAX_COUNTERS) { setNotice(`最多 ${MAX_COUNTERS} 個計數器`); return; }
     const created = createCounter('計數器 ' + (store.counters.length + 1));
@@ -119,9 +126,7 @@ export default function CounterScreen() {
   return (
     <IosScreen>
       <IosNavBar title="點擊計數器" right={
-        <IosNavIconButton accessibilityLabel="複製結果到 LINE" onPress={() => void copy()}>
-          <Ionicons name="copy-outline" size={21} color={c.accent} />
-        </IosNavIconButton>} />
+        <IosNavTextButton label="複製" accessibilityLabel="複製到 LINE：目前結果或每一次的時間" onPress={() => setShowCopy(true)} />} />
       <View style={[s.body, { paddingBottom: bottom }]}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.tabsScroll} contentContainerStyle={s.tabs}>
           {store.counters.map(item => {
@@ -197,11 +202,65 @@ export default function CounterScreen() {
                 <Text style={s.logValue}>{entry.kind === 'reset' ? '歸零' : (entry.delta > 0 ? '+' : '') + entry.delta} → {entry.total}</Text>
               </View>) : <Text style={s.empty}>還沒有紀錄</Text>}
           </ScrollView>
-          <View style={s.sheetFoot}><AppButton title="複製結果到 LINE" onPress={() => void copy()} fullWidth /></View>
+          <View style={s.sheetFoot}><AppButton title="複製到 LINE" onPress={() => setShowCopy(true)} fullWidth /></View>
         </View>
+        {/* 從紀錄裡打開時，疊在紀錄上面 */}
+        {showLog && copySheet}
       </Modal>
+      {!showLog && copySheet}
     </IosScreen>
   );
+}
+
+/** 複製到 LINE：先選要複製什麼，下面直接看到會貼上的文字 */
+function CopySheet({ counter, mode, range, onChange, onCopy, onClose }: {
+  counter: TapCounter; mode: CounterCopyMode; range: CounterCopyRange;
+  onChange: (mode: CounterCopyMode, range: CounterCopyRange) => void; onCopy: (text: string) => void; onClose: () => void;
+}) {
+  const todayTaps = counterTaps(counter, 'today').length;
+  const allTaps = counterTaps(counter, 'all').length;
+  const text = mode === 'result' ? counterSummaryText(counter) : counterTapsText(counter, range);
+  const example = counterTapLine(counter, 1, Date.now());
+  const option = (label: string, detail: string, selected: boolean, onPress: () => void) =>
+    <Pressable key={label} style={[s.option, selected && s.optionSelected]} onPress={onPress} accessibilityRole="radio"
+      accessibilityState={{ selected }} accessibilityLabel={label + '，' + detail}>
+      <Ionicons name={selected ? 'radio-button-on' : 'radio-button-off'} size={22} color={selected ? c.selectedText : c.textMuted} />
+      <View style={s.optionTexts}>
+        <Text style={[s.optionTitle, selected && s.chipTextSelected]}>{label}</Text>
+        <Text style={s.optionDetail}>{detail}</Text>
+      </View>
+    </Pressable>;
+  return <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <View style={s.sheet}>
+      <View style={s.sheetHead}>
+        <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button"><Text style={s.cancel}>取消</Text></Pressable>
+        <Text style={s.sheetTitle}>複製到 LINE</Text>
+        <View style={s.headSpacer} />
+      </View>
+      <ScrollView contentContainerStyle={s.sheetBody}>
+        <Text style={s.section}>要複製什麼</Text>
+        {option('目前結果', `${counter.name}：${counter.count} ${counter.unit}`, mode === 'result', () => onChange('result', range))}
+        {option('每一次的時間', `一次一行，例如「${example}」`, mode === 'times', () => onChange('times', range))}
+        {mode === 'times' && <>
+          <Text style={s.section}>哪些紀錄</Text>
+          <View style={s.chips}>
+            {([['today', `今天（${todayTaps} 筆）`], ['all', `全部紀錄（${allTaps} 筆）`]] as const).map(([key, label]) =>
+              <Pressable key={key} style={[s.chip, range === key && s.chipSelected]} onPress={() => onChange('times', key)}
+                accessibilityRole="radio" accessibilityState={{ selected: range === key }}>
+                <Text style={[s.chipText, range === key && s.chipTextSelected]}>{label}</Text>
+              </Pressable>)}
+          </View>
+          <Text style={s.hint}>「第幾」後面接的是單位，名稱和單位可以在計數器設定改（例如名稱「單元吊裝」、單位「吊」）。按「-1」修正時，多算的那幾次會一起拿掉；每個計數器保留最近 {MAX_COUNTER_LOG} 筆。</Text>
+        </>}
+        <Text style={s.section}>會貼上的文字</Text>
+        <View style={s.preview}>
+          {text ? <Text selectable style={s.previewText}>{text}</Text>
+            : <Text style={s.empty}>{range === 'today' ? '今天還沒有點擊紀錄，按「點一下 +1」之後就會出現' : '還沒有點擊紀錄'}</Text>}
+        </View>
+      </ScrollView>
+      <View style={s.sheetFoot}><AppButton title="複製" onPress={() => onCopy(text)} disabled={!text} fullWidth /></View>
+    </View>
+  </Modal>;
 }
 
 function SmallButton({ icon, label, onPress, disabled }: {
@@ -235,12 +294,13 @@ function CounterSettings({ counter, canDelete, onClose, onSave, onDelete }: {
       </View>
       <ScrollView contentContainerStyle={s.sheetBody} keyboardShouldPersistTaps="handled">
         <Text style={s.section}>名稱</Text>
-        <TextInput style={s.input} value={name} onChangeText={setName} maxLength={20} placeholder="例如：進場車次、吊裝片數"
+        <TextInput style={s.input} value={name} onChangeText={setName} maxLength={20} placeholder="例如：單元吊裝、進場車次"
           placeholderTextColor={c.textDim} accessibilityLabel="計數器名稱" />
         <Text style={s.section}>單位</Text>
         <View style={s.chips}>{COUNTER_UNITS.map(item => chip(item, unit === item, () => setUnit(item)))}</View>
         <TextInput style={s.input} value={unit} onChangeText={setUnit} maxLength={4} placeholder="或自己輸入單位"
           placeholderTextColor={c.textDim} accessibilityLabel="自訂單位" />
+        <Text style={s.hint}>複製「每一次的時間」會是：{counterTapLine({ name: name.trim() || counter.name, unit: unit.trim() || '次' }, 1, Date.now())}</Text>
         <Text style={s.section}>每點一下加</Text>
         <View style={s.chips}>{COUNTER_STEPS.map(item => chip(String(item), step === item, () => setStep(item)))}</View>
         <Text style={s.section}>目標數量（可以不填）</Text>
@@ -307,4 +367,14 @@ const s = StyleSheet.create({
   logText: { color: c.textSecondary, fontSize: 15, fontVariant: ['tabular-nums'] },
   logValue: { color: c.text, fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums'] },
   empty: { color: c.textMuted, fontSize: 15 },
+  headSpacer: { width: 34 },
+  hint: { color: c.textMuted, fontSize: 13, lineHeight: 18 },
+  option: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 60, paddingHorizontal: 12, paddingVertical: 8,
+    borderRadius: 12, backgroundColor: c.card, borderWidth: 1, borderColor: c.border },
+  optionSelected: { backgroundColor: c.selectedFill, borderColor: c.selectedBorder },
+  optionTexts: { flex: 1, gap: 2 },
+  optionTitle: { color: c.text, fontSize: 17, fontWeight: '600' },
+  optionDetail: { color: c.textMuted, fontSize: 13 },
+  preview: { borderRadius: 12, backgroundColor: c.inset, borderWidth: 1, borderColor: c.border, padding: 12, minHeight: 60 },
+  previewText: { color: c.text, fontSize: 15, lineHeight: 22, fontVariant: ['tabular-nums'] },
 });

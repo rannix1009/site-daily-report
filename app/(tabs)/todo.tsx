@@ -24,6 +24,10 @@ import { askAiConsent } from '@/lib/aiConsent';
 import { findVoiceMemo, type VoiceLogRecord } from '@/lib/voiceLogStorage';
 import { TODO_STORAGE_KEY } from '@/lib/todoStorage';
 import {
+  DEFAULT_SHARED_TAGS, getSharedTagColor, nextUnusedTagColor, parseSharedTags,
+  SHARED_TAG_COLORS_KEY, SHARED_TAGS_KEY, sharedTagNameProblem,
+} from '@/lib/siteTags';
+import {
   readTodoRemindersEnabled, setTodoRemindersEnabled, syncTodoReminders, TODO_REMINDER_HOUR,
 } from '@/lib/todoReminders';
 import { searchTerms, todoMatchesQuery } from '@/lib/todoSearch';
@@ -314,10 +318,9 @@ const getTodoPriorityColor = (priority: Priority, colors: Record<string, string>
   colors[TODO_PRIORITY_COLOR_KEYS[priority]] ?? PRIORITY_CONFIG[priority].color;
 
 
-const TODO_TAGS_STORAGE_KEY = '@todo_tags';
+// 標籤清單和顏色和「AI 語音備忘錄」共用（lib/siteTags.ts）。
+// 這裡另外存優先度的顏色，以及舊版待辦標籤（進度、安全…）的顏色，讓舊待辦上的標籤照原本的顏色顯示。
 const TODO_TAG_COLORS_STORAGE_KEY = '@todo_tag_colors';
-
-const DEFAULT_TODO_TAGS = ['進度', '安全', '材料', '人力', '其他'];
 const DEFAULT_TODO_TAG_COLOR_MAP: Record<string, string> = {
   [TODO_PRIORITY_COLOR_KEYS.high]: PRIORITY_CONFIG.high.color,
   [TODO_PRIORITY_COLOR_KEYS.medium]: PRIORITY_CONFIG.medium.color,
@@ -350,8 +353,13 @@ const normalizeTodoTags = (value: unknown): string[] => {
   );
 };
 
-const getTagColor = (tag: string, colors: Record<string, string>) =>
-  colors[tag] ?? AppTheme.tagPalette[11];
+const getTagColor = getSharedTagColor;
+
+/** 已有的待辦合併共用標籤的顏色 */
+const mergeSharedTagColors = (current: Record<string, string>, tagData: string | null, colorData: string | null) => {
+  const shared = parseSharedTags(tagData, colorData);
+  return { tags: shared.tags, colors: { ...current, ...shared.colors } };
+};
 
 const PRIORITY_RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2 };
 
@@ -768,7 +776,7 @@ const EditTodoModal = ({
       calendar={{ title: '期限', value: values.due,
         onSelect: due => setValues(previous => ({ ...previous, due })),
         onClear: () => setValues(previous => ({ ...previous, due: null })) }}
-      tags={availableTags.map(tag => ({
+      tags={[...availableTags, ...normalizeTodoTags(todo.tags).filter(tag => !availableTags.includes(tag))].map(tag => ({
         key: tag, label: tag, color: getTagColor(tag, tagColorMap), selected: tags.includes(tag),
         onPress: () => setTags(previous => previous.includes(tag) ? previous.filter(item => item !== tag) : [...previous, tag]),
       }))}
@@ -805,8 +813,9 @@ export default function TodoScreen() {
   const [newPriority, setNewPriority] = useState<Priority>('medium');
   const [newTags, setNewTags] = useState<string[]>([]);
   const [newFloor, setNewFloor] = useState('');
-  const [availableTags, setAvailableTags] = useState<string[]>(DEFAULT_TODO_TAGS);
-  const [tagColorMap, setTagColorMap] = useState<Record<string, string>>(DEFAULT_TODO_TAG_COLOR_MAP);
+  const [availableTags, setAvailableTags] = useState<string[]>(DEFAULT_SHARED_TAGS);
+  const [tagColorMap, setTagColorMap] = useState<Record<string, string>>(
+    () => mergeSharedTagColors(DEFAULT_TODO_TAG_COLOR_MAP, null, null).colors);
   const [showTagManager, setShowTagManager] = useState(false);
   const [showTodoSettings, setShowTodoSettings] = useState(false);
   const [newTagName, setNewTagName] = useState('');
@@ -1010,7 +1019,8 @@ export default function TodoScreen() {
           savedSettings,
           savedFloorPresets,
           savedCategoryColors,
-          savedTags,
+          sharedTagData,
+          sharedTagColorData,
           savedTagColors,
           siteCats,
         ] = await Promise.all([
@@ -1018,7 +1028,8 @@ export default function TodoScreen() {
           AsyncStorage.getItem(DEFAULT_SETTINGS_KEY),
           AsyncStorage.getItem(FLOOR_PRESETS_KEY),
           AsyncStorage.getItem(CATEGORY_COLORS_KEY),
-          AsyncStorage.getItem(TODO_TAGS_STORAGE_KEY),
+          AsyncStorage.getItem(SHARED_TAGS_KEY),
+          AsyncStorage.getItem(SHARED_TAG_COLORS_KEY),
           AsyncStorage.getItem(TODO_TAG_COLORS_STORAGE_KEY),
           loadSitePresets(),
         ]);
@@ -1071,11 +1082,8 @@ export default function TodoScreen() {
         if (savedFloorPresets) {
           setFloorPresets(JSON.parse(savedFloorPresets));
         }
-        if (savedTags) {
-          const parsedTags = normalizeTodoTags(JSON.parse(savedTags));
-          if (parsedTags.length > 0) setAvailableTags(parsedTags);
-        }
         const storedColors = savedTagColors ?? savedCategoryColors;
+        let todoColors = DEFAULT_TODO_TAG_COLOR_MAP;
         if (storedColors) {
           const parsedColors = JSON.parse(storedColors) as Record<string, unknown>;
           const validColors = Object.fromEntries(
@@ -1083,8 +1091,12 @@ export default function TodoScreen() {
               ([, color]) => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)
             ).map(([key, color]) => [key, restoreTagColor(color, AppTheme.accent)])
           );
-          setTagColorMap({ ...DEFAULT_TODO_TAG_COLOR_MAP, ...validColors });
+          todoColors = { ...DEFAULT_TODO_TAG_COLOR_MAP, ...validColors };
         }
+        const shared = mergeSharedTagColors(todoColors, sharedTagData, sharedTagColorData);
+        setAvailableTags(shared.tags);
+        setTagColorMap(shared.colors);
+        setNewTagColor(nextUnusedTagColor(Object.values(shared.colors), shared.tags.length));
         const groups = siteCatsToTodoGroups(siteCats);
         setFastInputCategories(siteCats);
         setCustomGroups(groups.length > 0 ? groups : DEFAULT_CUSTOM_GROUPS);
@@ -1147,31 +1159,46 @@ export default function TodoScreen() {
     Promise.all([
       AsyncStorage.setItem(CATEGORY_COLORS_KEY, JSON.stringify(tagColorMap)),
       AsyncStorage.setItem(TODO_TAG_COLORS_STORAGE_KEY, JSON.stringify(tagColorMap)),
+      // 共用清單的顏色也存一份給語音備忘錄
+      AsyncStorage.setItem(SHARED_TAG_COLORS_KEY, JSON.stringify(
+        Object.fromEntries(availableTags.map((tag) => [tag, getTagColor(tag, tagColorMap)])))),
     ]).catch((e) => console.log('儲存待辦標籤顏色失敗', e));
-  }, [tagColorMap, loaded]);
+  }, [tagColorMap, availableTags, loaded]);
 
   useEffect(() => {
     if (!loaded) return;
-    AsyncStorage.setItem(TODO_TAGS_STORAGE_KEY, JSON.stringify(availableTags)).catch((e) =>
-      console.log('儲存待辦標籤清單失敗', e)
+    AsyncStorage.setItem(SHARED_TAGS_KEY, JSON.stringify(availableTags)).catch((e) =>
+      console.log('儲存標籤清單失敗', e)
     );
   }, [availableTags, loaded]);
 
+  // 標籤和語音備忘錄共用：在備忘錄改過標籤，回到這頁就重新讀
+  useFocusEffect(useCallback(() => {
+    if (!loaded) return;
+    let active = true;
+    void Promise.all([AsyncStorage.getItem(SHARED_TAGS_KEY), AsyncStorage.getItem(SHARED_TAG_COLORS_KEY)])
+      .then(([tagData, colorData]) => {
+        if (!active) return;
+        const shared = parseSharedTags(tagData, colorData);
+        setAvailableTags((tags) => tags.join('\n') === shared.tags.join('\n') ? tags : shared.tags);
+        setTagColorMap((current) => ({ ...current, ...shared.colors }));
+      })
+      .catch((e) => console.log('讀取標籤清單失敗', e));
+    return () => { active = false; };
+  }, [loaded]));
+
   const addTodoTag = () => {
     const tag = newTagName.trim();
-    if (!tag || availableTags.includes(tag)) return;
-    if (tag.length > 10) {
-      Alert.alert('名稱過長', '標籤名稱請控制在 10 個字以內。');
+    if (!tag) return;
+    const problem = sharedTagNameProblem(tag, availableTags);
+    if (problem) {
+      Alert.alert('無法新增', problem);
       return;
     }
     setAvailableTags((current) => [...current, tag]);
     setTagColorMap((current) => ({ ...current, [tag]: newTagColor }));
     setNewTagName('');
-    const usedColors = new Set([...Object.values(tagColorMap), newTagColor]);
-    setNewTagColor(
-      AppTheme.tagPalette.find((color) => !usedColors.has(color))
-        ?? AppTheme.tagPalette[(availableTags.length + 1) % AppTheme.tagPalette.length]
-    );
+    setNewTagColor(nextUnusedTagColor([...Object.values(tagColorMap), newTagColor], availableTags.length + 1));
   };
 
   const confirmDeleteTodoTag = (tag: string) => {
@@ -1179,7 +1206,7 @@ export default function TodoScreen() {
       Alert.alert('至少保留一個標籤', '請先新增其他標籤後再刪除。');
       return;
     }
-    Alert.alert('刪除標籤', `確定刪除「${tag}」嗎？已套用在待辦上的這個標籤也會移除。`, [
+    Alert.alert('刪除標籤', `確定刪除「${tag}」嗎？語音備忘錄也會一起拿掉這個標籤選項；已套用在待辦上的這個標籤也會移除。`, [
       { text: '取消', style: 'cancel' },
       {
         text: '刪除',
@@ -1964,7 +1991,7 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
 
       <TagManagerModal
         visible={showTagManager}
-        subtitle="新增、刪除或調整顏色，既有待辦會同步更新"
+        subtitle="和「AI 語音備忘錄」共用同一組標籤；新增、刪除或改顏色，兩邊會一起改"
         tags={availableTags}
         priorities={(Object.keys(PRIORITY_CONFIG) as Priority[]).map((priority) => ({
           key: TODO_PRIORITY_COLOR_KEYS[priority],

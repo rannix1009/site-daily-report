@@ -62,11 +62,17 @@ import { TagBadge } from '@/components/ui/tag-badge';
 import PhotoEditorModal from '@/components/photo/PhotoEditorModal';
 import { EditablePhotoPreviewModal } from '@/components/photo/editable-photo-preview-modal';
 import { AlbumPhotoActions } from '@/components/photo/album-photo-actions';
+import { TAG_COLOR_OPTIONS } from '@/constants/tag-colors';
 import {
-  getFallbackTagColor,
-  restoreTagColor,
-  TAG_COLOR_OPTIONS,
-} from '@/constants/tag-colors';
+  DEFAULT_SHARED_TAGS as DEFAULT_TAGS,
+  getSharedTagColor as getTagColor,
+  nextUnusedTagColor,
+  parseSharedTags,
+  REMOVED_SHARED_TAGS as REMOVED_TAGS,
+  SHARED_TAG_COLORS_KEY as TAG_COLORS_STORAGE_KEY,
+  SHARED_TAGS_KEY as TAGS_STORAGE_KEY,
+  sharedTagNameProblem,
+} from '@/lib/siteTags';
 import { TagManagerModal } from '@/components/ui/tag-manager-modal';
 import { cleanupUnreferencedManagedMediaFiles, persistMediaFile } from '@/lib/persistentFiles';
 import {
@@ -98,8 +104,6 @@ import { showToast } from '@/lib/toast';
 type MemoView = 'single' | 'journal';
 const MEMO_VIEW_KEY = '@voice_log_view';
 
-const TAGS_STORAGE_KEY = '@voice_log_tags';
-const TAG_COLORS_STORAGE_KEY = '@voice_log_tag_colors';
 const MAX_LOG_PHOTOS = 10;
 
 const persistVoiceLogPhoto = async (sourceUri: string) => {
@@ -110,24 +114,8 @@ type AiProcessingMode = 'initial' | 'summary';
 
 type VoiceLog = VoiceLogRecord;
 
-const TAG_COLORS: Record<string, string> = {
-  '缺失': AppTheme.tagPalette[0],
-  '重要': AppTheme.tagPalette[1],
-  '紀錄': AppTheme.tagPalette[6],
-  '材料': AppTheme.tagPalette[3],
-  '設計': AppTheme.tagPalette[8],
-  '現場問題': AppTheme.tagPalette[2],
-  '犯錯': AppTheme.tagPalette[9],
-};
-
-const DEFAULT_TAGS = ['缺失', '重要', '紀錄', '材料', '設計', '現場問題', '犯錯'];
-const REMOVED_TAGS = new Set(['備忘', '待辦']);
-const DEFAULT_TAG_COLOR_MAP = Object.fromEntries(
-  DEFAULT_TAGS.map((tag) => [tag, TAG_COLORS[tag] ?? getFallbackTagColor(tag)])
-) as Record<string, string>;
-
-const getTagColor = (tag: string, colors: Record<string, string>) =>
-  colors[tag] ?? TAG_COLORS[tag] ?? getFallbackTagColor(tag);
+// 標籤清單和顏色和「AI 待辦事項」共用（lib/siteTags.ts）
+const DEFAULT_TAG_COLOR_MAP = parseSharedTags(null, null).colors;
 
 const toOneLine = (value: string) =>
   String(value || '')
@@ -291,6 +279,8 @@ export default function VoiceLogScreen() {
     loadPendingRecordings().then(setPendingRecordings).catch(() => {});
   }, []);
   useFocusEffect(refreshPendingRecordings);
+  // 標籤和待辦共用：在待辦改過標籤，回到這頁就重新讀
+  useFocusEffect(useCallback(() => { void loadTagOptions(); }, []));
 
   useFocusEffect(useCallback(() => () => {
     abortControllerRef.current?.abort();
@@ -397,24 +387,11 @@ export default function VoiceLogScreen() {
         AsyncStorage.getItem(TAGS_STORAGE_KEY),
         AsyncStorage.getItem(TAG_COLORS_STORAGE_KEY),
       ]);
-      const parsedTags = tagData ? JSON.parse(tagData) : DEFAULT_TAGS;
-      const normalized = Array.isArray(parsedTags)
-        ? Array.from(new Set(
-            parsedTags
-              .filter((tag): tag is string => typeof tag === 'string')
-              .map((tag) => tag.trim())
-              .filter((tag) => tag.length > 0 && !REMOVED_TAGS.has(tag))
-          ))
-        : DEFAULT_TAGS;
-      const nextTags = normalized.length > 0 ? normalized : DEFAULT_TAGS;
-      const parsedColors = colorData ? JSON.parse(colorData) : {};
-      const normalizedColors = Object.fromEntries(
-        nextTags.map(key => [
-          key, restoreTagColor(parsedColors?.[key], DEFAULT_TAG_COLOR_MAP[key] ?? getFallbackTagColor(key)),
-        ]),
-      );
-      setAvailableTags(nextTags);
-      setTagColorMap(normalizedColors);
+      const { tags, colors } = parseSharedTags(tagData, colorData);
+      setAvailableTags(tags);
+      setTagColorMap(colors);
+      // 新增標籤時預設用還沒人用的顏色
+      setNewTagColor(nextUnusedTagColor(Object.values(colors), tags.length));
     } catch (e) {
       console.log('Failed to load tag options', e);
     }
@@ -689,20 +666,9 @@ export default function VoiceLogScreen() {
   const addTag = async () => {
     const tag = newTagName.trim();
     if (!tag) return;
-    if (REMOVED_TAGS.has(tag)) {
-      Alert.alert('無法新增', `「${tag}」已從標籤選項中移除，請改用其他名稱。`);
-      return;
-    }
-    if (tag === '全部') {
-      Alert.alert('無法新增', '「全部」是篩選功能的保留名稱，請改用其他名稱。');
-      return;
-    }
-    if (availableTags.includes(tag)) {
-      Alert.alert('標籤已存在', `「${tag}」已經在標籤選項中。`);
-      return;
-    }
-    if (tag.length > 10) {
-      Alert.alert('名稱過長', '標籤名稱請控制在 10 個字以內。');
+    const problem = sharedTagNameProblem(tag, availableTags);
+    if (problem) {
+      Alert.alert('無法新增', problem);
       return;
     }
     const nextTags = [...availableTags, tag];
@@ -711,11 +677,7 @@ export default function VoiceLogScreen() {
       saveTagColors({ ...tagColorMap, [tag]: newTagColor }),
     ]);
     setNewTagName('');
-    const usedColors = new Set([...Object.values(tagColorMap), newTagColor]);
-    setNewTagColor(
-      TAG_COLOR_OPTIONS.find((option) => !usedColors.has(option.color))?.color
-        ?? TAG_COLOR_OPTIONS[nextTags.length % TAG_COLOR_OPTIONS.length].color
-    );
+    setNewTagColor(nextUnusedTagColor([...Object.values(tagColorMap), newTagColor], nextTags.length));
   };
 
   const confirmDeleteTag = (tag: string) => {
@@ -723,7 +685,7 @@ export default function VoiceLogScreen() {
       Alert.alert('至少保留一個標籤', '請先新增其他標籤後再刪除。');
       return;
     }
-    Alert.alert('刪除標籤', `確定刪除「${tag}」嗎？已套用在日誌上的這個標籤也會移除。`, [
+    Alert.alert('刪除標籤', `確定刪除「${tag}」嗎？待辦事項也會一起拿掉這個標籤選項；已套用在備忘錄上的這個標籤也會移除。`, [
       { text: '取消', style: 'cancel' },
       {
         text: '刪除',
@@ -1372,6 +1334,7 @@ export default function VoiceLogScreen() {
     const itemTags = item.tags ?? [];
     const firstTag = itemTags[0];
     const hiddenTagCount = itemTags.length - 1;
+    const headerTags = isExpanded ? itemTags : itemTags.slice(0, 1);
     const floor = item.floor ?? item.materialIssueRef?.floorKey;
     const eventTime = isMemoTime(item.eventTime) ? item.eventTime : '';
     const itemVendors = item.vendors ?? [];
@@ -1396,10 +1359,10 @@ export default function VoiceLogScreen() {
           accessibilityState={{ expanded: isExpanded }}
           accessibilityLabel={`${itemTags.join('、') || '無標籤'}，${photoCount ? '有照片' : '無照片'}，日期 ${createdDateLabel}${eventTime ? ` ${eventTime}` : ''}，${compactPreview}`}
         >
-          <View style={styles.rowTags}>
-            {firstTag ? (
-              <TagBadge label={firstTag} color={getTagColor(firstTag, tagColorMap)} />
-            ) : <Text style={styles.logTime} numberOfLines={1}>無標籤</Text>}
+          <View style={[styles.rowTags, isExpanded && styles.rowTagsExpanded]}>
+            {firstTag ? headerTags.map((tag) => (
+              <TagBadge key={tag} label={tag} color={getTagColor(tag, tagColorMap)} />
+            )) : <Text style={styles.logTime} numberOfLines={1}>無標籤</Text>}
             {!isExpanded && hiddenTagCount > 0 && <Text style={styles.moreTagsText}>+{hiddenTagCount}</Text>}
           </View>
           <View accessible={false} style={styles.rowPhoto}>
@@ -1419,12 +1382,6 @@ export default function VoiceLogScreen() {
             <Text style={styles.previewTextExpanded}>
               {item.polishedText}
             </Text>
-            {/* 第一個標籤已顯示在上方，這裡只列其餘的標籤 */}
-            {itemTags.length > 1 && <View style={styles.detailTags}>
-              {itemTags.slice(1).map((tag) => (
-                <TagBadge key={tag} label={tag} color={getTagColor(tag, tagColorMap)} />
-              ))}
-            </View>}
             {!!eventTime && <View style={styles.memoMetaRow}>
               <Ionicons name="time-outline" size={15} color={AppTheme.textSecondary} />
               <Text style={styles.memoMetaText}>發生時間 {createdDateLabel} {eventTime}</Text>
@@ -1866,7 +1823,7 @@ export default function VoiceLogScreen() {
 
       <TagManagerModal
         visible={showTagManager}
-        subtitle="新增、刪除或調整顏色，既有備忘錄會同步更新"
+        subtitle="和「AI 待辦事項」共用同一組標籤；新增、刪除或改顏色，兩邊會一起改"
         tags={availableTags}
         newTagName={newTagName}
         newTagColor={newTagColor}
@@ -2114,6 +2071,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 3,
   },
+  /** 展開時：所有標籤排在同一列，放不下就換行 */
+  rowTagsExpanded: {
+    // 不能寫 undefined：網頁版不會蓋掉上面的 72
+    maxWidth: '100%',
+    flexShrink: 1,
+    flexWrap: 'wrap',
+    rowGap: 4,
+  },
   rowPhoto: { width: 19, alignItems: 'center', flexShrink: 0 },
   logTime: {
     fontSize: 12,
@@ -2121,13 +2086,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     flexShrink: 0,
     fontVariant: ['tabular-nums'],
-  },
-  detailTags: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 6,
   },
   previewText: {
     flex: 1,

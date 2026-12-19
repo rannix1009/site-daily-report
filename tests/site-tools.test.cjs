@@ -131,6 +131,53 @@ test('點擊計數器：加減不會小於 0、每天分開記、歸零和點擊
   assert.equal(parseCounterStore('亂碼').counters.length, 1);
 });
 
+test('點擊計數器：複製每一次的時間，一次一行「日期 名稱第幾單位 時間」，-1 會拿掉多算的、歸零後從第 1 重數', () => {
+  const { createCounter, changeCount, resetCount, undoLast, counterTaps, counterTapsText, parseCounterStore } = lib('tapCounter');
+  const at = (day, hour, minute) => new Date(2026, 11, day, hour, minute).getTime();
+  let counter = { ...createCounter('單元吊裝', at(18, 9, 0)), unit: '吊' };
+  counter = changeCount(counter, 1, at(18, 16, 30));
+  counter = changeCount(counter, 1, at(19, 10, 10));
+  counter = changeCount(counter, 1, at(19, 10, 20));
+  counter = changeCount(counter, 1, at(19, 10, 25));
+  counter = changeCount(counter, -1, at(19, 10, 26)); // 多按了一下，修正
+  counter = changeCount(counter, 1, at(19, 10, 40));
+  counter = changeCount(counter, 1, at(19, 10, 41));
+  counter = undoLast(counter); // 按了「復原」
+  const today = at(19, 18, 0);
+  assert.equal(counterTapsText(counter, 'today', today),
+    '2026/12/19 單元吊裝第2吊 10:10\n2026/12/19 單元吊裝第3吊 10:20\n2026/12/19 單元吊裝第4吊 10:40');
+  assert.equal(counterTaps(counter, 'all', today).length, 4);
+  assert.equal(counterTapsText(counter, 'all', today).split('\n')[0], '2026/12/18 單元吊裝第1吊 16:30');
+  counter = resetCount(counter, at(19, 12, 0));
+  counter = changeCount(counter, 1, at(19, 13, 5));
+  counter = changeCount(counter, -1, at(19, 13, 6));
+  counter = changeCount(counter, 1, at(19, 13, 7));
+  assert.deepEqual(counterTapsText(counter, 'today', today).split('\n').slice(-2),
+    ['2026/12/19 單元吊裝第4吊 10:40', '2026/12/19 單元吊裝第1吊 13:07'], '歸零前的紀錄保留，歸零後從第 1 開始');
+  assert.equal(counterTapsText(counter, 'today', at(20, 8, 0)), '', '隔天還沒按就是空的');
+  const store = parseCounterStore(JSON.stringify({ version: 1, selectedId: counter.id, counters: [counter], copyMode: 'times', copyRange: 'all' }));
+  assert.equal(store.copyMode, 'times');
+  assert.equal(store.copyRange, 'all');
+  assert.equal(parseCounterStore(JSON.stringify({ version: 1, selectedId: counter.id, counters: [counter] })).copyMode, 'result');
+});
+
+test('共用標籤：備忘錄和待辦讀同一組；壞掉或空的用預設，舊顏色換成新色票，名稱有問題會說原因', () => {
+  const { parseSharedTags, DEFAULT_SHARED_TAGS, sharedTagNameProblem, getSharedTagColor } = lib('siteTags');
+  const defaults = parseSharedTags(null, null);
+  assert.deepEqual(defaults.tags, DEFAULT_SHARED_TAGS);
+  assert.deepEqual(parseSharedTags('亂碼', '亂碼').tags, DEFAULT_SHARED_TAGS);
+  assert.deepEqual(parseSharedTags('[]', null).tags, DEFAULT_SHARED_TAGS);
+  const custom = parseSharedTags(JSON.stringify([' 缺失 ', '備忘', '缺失', '鋼構', 3]), JSON.stringify({ 鋼構: '#123456' }));
+  assert.deepEqual(custom.tags, ['缺失', '鋼構'], '去掉空白、重複、已移除的名稱');
+  assert.equal(custom.colors.鋼構, '#123456');
+  assert.equal(custom.colors.缺失, defaults.colors.缺失);
+  assert.equal(getSharedTagColor('沒看過', {}), getSharedTagColor('沒看過', {}), '沒設定顏色的標籤每次都一樣');
+  assert.equal(sharedTagNameProblem('鋼構', ['鋼構']), '「鋼構」已經在標籤選項中。');
+  assert.match(sharedTagNameProblem('全部', []), /篩選/);
+  assert.match(sharedTagNameProblem('一二三四五六七八九十一', []), /10 個字/);
+  assert.equal(sharedTagNameProblem('鋼構', ['缺失']), null);
+});
+
 test('天氣預警：強風、雷雨、降雨機率和高溫依門檻提醒，明天有狀況時排好傍晚和早上的通知', () => {
   const { dayAlerts, planWeatherNotices, DEFAULT_WEATHER_ALERT_SETTINGS: settings, shortAlertText, parseWeatherAlertSettings } = lib('weatherAlerts');
   const calm = { date: '2026-12-19', high: 25, low: 18, symbol: 'fair_day', rain: '10%', wind: 4, gust: 7, rainChance: 10, thunder: false };
