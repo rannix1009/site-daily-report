@@ -26,7 +26,7 @@ const { formatOutputExample } = load('format-example');
 const { findLayoutInsertSlot, findPatternInsertion } = load('layout');
 const { BUILTIN_TEMPLATES, LEGACY_TEMPLATES, createPresetSection, SECTION_PRESETS } = load('templates');
 const { createDailyReportStorage, REPORT_PREFIX, TEMPLATES_KEY, SIMPLE_MODULES_KEY, SIMPLE_ONLY_KEY } = load('storage');
-const { buildSimpleImport, reviewSimpleImport } = load('simple-import');
+const { buildSimpleImport, cleanSimpleImportSource, reviewSimpleImport } = load('simple-import');
 const { openTemplateWork, recordTemplateEdit, stepTemplateHistory } = load('template-history');
 const { getLocalDateString } = load('../dateUtils');
 const {
@@ -1031,17 +1031,105 @@ test('匯入建議錨定原文，略過虛構資料及工程編號，使用者�
   assert.equal(templateIssue(result.template), null);
 });
 
-test('AI 可辨識自訂清單標題，格式不一致或部份列保留原文', () => {
+test('AI 可辨識自訂清單標題；AI 給的範圍少一列也收進整份清單，沒有 AI 時當成工項清單', () => {
   const base = createSimpleTemplate();
   const source = '明天確認\n1. 確認 C1-29F\n2. 核對 C1-30F';
   const partial = reviewSimpleImport(source, base.output, { cards: [], lists: [{ kind: 'tasks', firstLine: 2, lastLine: 2 }] });
-  assert.equal(partial.length, 0);
+  assert.equal(partial.length, 1);
+  assert.equal(partial[0].list, 'tasks');
+  assert.equal(partial[0].rows.length, 2, '不會少讀最後一筆');
+  const local = reviewSimpleImport(source, base.output);
+  assert.equal(local.length, 1);
+  assert.equal(local[0].list, 'work');
+  assert.equal(reviewSimpleImport('1. 只有一筆', base.output).length, 0, '沒有標題、只有一筆的不當清單');
   const full = reviewSimpleImport(source, base.output, { cards: [], lists: [{ kind: 'tasks', firstLine: 2, lastLine: 3 }] });
   assert.equal(full.length, 1);
   const result = buildSimpleImport(base, source, full, false);
   assert.equal(result.template.simple.text, '明天確認\n〔待辦清單〕');
   assert.equal(result.preview, source);
   assert.throws(() => reviewSimpleImport(source, base.output, { cards: [] }), /AI 回傳格式/);
+});
+
+const pastedReports = {
+  toolbox: [
+    'C1 棟帷幕工程_工具箱會議 ', '日期:115/12/19(六) 天氣：晴', ' (一）出工人數 ', 'C棟管理人員： 1人', 'C1 棟帷幕實際出工數：11人', '',
+    '(二）工項:', '1. C1-31F北向回補區單元吊裝', '施工人員：9人', '2. C1-44F預埋件安裝', '施工人員：2人', '',
+    '(三）目前已完成工作 ', '1. 31F單元吊裝 87/144（60%）', '2. 30F單元吊裝 144/144（100%）', '', '(四）待辦事項：', '1. C1-43F預埋件一級查驗',
+  ].join('\n'),
+  assignment: [
+    '115/12/19（六）晴 台北雙星', '', '(一)人數統計：', 'C棟管理人員：1人（玄修）', 'CW總出工數：11人+溫經理+麒翔', '',
+    '(二)今日工作分配：', '1. C1-31F單元吊裝', '目前完成：70%', '預計完成日期：12/19', '2. C1-22F梁下件滿焊', '目前完成：65%', '預計完成日期：12/25',
+    '3. C1-44F預埋件安裝', '目前完成：50%', '預計完成日期：12/21', '', '（三）前日已完成工作：', '1. C1-31F單元吊裝 87/144（60%）',
+    '2. C1-30F單元吊裝 144/144（100%）', '備註：', '', 'C棟待辦事項：', '1. C1-31F回補區一級查驗', '2. C1-43F預埋件一級查驗',
+  ].join('\n'),
+  site: [
+    '案名：漾漾TAIPEI           ', '日期：113/05/11（六）', '三重區三重段373地號 天氣：晴', '本日出工人數',
+    '壓送：0人                      點工：9人          放樣：0人      水電：11人（水*4、電*4、消防*3）     ',
+    '吊料：0工                  防水：2工', '崁縫：0工', '合計：22人', '', '機具：無', '————————————',
+    '1. 打石：1F外牆打石。', '2. 水電 : 10F水電吊管。            3. 泥作：7F室內粉刷。', '4.導水板：B4連續壁補導水板。',
+  ].join('\n'),
+};
+
+test('貼上的日報先整理空白：行尾空白拿掉，擠在同一行、用一大串空白隔開的項目分成好幾行', () => {
+  assert.equal(cleanSimpleImportSource('A：1人      B：2人   \n C：3人\r\n    施工人員：2人'), 'A：1人\nB：2人\nC：3人\n    施工人員：2人');
+  assert.equal(cleanSimpleImportSource(toolboxImportSource), toolboxImportSource, '整齊的日報不會被改動');
+});
+
+test('辨識三份真實日報：括號混用的標題、清單明細、日期後面的天氣和工地名稱、「工」和合計自動加總', () => {
+  const output = createSimpleTemplate().output;
+  const kinds = items => items.map(item => item.kind === 'field' ? item.field + ':' + item.label : item.kind === 'list' ? item.list + ':' + item.rows.length : item.kind).join('、');
+
+  const toolbox = cleanSimpleImportSource(pastedReports.toolbox);
+  const first = reviewSimpleImport(toolbox, output);
+  assert.equal(kinds(first), 'project:工地專案名稱、date、weekday、weather:天氣、heading、people:C棟管理人員、people:C1 棟帷幕實際出工數、work:2、completed:2、tasks:1');
+  const firstBuilt = buildSimpleImport(createSimpleTemplate(), toolbox, first, false);
+  assert.equal(firstBuilt.template.output.simpleHeadingFormat, 'full', '「(一）」括號混用也認得是標題編號');
+  assert.match(firstBuilt.preview, /^（一）出工人數$/mu);
+
+  const assignment = cleanSimpleImportSource(pastedReports.assignment);
+  const second = reviewSimpleImport(assignment, output);
+  assert.equal(kinds(second), 'date、weekday、weather:天氣、project:工地專案名稱、heading、people:C棟管理人員、people:CW總出工數、work:3、completed:2、tasks:2');
+  const work = second.find(item => item.kind === 'list' && item.list === 'work');
+  assert.equal(work.pattern, '〔項次〕〔施作工項〕\n目前完成：〔目前完成〕\n預計完成日期：〔預計完成日期〕');
+  assert.equal(work.fields.map(field => field.kind + (field.unit ?? '')).join(), 'work,number%,text');
+  const secondBuilt = buildSimpleImport(createSimpleTemplate(), assignment, second, false);
+  assert.equal(secondBuilt.template.output.simpleHeadingFormat, 'half', '大部分是半形括號，就用半形');
+  assert.equal(secondBuilt.preview, assignment.replace('（三）', '(三)'), '清單後面的「備註：」照原文保留');
+  assert.match(secondBuilt.template.simple.text, /^〔日期〕〔星期〕〔天氣〕 〔工地專案名稱〕$/mu);
+
+  const site = cleanSimpleImportSource(pastedReports.site);
+  const third = reviewSimpleImport(site, output);
+  const total = third.find(item => item.label === '合計');
+  assert.equal(total.sample, '22人（自動加總）');
+  assert.equal(third.filter(item => item.kind === 'field' && item.field === 'people').length, 8);
+  assert.equal(third.find(item => item.kind === 'list').rows.length, 4, '沒有標題的清單、「4.導水板」也認得');
+  const built = buildSimpleImport(createSimpleTemplate(), site, third, false);
+  const header = built.template.sections[0];
+  const sum = header.fields.find(field => field.kind === 'sum');
+  assert.equal(sum.sourceIds.length, 7);
+  assert.equal(header.fields.find(field => field.label === '防水').unit, '工');
+  assert.equal(built.preview, site.replace('4.導水板', '4. 導水板'));
+  assert.equal(templateIssue(built.template), null);
+});
+
+test('AI 找到的括號人名、補充文字、日期後的天氣和百分比都會採用，但清單格式不一致時保留原文', () => {
+  const output = createSimpleTemplate().output;
+  const source = '115/12/19（六）多雲 台北雙星\nC棟管理人員：1人（玄修）\nCW總出工數：11人+溫經理+麒翔\n整體進度：35%';
+  const review = reviewSimpleImport(source, output, { lists: [], cards: [
+    { kind: 'text', line: 2, quote: '玄修', label: '管理人員名字' },
+    { kind: 'text', line: 3, quote: '+溫經理+麒翔', label: '另加人員' },
+    { kind: 'number', line: 4, quote: '35', label: '整體進度' },
+    { kind: 'text', line: 2, quote: '不存在', label: '亂寫' },
+  ] });
+  assert.equal(review.map(item => item.label).join('、'), '日期、星期、天氣、工地專案名稱、C棟管理人員、管理人員名字、CW總出工數、另加人員、整體進度');
+  const built = buildSimpleImport(createSimpleTemplate(), source, review, false);
+  assert.equal(built.template.simple.text,
+    '〔日期〕〔星期〕〔天氣〕 〔工地專案名稱〕\nC棟管理人員：〔人數〕（〔文字〕）\nCW總出工數：〔人數 2〕〔文字 2〕\n整體進度：〔數字〕');
+  assert.equal(built.template.sections[0].fields.find(field => field.label === '整體進度').unit, '%');
+  assert.equal(built.preview, source);
+
+  const mixed = '工項：\n1. 甲\n目前完成：10%\n2. 乙\n預計完成日期：12/20';
+  assert.equal(reviewSimpleImport(mixed, output).some(item => item.kind === 'list'), false);
 });
 
 test('日報標題不誤認成星期，與計算不符的完成率保留原文字', () => {

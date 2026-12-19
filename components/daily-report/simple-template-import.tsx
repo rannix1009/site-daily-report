@@ -5,7 +5,7 @@ import { AppButton } from '@/components/ui/app-button';
 import { AppTheme as c } from '@/constants/app-theme';
 import type { ReportTemplate } from '@/lib/daily-report/model';
 import { requestSimpleImport } from '@/lib/daily-report/simple-import-ai';
-import { buildSimpleImport, reviewSimpleImport, SIMPLE_IMPORT_MAX_LENGTH } from '@/lib/daily-report/simple-import';
+import { buildSimpleImport, cleanSimpleImportSource, reviewSimpleImport, SIMPLE_IMPORT_MAX_LENGTH } from '@/lib/daily-report/simple-import';
 import { simpleTemplateIssue } from '@/lib/daily-report/simple-template';
 import { AutoGrowingTextInput } from './auto-growing-text-input';
 import { SimpleTemplateCardPreview } from './simple-template-editor';
@@ -49,14 +49,17 @@ export function SimpleTemplateImport({ template, back, apply, confirm }: {
     Keyboard.dismiss();
     setNotice('');
     setBusy(true);
+    // 先整理從 LINE 貼上時多出來的空白，擠在同一行的項目分成好幾行
+    const text = cleanSimpleImportSource(source);
+    if (text !== source) setSource(text);
     let suggestions: Suggestions;
     try {
-      const result = await requestSimpleImport(source, controller.signal);
+      const result = await requestSimpleImport(text, controller.signal);
       if (controller.signal.aborted) return;
-      suggestions = reviewSimpleImport(source, template.output, result);
+      suggestions = reviewSimpleImport(text, template.output, result);
     } catch {
       if (controller.signal.aborted) return;
-      suggestions = reviewSimpleImport(source, template.output);
+      suggestions = reviewSimpleImport(text, template.output);
       setNotice('AI 暫時無法完成辨識，已改用基本格式辨識。');
     } finally {
       if (pending.current === controller) {
@@ -66,7 +69,7 @@ export function SimpleTemplateImport({ template, back, apply, confirm }: {
     }
     setExcluded(new Set());
     setUseDefaults(false);
-    setReview({ source, suggestions });
+    setReview({ source: text, suggestions });
   }
 
   const selected = useMemo(() => review?.suggestions.filter((_, index) => !excluded.has(index)) ?? [], [review, excluded]);
