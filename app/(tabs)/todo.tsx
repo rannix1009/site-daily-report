@@ -22,11 +22,13 @@ import { fetchAiChat } from '@/lib/aiProxy';
 import { transcribeAiAudioFile } from '@/lib/aiTranscription';
 import { askAiConsent } from '@/lib/aiConsent';
 import { findVoiceMemo, type VoiceLogRecord } from '@/lib/voiceLogStorage';
-import { TODO_STORAGE_KEY } from '@/lib/todoStorage';
+import { TODO_DEFAULT_SETTINGS_KEY, TODO_STORAGE_KEY } from '@/lib/todoStorage';
 import {
   DEFAULT_SHARED_TAGS, getSharedTagColor, nextUnusedTagColor, parseSharedTags,
-  SHARED_TAG_COLORS_KEY, SHARED_TAGS_KEY, sharedTagNameProblem,
+  MAX_TAG_NAME_LENGTH, SHARED_TAG_COLORS_KEY, SHARED_TAGS_KEY, sharedTagNameProblem,
 } from '@/lib/siteTags';
+import { onSharedTagRenamed, renameSharedTag } from '@/lib/sharedTagRename';
+import { moveTagColor, renameTagIn } from '@/lib/tagRenames';
 import {
   readTodoRemindersEnabled, setTodoRemindersEnabled, syncTodoReminders, TODO_REMINDER_HOUR,
 } from '@/lib/todoReminders';
@@ -101,7 +103,7 @@ import {
   View,
 } from 'react-native';
 
-const DEFAULT_SETTINGS_KEY = 'todoDefaultSettings';
+const DEFAULT_SETTINGS_KEY = TODO_DEFAULT_SETTINGS_KEY;
 const FLOOR_PRESETS_KEY = 'todoFloorPresets';
 const CATEGORY_COLORS_KEY = 'todoCategoryColors';
 
@@ -1201,6 +1203,29 @@ export default function TodoScreen() {
     setNewTagColor(nextUnusedTagColor([...Object.values(tagColorMap), newTagColor], availableTags.length + 1));
   };
 
+  /** 標籤改名：名稱不能用就回傳原因 */
+  const renameTodoTag = (from: string, to: string) => {
+    const problem = sharedTagNameProblem(to, availableTags.filter((tag) => tag !== from));
+    if (problem) return problem;
+    renameSharedTag(from, to).catch((error) => {
+      console.log('標籤改名失敗', error);
+      Alert.alert('改名失敗', '請稍後再試。');
+    });
+    return null;
+  };
+
+  // 在這裡或「AI 語音備忘錄」改了標籤名稱：畫面上的待辦和正在填的內容也一起改
+  useEffect(() => onSharedTagRenamed((from, to) => {
+    const rename = (tags: string[]) => renameTagIn(tags, from, to);
+    setAvailableTags(rename);
+    setTagColorMap((colors) => moveTagColor(colors, from, to));
+    setNewTags(rename);
+    setDefaultSettings((current) => current.tags.includes(from) ? { ...current, tags: rename(current.tags) } : current);
+    setTodos((current) => current.some((todo) => todo.tags?.includes(from))
+      ? current.map((todo) => todo.tags?.includes(from) ? { ...todo, tags: rename(todo.tags) } : todo)
+      : current);
+  }), []);
+
   const confirmDeleteTodoTag = (tag: string) => {
     if (availableTags.length <= 1) {
       Alert.alert('至少保留一個標籤', '請先新增其他標籤後再刪除。');
@@ -1991,8 +2016,10 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
 
       <TagManagerModal
         visible={showTagManager}
-        subtitle="和「AI 語音備忘錄」共用同一組標籤；新增、刪除或改顏色，兩邊會一起改"
+        subtitle="和「AI 語音備忘錄」共用同一組標籤；新增、改名、刪除或改顏色，兩邊會一起改"
         tags={availableTags}
+        maxNameLength={MAX_TAG_NAME_LENGTH}
+        onRenameTag={renameTodoTag}
         priorities={(Object.keys(PRIORITY_CONFIG) as Priority[]).map((priority) => ({
           key: TODO_PRIORITY_COLOR_KEYS[priority],
           label: `${PRIORITY_CONFIG[priority].label}優先度`,

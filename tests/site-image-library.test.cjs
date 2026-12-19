@@ -409,11 +409,13 @@ test('dragging across rows with different heights selects the destination row an
 test('editing a saved memo leaves other records and an unsuccessful draft write intact', async () => {
   let raw = JSON.stringify([{ id: 'one', originalText: '原文', polishedText: '校正', photos: ['keep'] }, { id: 'two' }]);
   let rejectWrite = true;
+  const storage = {
+    getItem: async () => raw,
+    setItem: async (_, value) => { if (rejectWrite) throw new Error('busy'); raw = value; },
+  };
   const memos = load('voiceLogStorage', {
-    '@react-native-async-storage/async-storage': {
-      getItem: async () => raw,
-      setItem: async (_, value) => { if (rejectWrite) throw new Error('busy'); raw = value; },
-    },
+    '@react-native-async-storage/async-storage': storage,
+    './tagRenames': load('tagRenames', { '@react-native-async-storage/async-storage': storage }),
   });
   await assert.rejects(memos.editVoiceMemo('one', (record) => ({ ...record, tags: ['查驗'] })), /busy/);
   assert.equal(JSON.parse(raw)[0].tags, undefined);

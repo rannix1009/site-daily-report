@@ -22,7 +22,8 @@ const AsyncStorage = {
   getItem: async key => (data.has(key) ? data.get(key) : null),
   setItem: async (key, value) => { data.set(key, value); },
 };
-const lib = load('voiceLogStorage', { '@react-native-async-storage/async-storage': { default: AsyncStorage } });
+const storage = { '@react-native-async-storage/async-storage': { default: AsyncStorage } };
+const lib = load('voiceLogStorage', { ...storage, './tagRenames': load('tagRenames', storage) });
 
 test('相機回報備忘錄：好幾行的工項整段保留', () => {
   assert.equal(lib.compactCameraReportText('工項：C1-3F 模板\n東側柱位補強'), '工項：C1-3F 模板\n東側柱位補強');

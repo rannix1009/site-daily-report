@@ -23,6 +23,7 @@ const stubs = {
   './syncStore': { readSyncJson: () => null, writeSyncJson: () => true },
   '@/lib/syncStore': { readSyncJson: () => null, writeSyncJson: () => true },
 };
+stubs['@react-native-async-storage/async-storage'].default = stubs['@react-native-async-storage/async-storage'];
 const cache = new Map();
 
 function resolve(from, request) {
@@ -207,6 +208,43 @@ test('共用標籤：備忘錄和待辦讀同一組；壞掉或空的用預設�
   assert.match(sharedTagNameProblem('全部', []), /篩選/);
   assert.match(sharedTagNameProblem('一二三四五六七八九十一', []), /10 個字/);
   assert.equal(sharedTagNameProblem('鋼構', ['缺失']), null);
+});
+
+test('共用標籤改名：清單、顏色、備忘錄、待辦和待辦預設值一起換成新名稱，App 自動加的標籤也用新名稱', async () => {
+  const { renameSharedTag, onSharedTagRenamed } = lib('sharedTagRename');
+  const { resolveSharedTag, withTagRename, parseTagRenames, renameTagIn, moveTagColor } = lib('tagRenames');
+  const memos = lib('voiceLogStorage');
+  memory.set('@voice_log_tags', JSON.stringify(['缺失', '紀錄', '鋼構']));
+  memory.set('@voice_log_tag_colors', JSON.stringify({ 缺失: '#111111', 紀錄: '#222222', 鋼構: '#333333' }));
+  memory.set('@voice_logs_history', JSON.stringify([{ id: 'm1', tags: ['缺失', '鋼構'] }, { id: 'm2', tags: ['紀錄'] }]));
+  memory.set('constructionTodos', JSON.stringify([{ id: 't1', tags: ['缺失'] }, { id: 't2', tags: ['重要'] }]));
+  memory.set('todoDefaultSettings', JSON.stringify({ priority: 'high', tags: ['缺失'] }));
+  const heard = [];
+  const stop = onSharedTagRenamed((from, to) => heard.push(from + '→' + to));
+  await renameSharedTag('缺失', '施工缺失');
+  stop();
+  assert.deepEqual(heard, ['缺失→施工缺失'], '開著的頁面會收到通知');
+  assert.equal(memory.get('@voice_log_tags'), JSON.stringify(['施工缺失', '紀錄', '鋼構']), '順序不變');
+  const colors = JSON.parse(memory.get('@voice_log_tag_colors'));
+  assert.equal(colors.施工缺失, '#111111', '顏色跟著新名稱');
+  assert.equal(colors.缺失, undefined);
+  assert.equal(memory.get('@voice_logs_history'), JSON.stringify([{ id: 'm1', tags: ['施工缺失', '鋼構'] }, { id: 'm2', tags: ['紀錄'] }]));
+  assert.equal(memory.get('constructionTodos'), JSON.stringify([{ id: 't1', tags: ['施工缺失'] }, { id: 't2', tags: ['重要'] }]));
+  assert.deepEqual(JSON.parse(memory.get('todoDefaultSettings')), { priority: 'high', tags: ['施工缺失'] });
+
+  const [issue] = await memos.syncMaterialFloorIssuesToVoiceLogs({ categoryId: 'c', categoryLabel: '帷幕', floorKey: '3F', issues: [{ itemId: 'i', materialCode: 'A-1' }] });
+  assert.deepEqual([...issue.tags], ['施工缺失'], '材料缺失自動加的標籤用新名稱');
+  assert.equal(memory.get('@voice_log_tags'), JSON.stringify(['施工缺失', '紀錄', '鋼構']), '不會再把舊名稱「缺失」加回來');
+  await renameSharedTag('紀錄', '日常紀錄');
+  const camera = await memos.addCameraReportToVoiceLogs({ reportDate: '2026-12-19', photoItems: [] });
+  assert.deepEqual([...camera.tags], ['日常紀錄'], '相機回報自動加的標籤用新名稱');
+
+  assert.equal(resolveSharedTag('缺失', withTagRename(withTagRename({}, '缺失', '施工缺失'), '施工缺失', '缺失')), '缺失', '改回原名');
+  assert.equal(resolveSharedTag('缺失', withTagRename({ 缺失: 'A' }, 'A', 'B')), 'B', '改過兩次也找得到');
+  assert.deepEqual({ ...withTagRename({ A: 'B' }, 'C', 'A') }, { C: 'A' }, '新名稱用了以前的舊名稱，就不再轉過去');
+  assert.deepEqual({ ...parseTagRenames('亂碼') }, {});
+  assert.deepEqual([...renameTagIn(['甲', '乙', '丙'], '甲', '乙')], ['乙', '丙']);
+  assert.deepEqual({ ...moveTagColor({ 甲: '#1' }, '乙', '丙') }, { 甲: '#1' });
 });
 
 test('天氣預警：強風、雷雨、降雨機率和高溫依門檻提醒，明天有狀況時排好傍晚和早上的通知', () => {

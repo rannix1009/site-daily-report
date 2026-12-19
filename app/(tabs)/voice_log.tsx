@@ -72,7 +72,10 @@ import {
   SHARED_TAG_COLORS_KEY as TAG_COLORS_STORAGE_KEY,
   SHARED_TAGS_KEY as TAGS_STORAGE_KEY,
   sharedTagNameProblem,
+  MAX_TAG_NAME_LENGTH,
 } from '@/lib/siteTags';
+import { onSharedTagRenamed, renameSharedTag } from '@/lib/sharedTagRename';
+import { moveTagColor, parseTagRenames, renameTagIn, resolveSharedTag, SHARED_TAG_RENAMES_KEY, withTagRename, type TagRenames } from '@/lib/tagRenames';
 import { TagManagerModal } from '@/components/ui/tag-manager-modal';
 import { cleanupUnreferencedManagedMediaFiles, persistMediaFile } from '@/lib/persistentFiles';
 import {
@@ -265,6 +268,8 @@ export default function VoiceLogScreen() {
   const [photoEditorTarget, setPhotoEditorTarget] = useState<VoicePhotoTarget | null>(null);
   const [availableTags, setAvailableTags] = useState<string[]>(DEFAULT_TAGS);
   const [tagColorMap, setTagColorMap] = useState<Record<string, string>>(DEFAULT_TAG_COLOR_MAP);
+  /** 標籤改過名稱：App 自動加的「紀錄」「缺失」等改用新名稱 */
+  const [tagRenames, setTagRenames] = useState<TagRenames>({});
   const [showTagManager, setShowTagManager] = useState(false);
   const [newTagName, setNewTagName] = useState('');
   const [newTagColor, setNewTagColor] = useState(TAG_COLOR_OPTIONS[0].color);
@@ -316,7 +321,11 @@ export default function VoiceLogScreen() {
   const loadLogs = useCallback(async () => {
     logsLoadedRef.current = false;
     try {
-      const data = await AsyncStorage.getItem(VOICE_LOGS_STORAGE_KEY);
+      const [data, renameData] = await Promise.all([
+        AsyncStorage.getItem(VOICE_LOGS_STORAGE_KEY),
+        AsyncStorage.getItem(SHARED_TAG_RENAMES_KEY),
+      ]);
+      const record = resolveSharedTag('紀錄', parseTagRenames(renameData));
       if (data) {
         const parsed = JSON.parse(data) as VoiceLog[];
         let photosRepaired = false;
@@ -350,7 +359,7 @@ export default function VoiceLogScreen() {
                     polishedText: compactMaterialPolished,
                   }
                 : {}),
-            tags: tags.length > 0 ? tags : ['紀錄'],
+            tags: tags.length > 0 ? tags : [record],
             photoUris: repairedPhotos.photoUris,
             photoEditorStates: repairedPhotos.photoEditorStates,
           };
@@ -383,11 +392,13 @@ export default function VoiceLogScreen() {
 
   const loadTagOptions = async () => {
     try {
-      const [tagData, colorData] = await Promise.all([
+      const [tagData, colorData, renameData] = await Promise.all([
         AsyncStorage.getItem(TAGS_STORAGE_KEY),
         AsyncStorage.getItem(TAG_COLORS_STORAGE_KEY),
+        AsyncStorage.getItem(SHARED_TAG_RENAMES_KEY),
       ]);
       const { tags, colors } = parseSharedTags(tagData, colorData);
+      setTagRenames(parseTagRenames(renameData));
       setAvailableTags(tags);
       setTagColorMap(colors);
       // 新增標籤時預設用還沒人用的顏色
@@ -787,6 +798,32 @@ export default function VoiceLogScreen() {
     void saveTagColors({ ...tagColorMap, [tag]: color });
   };
 
+  /** 標籤改名：名稱不能用就回傳原因 */
+  const renameTag = (from: string, to: string) => {
+    const problem = sharedTagNameProblem(to, availableTags.filter((tag) => tag !== from));
+    if (problem) return problem;
+    renameSharedTag(from, to).catch((error) => {
+      console.log('標籤改名失敗', error);
+      Alert.alert('改名失敗', '請稍後再試。');
+    });
+    return null;
+  };
+
+  // 在這裡或「AI 待辦事項」改了標籤名稱：畫面上的備忘錄、篩選和正在填的內容也一起改
+  useEffect(() => onSharedTagRenamed((from, to) => {
+    const rename = (tags: string[]) => renameTagIn(tags, from, to);
+    setAvailableTags(rename);
+    setTagColorMap((colors) => moveTagColor(colors, from, to));
+    setTagRenames((current) => withTagRename(current, from, to));
+    setSelectedInputTags(rename);
+    setFilterTag((current) => current === from ? to : current);
+    setEditDraft((current) => current && { ...current, tags: rename(current.tags) });
+    if (logsLoadedRef.current) {
+      logsRef.current = logsRef.current.map((log) => log.tags?.includes(from) ? { ...log, tags: rename(log.tags) } : log);
+      setLogs(logsRef.current);
+    }
+  }), []);
+
 
   const startRecording = async () => {
     try {
@@ -872,11 +909,8 @@ export default function VoiceLogScreen() {
   };
 
   const suggestTagFromText = (text: string) => {
-    if (text.includes('缺失')) return '缺失';
-    if (text.includes('材料')) return '材料';
-    if (text.includes('設計')) return '設計';
-    if (text.includes('現場問題')) return '現場問題';
-    return null;
+    const tag = ['缺失', '材料', '設計', '現場問題'].find((word) => text.includes(word));
+    return tag ? resolveSharedTag(tag, tagRenames) : null;
   };
 
   const prepareAiDraft = async (sourceText = manualInput) => {
@@ -1050,7 +1084,7 @@ export default function VoiceLogScreen() {
         : toOneLine(text),
       tags: selectedInputTags.length > 0
         ? selectedInputTags
-        : suggestedTag ? [suggestedTag] : ['紀錄'],
+        : suggestedTag ? [suggestedTag] : [resolveSharedTag('紀錄', tagRenames)],
       note: newNote.trim() || undefined,
       floor: newFloor.trim() || undefined,
       source: 'manual',
@@ -1823,8 +1857,10 @@ export default function VoiceLogScreen() {
 
       <TagManagerModal
         visible={showTagManager}
-        subtitle="和「AI 待辦事項」共用同一組標籤；新增、刪除或改顏色，兩邊會一起改"
+        subtitle="和「AI 待辦事項」共用同一組標籤；新增、改名、刪除或改顏色，兩邊會一起改"
         tags={availableTags}
+        maxNameLength={MAX_TAG_NAME_LENGTH}
+        onRenameTag={renameTag}
         newTagName={newTagName}
         newTagColor={newTagColor}
         getTagColor={(tag) => getTagColor(tag, tagColorMap)}

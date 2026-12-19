@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { PhotoEditorStateMap } from './photoEditorTypes';
+import { readTagRenames, renameTagIn, resolveSharedTag } from './tagRenames';
 
 export const VOICE_LOGS_STORAGE_KEY = '@voice_logs_history';
 export const VOICE_LOG_TAGS_STORAGE_KEY = '@voice_log_tags';
@@ -75,7 +76,7 @@ export function editVoiceMemo(id: string, update: (current: VoiceLogRecord) => V
   });
 }
 
-const ensureMissingTagOption = async () => {
+const ensureMissingTagOption = async (missing: string) => {
   const stored = await AsyncStorage.getItem(VOICE_LOG_TAGS_STORAGE_KEY);
   // 尚未自訂標籤時，畫面會使用包含「缺失」的 DEFAULT_TAGS；不要建立只有一個標籤的設定覆蓋預設值。
   if (!stored) return;
@@ -88,8 +89,8 @@ const ensureMissingTagOption = async () => {
   } catch {
     return;
   }
-  if (!tags.includes('缺失')) {
-    await AsyncStorage.setItem(VOICE_LOG_TAGS_STORAGE_KEY, JSON.stringify(['缺失', ...tags]));
+  if (!tags.includes(missing)) {
+    await AsyncStorage.setItem(VOICE_LOG_TAGS_STORAGE_KEY, JSON.stringify([missing, ...tags]));
   }
 };
 
@@ -132,6 +133,8 @@ export function syncMaterialFloorIssuesToVoiceLogs(input: {
 }) {
   return runVoiceLogWrite(async () => {
     const logs = parseVoiceLogs(await AsyncStorage.getItem(VOICE_LOGS_STORAGE_KEY));
+    // 「缺失」標籤改過名稱就用新名稱
+    const missing = resolveSharedTag('缺失', await readTagRenames());
     const sameFloorLogs = new Map(
       logs
         .filter(
@@ -162,7 +165,7 @@ export function syncMaterialFloorIssuesToVoiceLogs(input: {
         originalText: text,
         polishedText: text,
         summaryText: contentChanged ? undefined : existing?.summaryText,
-        tags: Array.from(new Set([...(existing?.tags ?? []), '缺失'])),
+        tags: Array.from(new Set([...(existing?.tags ?? []), missing])),
         priority: existing?.priority,
         dueDate: existing?.dueDate,
         source: 'material_issue',
@@ -177,9 +180,21 @@ export function syncMaterialFloorIssuesToVoiceLogs(input: {
     });
     await Promise.all([
       AsyncStorage.setItem(VOICE_LOGS_STORAGE_KEY, JSON.stringify([...issueLogs, ...otherLogs])),
-      ensureMissingTagOption(),
+      ensureMissingTagOption(missing),
     ]);
     return issueLogs;
+  });
+}
+
+/** 標籤改名：已經貼上舊名稱的備忘錄改成新名稱 */
+export function renameVoiceLogTag(from: string, to: string) {
+  return runVoiceLogWrite(async () => {
+    const stored = await AsyncStorage.getItem(VOICE_LOGS_STORAGE_KEY);
+    if (!stored) return;
+    const logs = parseVoiceLogs(stored);
+    if (!logs.some((log) => log.tags?.includes(from))) return;
+    await AsyncStorage.setItem(VOICE_LOGS_STORAGE_KEY, JSON.stringify(logs.map((log) => log.tags?.includes(from)
+      ? { ...log, tags: renameTagIn(log.tags, from, to) } : log)));
   });
 }
 
@@ -222,13 +237,14 @@ export async function addCameraReportToVoiceLogs(report: CameraReportForVoiceMem
   return runVoiceLogWrite(async () => {
     const logs = parseVoiceLogs(await AsyncStorage.getItem(VOICE_LOGS_STORAGE_KEY));
     const text = buildCameraReportText(report);
+    const tag = resolveSharedTag('紀錄', await readTagRenames());
 
     const newLog: VoiceLogRecord = {
       id: `camera_${Date.now()}_${Math.floor(Math.random() * 100000)}`,
       timestamp: parseReportTimestamp(report.reportDate),
       originalText: text,
       polishedText: text,
-      tags: ['紀錄'],
+      tags: [tag],
       source: 'camera_report',
       photoUris: (report.photoItems ?? []).map((photo) => photo.uri).filter(Boolean),
     };
