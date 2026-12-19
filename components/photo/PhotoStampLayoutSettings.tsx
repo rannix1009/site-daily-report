@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -112,17 +112,26 @@ function findStampDrop(
   return { target: { line, index }, indicator: { kind: 1, x, y: row.y + anchor.y, w: 3, h: anchor.h } };
 }
 
+/** 這張卡片現在在第幾行（找不到回傳 -1） */
+function lineOf(lines: StampField[][], field: StampField) {
+  'worklet';
+  for (let i = 0; i < lines.length; i++) if (lines[i].indexOf(field) >= 0) return i;
+  return -1;
+}
+
 /** 拖曳時跟著手指走的卡片（真正的卡片留在原位變淡，不會被移動或重排，iPhone 才不會把拖曳中斷） */
 type Ghost = { rect: Rect; dx: number; dy: number; visible: boolean };
 
 function StampFieldCard({
-  field, label, line, lines, hidden, removable, rows, cards, zone, boardWidth, indicator, ghost,
+  field, label, line, lines, currentLines, hidden, removable, rows, cards, zone, boardWidth, indicator, ghost,
   onBegin, onFinish, onToggle, onRemove,
 }: {
   field: StampField;
   label: string;
   line: number;
   lines: StampField[][];
+  /** 現在的排列（手勢裡讀這個，才不會用到舊的排列） */
+  currentLines: SharedValue<StampField[][]>;
   hidden: boolean;
   removable: boolean;
   rows: SharedValue<Rect[]>;
@@ -140,6 +149,8 @@ function StampFieldCard({
   const start = useSharedValue({ x: 0, y: 0, absoluteX: 0, absoluteY: 0 });
   const target = useSharedValue<StampDropTarget | null>(null);
 
+  // 手勢只在卡片第一次出現時建立：排列改變時不重建手勢（重建後 iPhone 和網頁都可能還在用舊的設定），
+  // 拖的時候才從 currentLines 找這張卡片現在在第幾行。onBegin／onFinish 由外層保證不會換。
   const gesture = useMemo(() => Gesture.Pan()
     .activateAfterLongPress(180)
     .maxPointers(1)
@@ -147,6 +158,7 @@ function StampFieldCard({
       start.value = { x: event.x, y: event.y, absoluteX: event.absoluteX, absoluteY: event.absoluteY };
     })
     .onStart(() => {
+      const line = lineOf(currentLines.value, field);
       const row = rows.value[line];
       const card = cards.value[field];
       active.value = true;
@@ -162,13 +174,14 @@ function StampFieldCard({
       const dx = event.absoluteX - start.value.absoluteX;
       const dy = event.absoluteY - start.value.absoluteY;
       ghost.value = { ...ghost.value, dx, dy };
-      const row = rows.value[line];
+      const all = currentLines.value;
+      const row = rows.value[lineOf(all, field)];
       const card = cards.value[field];
       if (!row || !card) return;
       const result = findStampDrop(
         row.x + card.x + start.value.x + dx,
         row.y + card.y + start.value.y + dy,
-        field, lines, rows.value, cards.value, zone.value, boardWidth.value,
+        field, all, rows.value, cards.value, zone.value, boardWidth.value,
       );
       target.value = result.target;
       indicator.value = result.indicator;
@@ -181,7 +194,7 @@ function StampFieldCard({
       indicator.value = noIndicator;
       ghost.value = { ...ghost.value, visible: false };
       runOnJS(onFinish)(field, dropped);
-    }), [active, boardWidth, cards, field, ghost, indicator, line, lines, onBegin, onFinish, rows, start, target, zone]);
+    }), [active, boardWidth, cards, currentLines, field, ghost, indicator, onBegin, onFinish, rows, start, target, zone]);
 
   const dimmed = useAnimatedStyle(() => ({ opacity: active.value ? 0.35 : 1 }));
 
@@ -194,7 +207,14 @@ function StampFieldCard({
     <Animated.View
       layout={reorderTransition}
       onLayout={({ nativeEvent: { layout } }) => {
-        cards.value = { ...cards.value, [field]: { x: layout.x, y: layout.y, w: layout.width, h: layout.height } };
+        const rect = { x: layout.x, y: layout.y, w: layout.width, h: layout.height };
+        // 不能寫成 cards.value = { ...cards.value, … }：iPhone 上好幾張卡片同時量好時，
+        // 讀到的是還沒寫進去的舊值，最後只剩一張卡片的位置，拖曳就找不到要放哪裡。
+        // modify 會依序在同一條執行緒上改，不會互相蓋掉。
+        cards.modify((current) => {
+          'worklet';
+          return { ...current, [field]: rect };
+        });
       }}
       style={styles.cardSlot}
     >
@@ -258,28 +278,41 @@ function StampFieldBoard({ layout, labelOf, change, onDragActiveChange }: {
   const ghost = useSharedValue<Ghost>({ rect: noRect, dx: 0, dy: 0, visible: false });
   /** 正在拖曳哪張卡片（只用來顯示浮起來那張卡片的文字） */
   const [dragging, setDragging] = useState<StampField | null>(null);
+  const currentLines = useSharedValue(lines);
+  /** 最新的排列和設定：手勢不會重建，放開時從這裡拿最新的 */
+  const latest = useRef({ lines, layout, change, onDragActiveChange });
+  useLayoutEffect(() => {
+    latest.current = { lines, layout, change, onDragActiveChange };
+    currentLines.value = lines;
+  }, [change, currentLines, layout, lines, onDragActiveChange]);
 
   // 卡片換到別的位置後，量到的位置要重新量
   const arrangement = JSON.stringify(lines);
   useLayoutEffect(() => {
-    rows.value = rows.value.slice(0, lines.length);
+    const count = lines.length;
+    rows.modify((current) => {
+      'worklet';
+      current.splice(count);
+      return current;
+    });
   }, [arrangement, lines.length, rows]);
 
   const begin = useCallback((field: StampField) => {
     setDragging(field);
-    onDragActiveChange(true);
+    latest.current.onDragActiveChange(true);
     Haptics.selectionAsync().catch(() => {});
-  }, [onDragActiveChange]);
+  }, []);
 
   const finish = useCallback((field: StampField, target: StampDropTarget | null) => {
+    const { lines: now, layout: current, change: save, onDragActiveChange: notify } = latest.current;
     setDragging(null);
-    onDragActiveChange(false);
+    notify(false);
     if (!target) return;
-    const next = moveStampField(lines, field, target);
-    if (JSON.stringify(next) === JSON.stringify(lines)) return;
+    const next = moveStampField(now, field, target);
+    if (JSON.stringify(next) === JSON.stringify(now)) return;
     Haptics.selectionAsync().catch(() => {});
-    change(stampLayoutFromLines(layout, next));
-  }, [change, layout, lines, onDragActiveChange]);
+    save(stampLayoutFromLines(current, next));
+  }, []);
 
   const toggle = useCallback((field: StampField) => change(toggleStampField(layout, field)), [change, layout]);
   const remove = useCallback((field: StampField) => {
@@ -317,9 +350,13 @@ function StampFieldBoard({ layout, labelOf, change, onDragActiveChange }: {
           key={lineIndex}
           style={styles.line}
           onLayout={({ nativeEvent: { layout: box } }) => {
-            const next = [...rows.value];
-            next[lineIndex] = { x: box.x, y: box.y, w: box.width, h: box.height };
-            rows.value = next;
+            const rect = { x: box.x, y: box.y, w: box.width, h: box.height };
+            // 每一行同時量好，用 modify 依序寫入（原因見卡片的 onLayout）
+            rows.modify((current) => {
+              'worklet';
+              current[lineIndex] = rect;
+              return current;
+            });
           }}
         >
           <View pointerEvents="none" style={styles.lineNumber}>
@@ -332,6 +369,7 @@ function StampFieldBoard({ layout, labelOf, change, onDragActiveChange }: {
               label={labelOf(field)}
               line={lineIndex}
               lines={lines}
+              currentLines={currentLines}
               hidden={hidden.includes(field)}
               removable={isItemStampField(field)}
               rows={rows}

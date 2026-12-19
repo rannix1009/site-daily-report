@@ -264,9 +264,12 @@ export function DraggableSettingsRow({
     (event: LayoutChangeEvent) => {
       if (!positions) return;
       const { y, height } = event.nativeEvent.layout;
-      const next = [...positions.value];
-      next[index] = { y, height };
-      positions.value = next;
+      // 好幾列同時量好時，先讀再寫會互相蓋掉（iPhone 上讀到的是還沒寫進去的舊值），改用 modify 依序寫入
+      positions.modify((current) => {
+        'worklet';
+        current[index] = { y, height };
+        return current;
+      });
     },
     [index, positions]
   );
