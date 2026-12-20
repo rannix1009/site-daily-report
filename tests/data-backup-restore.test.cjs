@@ -195,6 +195,24 @@ test('a backup restores every file and record on another phone', async () => {
   assert.equal(fs.existsSync(path.join(newPhone.document, '.restore-previous')), false);
 });
 
+test('the Pro status and usage counts stay with each phone', async () => {
+  storage.set('@site_pro_subscription_v1', '{"status":"pro"}');
+  storage.set('@site_usage_quota_v1', '{"ai":3}');
+  const created = await backup.createBackup(noProgress);
+  usePhone(newPhone);
+  pickedUri = pathToFileURL(path.join(newPhone.cache, 'picked.sitebackup')).href;
+  fs.copyFileSync(created.file.fsPath, fileURLToPath(pickedUri));
+  storage.clear();
+  storage.set('@site_usage_quota_v1', '{"ai":1}');
+  const picked = await backup.pickBackup();
+  assert.ok(picked.manifest.storage.every(([key]) => !key.startsWith('@site_pro_') && !key.startsWith('@site_usage_')),
+    'the backup file has no Pro status or usage counts');
+  await backup.restoreBackup(picked, noProgress);
+  assert.equal(storage.get('@site_usage_quota_v1'), '{"ai":1}', 'the new phone keeps its own usage');
+  assert.equal(storage.has('@site_pro_subscription_v1'), false, 'Pro status is not copied from the old phone');
+  assert.equal(storage.get('@settings'), '{"vocabulary":"TC1"}');
+});
+
 test('if saving the records fails, the phone keeps its current data', async () => {
   await exportAndMoveToNewPhone();
   const beforeFiles = snapshot(newPhone.document);

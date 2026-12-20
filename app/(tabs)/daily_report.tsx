@@ -37,6 +37,9 @@ import { applyWeatherToReport } from '@/lib/daily-report/weather';
 import { fillReportWithAi } from '@/lib/daily-report/ai-fill-request';
 import { askAiConsent } from '@/lib/aiConsent';
 import { getLocalDateString } from '@/lib/dateUtils';
+import { FREE_LIMITS, canAddTemplate, isReportLockedByHistory } from '@/constants/pro-plan';
+import { showProUpsell } from '@/lib/proUpsell';
+import { useIsPro } from '@/lib/subscription';
 import { HOME_WEATHER_CACHE_KEY, todayWeatherSymbol } from '@/lib/homeWeather';
 
 type Page =
@@ -94,6 +97,7 @@ function TemplateCreationCard({ title, detail, icon, onPress }: {
 export default function DailyReportScreen() {
   const navigation = useNavigation();
   const router = useRouter();
+  const pro = useIsPro();
   const { aiAutoFill } = useLocalSearchParams<{ aiAutoFill?: string }>();
   const starting = useRef(false);
   const aiFillAbort = useRef<AbortController | null>(null);
@@ -212,6 +216,19 @@ export default function DailyReportScreen() {
     setTemplate(openTemplateWork(value));
     push({ kind: 'template' });
   }
+  /** 免費版只能有 1 個模板；已經有的模板都能繼續用 */
+  function templateAllowed() {
+    if (canAddTemplate(templates?.length ?? 0, pro)) return true;
+    showProUpsell('templates');
+    return false;
+  }
+  function newTemplate(value: ReportTemplate) {
+    if (templateAllowed()) openTemplate(value);
+  }
+  /** 免費版只能打開最近 30 天的正式日報 */
+  function historyLocked(report: DailyReport) {
+    return isReportLockedByHistory(report.date, pro, Date.now());
+  }
   function changeTemplate(value: ReportTemplate) {
     if (running.current) return;
     setTemplate(current => current?.value.id === value.id ? recordTemplateEdit(current, value) : current);
@@ -276,6 +293,7 @@ export default function DailyReportScreen() {
   function changeReport(value: DailyReport) { setWork(current => current ? { ...current, value } : current); }
   function saveTemplate() {
     if (!template) return;
+    if (!templates?.some(item => item.id === template.value.id) && !templateAllowed()) return;
     void perform(async () => {
       const saved = await store.saveTemplate(template.value);
       setTemplates(current => current?.some(item => item.id === saved.id)
@@ -485,7 +503,7 @@ export default function DailyReportScreen() {
                 disabled={busy} onPress={() => setTemplateActionsId(expanded ? null : item.id)} />} />
             {expanded && <View style={homeStyles.templateActions}>
               <AppButton title="建立副本" size="compact" variant="secondary" disabled={busy}
-                onPress={() => openTemplate(duplicateTemplate(item))} />
+                onPress={() => newTemplate(duplicateTemplate(item))} />
               <AppButton title="刪除模板" size="compact" variant="destructive"
                 disabled={busy} onPress={() => deleteTemplate(item)} />
             </View>}
@@ -493,9 +511,9 @@ export default function DailyReportScreen() {
         })}</Panel>}
         <View style={homeStyles.creationRow}>
           <TemplateCreationCard title="用內建模板建立" detail="套用現成格式" icon="layers-outline"
-            onPress={() => push({ kind: 'presets' })} />
+            onPress={() => { if (templateAllowed()) push({ kind: 'presets' }); }} />
           <TemplateCreationCard title="建立簡易模板" detail="貼上日報、插入欄位" icon="add-circle-outline"
-            onPress={() => openTemplate(createSimpleTemplate())} />
+            onPress={() => newTemplate(createSimpleTemplate())} />
         </View>
       </ReportPage>;
     }
@@ -504,7 +522,7 @@ export default function DailyReportScreen() {
         <Hint>選一份範本，複製成你自己的模板，再依需要修改。</Hint>
         <Panel>{BUILTIN_TEMPLATES.map(item => <MenuRow key={item.id} title={item.name}
           detail={item.simple ? '簡易模板' : item.sections.length + ' 個區塊'}
-          press={() => openTemplate({ ...duplicateTemplate(item), name: item.name })} />)}</Panel>
+          press={() => newTemplate({ ...duplicateTemplate(item), name: item.name })} />)}</Panel>
       </ReportPage>;
     }
     if (page.kind === 'aiFill') {
@@ -521,10 +539,16 @@ export default function DailyReportScreen() {
     if (page.kind === 'history') {
       const items = orderedReports(records, 'snapshot');
       return <ReportPage title="歷史日報" back={back} notice={notice}>
-        {items.length ? <Panel>{items.map((item, index) => item.snapshot && <MenuRow key={item.id}
-          icon="document-text-outline" tone="muted" last={index === items.length - 1}
-          title={showDate(item.snapshot.report)} detail={item.snapshot.report.template.name}
-          press={() => push({ kind: 'snapshot', id: item.id })} />)}</Panel>
+        {items.length ? <Panel>{items.map((item, index) => {
+          if (!item.snapshot) return null;
+          const locked = historyLocked(item.snapshot.report);
+          return <MenuRow key={item.id}
+            icon={locked ? 'lock-closed-outline' : 'document-text-outline'} tone="muted" last={index === items.length - 1}
+            title={showDate(item.snapshot.report)}
+            detail={item.snapshot.report.template.name + (locked ? ' · 超過 ' + FREE_LIMITS.historyDays + ' 天，專業版可以打開' : '')}
+            accessibilityLabel={locked ? showDate(item.snapshot.report) + '，超過 ' + FREE_LIMITS.historyDays + ' 天，專業版可以打開' : undefined}
+            press={() => locked ? showProUpsell('history') : push({ kind: 'snapshot', id: item.id })} />;
+        })}</Panel>
           : <AppEmptyState title="還沒有正式日報" icon="document-text-outline" message="填好日報後按「儲存正式日報」，就會出現在這裡" />}
       </ReportPage>;
     }
@@ -532,6 +556,11 @@ export default function DailyReportScreen() {
       const item = records.find(item => item.id === page.id);
       const snapshot = item?.snapshot;
       if (!item || !snapshot) return <ReportPage title="歷史日報" back={back}><Hint>找不到這份日報。</Hint></ReportPage>;
+      if (historyLocked(snapshot.report)) return <ReportPage title="正式日報" subtitle={showDate(snapshot.report)} back={back}
+        footer={<AppButton title="了解專業版" onPress={() => router.push('/pro')} />}>
+        <AppEmptyState title={'超過 ' + FREE_LIMITS.historyDays + ' 天的日報'} icon="lock-closed-outline"
+          message={'免費版只能打開最近 ' + FREE_LIMITS.historyDays + ' 天的日報。這份日報還保存在手機裡，升級專業版就能打開。'} />
+      </ReportPage>;
       return <ReportPage title="正式日報" subtitle={showDate(snapshot.report)} back={back} notice={notice}
         footer={<OutputActions text={snapshot.text} message={setNotice} />}>
         <Heading>{snapshot.report.template.name}</Heading>

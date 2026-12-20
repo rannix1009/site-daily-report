@@ -30,6 +30,10 @@ import {
 } from '@/lib/photoPdf';
 import { useReportQuickFill } from '@/components/daily-report/quick-fill';
 import { exportPhotoPdf } from '@/lib/photoPdfExport';
+import { FREE_LIMITS, photosLeft } from '@/constants/pro-plan';
+import { showProUpsell } from '@/lib/proUpsell';
+import { useIsPro } from '@/lib/subscription';
+import { pdfAllowed, recordPdf } from '@/lib/usageQuota';
 import {
   clearPhoneImageIndex, getImageAsset, getImageEditorState, imageSearchAvailable, imageSharingAvailable, linkedPhoneImagesAvailable,
   openGalleryImage, preparePhoneImageIndex, releaseImageAsset, searchImageAssets, shareGalleryImages,
@@ -212,6 +216,9 @@ export default function SiteImageLibraryScreen() {
   const reduceMotion = useReducedMotion();
   const densityMotion = useAnimatedStyle(() => ({ transform: [{ scale: pinchScale.value }] }));
   const [catalog, setCatalog] = useState(emptyCatalog);
+  const pro = useIsPro();
+  /** 免費版最多 200 張；專業版不限 */
+  const maxPhotos = pro ? undefined : FREE_LIMITS.photos;
   const [ready, setReady] = useState(false);
   const [scope, setScope] = useState<Scope>(allAlbums);
   const [keyword, setKeyword] = useState('');
@@ -581,6 +588,10 @@ export default function SiteImageLibraryScreen() {
   });
 
   const pickPhotos = (purpose: 'import' | 'search', camera = false) => void run(camera ? '正在開啟相機…' : '正在選擇照片…', async () => {
+    if (purpose === 'import' && photosLeft(catalog.photos.length, pro) <= 0) {
+      showProUpsell('photos');
+      return;
+    }
     if (camera && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
       throw new Error('請在手機設定開啟相機權限。');
     }
@@ -605,6 +616,7 @@ export default function SiteImageLibraryScreen() {
     if (date && !isSiteImageDate(date)) throw new Error('請輸入有效日期，例如 2026-12-01。');
     let added = 0;
     let duplicates = 0;
+    let full = 0;
     const failures: string[] = [];
     for (const [index, asset] of importAssets.entries()) {
       setBusy(`正在匯入照片 ${index + 1} / ${importAssets.length}…`);
@@ -612,10 +624,11 @@ export default function SiteImageLibraryScreen() {
         if (asset.fileSize && asset.fileSize > 32 * 1024 * 1024) throw new Error('單張上限為 32 MB。');
         const saved = await importSiteImage({
           source: asset, albumId: batch.albumId, name: asset.fileName?.replace(/\.[^.]+$/, '') || '工地照片',
-          date: date || photoDate(asset, batch.camera), location: batch.location, tags: batch.tags,
+          date: date || photoDate(asset, batch.camera), location: batch.location, tags: batch.tags, maxPhotos,
         });
         setCatalog(saved.catalog);
         if (saved.added) added++;
+        else if (saved.full) full++;
         else duplicates++;
       } catch (error) {
         failures.push(error instanceof Error ? error.message : '無法讀取照片。');
@@ -625,7 +638,8 @@ export default function SiteImageLibraryScreen() {
       setRanking(null); setScope(batch.albumId); setKeyword(''); setMonth('');
       showSheet(null);
     }
-    setNotice(`已加入 ${added} 張照片${duplicates ? `，${duplicates} 張已在資料庫` : ''}${failures.length ? `，${failures.length} 張未加入。${failures[0]}` : '。'}`);
+    setNotice(`已加入 ${added} 張照片${duplicates ? `，${duplicates} 張已在資料庫` : ''}${full ? `，${full} 張超過免費版上限沒有加入` : ''}${failures.length ? `，${failures.length} 張未加入。${failures[0]}` : '。'}`);
+    if (full) showProUpsell('photos');
   });
 
   const startMatching = () => {
@@ -760,6 +774,7 @@ export default function SiteImageLibraryScreen() {
     const phone = targets.filter((photo): photo is PhoneImage => !!photo.phone);
     let copied = 0;
     let failed = 0;
+    let full = 0;
     for (const [index, photo] of phone.entries()) {
       setBusy(`正在存入 iPhone 照片 ${index + 1} / ${phone.length}…`);
       let uri: string | undefined;
@@ -767,9 +782,10 @@ export default function SiteImageLibraryScreen() {
         uri = await openGalleryImage(photo);
         const result = await importSiteImage({
           source: { uri, width: photo.width, height: photo.height }, name: photo.name, date: photo.date, tags: '', location: '',
-          albumId: target, sourcePhoneAssetId: photo.phone.assetId,
+          albumId: target, sourcePhoneAssetId: photo.phone.assetId, maxPhotos,
         });
         if (result.added) copied++;
+        else if (result.full) full++;
       } catch {
         failed++;
       } finally {
@@ -786,12 +802,17 @@ export default function SiteImageLibraryScreen() {
     setMoveTargets([]);
     setAlbumName('');
     showSheet(null);
-    setNotice(`已把 ${targets.length - failed} 張照片移到「${targetName}」${copied ? `，其中 ${copied} 張 iPhone 照片已存一份到資料庫` : ''}${failed ? `，${failed} 張無法讀取` : ''}。`);
+    setNotice(`已把 ${targets.length - failed - full} 張照片移到「${targetName}」${copied ? `，其中 ${copied} 張 iPhone 照片已存一份到資料庫` : ''}${full ? `，${full} 張超過免費版上限沒有存入` : ''}${failed ? `，${failed} 張無法讀取` : ''}。`);
+    if (full) showProUpsell('photos');
   });
 
   /** 建立 PDF：沒有選照片時用目前顯示的照片 */
   const openPdf = (targets: GalleryImage[], selected: boolean) => {
     if (!targets.length) return;
+    // 免費版每月 3 份；用完了顯示說明，不打開設定
+    void pdfAllowed().then((ok) => { if (ok) setupPdf(targets, selected); });
+  };
+  const setupPdf = (targets: GalleryImage[], selected: boolean) => {
     setPdfPhotos({ photos: targets, selected });
     setPdfCaptionsAll(false);
     setPdfTitle(ranking ? '相似照片' : scope === allAlbums ? '工地照片' : albumTitle(scope));
@@ -829,10 +850,12 @@ export default function SiteImageLibraryScreen() {
     const captions = Object.fromEntries(targets.map((photo) => [photo.id, pdfCaptionOf(photo).trim()]));
     showSheet(null);
     void run('正在準備照片…', async () => {
+      if (!(await pdfAllowed())) return;
       const message = await exportPhotoPdf({
         photos: targets, title: pdfTitle, ...pdfLayout, captions,
         progress: (done, total) => setBusy(done < total ? `正在準備照片 ${done} / ${total}…` : '正在排版 PDF…'),
       });
+      await recordPdf();
       if (selected) setSelection(null);
       setNotice(message);
     });
@@ -848,6 +871,7 @@ export default function SiteImageLibraryScreen() {
     let added = 0;
     let existing = 0;
     let failed = 0;
+    let full = 0;
     for (const [index, photo] of targets.entries()) {
       setBusy(`正在儲存照片 ${index + 1} / ${targets.length}…`);
       let uri: string | undefined;
@@ -858,9 +882,11 @@ export default function SiteImageLibraryScreen() {
           source: { uri, width: photo.width, height: photo.height },
           name: photo.name, date: photo.date, tags: '', location: '',
           projectAlbum: albumId && albumId !== phoneLibraryScope ? albumsById.get(albumId) : undefined, sourcePhoneAssetId: photo.phone.assetId,
+          maxPhotos,
         });
         setCatalog(result.catalog);
         if (result.added) added++;
+        else if (result.full) full++;
         else existing++;
       } catch {
         failed++;
@@ -872,7 +898,8 @@ export default function SiteImageLibraryScreen() {
       setSelection(null);
       if (scope === allAlbums) setRanking(null);
     }
-    setNotice(`已存入 ${added} 張${existing ? `，${existing} 張已在資料庫` : ''}${failed ? `，${failed} 張無法讀取` : ''}。`);
+    setNotice(`已存入 ${added} 張${existing ? `，${existing} 張已在資料庫` : ''}${full ? `，${full} 張超過免費版上限沒有存入` : ''}${failed ? `，${failed} 張無法讀取` : ''}。`);
+    if (full) showProUpsell('photos');
   });
 
   const confirmRemoval = (targets: GalleryImage[]) => {

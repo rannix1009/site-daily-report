@@ -45,6 +45,8 @@ export async function recognizePdfFields(jpeg: string) {
       ] },
     ],
   }).catch(error => {
+    // 用完 AI 次數時已經顯示過說明，原樣丟回去讓畫面不再顯示錯誤
+    if ((error as { proLimit?: unknown } | null)?.proLimit) throw error;
     throw new Error(error instanceof Error && error.name === 'AbortError'
       ? 'AI 辨識逾時。可重試，或直接手動框選。'
       : '無法連線到 AI 服務。可重試，或直接手動框選。');

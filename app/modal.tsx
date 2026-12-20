@@ -27,6 +27,7 @@ import { DataBackupSettings } from '@/components/data-backup-settings';
 import { CrashReportSettings } from '@/components/crash-report-settings';
 import { DisplayModeSettings } from '@/components/display-mode-settings';
 import { WeatherAlertSettingsSection } from '@/components/weather-alert-settings';
+import { useIsPro } from '@/lib/subscription';
 
 type VocabularyItem = {
   id: string;
@@ -37,13 +38,19 @@ type VocabularyItem = {
 type SectionId = 'display' | 'weather' | 'vocabulary' | 'backup' | 'privacy' | 'crash';
 
 type SectionRow = {
-  id: SectionId | 'welcome';
+  id: SectionId | 'welcome' | 'pro';
   title: string;
   icon: keyof typeof Ionicons.glyphMap;
-  subtitle: (vocabularyCount: number) => string;
+  subtitle: (vocabularyCount: number, pro: boolean) => string;
 };
 
 const SECTION_GROUPS: { title: string; rows: SectionRow[] }[] = [
+  {
+    title: '方案',
+    rows: [
+      { id: 'pro', title: '專業版', icon: 'sparkles-outline', subtitle: (_count, pro) => (pro ? '專業版使用中 · 管理訂閱' : '免費版 · 看看專業版有什麼') },
+    ],
+  },
   {
     title: '一般',
     rows: [
@@ -129,6 +136,7 @@ function SettingsScreen() {
   const [section, setSection] = useState<SectionId | null>(() =>
     params.section && params.section in SECTION_TITLES ? params.section as SectionId : null);
   const vocabularyCount = splitVocabulary(userVocabulary).length;
+  const pro = useIsPro();
   const version = Constants.expoConfig?.version;
 
   const close = () => {
@@ -137,6 +145,7 @@ function SettingsScreen() {
   };
   const openRow = (id: SectionRow['id']) => {
     if (id === 'welcome') router.push('/welcome');
+    else if (id === 'pro') router.push('/pro');
     else setSection(id);
   };
 
@@ -174,14 +183,14 @@ function SettingsScreen() {
                       style={[styles.row, index > 0 && styles.rowDivider]}
                       onPress={() => openRow(row.id)}
                       accessibilityRole="button"
-                      accessibilityLabel={`${row.title}，${row.subtitle(vocabularyCount)}`}
+                      accessibilityLabel={`${row.title}，${row.subtitle(vocabularyCount, pro)}`}
                     >
                       <View style={styles.rowIcon}>
                         <Ionicons name={row.icon} size={20} color={AppTheme.accent} />
                       </View>
                       <View style={styles.rowTexts}>
                         <Text style={styles.rowTitle}>{row.title}</Text>
-                        <Text style={styles.rowSubtitle} numberOfLines={1}>{row.subtitle(vocabularyCount)}</Text>
+                        <Text style={styles.rowSubtitle} numberOfLines={1}>{row.subtitle(vocabularyCount, pro)}</Text>
                       </View>
                       <Ionicons name="chevron-forward" size={18} color={AppTheme.textMuted} />
                     </TouchableOpacity>

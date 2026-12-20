@@ -1,3 +1,4 @@
+import { ProGate } from '@/components/pro-gate';
 import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -1873,7 +1874,12 @@ const GateSelector = ({
   );
 };
 
-export default function FormsScreen() {
+/** 專業版功能：免費版會看到說明和「了解專業版」 */
+export default function FormsScreenRoute() {
+  return <ProGate feature="forms"><FormsScreen /></ProGate>;
+}
+
+function FormsScreen() {
   const bottomInset = useIosBottomInset(24);
   const formPadding = useInputBottomPadding(bottomInset);
   const { selectedModel, userVocabulary } = useGlobalContext();

@@ -8,6 +8,8 @@ import { HomeBackupReminder } from '@/components/home/home-backup-reminder';
 import { shouldShowOnboarding } from '@/lib/onboarding';
 import { IosNavBar, IosNavIconButton, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppFeatureCard } from '@/components/ui/app-feature-card';
+import { PRO_ONLY_FEATURES } from '@/constants/pro-plan';
+import { useIsPro } from '@/lib/subscription';
 import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import { Ionicons } from '@expo/vector-icons';
@@ -218,6 +220,7 @@ export default function HomeScreen() {
     else router.push(('/' + result.route) as Parameters<typeof router.push>[0]);
   }
   const router = useRouter();
+  const pro = useIsPro();
   // 第一次打開 App（還沒有任何資料）時顯示新手引導
   useEffect(() => {
     let active = true;
@@ -616,6 +619,7 @@ ${JSON.stringify(inputToUse)}
                   subtitle={item.subtitle}
                   icon={item.icon as any}
                   tint={AppTheme.primaryFill}
+                  badge={!pro && item.id in PRO_ONLY_FEATURES ? '專業版' : undefined}
                   onPress={() => {
                     if (item.id === 'todo') router.push({ pathname: '/todo', params: { todoId: '' } });
                     else if (item.id === 'voice_log') router.push({ pathname: '/voice_log', params: { memoId: '' } });

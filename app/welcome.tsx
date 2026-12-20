@@ -17,7 +17,7 @@ const FEATURES: [IconName, string, string][] = [
   ['document-text-outline', '施工日報', '填好後一鍵複製，直接貼到 LINE 群組'],
   ['camera-outline', '相機回報', '拍照自動加上日期、棟別、工項浮水印'],
   ['mic-outline', '語音備忘錄＋待辦', '用講的記事情，到期會提醒'],
-  ['cube-outline', '材料管控', '在圖面上打點，追蹤每個材料的進度'],
+  ['images-outline', '工地影像資料庫', '整理工地照片，以圖搜圖、排成 PDF'],
 ];
 const STEPS = 4;
 

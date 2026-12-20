@@ -2,6 +2,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
 import { ensureAiConsent } from './aiConsent';
+import {
+  assertAiAllowed, assertTranscribeAllowed, recordAiUse, recordTranscribe,
+} from './usageQuota';
 
 const configuredBaseUrl = process.env.EXPO_PUBLIC_AI_PROXY_URL?.trim().replace(/\/+$/, '');
 const configuredAccessToken = process.env.EXPO_PUBLIC_AI_PROXY_TOKEN?.trim();
@@ -9,6 +12,9 @@ const configuredAccessToken = process.env.EXPO_PUBLIC_AI_PROXY_TOKEN?.trim();
 type ProxyFetchOptions = {
   signal?: AbortSignal;
 };
+
+/** 這次請求要算進哪一種用量：文字 AI 算一次，語音轉文字算秒數 */
+type QuotaUse = { kind: 'chat' } | { kind: 'transcribe'; seconds: number };
 
 export const isAiConfigured = Boolean(configuredBaseUrl) || Platform.OS === 'web';
 
@@ -67,7 +73,11 @@ async function proxyFetch(
   init: RequestInit,
   signal: AbortSignal | undefined,
   timeoutMs: number,
+  quota: QuotaUse,
 ) {
+  // 先看免費版／專業版的額度，用完了就不用再問同意
+  if (quota.kind === 'chat') await assertAiAllowed();
+  else await assertTranscribeAllowed(quota.seconds);
   // Nothing leaves the phone until the user has agreed to send it to OpenAI.
   await ensureAiConsent();
   if (signal?.aborted) {
@@ -84,7 +94,7 @@ async function proxyFetch(
 
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(buildProxyUrl(path), {
+    const response = await fetch(buildProxyUrl(path), {
       ...init,
       headers: {
         ...buildAuthorizationHeaders(),
@@ -93,6 +103,9 @@ async function proxyFetch(
       },
       signal: controller.signal,
     });
+    // 成功才算用量，失敗重試不會被扣次數
+    if (response.ok) void (quota.kind === 'chat' ? recordAiUse() : recordTranscribe(quota.seconds));
+    return response;
   } finally {
     clearTimeout(timeout);
     signal?.removeEventListener('abort', abortFromParent);
@@ -109,10 +122,11 @@ export function fetchAiChat(body: unknown, options: ProxyFetchOptions = {}) {
     },
     options.signal,
     65_000,
+    { kind: 'chat' },
   );
 }
 
-export function fetchAiTranscription(formData: FormData, options: ProxyFetchOptions = {}) {
+export function fetchAiTranscription(formData: FormData, options: ProxyFetchOptions & { audioSeconds: number }) {
   return proxyFetch(
     '/api/ai/transcribe',
     {
@@ -121,6 +135,7 @@ export function fetchAiTranscription(formData: FormData, options: ProxyFetchOpti
     },
     options.signal,
     95_000,
+    { kind: 'transcribe', seconds: options.audioSeconds },
   );
 }
 

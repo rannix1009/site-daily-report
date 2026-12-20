@@ -3,7 +3,7 @@
     "name": "工地管理",
     "slug": "site-daily-report",
     "scheme": "sitedailyreport",
-    "version": "1.0.16",
+    "version": "1.0.17",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -101,7 +101,8 @@
           "microphonePermission": "需要使用麥克風錄製語音紀錄與語音輸入。錄音只會在你使用 AI 語音辨識並同意後，傳送給 OpenAI 轉成文字。"
         }
       ],
-      "./lib/with-local-reminder-notifications.js"
+      "./lib/with-local-reminder-notifications.js",
+      "expo-iap"
     ],
     "extra": {
       "eas": {

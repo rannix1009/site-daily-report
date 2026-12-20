@@ -17,6 +17,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { initializeSystemReminder } from '@/lib/localNotifications';
 import { handleTodoReminderTaps, syncTodoReminders } from '@/lib/todoReminders';
 import { installCrashReporting, setCrashScreen } from '@/lib/crashReport';
+import { startSubscription } from '@/lib/subscription';
 
 // App 一打開就開始記錄沒被處理到的錯誤（設定頁可以關掉自動傳送）
 installCrashReporting();
@@ -50,6 +51,8 @@ export default function RootLayout() {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(initializeSystemReminder, []);
+  // 跟 Apple 確認專業版訂閱（離線時沿用上次的結果）
+  useEffect(() => { void startSubscription(); }, []);
   // 已刪除的「社交逃離器」留下的設定，順手清掉
   useEffect(() => { void AsyncStorage.removeItem('@site_daily_report/social_break/settings/v1').catch(() => {}); }, []);
   useEffect(() => {
@@ -113,6 +116,13 @@ export default function RootLayout() {
                   options={{
                     presentation: 'modal',
                     title: '隱私權政策',
+                  }}
+                />
+                <Stack.Screen
+                  name="pro"
+                  options={{
+                    presentation: 'modal',
+                    title: '專業版',
                   }}
                 />
                 <Stack.Screen

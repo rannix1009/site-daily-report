@@ -5,6 +5,7 @@
 - 灰色框裡的文字可以直接複製貼上。
 - 「要你自己填」的地方，請換成你自己的資料。
 - 隱私和年齡分級的答案，是照 App 目前實際做的事情整理的。之後如果功能改了（例如加了雲端同步、帳號登入、廣告），要回來更新。
+- App 是「免費下載＋專業版訂閱」：月訂 NT$130、年訂 NT$1,290，前 14 天免費試用。訂閱的設定在第二節。
 
 ---
 
@@ -45,8 +46,64 @@
 
 位置：左邊選單「定價與供應狀況」。
 
-- 價格：**免費**（USD 0）
+- 價格：**免費**（USD 0）。下載免費，專業版用訂閱收費（下面的「訂閱」）。
 - 供應地區：建議**先只勾「台灣」**。如果勾了歐盟國家，Apple 會要求在 App Store 公開你的地址和電話。
+
+### 收款前要先完成（不然訂閱不能賣）
+位置：App Store Connect 首頁 →「商務」（Business）。
+1. **付費 App 協議**（Paid Apps Agreement）：按「檢視並同意條款」。
+2. **稅務表格**（Tax Forms）：填美國稅務問卷 W-8BEN（台灣個人開發者通常填這份，照問卷回答即可）。
+3. **銀行帳戶**（Bank Account）：填收款的台灣銀行帳戶。帳戶英文名稱要和存摺上的一樣。
+4. 狀態變成「有效」（Active）後才能賣訂閱。
+5. 建議另外申請 **小型企業計畫**（App Store Small Business Program）：developer.apple.com/app-store/small-business-program/ 。一年收入 100 萬美元以下，Apple 抽成會比較低。
+
+### 訂閱（App 內購買項目）
+位置：左邊選單「營利」→「訂閱項目」（Subscriptions）。
+
+**1. 建立訂閱群組**，名稱：
+
+```
+工地管理 專業版
+```
+
+群組的「App Store 在地化」→ 繁體中文，顯示名稱填「工地管理 專業版」。
+
+**2. 在群組裡建立 2 個訂閱項目。產品 ID 一定要一模一樣，App 是用這個 ID 找到價格的。**
+
+| | 參考名稱（只有你看得到） | 產品 ID | 訂閱期間 | 價格（台灣） |
+|---|---|---|---|---|
+| 月訂 | Pro Monthly | `com.curtainwall.sitedailyreport2026.pro.monthly` | 1 個月 | NT$130 |
+| 年訂 | Pro Yearly | `com.curtainwall.sitedailyreport2026.pro.yearly` | 1 年 | NT$1,290 |
+
+**3. 每個訂閱項目都要填：**
+- 價格：選台灣 NT$130（年訂 NT$1,290），其他國家讓 Apple 自動換算即可。
+- 供應地區：和 App 一樣，先只勾台灣。
+- App Store 在地化（繁體中文）：
+
+月訂：
+```
+顯示名稱：專業版（月訂）
+描述：不限模板與照片，AI 每天 100 次，含統計與材料管控
+```
+
+年訂：
+```
+顯示名稱：專業版（年訂）
+描述：不限模板與照片，AI 每天 100 次，含統計與材料管控
+```
+
+- 審核資訊 → 截圖：App 裡「設定 › 專業版」頁面的截圖（要等 1.0.17 裝到手機上才截得到；截圖時用 TestFlight 版本）。
+- 審核備註：
+```
+Open Settings (gear icon on the home screen) > 專業版 to see the subscription screen. Tapping 出工與進度, 材料管控 or 自訂表單 on the home screen also shows it.
+```
+
+**4. 免費試用**：每個訂閱項目 →「訂閱價格」旁的「＋」→「建立推銷優惠」（Introductory Offer）。
+- 地區：台灣
+- 類型：**免費試用**（Free）
+- 期間：**2 週**
+
+**5. 第一次的訂閱要跟著新版本一起送審**：在版本頁（第三節）往下找到「App 內購買項目和訂閱項目」，按「＋」把 2 個訂閱都加進去，再送審。
 
 ---
 
@@ -54,7 +111,7 @@
 
 位置：左邊選單「iOS App」底下的版本。
 
-**版本號要和上傳的版本一樣，是 `1.0.16`。** 如果頁面上顯示的是「1.0」，請先改成 1.0.16，否則選不到這次上傳的版本。
+**版本號要和上傳的版本一樣，是 `1.0.17`。** 如果頁面上顯示的是「1.0」或「1.0.16」，請先改成 1.0.17，否則選不到這次上傳的版本。（加了訂閱功能，所以要用新的 1.0.17 版送審，1.0.16 不用送。）
 
 ### 宣傳文字（最多 170 個字，之後可以隨時改，不用重新送審）
 
@@ -71,7 +128,7 @@
 ・施工日報：用自訂模板填日報，人數用＋－快速調整，常用文字用閃電按鈕點選，下方即時預覽，一鍵複製或分享到 LINE。也可以沿用上一份日報。
 ・相機回報：現場拍照，自動加上專案名稱、棟別、樓層、工項、日期時間等浮水印。
 ・快速輸入：把常用的樓層、工項、專案名稱做成選項，點一點就組成回報文字，一鍵傳到 LINE。
-・出工與進度：從日報自動統計每月出工人日、完成數量與估驗。
+・出工與進度（專業版）：從日報自動統計每月出工人日、完成數量與估驗。
 
 【現場紀錄】
 ・首頁 AI 總機：說一句話，就帶你到對應的功能並填好內容。
@@ -81,9 +138,9 @@
 ・AI 週報／月報：自動彙整日報、備忘錄與待辦。
 
 【材料與圖面】
-・材料管控：在圖面上打點，追蹤預埋件等材料的進度與缺失。
+・材料管控（專業版）：在圖面上打點，追蹤預埋件等材料的進度與缺失。
 ・高畫質圖片擷取：框選圖面局部，加上標註後分享。
-・自訂表單：常用表單範本，輸出 PDF 或列印。
+・自訂表單（專業版）：常用表單範本，輸出 PDF 或列印。
 ・PDF 工具：合併、分割、刪頁、標註。
 
 【現場工具】
@@ -92,11 +149,19 @@
 ・水平儀、指北針。
 ・工地當地天氣預報。
 
+【免費版與專業版】
+・免費版：施工日報 1 個模板、可打開最近 30 天的日報；影像資料庫 200 張照片、每月 3 份 PDF；AI 每天 3 次、語音轉文字每月 30 分鐘。
+・專業版：模板、日報、照片、PDF 不限；AI 每天 100 次、語音轉文字每月 300 分鐘；可以使用出工與進度、材料管控、自訂表單。
+・專業版月訂 NT$130、年訂 NT$1,290，第一次訂閱可以免費試用 14 天。
+・訂閱會自動續訂，除非在目前期間結束前至少 24 小時取消。付款會從你的 Apple 帳號扣款，可以到 iPhone「設定 › 你的名字 › 訂閱」管理或取消。
+
 【資料與隱私】
 ・不需要帳號。資料只存在你的手機，可以隨時匯出備份檔，換手機時還原。
 ・AI 功能只有在你同意後，才會把該次需要的文字、錄音或圖片傳給 OpenAI 處理；可以隨時在設定中關閉。
 ・沒有廣告，不追蹤你。
 
+使用條款（EULA）：https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+隱私權政策：https://site-daily-report.expo.app/privacy-policy
 天氣資料來源：挪威氣象局（MET Norway），CC BY 4.0。
 ```
 
@@ -135,7 +200,7 @@ https://site-daily-report.expo.app/support
 - App 只支援 iPhone，所以不用準備 iPad 截圖。
 
 ### 建置版本
-按「新增建置版本」，選 **1.0.16（23）**。要等 Apple 處理完成（會寄 email），才選得到。
+按「新增建置版本」，選 **1.0.17** 的那一個（括號裡的建置編號，打包完成後我會告訴你）。要等 Apple 處理完成（會寄 email），才選得到。
 
 ### App 審核資訊
 - **需要登入：不要勾**（App 不需要帳號）。
@@ -157,6 +222,12 @@ HOW TO TRY THE MAIN FEATURES (all on the home screen)
 3. 工地影像資料庫 (Photo Library): add photos, long-press a photo to find similar photos (on-device only), or use + > 建立 PDF to make an A4 PDF.
 4. AI features, e.g. 現場翻譯 (Translation) or AI 語音備忘錄 (Voice Memo).
 
+SUBSCRIPTION (auto-renewable, "專業版" = Pro)
+The app is free with limits (1 report template, reports from the last 30 days, 200 photos, 3 photo PDFs per month, 3 AI requests per day, 30 minutes of transcription per month). Pro removes these limits (AI: 100 per day, transcription: 300 minutes per month) and unlocks 出工與進度, 材料管控 and 自訂表單.
+Plans: monthly and yearly, with a 14-day free trial for new subscribers.
+Subscription screen: Settings (gear icon on the home screen) > 專業版, or tap any Pro feature on the home screen. It shows the price, period, auto-renewal terms, links to the Terms of Use (Apple standard EULA) and the privacy policy, and a 恢復購買 (Restore Purchases) button.
+Purchases are handled entirely by Apple (StoreKit). The app has no account and does not send purchase data to our server.
+
 AI FEATURES AND USER CONSENT
 Before the first AI request, the app shows a consent screen explaining that the text, audio or images needed for that request are sent to OpenAI through our own proxy server. Nothing is sent unless the user agrees. Consent can be withdrawn at any time in Settings, after which no data is sent. The proxy does not store the content. The privacy policy (in the app under Settings, and at https://site-daily-report.expo.app/privacy-policy) describes this in full.
 
@@ -168,7 +239,7 @@ No ads, no tracking, no third-party analytics. Error reports (error message, scr
 ```
 
 中文意思（給你參考，不用貼上）：
-感謝審核。這是給台灣工地人員用的日報與現場紀錄工具，介面只有繁體中文。不需要註冊或登入，所有資料只存在手機，可以在設定匯出、還原備份。接著說明怎麼試用施工日報、相機回報、工地影像資料庫和 AI 功能。第一次使用 AI 前，App 會先說明資料會經由我們的伺服器傳給 OpenAI，使用者同意才會傳送，也可以隨時在設定撤回。伺服器不保存內容，隱私權政策有完整說明。最後說明每個權限的用途，以及沒有廣告、不追蹤、錯誤回報可以關閉、天氣資料的來源。
+感謝審核。這是給台灣工地人員用的日報與現場紀錄工具，介面只有繁體中文。不需要註冊或登入，所有資料只存在手機，可以在設定匯出、還原備份。接著說明怎麼試用施工日報、相機回報、工地影像資料庫和 AI 功能。訂閱：說明免費版的上限、專業版多了什麼、有月訂和年訂與 14 天試用、訂閱畫面在哪裡（設定 › 專業版），畫面上有價格、自動續訂說明、使用條款和隱私權政策連結、恢復購買按鈕；付款全部由 Apple 處理。第一次使用 AI 前，App 會先說明資料會經由我們的伺服器傳給 OpenAI，使用者同意才會傳送，也可以隨時在設定撤回。伺服器不保存內容，隱私權政策有完整說明。最後說明每個權限的用途，以及沒有廣告、不追蹤、錯誤回報可以關閉、天氣資料的來源。
 
 ### 版本發行
 選 **「手動發行此版本」**。審核通過後，由你決定什麼時候按「發行」。
@@ -246,18 +317,25 @@ https://site-daily-report.expo.app/privacy-policy
 
 不要勾的類型：聯絡資訊、健康、財務、精確位置、通訊錄、瀏覽紀錄、搜尋紀錄、使用者 ID、購買項目、使用資料（Usage Data）、其他診斷資料、效能資料等等。
 
+- **購買項目不用勾**：訂閱的付款和紀錄都由 Apple 處理，App 只在手機上向 Apple 查詢有沒有訂閱，不會把購買資料傳到我們的伺服器。
+- 免費版的用量計數（AI 次數、語音分鐘、PDF 份數）只存在手機上，不算「收集」。
+
 全部填完後，App Store 頁面會顯示「**未與你建立關聯的資料**」，底下是上面 6 種。這是很常見、很乾淨的結果。
 
 ---
 
 ## 六、送審前確認清單
 
-- [ ] 在 TestFlight 用正式版測試過，主要功能都正常，沒有閃退
+- [ ] 在 TestFlight 用 1.0.17 測試過，主要功能都正常，沒有閃退
+- [ ] 在 TestFlight 試買過專業版（測試購買不會真的扣款）、試過「恢復購買」
+- [ ] 商務：付費 App 協議、稅務表格、銀行帳戶都是「有效」
 - [ ] App 資訊：名稱、副標題、類別、內容版權、年齡分級
 - [ ] 定價：免費，地區：台灣
+- [ ] 訂閱：群組、月訂和年訂（產品 ID 正確）、價格、繁中名稱和描述、14 天免費試用、審核截圖
 - [ ] App 隱私：隱私權政策網址、6 種資料
-- [ ] 版本頁：版本號 1.0.16、宣傳文字、描述、關鍵字、支援網址、版權、截圖
-- [ ] 選好建置版本 1.0.16（23）
+- [ ] 版本頁：版本號 1.0.17、宣傳文字、描述、關鍵字、支援網址、版權、截圖
+- [ ] 選好建置版本 1.0.17
+- [ ] 版本頁的「App 內購買項目和訂閱項目」加進 2 個訂閱
 - [ ] App 審核資訊：不需要登入、聯絡資訊、英文備註
 - [ ] 版本發行：手動發行
 - [ ] 按右上角「新增以供審核」→「提交審核」

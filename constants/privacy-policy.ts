@@ -8,7 +8,7 @@
  */
 
 export const PRIVACY_APP_NAME = '工地管理';
-export const PRIVACY_POLICY_EFFECTIVE_DATE = '2026 年 12 月 18 日';
+export const PRIVACY_POLICY_EFFECTIVE_DATE = '2026 年 12 月 20 日';
 
 /** Fill in before submitting to the App Store. Leave empty to show the fallback line. */
 export const PRIVACY_CONTACT_EMAIL = 'rannix1009@icloud.com';
@@ -83,7 +83,16 @@ export const PRIVACY_POLICY_SECTIONS: PrivacyPolicySection[] = [
     ],
   },
   {
-    heading: '六、我們不做的事',
+    heading: '六、專業版訂閱與付款',
+    paragraphs: [
+      '專業版是透過 Apple 的 App 內購買訂閱。付款、續訂、退款與帳單資料都由 Apple 處理，我們不會收到你的姓名、付款方式或 Apple 帳號資料。',
+      'App 只會向 Apple 查詢這支手機目前有沒有有效的專業版訂閱（方案與到期日），結果存在手機上。',
+      '免費版與專業版的用量（每天的 AI 次數、每月的語音轉文字分鐘數與 PDF 份數）只在手機上計算，不會上傳，也不會放進備份檔。',
+      '你可以隨時到 iPhone「設定」›（你的名字）›「訂閱」管理或取消訂閱。',
+    ],
+  },
+  {
+    heading: '七、我們不做的事',
     bullets: [
       '不放廣告，不使用追蹤或分析工具。',
       '不跨 App 或網站追蹤你。',
@@ -91,17 +100,17 @@ export const PRIVACY_POLICY_SECTIONS: PrivacyPolicySection[] = [
     ],
   },
   {
-    heading: '七、分享與匯出',
+    heading: '八、分享與匯出',
     paragraphs: [
       '當你把日報、照片或檔案分享到 LINE、郵件或其他 App 時，資料會依你選擇的對象送出，並受該服務的隱私政策規範。',
     ],
   },
   {
-    heading: '八、兒童',
+    heading: '九、兒童',
     paragraphs: ['本 App 是工作用工具，並非為 13 歲以下兒童設計，我們也不會刻意收集兒童的資料。'],
   },
   {
-    heading: '九、政策更新',
+    heading: '十、政策更新',
     paragraphs: [
       '資料的使用方式改變時，我們會更新本政策與生效日期。若 AI 傳送的資料或對象有變，App 會在下次使用 AI 前重新請你同意。',
     ],

@@ -1,3 +1,4 @@
+import { ProGate } from '@/components/pro-gate';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
@@ -37,7 +38,12 @@ const dayLabel = (date: string) => {
 };
 
 /** 出工人數統計，以及進度與估驗數量（都從正式日報算出來） */
-export default function ReportStatsScreen() {
+/** 專業版功能：免費版會看到說明和「了解專業版」 */
+export default function ReportStatsScreenRoute() {
+  return <ProGate feature="report_stats"><ReportStatsScreen /></ProGate>;
+}
+
+function ReportStatsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ tab?: string }>();
   const bottom = useIosBottomInset(16);

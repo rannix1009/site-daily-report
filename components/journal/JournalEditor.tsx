@@ -27,6 +27,7 @@ import {
   journalTitle, MEMO_JOURNAL_MAX_LENGTH, parseOrganizedJournal, removeJournalMarker, type MemoJournal,
 } from '@/lib/memoJournalText';
 import { showToast } from '@/lib/toast';
+import { isProLimitError } from '@/lib/proUpsell';
 
 /** 生成工作日誌時一次最多帶幾個字（工作日誌的 AI 填入上限） */
 export const JOURNAL_REPORT_LIMIT = 6000;
@@ -258,7 +259,8 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
       }
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       // 沒網路就不跳視窗（下方會顯示「等網路轉成文字」），其他問題才提醒
-      if (!job.signal.aborted && !isNetworkError(error)) {
+      // 用完免費額度時已經顯示過說明，不再跳錯誤視窗
+      if (!job.signal.aborted && !isNetworkError(error) && !isProLimitError(error)) {
         notify('語音轉文字失敗', explainAiError(error) + '\n\n錄音已經存好，之後按「全部轉成文字」再試。');
       }
     } finally {
@@ -288,7 +290,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
             uri: item.uri, uploadName: 'memo-journal.m4a', language: 'zh', prompt: speechPrompt(), signal: job.signal,
           });
         } catch (error) {
-          if (job.signal.aborted || discarding.current) return false;
+          if (job.signal.aborted || discarding.current || isProLimitError(error)) return false;
           if (!isEmptyTranscript(error)) {
             const left = queue.length - index;
             notify('還沒辦法轉成文字', explainAiError(error)

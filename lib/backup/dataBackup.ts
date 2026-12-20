@@ -81,8 +81,15 @@ async function copyBytes(
   }
 }
 
-async function readAllStorage(): Promise<[string, string][]> {
-  const keys = await AsyncStorage.getAllKeys();
+/**
+ * 只屬於這支手機的紀錄：專業版訂閱狀態（每支手機各自跟 Apple 確認）和免費版用量計數。
+ * 不放進備份檔，還原時也保留這支手機原本的值。
+ */
+const DEVICE_ONLY_KEYS = new Set(['@site_pro_subscription_v1', '@site_usage_quota_v1']);
+
+/** 讀出所有紀錄；放進備份檔時不含只屬於這支手機的紀錄 */
+async function readAllStorage(includeDeviceOnly = false): Promise<[string, string][]> {
+  const keys = (await AsyncStorage.getAllKeys()).filter(key => includeDeviceOnly || !DEVICE_ONLY_KEYS.has(key));
   const pairs = await AsyncStorage.multiGet(keys);
   return pairs.filter((pair): pair is [string, string] => typeof pair[1] === 'string');
 }
@@ -288,10 +295,14 @@ export async function restoreBackup(backup: OpenedBackup, onProgress: ProgressCa
   }
 
   // 3. Replace the saved records, pointing file paths at this phone's Documents folder.
-  const currentStorage = await readAllStorage();
-  const restoredStorage = manifest.storage.map(
-    ([key, value]) => [key, rewriteDocumentRoot(value, manifest.documentRoot, root.uri)] as [string, string],
-  );
+  const currentStorage = await readAllStorage(true);
+  const restoredStorage = [
+    ...manifest.storage
+      .filter(([key]) => !DEVICE_ONLY_KEYS.has(key))
+      .map(([key, value]) => [key, rewriteDocumentRoot(value, manifest.documentRoot, root.uri)] as [string, string]),
+    // 專業版狀態和用量計數保留這支手機原本的
+    ...currentStorage.filter(([key]) => DEVICE_ONLY_KEYS.has(key)),
+  ];
   try {
     await writeAllStorage(restoredStorage);
   } catch (error) {

@@ -92,6 +92,9 @@ import { MaterialCodeSettingsSection } from '@/components/material/MaterialCodeS
 import { addCameraReportToVoiceLogs } from '@/lib/voiceLogStorage';
 import { getImageAsset, makeImageAttachment, releaseImageAsset } from '@/lib/siteImageAssets';
 import { findSiteImage, importSiteImage } from '@/lib/siteImageLibrary';
+import { FREE_LIMITS } from '@/constants/pro-plan';
+import { showProUpsell } from '@/lib/proUpsell';
+import { isPro } from '@/lib/subscription';
 import { captureWebReportPhoto } from '@/lib/reportPhotoCapture';
 import {
   cleanupUnreferencedManagedMediaFiles,
@@ -1749,6 +1752,8 @@ export default function DailyReportScreen() {
     let added = 0;
     let already = 0;
     let failed = 0;
+    let full = 0;
+    const maxPhotos = isPro() ? undefined : FREE_LIMITS.photos;
     const location = [currentBuilding.trim(), floorWritePhrase].filter(Boolean).join('-');
     for (const [index, photo] of photoItems.entries()) {
       setLibraryMessage(`正在存入影像資料庫 ${index + 1} / ${photoItems.length}…`);
@@ -1760,14 +1765,16 @@ export default function DailyReportScreen() {
           date: reportDate, location,
           name: photo.text.trim() || floorWorkItem.trim() || '相機回報照片',
           tags: floorWorkItem.trim() || photo.text.trim(),
+          maxPhotos,
         });
-        if (result.added) added++; else already++;
+        if (result.added) added++; else if (result.full) full++; else already++;
       } catch (error) {
         failed++;
         console.log('相機回報入庫失敗', error);
       }
     }
-    setLibraryMessage(`已入庫 ${added} 張${already ? `，${already} 張已在資料庫` : ''}${failed ? `，${failed} 張未能存入，可重試` : ''}。`);
+    setLibraryMessage(`已入庫 ${added} 張${already ? `，${already} 張已在資料庫` : ''}${full ? `，${full} 張超過免費版 ${FREE_LIMITS.photos} 張上限沒有存入` : ''}${failed ? `，${failed} 張未能存入，可重試` : ''}。`);
+    if (full) showProUpsell('photos');
     isBusyRef.current = false;
     setIsArchivingLibrary(false);
     scheduleDraftSave();

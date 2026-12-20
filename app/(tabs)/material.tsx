@@ -1,3 +1,4 @@
+import { ProGate } from '@/components/pro-gate';
 import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 import { showToast } from '@/lib/toast';
 /**
@@ -623,7 +624,12 @@ function FloorViewOption({ label, selected, onPress }: { label: string; selected
   </Pressable>;
 }
 
-export default function MaterialScreen() {
+/** 專業版功能：免費版會看到說明和「了解專業版」 */
+export default function MaterialScreenRoute() {
+  return <ProGate feature="material"><MaterialScreen /></ProGate>;
+}
+
+function MaterialScreen() {
   const bottomInset = useIosBottomInset(16);
   const safeInsets = useSafeAreaInsets();
   const managerPadding = useInputBottomPadding(Math.max(safeInsets.bottom, 16));

@@ -24,6 +24,8 @@ type ImageImport = Pick<SiteImage, 'name' | 'location' | 'tags' | 'date' | 'sour
   albumId?: string | null;
   projectAlbum?: string;
   existingPhotoId?: string;
+  /** 資料庫最多幾張（免費版 200 張）；滿了就不加入，回傳 full: true */
+  maxPhotos?: number;
 };
 
 const storageKey = '@site_image_library_v1';
@@ -78,7 +80,8 @@ export function importSiteImage(input: ImageImport) {
     const existing = catalog.photos.find((photo) => photo.id === input.existingPhotoId ||
       (!!input.sourceReportPhotoId && photo.sourceReportPhotoId === input.sourceReportPhotoId) ||
       (!!input.sourcePhoneAssetId && photo.sourcePhoneAssetId === input.sourcePhoneAssetId));
-    if (existing) return { catalog, added: false };
+    if (existing) return { catalog, added: false, full: false };
+    if (input.maxPhotos !== undefined && catalog.photos.length >= input.maxPhotos) return { catalog, added: false, full: true };
 
     let albums = catalog.albums;
     let albumId = albums.find((album) => album.id === input.albumId)?.id ?? null;
@@ -108,7 +111,7 @@ export function importSiteImage(input: ImageImport) {
       await removeImageAsset(id).catch(() => {});
       throw error;
     }
-    return { catalog: next, added: true };
+    return { catalog: next, added: true, full: false };
   });
 }
 
