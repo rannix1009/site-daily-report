@@ -35,10 +35,12 @@ export type TapCounter = {
 export type CounterCopyMode = 'result' | 'times';
 /** 每一次的時間：只複製今天，或全部紀錄 */
 export type CounterCopyRange = 'today' | 'all';
+/** 複製哪些項目：今天用過的全部項目，或只有一個項目 */
+export type CounterCopyScope = 'all' | 'one';
 export type CounterStore = {
   version: 1; selectedId: string; counters: TapCounter[];
   /** 上次選的複製方式，下次打開沿用 */
-  copyMode?: CounterCopyMode; copyRange?: CounterCopyRange;
+  copyMode?: CounterCopyMode; copyRange?: CounterCopyRange; copyScope?: CounterCopyScope;
 };
 
 const newId = (now: number) => 'c' + now.toString(36) + Math.random().toString(36).slice(2, 6);
@@ -78,6 +80,7 @@ export function parseCounterStore(raw: string | null, now = Date.now()): Counter
         version: 1, selectedId, counters,
         copyMode: data?.copyMode === 'times' ? 'times' : 'result',
         copyRange: data?.copyRange === 'all' ? 'all' : 'today',
+        copyScope: data?.copyScope === 'all' ? 'all' : 'one',
       };
     }
   } catch {
@@ -237,4 +240,32 @@ export function counterSummaryText(counter: TapCounter, now = Date.now()) {
   const today = todayCount(counter, now);
   if (today && today !== counter.count) lines.push(`今天 ${today > 0 ? '+' : ''}${today} ${counter.unit}`);
   return lines.join('\n');
+}
+
+/** 今天用過的項目（今天按過、修正或歸零），照計數器的順序 */
+export function countersUsedToday(counters: TapCounter[], now = Date.now()) {
+  const today = getLocalDateString(new Date(now));
+  return counters.filter(counter => counter.days[today] !== undefined
+    || counter.log.some(entry => getLocalDateString(new Date(entry.at)) === today));
+}
+
+/** 複製今天全部項目的結果：一個項目一行 */
+export function allCountersSummaryText(counters: TapCounter[], now = Date.now()) {
+  const used = countersUsedToday(counters, now);
+  if (!used.length) return '';
+  return [`${counterDay(now)} 今天的計數`, ...used.map(counter => {
+    const extras: string[] = [];
+    const today = todayCount(counter, now);
+    if (today !== counter.count) extras.push(`今天 ${today > 0 ? '+' : ''}${today} ${counter.unit}`);
+    if (counter.target) extras.push(`目標 ${counter.target} ${counter.unit}，完成 ${Math.floor(counter.count / counter.target * 100)}%`);
+    return `${counter.name}：${counter.count} ${counter.unit}${extras.length ? `（${extras.join('，')}）` : ''}`;
+  })].join('\n');
+}
+
+/** 複製今天全部項目每一次的時間：每個項目一段，上面是【項目名稱】 */
+export function allCountersTapsText(counters: TapCounter[], now = Date.now()) {
+  return countersUsedToday(counters, now).flatMap(counter => {
+    const text = counterTapsText(counter, 'today', now);
+    return text ? [`【${counter.name}】\n${text}`] : [];
+  }).join('\n\n');
 }

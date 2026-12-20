@@ -49,6 +49,7 @@ import { takeDailyReportHandoff } from '@/lib/dailyReportHandoff';
 import { builtInForms, loadFormTemplateRows } from '@/lib/formTemplateList';
 import PdfTemplateWorkspace, { type PdfTemplateSelection } from '@/components/PdfTemplateWorkspace';
 import { useLocalToday } from '@/hooks/use-local-today';
+import { useQuickInputPrefs } from '@/hooks/use-quick-input-prefs';
 import {
   getLocalDateString,
 } from '@/lib/dateUtils';
@@ -1933,6 +1934,8 @@ function FormsScreen() {
   }, []));
   useFocusEffect(useCallback(() => { setUseDate(localToday); }, [localToday]));
   const [dailyFastTargetId, setDailyFastTargetId] = useState<string | null>(null);
+  // ⚡ 快速輸入照「快速輸入」頁的預設值設定（空格、日期符號、固定排列）
+  const dailyFastPrefs = useQuickInputPrefs(dailyFastTargetId !== null);
   const [dailyFastText, setDailyFastText] = useState('');
   const [dailyFastHistory, setDailyFastHistory] = useState<string[]>([]);
   const [dailySiteCategories, setDailySiteCategories] = useState<SitePresetCategory[]>([]);
@@ -2061,10 +2064,10 @@ function FormsScreen() {
     }
   };
 
-  const appendDailyFastText = (text: string) => {
+  const appendDailyFastText = (text: string, source?: string) => {
     if (!dailyFastTargetId) return;
     setDailyFastHistory((history) => [...history, dailyFastText]);
-    const nextText = dailyFastText.trim() ? `${dailyFastText} ${text}` : text;
+    const nextText = dailyFastPrefs.place(dailyFastText, text, source);
     setDailyFastText(nextText);
     applyDailyFastText(dailyFastTargetId, nextText);
   };
@@ -2979,8 +2982,10 @@ function FormsScreen() {
                     onSelectDate={handleDailyReportDate}
                     projectName=""
                     onSelectProject={() => {}}
+                    projectWritesText
                     defaultFloor="12"
                     rememberLastFloor
+                    {...dailyFastPrefs.panelProps}
                   />
                 </View>
               </View>

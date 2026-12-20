@@ -162,6 +162,29 @@ test('點擊計數器：複製每一次的時間，一次一行「日期 名稱�
   assert.equal(parseCounterStore(JSON.stringify({ version: 1, selectedId: counter.id, counters: [counter] })).copyMode, 'result');
 });
 
+test('點擊計數器：可以複製今天全部項目，也可以只複製一個項目；今天沒用過的項目不列出來', () => {
+  const { createCounter, changeCount, countersUsedToday, allCountersSummaryText, allCountersTapsText, parseCounterStore } = lib('tapCounter');
+  const at = (day, hour, minute) => new Date(2026, 11, day, hour, minute).getTime();
+  let lift = { ...createCounter('單元吊裝', at(18, 9, 0)), unit: '吊', target: 10 };
+  lift = changeCount(lift, 1, at(18, 15, 0)); // 昨天
+  lift = changeCount(lift, 1, at(19, 8, 10));
+  lift = changeCount(lift, 1, at(19, 8, 20));
+  let trucks = { ...createCounter('進場車次', at(19, 7, 0)), unit: '車' };
+  trucks = changeCount(trucks, 1, at(19, 9, 0));
+  const idle = changeCount({ ...createCounter('沒用的', at(18, 9, 0)) }, 1, at(18, 10, 0));
+  const now = at(19, 18, 0);
+  const counters = [lift, idle, trucks];
+  assert.deepEqual(countersUsedToday(counters, now).map(counter => counter.name), ['單元吊裝', '進場車次']);
+  assert.equal(allCountersSummaryText(counters, now),
+    '2026/12/19 今天的計數\n單元吊裝：3 吊（今天 +2 吊，目標 10 吊，完成 30%）\n進場車次：1 車');
+  assert.equal(allCountersTapsText(counters, now),
+    '【單元吊裝】\n2026/12/19 單元吊裝第2吊 08:10\n2026/12/19 單元吊裝第3吊 08:20\n\n【進場車次】\n2026/12/19 進場車次第1車 09:00');
+  assert.equal(allCountersSummaryText(counters, at(20, 8, 0)), '', '隔天還沒用就是空的');
+  const store = parseCounterStore(JSON.stringify({ version: 1, selectedId: lift.id, counters, copyScope: 'all' }));
+  assert.equal(store.copyScope, 'all');
+  assert.equal(parseCounterStore(JSON.stringify({ version: 1, selectedId: lift.id, counters })).copyScope, 'one');
+});
+
 test('點擊計數器：數字可以放在文字的任何位置；紀錄列表和複製的每一行一樣，歸零會另外標出來', () => {
   const { createCounter, changeCount, resetCount, counterTapLine, counterLabel, counterFormatPresets, counterTimeline, counterTapsText, parseCounterStore } = lib('tapCounter');
   const at = (hour, minute) => new Date(2026, 11, 19, hour, minute).getTime();

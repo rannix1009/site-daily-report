@@ -89,6 +89,7 @@ import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withT
 import { JournalEditor } from '@/components/journal/JournalEditor';
 import { JournalList } from '@/components/journal/JournalList';
 import { useLocalToday } from '@/hooks/use-local-today';
+import { useQuickInputPrefs } from '@/hooks/use-quick-input-prefs';
 import { handOffToDailyReport } from '@/lib/dailyReportHandoff';
 import { loadMemoJournals } from '@/lib/memoJournalStorage';
 import type { MemoJournal } from '@/lib/memoJournalText';
@@ -214,6 +215,8 @@ export default function VoiceLogScreen() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showFastInputModal, setShowFastInputModal] = useState(false);
+  // ⚡ 快速輸入照「快速輸入」頁的預設值設定（空格、日期符號、固定排列）
+  const fastInputPrefs = useQuickInputPrefs(showFastInputModal);
   const createSheetRef = useRef<EntryComposerHandle>(null);
   const [fastInputTarget, setFastInputTarget] = useState<FastInputTarget>('search');
   const [fastInputHistory, setFastInputHistory] = useState<string[]>([]);
@@ -1206,10 +1209,8 @@ export default function VoiceLogScreen() {
     setFastInputValue(val);
   };
 
-  const appendFastInputText = (text: string) => {
-    const currentVal = fastInputValue;
-    const newVal = currentVal ? `${currentVal} ${text}` : text;
-    updateFastInputValue(newVal);
+  const appendFastInputText = (text: string, source?: string) => {
+    updateFastInputValue(fastInputPrefs.place(fastInputValue, text, source));
   };
 
   const undoFastInput = () => {
@@ -1231,7 +1232,7 @@ export default function VoiceLogScreen() {
 
   const handleToggleCategory = (categoryId: string) => {
     updateFastInputCategories(siteCategories.map((category) => category.id === categoryId
-      ? { ...category, visible: !category.visible }
+      ? { ...category, visible: category.visible === false }
       : category));
   };
 
@@ -1850,8 +1851,10 @@ export default function VoiceLogScreen() {
           currentText={fastInputValue}
           projectName=""
           onSelectProject={() => {}}
+          projectWritesText
           defaultFloor="12"
           rememberLastFloor
+          {...fastInputPrefs.panelProps}
         />
       </EntryFastInputModal>
 
