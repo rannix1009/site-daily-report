@@ -104,24 +104,28 @@ export default function RootLayout() {
                 }}
               >
                 <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+                {/* 設定、隱私權政策、專業版都用頁面自己的 IosNavBar（有返回鍵），樣子和其他頁一致 */}
                 <Stack.Screen
                   name="modal"
                   options={{
                     presentation: 'fullScreenModal',
+                    headerShown: false,
                     title: '設定',
                   }}
                 />
                 <Stack.Screen
                   name="privacy"
                   options={{
-                    presentation: 'modal',
+                    presentation: 'fullScreenModal',
+                    headerShown: false,
                     title: '隱私權政策',
                   }}
                 />
                 <Stack.Screen
                   name="pro"
                   options={{
-                    presentation: 'modal',
+                    presentation: 'fullScreenModal',
+                    headerShown: false,
                     title: '專業版',
                   }}
                 />

@@ -3,7 +3,7 @@ import { Stack, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { useIosBottomInset } from '@/components/ios/IosNavBar';
+import { IosNavBackButton, IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppButton } from '@/components/ui/app-button';
 import { AppTheme } from '@/constants/app-theme';
 import {
@@ -88,17 +88,24 @@ export default function ProScreen() {
     }
   };
 
+  const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
+
   const ai = aiQuota(usage, pro);
   const voice = transcribeQuota(usage, pro);
   const pdf = pdfQuota(usage, pro);
 
   return (
-    <>
+    <IosScreen>
       <Stack.Screen options={{ title: '專業版' }} />
+      <IosNavBar
+        title="專業版"
+        showHome={false}
+        leftExtra={<IosNavBackButton label="返回" accessibilityLabel="返回上一頁" onPress={goBack} />}
+      />
       <ScrollView
         style={s.container}
         contentContainerStyle={[s.content, { paddingBottom: bottomInset }]}
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior="never"
       >
         <View style={s.hero}>
           <View style={s.heroIcon}><Ionicons name="sparkles" size={28} color={AppTheme.accent} /></View>
@@ -181,7 +188,8 @@ export default function ProScreen() {
           </>
         )}
 
-        {!pro && canPurchasePro && (
+        {/* 已訂閱也留著「恢復購買」：換手機、重新安裝或狀態沒更新時可以重新讀取 */}
+        {canPurchasePro && (
           <AppButton title="恢復購買" variant="plain" fullWidth loading={busy === 'restore'} disabled={busy !== null}
             onPress={() => void restore()} />
         )}
@@ -207,7 +215,7 @@ export default function ProScreen() {
           </Pressable>
         </View>
       </ScrollView>
-    </>
+    </IosScreen>
   );
 }
 

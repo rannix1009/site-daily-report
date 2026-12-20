@@ -8,7 +8,6 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -18,7 +17,7 @@ import {
 } from 'react-native';
 
 import { useGlobalContext } from '@/context/GlobalContext';
-import { useIosBottomInset } from '@/components/ios/IosNavBar';
+import { IosNavBackButton, IosNavBar, IosNavTextButton, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import { readOutdoorMode } from '@/constants/display-mode';
@@ -114,21 +113,6 @@ export default function SettingsModal() {
   </View>;
 }
 
-function HeaderTextButton({ label, onPress, back }: { label: string; onPress: () => void; back?: boolean }) {
-  return (
-    <Pressable
-      accessibilityLabel={back ? `返回${label}` : label}
-      accessibilityRole="button"
-      hitSlop={8}
-      onPress={onPress}
-      style={styles.headerButton}
-    >
-      {back && <Ionicons name="chevron-back" size={22} color={AppTheme.accent} />}
-      <Text style={styles.headerAction}>{label}</Text>
-    </Pressable>
-  );
-}
-
 function SettingsScreen() {
   const router = useRouter();
   const { userVocabulary } = useGlobalContext();
@@ -159,13 +143,14 @@ function SettingsScreen() {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <Stack.Screen
-        options={{
-          title: section ? SECTION_TITLES[section] : '設定',
-          headerLeft: () => (section
-            ? <HeaderTextButton label="設定" back onPress={() => { Keyboard.dismiss(); setSection(null); }} />
-            : <HeaderTextButton label="完成" onPress={close} />),
-        }}
+      <Stack.Screen options={{ title: section ? SECTION_TITLES[section] : '設定' }} />
+      {/* 標題列和 App 其他頁一樣用自己的 IosNavBar：按鈕文字置中、不會被 iOS 的玻璃按鈕框裁到 */}
+      <IosNavBar
+        title={section ? SECTION_TITLES[section] : '設定'}
+        showHome={false}
+        leftExtra={section
+          ? <IosNavBackButton label="設定" accessibilityLabel="返回設定" onPress={() => { Keyboard.dismiss(); setSection(null); }} />
+          : <IosNavTextButton label="完成" bold accessibilityLabel="完成，關閉設定" onPress={close} />}
       />
       <ScrollView
         key={section ?? 'list'}
@@ -173,7 +158,7 @@ function SettingsScreen() {
         contentContainerStyle={[styles.contentContainer, { paddingBottom: formPadding }]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior="never"
         showsVerticalScrollIndicator
       >
         {section === null && (
@@ -203,7 +188,7 @@ function SettingsScreen() {
                 </View>
               </View>
             ))}
-            <Text style={styles.footer}>每一項改了就會自動儲存{version ? `　·　版本 ${version}` : ''}</Text>
+            <Text style={styles.footer}>所有變更皆會自動儲存{version ? `　·　版本 ${version}` : ''}</Text>
           </>
         )}
         {section === 'display' && <DisplayModeSettings showTitle={false} />}
@@ -350,16 +335,6 @@ const styles = StyleSheet.create({
     ...AppTheme.typography.subheadline,
     color: AppTheme.textSecondary,
     padding: AppTheme.spacing.md,
-  },
-  headerButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: AppTheme.control.minimumHitSize,
-    paddingHorizontal: Platform.OS === 'web' ? AppTheme.spacing.md : 0,
-  },
-  headerAction: {
-    ...AppTheme.typography.body,
-    color: AppTheme.accent,
   },
   content: {
     flex: 1,
