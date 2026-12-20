@@ -24,7 +24,8 @@
   "submit": {
     "production": {
       "ios": {
-        "language": "zh-Hant"
+        "language": "zh-Hant",
+        "ascAppId": "6803694520"
       }
     }
   }
