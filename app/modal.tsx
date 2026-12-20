@@ -28,6 +28,8 @@ import { CrashReportSettings } from '@/components/crash-report-settings';
 import { DisplayModeSettings } from '@/components/display-mode-settings';
 import { WeatherAlertSettingsSection } from '@/components/weather-alert-settings';
 import { useIsPro } from '@/lib/subscription';
+import { aiQuota, planSubtitle } from '@/constants/pro-plan';
+import { usageLoaded, useUsage } from '@/lib/usageQuota';
 
 type VocabularyItem = {
   id: string;
@@ -41,14 +43,15 @@ type SectionRow = {
   id: SectionId | 'welcome' | 'pro';
   title: string;
   icon: keyof typeof Ionicons.glyphMap;
-  subtitle: (vocabularyCount: number, pro: boolean) => string;
+  /** aiLeft：今天 AI 還剩幾次；還沒讀到時是 null */
+  subtitle: (vocabularyCount: number, pro: boolean, aiLeft: number | null) => string;
 };
 
 const SECTION_GROUPS: { title: string; rows: SectionRow[] }[] = [
   {
     title: '方案',
     rows: [
-      { id: 'pro', title: '專業版', icon: 'sparkles-outline', subtitle: (_count, pro) => (pro ? '專業版使用中 · 管理訂閱' : '免費版 · 看看專業版有什麼') },
+      { id: 'pro', title: '專業版', icon: 'sparkles-outline', subtitle: (_count, pro, aiLeft) => planSubtitle(pro, aiLeft) },
     ],
   },
   {
@@ -137,6 +140,8 @@ function SettingsScreen() {
     params.section && params.section in SECTION_TITLES ? params.section as SectionId : null);
   const vocabularyCount = splitVocabulary(userVocabulary).length;
   const pro = useIsPro();
+  const usage = useUsage();
+  const aiLeft = usageLoaded() ? aiQuota(usage, pro).left : null;
   const version = Constants.expoConfig?.version;
 
   const close = () => {
@@ -183,14 +188,14 @@ function SettingsScreen() {
                       style={[styles.row, index > 0 && styles.rowDivider]}
                       onPress={() => openRow(row.id)}
                       accessibilityRole="button"
-                      accessibilityLabel={`${row.title}，${row.subtitle(vocabularyCount, pro)}`}
+                      accessibilityLabel={`${row.title}，${row.subtitle(vocabularyCount, pro, aiLeft)}`}
                     >
                       <View style={styles.rowIcon}>
                         <Ionicons name={row.icon} size={20} color={AppTheme.accent} />
                       </View>
                       <View style={styles.rowTexts}>
                         <Text style={styles.rowTitle}>{row.title}</Text>
-                        <Text style={styles.rowSubtitle} numberOfLines={1}>{row.subtitle(vocabularyCount, pro)}</Text>
+                        <Text style={styles.rowSubtitle} numberOfLines={1}>{row.subtitle(vocabularyCount, pro, aiLeft)}</Text>
                       </View>
                       <Ionicons name="chevron-forward" size={18} color={AppTheme.textMuted} />
                     </TouchableOpacity>

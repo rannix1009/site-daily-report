@@ -182,3 +182,10 @@ export function isProActive(subscription: ProSubscription | null | undefined, no
   if (!subscription.expiresAt) return true;
   return subscription.expiresAt + OFFLINE_GRACE_MS > nowMs;
 }
+
+/** 「方案」那一列：直接看到今天 AI 還剩幾次，用完時不會覺得突然 */
+export function planSubtitle(pro: boolean, aiLeft: number | null) {
+  const plan = pro ? '專業版使用中' : '免費版';
+  if (aiLeft === null) return pro ? '專業版使用中 · 管理訂閱' : '免費版 · 看看專業版有什麼';
+  return aiLeft > 0 ? `${plan} · 今天 AI 還剩 ${aiLeft} 次` : `${plan} · 今天的 AI 次數用完了`;
+}

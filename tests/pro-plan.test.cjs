@@ -126,3 +126,12 @@ test('upsell text names the limit, and Pro users are not asked to upgrade', () =
   buttons[1].onPress();
   assert.deepEqual(pushed, ['/pro']);
 });
+
+test('settings 方案 row shows how many AI uses are left today', () => {
+  assert.equal(plan.planSubtitle(false, 2), '免費版 · 今天 AI 還剩 2 次');
+  assert.equal(plan.planSubtitle(false, 0), '免費版 · 今天的 AI 次數用完了');
+  assert.equal(plan.planSubtitle(true, 98), '專業版使用中 · 今天 AI 還剩 98 次');
+  assert.equal(plan.planSubtitle(false, null), '免費版 · 看看專業版有什麼');
+  const settings = fs.readFileSync(path.join(__dirname, '..', 'app/modal.tsx'), 'utf8');
+  assert.ok(settings.includes('const aiLeft = usageLoaded() ? aiQuota(usage, pro).left : null;'));
+});

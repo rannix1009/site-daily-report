@@ -15,6 +15,7 @@ const KEY = '@site_usage_quota_v1';
 
 let saved: UsageCounters | null = null;
 let loading: Promise<void> | null = null;
+let loaded = false;
 const listeners = new Set<() => void>();
 let snapshot: UsageCounters = currentUsage(null, Date.now());
 
@@ -28,6 +29,7 @@ function ensureLoaded(): Promise<void> {
     loading = AsyncStorage.getItem(KEY)
       .then(raw => { saved = raw ? currentUsage(JSON.parse(raw), Date.now()) : null; })
       .catch(() => { saved = null; })
+      .then(() => { loaded = true; })
       .then(refreshSnapshot);
   }
   return loading;
@@ -50,6 +52,11 @@ export function subscribeUsage(listener: () => void) {
   listeners.add(listener);
   void ensureLoaded();
   return () => { listeners.delete(listener); };
+}
+
+/** 手機裡的使用次數讀完了沒：還沒讀完時先不要顯示「還剩幾次」，免得數字跳來跳去 */
+export function usageLoaded() {
+  return loaded;
 }
 
 export function useUsage(): UsageCounters {
