@@ -14,6 +14,8 @@ import { AI_CHAT_MODEL } from '@/constants/ai-model';
 import { AppTheme as c } from '@/constants/app-theme';
 import { askAiConsent } from '@/lib/aiConsent';
 import { ensureAiConfigured, fetchAiChat } from '@/lib/aiProxy';
+import { explainAiError } from '@/lib/aiErrorText';
+import { isProLimitError } from '@/lib/proUpsell';
 import { dailyReportStorage } from '@/lib/daily-report/storage';
 import { getLocalDateString } from '@/lib/dateUtils';
 import {
@@ -145,8 +147,12 @@ export default function SummaryReportScreen() {
         setStatus('已停止產生報告。');
         return;
       }
-      const message = error instanceof Error ? error.message : '';
-      Alert.alert('無法產生報告', /[㐀-鿿]/u.test(message) ? message : '請確認網路連線後再試一次。');
+      // 免費 AI 次數用完時，已經顯示「了解專業版」的提示，不再多跳一個錯誤視窗
+      if (isProLimitError(error)) {
+        setStatus('今天的 AI 次數用完了，明天會自動恢復。');
+        return;
+      }
+      Alert.alert('無法產生報告', explainAiError(error));
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
       setGenerating(false);

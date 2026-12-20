@@ -725,7 +725,11 @@ export default function SiteImageLibraryScreen() {
 
   const savePhotoCopy = async (result: PhotoEditorResult) => {
     if (!editor) return;
-    const { catalog: next } = await saveEditedSiteImage(editor.photo, result);
+    const { catalog: next, full } = await saveEditedSiteImage(editor.photo, result, maxPhotos);
+    if (full) {
+      showProUpsell('photos');
+      return;
+    }
     setCatalog(next);
     if (editor.photo.phone) changeScope(allAlbums);
     else setRanking(null);
@@ -937,7 +941,7 @@ export default function SiteImageLibraryScreen() {
     setNotice(message);
   });
 
-  const feedback = (busy || notice) && (
+  const feedback = !!(busy || notice) && (
     <View style={styles.status}>
       {!!busy && <ActivityIndicator size="small" color={AppTheme.accentSoft} />}
       <Text accessibilityLiveRegion="polite" style={styles.statusText}>{busy || notice}</Text>

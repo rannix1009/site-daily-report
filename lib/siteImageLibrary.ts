@@ -117,12 +117,13 @@ export function importSiteImage(input: ImageImport) {
 
 /** Keep every revision independent, including its base pixels and editable layers.
  * The original phone/report IDs must not participate in import deduplication here. */
-export function saveEditedSiteImage(photo: SiteImage, result: PhotoEditorResult) {
+export function saveEditedSiteImage(photo: SiteImage, result: PhotoEditorResult, maxPhotos?: number) {
   const { uri, width, height, baseUri, annotations } = result;
   const name = photo.name.replace(/（編輯副本）$/, '').slice(0, 84);
+  // 另存的副本也是一張新照片：免費版一樣算進張數上限
   return importSiteImage({
     name: name + '（編輯副本）', albumId: photo.albumId, date: photo.date, tags: photo.tags, location: photo.location,
-    source: { uri, width, height, editor: { baseUri, width, height, annotations } },
+    source: { uri, width, height, editor: { baseUri, width, height, annotations } }, maxPhotos,
   });
 }
 

@@ -20,6 +20,7 @@ import { useGlobalContext } from '@/context/GlobalContext';
 import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
 import { fetchAiChat } from '@/lib/aiProxy';
+import { explainAiError } from '@/lib/aiErrorText';
 import { transcribeAiAudioFile } from '@/lib/aiTranscription';
 import { askAiConsent } from '@/lib/aiConsent';
 import { loadSitePresets } from '@/lib/sitePresets';
@@ -185,27 +186,6 @@ function extractJsonObject(raw: string): any {
   }
 }
 
-// 精準的錯誤訊息提示
-function explainOpenAiError(error: unknown): string {
-  const msg = String((error as any)?.message || error || '');
-  const lower = msg.toLowerCase();
-  
-  if (
-    lower.includes('proxy_not_configured')
-    || lower.includes('proxy_url_not_configured')
-    || lower.includes('openai_api_key')
-    || lower.includes('api key not valid') || lower.includes('invalid api key') || lower.includes('incorrect api key') || lower.includes('401')
-  ) {
-    return 'AI 服務暫時連不上，請稍後再試。';
-  }
-  if (lower.includes('quota') || lower.includes('429') || lower.includes('insufficient_quota')) {
-    return 'AI 服務現在太忙，請等一下再試。';
-  }
-  if (lower.includes('network request failed') || lower.includes('failed to fetch')) {
-    return '網路連線失敗，請確認手機有網路。';
-  }
-  return `沒有完成，請再試一次。\n（${msg.slice(0, 160)}）`;
-}
 
 export default function TranslateScreen() {
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -528,7 +508,7 @@ export default function TranslateScreen() {
         console.error('Translation error', err);
         Alert.alert(
           err instanceof VoiceTranscriptionError ? '語音辨識失敗' : '翻譯失敗',
-          explainOpenAiError(err),
+          explainAiError(err),
         );
       }
     } finally {
@@ -549,7 +529,7 @@ export default function TranslateScreen() {
     } catch (err) {
       if (!isProLimitError(err)) {
         console.error('Translation error', err);
-        Alert.alert('翻譯失敗', explainOpenAiError(err));
+        Alert.alert('翻譯失敗', explainAiError(err));
       }
     } finally {
       setIsProcessing(false);

@@ -60,6 +60,7 @@ import { AppTheme, AppThemeHex, colorWithAlpha } from '@/constants/app-theme';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
 import { useGlobalContext } from '@/context/GlobalContext';
 import { fetchAiChat } from '@/lib/aiProxy';
+import { explainAiError } from '@/lib/aiErrorText';
 import { transcribeAiAudioFile } from '@/lib/aiTranscription';
 import { askAiConsent } from '@/lib/aiConsent';
 import { persistGeneratedPdf } from '@/lib/generatedExports';
@@ -2084,36 +2085,6 @@ function FormsScreen() {
     });
   };
 
-  const explainDailyAiError = (error: unknown) => {
-    const message = String((error as any)?.message || error || '');
-    const lowerMessage = message.toLowerCase();
-    if (lowerMessage.includes('proxy_not_configured') || lowerMessage.includes('openai_api_key')) {
-      return 'AI Proxy 尚未完成伺服器端設定，請確認後端的 OPENAI_API_KEY。';
-    }
-    if (lowerMessage.includes('401') || lowerMessage.includes('api key')) {
-      return 'AI Proxy 驗證失敗，請確認 App 與後端使用相同的存取權杖。';
-    }
-    if (lowerMessage.includes('429') || lowerMessage.includes('quota')) {
-      return 'OpenAI 額度不足或請求太頻繁，請稍後再試。';
-    }
-    if (lowerMessage.includes('413') || lowerMessage.includes('too large')) {
-      return '錄音檔太大，請縮短內容後分次輸入。';
-    }
-    if (
-      lowerMessage.includes('multipart') ||
-      lowerMessage.includes('audio file') ||
-      lowerMessage.includes('錄音檔')
-    ) {
-      return message || '錄音檔格式不正確，請重新錄音。';
-    }
-    if (lowerMessage.includes('504') || lowerMessage.includes('timed out')) {
-      return 'AI 服務回應逾時，辨識文字會保留，請稍後再試。';
-    }
-    if (lowerMessage.includes('network request failed') || lowerMessage.includes('failed to fetch')) {
-      return '網路連線失敗，請確認手機網路後再試。';
-    }
-    return message || 'AI 處理失敗，請稍後再試。';
-  };
 
   const readDailyAiApiResponse = async (response: Response) => {
     const responseText = await response.text();
@@ -2318,7 +2289,7 @@ function FormsScreen() {
       Alert.alert('格式整理完成', `已整理 ${formattedRows.length} 筆項目；項目數量、順序及原始數字均已保留。`);
     } catch (error) {
       if ((error as Error)?.name !== 'AbortError') {
-        Alert.alert('AI 格式整理失敗', explainDailyAiError(error));
+        Alert.alert('AI 格式整理失敗', explainAiError(error));
       }
     } finally {
       if (dailyAiAbortControllerRef.current === controller) {
@@ -2351,7 +2322,7 @@ function FormsScreen() {
       await completeDailyAiAnalysis(sourceText, controller);
     } catch (error) {
       if ((error as Error)?.name !== 'AbortError') {
-        Alert.alert('AI 分析失敗', explainDailyAiError(error));
+        Alert.alert('AI 分析失敗', explainAiError(error));
       }
     } finally {
       if (dailyAiAbortControllerRef.current === controller) {
@@ -2395,7 +2366,7 @@ function FormsScreen() {
           const suffix = processingStage === 'analyzing'
             ? '\n\n辨識文字已保留在輸入框，可修改後再按「AI 分析並填入」。'
             : '';
-          Alert.alert(title, explainDailyAiError(error) + suffix);
+          Alert.alert(title, explainAiError(error) + suffix);
         }
       } finally {
         await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
@@ -2427,7 +2398,7 @@ function FormsScreen() {
       dailyAiRecordingRef.current = null;
       setDailyAiIsRecording(false);
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
-      Alert.alert('無法開始錄音', explainDailyAiError(error));
+      Alert.alert('無法開始錄音', explainAiError(error));
     }
   };
 

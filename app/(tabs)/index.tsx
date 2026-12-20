@@ -25,6 +25,7 @@ import {
 import { useGlobalContext } from '@/context/GlobalContext';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
 import { fetchAiChat } from '@/lib/aiProxy';
+import { explainAiError } from '@/lib/aiErrorText';
 import { transcribeAiAudioFile } from '@/lib/aiTranscription';
 import { askAiConsent } from '@/lib/aiConsent';
 import { keepPendingRecording } from '@/lib/pendingRecordings';
@@ -148,24 +149,6 @@ function extractJsonObject(raw: string): any {
   }
 }
 
-function explainOpenAiError(error: unknown): string {
-  const msg = String((error as any)?.message || error || '');
-  const lower = msg.toLowerCase();
-
-  if (lower.includes('proxy_not_configured') || lower.includes('openai_api_key')) {
-    return 'AI Proxy 尚未設定伺服器端金鑰，請完成後端環境設定。';
-  }
-  if (lower.includes('api key not valid') || lower.includes('invalid api key') || lower.includes('incorrect api key') || lower.includes('401')) {
-    return 'AI Proxy 驗證失敗，請檢查後端金鑰與 Proxy 設定。';
-  }
-  if (lower.includes('quota') || lower.includes('429') || lower.includes('insufficient_quota')) {
-    return 'OpenAI 額度不足或請求太頻繁，請檢查您的 OpenAI 帳戶餘額或使用量限制。';
-  }
-  if (lower.includes('network request failed') || lower.includes('failed to fetch')) {
-    return '網路連線失敗，請確認手機有網路。';
-  }
-  return `發生錯誤：\n${msg.slice(0, 200)}`;
-}
 
 // 處理文字指令導航
 async function generateWithFallback(prompt: string, model: string, signal?: AbortSignal): Promise<string> {
@@ -434,8 +417,8 @@ export default function HomeScreen() {
       if (aborted) return;
       console.error('Transcription failed', err);
       Alert.alert('辨識失敗', kept
-        ? explainOpenAiError(err) + '\n\n錄音已保留在「AI 語音備忘錄」，有網路時可以重新轉成文字。'
-        : explainOpenAiError(err));
+        ? explainAiError(err) + '\n\n錄音已保留在「AI 語音備忘錄」，有網路時可以重新轉成文字。'
+        : explainAiError(err));
     } finally {
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       setIsTranscribing(false);
@@ -531,7 +514,7 @@ ${JSON.stringify(inputToUse)}
         return;
       }
       console.log('AI 解析失敗', error);
-      Alert.alert('AI 總機錯誤', explainOpenAiError(error));
+      Alert.alert('AI 總機錯誤', explainAiError(error));
     } finally {
       setIsAiProcessing(false);
       aiAbortControllerRef.current = null;
