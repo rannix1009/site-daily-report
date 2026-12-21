@@ -56,7 +56,7 @@ export const PRO_ONLY_FEATURES: Record<ProFeatureId, { title: string; descriptio
   },
   forms: {
     title: '自訂表單',
-    description: '常用表單範本，填好直接輸出 PDF 或列印。',
+    description: '匯入自己的表單（PDF、Word 或拍紙本），填好直接輸出 PDF 或列印。',
   },
 };
 

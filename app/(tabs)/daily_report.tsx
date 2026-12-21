@@ -340,7 +340,8 @@ export default function DailyReportScreen() {
     else setNotice('這份模板還沒有內容，請在下方「編輯模板」加入欄位或固定文字。');
   }
 
-  // 首頁 AI 總機帶來的日報內容：用最近使用的模板建立今天的日報，交給 AI 填入欄位，再讓使用者檢查。
+  // 首頁 AI 總機或整篇備忘錄帶來的日報內容：用最近使用的模板建立日報（備忘錄會帶它的日期，沒帶就是今天），
+  // 交給 AI 填入欄位，再讓使用者檢查。
   const handledAutoFill = useRef<string | null>(null);
   useEffect(() => {
     // 參數清空後重設，同一句話再送一次也會處理。
@@ -349,10 +350,13 @@ export default function DailyReportScreen() {
     handledAutoFill.current = aiAutoFill;
     router.setParams({ aiAutoFill: '' });
     let spoken = '';
+    let reportDate: string | undefined;
     try {
       const data: unknown = JSON.parse(aiAutoFill);
       const text = data && typeof data === 'object' ? (data as { reportText?: unknown }).reportText : '';
       spoken = typeof text === 'string' ? text.trim() : '';
+      const date = data && typeof data === 'object' ? (data as { date?: unknown }).date : undefined;
+      if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) reportDate = date;
     } catch {
       // 格式不對就只開啟施工日報。
     }
@@ -380,7 +384,7 @@ export default function DailyReportScreen() {
     setNotice('');
     setStack([HOME, { kind: 'aiFill', templateName: recent.name }]);
     void (async () => {
-      const blank = createReport(recent);
+      const blank = createReport(recent, reportDate);
       const { report: withWeather, changed: weather } = await withTodayWeather(blank);
       let value = withWeather;
       let message = '';
@@ -697,7 +701,7 @@ export default function DailyReportScreen() {
             onPress={() => push({ kind: 'preview' })} /></View>
         </View>}>
         {!!work.aiSource && <Panel>
-          <Heading>你對 AI 總機說的內容</Heading>
+          <Heading>交給 AI 的原文</Heading>
           <Text selectable style={homeStyles.aiSource}>{work.aiSource}</Text>
           <View style={styles.actions}>
             <AppButton title="複製原文" variant="secondary" size="compact" onPress={() => {

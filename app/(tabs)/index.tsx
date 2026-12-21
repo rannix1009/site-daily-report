@@ -110,7 +110,7 @@ const MENU_GROUPS = [
   { title: '材料與圖面', items: [
     { id: 'material', title: '材料管控', subtitle: '預埋件進度\n圖面打點', icon: 'cube', route: '/material' },
     { id: 'capture', title: '高畫質圖片擷取', subtitle: '框選圖面\n標註與分享', icon: 'scan-outline', route: '/capture' },
-    { id: 'forms', title: '自訂表單', subtitle: '常用表單範本\n輸出 PDF 或列印', icon: 'file-tray-full', route: '/forms' },
+    { id: 'forms', title: '自訂表單', subtitle: '匯入自己的表單\n填好輸出 PDF', icon: 'file-tray-full', route: '/forms' },
     { id: 'pdf_tools', title: 'PDF 工具', subtitle: '合併、分割\n刪頁、標註', icon: 'documents', route: '/pdf_tools' },
   ] },
   { title: '工具', items: [
@@ -451,7 +451,7 @@ export default function HomeScreen() {
 7. translate（現場翻譯）：翻譯、跟移工說、泰文、越南文、印尼文、菲律賓文、英文
    - params: sourceText(string, 要翻譯給工人的中文內容，去掉「幫我翻譯」這類指令；只是要打開翻譯時為空字串), targetLang("thai" | "vietnamese" | "indonesian" | "filipino" | "english"，沒提到語言時省略)
 8. material（材料管控）：材料、單元、預埋件進度、進場
-9. forms（自訂表單）：表單、電梯申請、車輛進出、輸出 PDF
+9. forms（自訂表單）：匯入自己的表單（PDF、Word、拍紙本）、填寫表單、輸出 PDF
 10. image_library（工地影像資料庫）：找照片、相簿、以圖搜圖
 11. capture（高畫質圖片擷取）：從 PDF 或照片框選局部圖面、標註與輸出
 12. compass（指北針）：指北針、指南針、方位、朝向、哪邊是北、坐北朝南

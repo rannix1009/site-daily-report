@@ -39,8 +39,8 @@ test('AI error messages are plain Chinese, never OpenAI / Proxy / API key', () =
   assert.equal(explainAiError(new Error('沒有產生錄音檔')), '沒有產生錄音檔');
 });
 
-test('home, forms, translate and weekly report all use the shared message', () => {
-  for (const file of ['app/(tabs)/index.tsx', 'app/(tabs)/forms.tsx', 'app/(tabs)/translate.tsx', 'app/(tabs)/summary_report.tsx']) {
+test('home, translate and weekly report all use the shared message', () => {
+  for (const file of ['app/(tabs)/index.tsx', 'app/(tabs)/translate.tsx', 'app/(tabs)/summary_report.tsx']) {
     const source = read(file);
     assert.ok(source.includes("import { explainAiError } from '@/lib/aiErrorText'"), file);
     assert.ok(!/AI Proxy|OpenAI 額度/.test(source), file + ' has no technical error text');

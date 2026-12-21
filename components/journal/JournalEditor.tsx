@@ -29,7 +29,7 @@ import {
 import { showToast } from '@/lib/toast';
 import { isProLimitError } from '@/lib/proUpsell';
 
-/** 生成工作日誌時一次最多帶幾個字（工作日誌的 AI 填入上限） */
+/** 生成施工日報時一次最多帶幾個字（交給 AI 填入的上限） */
 export const JOURNAL_REPORT_LIMIT = 6000;
 
 type Status = 'idle' | 'recording' | 'transcribing' | 'organizing';
@@ -89,7 +89,7 @@ function ToolButton({ icon, label, onPress, disabled, active }: {
 }
 
 /**
- * 一整篇的備忘錄：上面改名稱和日期，中間自由打字，下面可以語音輸入、AI 整理、生成工作日誌。
+ * 一整篇的備忘錄：上面改名稱和日期，中間自由打字，下面可以語音輸入、AI 整理、生成施工日報。
  * 打字時每隔一下會自動儲存，也可以按右上角「儲存」。
  */
 export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
@@ -97,7 +97,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
   onClose: () => void;
   /** 存檔或刪除後，最新的清單 */
   onSaved: (list: MemoJournal[]) => void;
-  /** 存好之後，帶著內容去工作日誌 */
+  /** 存好之後，帶著內容去施工日報（AI 填入） */
   onMakeReport: (journal: MemoJournal) => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -421,20 +421,20 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
     setAiResult(null);
   };
 
-  /* ---------- 工作日誌、更多 ---------- */
+  /* ---------- 施工日報、更多 ---------- */
   const makeReport = async () => {
     if (!body.trim()) {
-      notify('還沒有內容', '先寫下今天做了什麼，再生成工作日誌。');
+      notify('還沒有內容', '先寫下今天做了什麼，再生成施工日報。');
       return;
     }
     Keyboard.dismiss();
     if (pendingRef.current.length && !(await convertPending())) return;
     const text = latest.current.body;
     const tooLong = text.trim().length > JOURNAL_REPORT_LIMIT;
-    const ok = await confirm('生成工作日誌？',
-      `會打開「工作日誌」，並把這篇內容放進「AI 填入」（日期：${formatJournalDate(date)}）。`
-      + '\n\n選好「填入方式」後，按「AI 分析並填入」就會整理成表格。'
-      + (tooLong ? `\n\n這篇超過 ${JOURNAL_REPORT_LIMIT} 字，只會帶入前 ${JOURNAL_REPORT_LIMIT} 字。` : ''), '前往工作日誌');
+    const ok = await confirm('生成施工日報？',
+      `會打開「施工日報」，用你最近使用的模板建立 ${formatJournalDate(date)} 的日報，再請 AI 把這篇內容填進欄位。`
+      + '\n\n填好後請對照原文檢查，再按儲存。'
+      + (tooLong ? `\n\n這篇超過 ${JOURNAL_REPORT_LIMIT} 字，只會帶入前 ${JOURNAL_REPORT_LIMIT} 字。` : ''), '前往施工日報');
     if (!ok) return;
     await stopAll();
     exists.current = true;
@@ -557,7 +557,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
       <ToolButton icon={status === 'recording' ? 'stop' : 'mic'} label={status === 'recording' ? '停止' : '語音輸入'}
         active={status === 'recording'} disabled={busy} onPress={() => void toggleRecording()} />
       <ToolButton icon="sparkles" label="AI 整理" disabled={status !== 'idle'} onPress={() => void organize()} />
-      <ToolButton icon="document-text-outline" label="生成日誌" disabled={status !== 'idle'} onPress={() => void makeReport()} />
+      <ToolButton icon="document-text-outline" label="生成日報" disabled={status !== 'idle'} onPress={() => void makeReport()} />
       <ToolButton icon="ellipsis-horizontal" label="更多" disabled={status !== 'idle'}
         onPress={() => { Keyboard.dismiss(); setMenuOpen(true); }} />
       {/* 鍵盤打開時，緊貼在鍵盤上方的最右邊，按了就收起鍵盤（打的字都會自動儲存） */}

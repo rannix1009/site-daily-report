@@ -86,11 +86,10 @@ import {
 import type { PhotoEditorResult } from '@/lib/photoEditorTypes';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { JournalEditor } from '@/components/journal/JournalEditor';
+import { JOURNAL_REPORT_LIMIT, JournalEditor } from '@/components/journal/JournalEditor';
 import { JournalList } from '@/components/journal/JournalList';
 import { useLocalToday } from '@/hooks/use-local-today';
 import { useQuickInputPrefs } from '@/hooks/use-quick-input-prefs';
-import { handOffToDailyReport } from '@/lib/dailyReportHandoff';
 import { loadMemoJournals } from '@/lib/memoJournalStorage';
 import type { MemoJournal } from '@/lib/memoJournalText';
 
@@ -203,10 +202,11 @@ export default function VoiceLogScreen() {
   };
   const journalSaved = useCallback((list: MemoJournal[]) => setJournals(list), []);
   const closeJournal = useCallback(() => setOpenJournal(null), []);
+  // 整篇備忘錄 →「施工日報」：用最近使用的模板建立那天的日報，交給 AI 填入欄位（和首頁 AI 總機同一套）
   const journalToReport = useCallback((journal: MemoJournal) => {
-    handOffToDailyReport({ text: journal.body.trim(), date: journal.date });
     setOpenJournal(null);
-    router.navigate('/forms');
+    const reportText = journal.body.trim().slice(0, JOURNAL_REPORT_LIMIT);
+    router.navigate({ pathname: '/daily_report', params: { aiAutoFill: JSON.stringify({ reportText, date: journal.date }) } });
   }, [router]);
   const bottomInset = Math.max(safeBottomInset, AppTheme.spacing.sm) + AppTheme.spacing.xs;
   const [logs, setLogs] = useState<VoiceLog[]>([]);

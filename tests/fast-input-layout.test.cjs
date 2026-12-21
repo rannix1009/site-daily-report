@@ -88,7 +88,7 @@ test('every ⚡ that opens the 快速輸入 panel uses the 快速輸入 settings
   const hook = read('hooks/use-quick-input-prefs.ts');
   assert.ok(hook.includes('QUICK_INPUT_SPACE_KEY'), 'reads the same spacing switch as the 快速輸入 page');
   assert.ok(hook.includes('loadFastInputSettings'), 'reads the same date separator and fixed order');
-  for (const file of ['components/daily-report/quick-fill.tsx', 'app/(tabs)/forms.tsx', 'app/(tabs)/voice_log.tsx']) {
+  for (const file of ['components/daily-report/quick-fill.tsx', 'app/(tabs)/voice_log.tsx']) {
     const source = read(file);
     assert.ok(source.includes('useQuickInputPrefs('), file);
     assert.ok(/\.panelProps\}/.test(source), file + ' passes the date settings to the panel');

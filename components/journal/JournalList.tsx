@@ -98,7 +98,7 @@ export function JournalList({ journals, loaded, today, bottomInset, editing, onO
         ['create-outline', '像寫日記一樣自由打字，想到什麼寫什麼'],
         ['mic-outline', '不想打字就按「語音輸入」用說的'],
         ['sparkles-outline', '寫完按「AI 整理」，自動分段、修正錯字'],
-        ['document-text-outline', '一鍵把內容變成今天的「工作日誌」'],
+        ['document-text-outline', '一鍵把內容變成「施工日報」'],
       ].map(([icon, text]) => <View key={text} style={styles.feature}>
         <Ionicons name={icon as React.ComponentProps<typeof Ionicons>['name']} size={18} color={AppTheme.accentSoft} />
         <Text style={styles.featureText}>{text}</Text>

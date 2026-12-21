@@ -168,8 +168,8 @@ export function FormTemplateLibrary({ bottomInset, onImport, onOpen, onEdit }: P
                   onSwipeableClose={() => { if (openedSwipe.current === id) openedSwipe.current = null; }}
                   renderRightActions={() => (
                     <View style={styles.swipeActions}>
-                      {row.kind === 'pdf' && <RowAction label="編輯欄位" name={row.name} icon="create-outline"
-                        onPress={() => { closeSwipe(); onEdit(row.id); }} />}
+                      <RowAction label="編輯欄位" name={row.name} icon="create-outline"
+                        onPress={() => { closeSwipe(); onEdit(row.id); }} />
                       <RowAction label="改名" name={row.name} icon="pencil-outline" onPress={() => openDialog('rename', row)} />
                       <RowAction label="刪除" name={row.name} icon="trash-outline" destructive onPress={() => openDialog('delete', row)} />
                     </View>
@@ -209,9 +209,7 @@ export function FormTemplateLibrary({ bottomInset, onImport, onOpen, onEdit }: P
                 editable={!busy} style={styles.input} returnKeyType="done"
                 onSubmitEditing={() => { if (name.trim()) void commitDialog(); }} />
             ) : (
-              <Text style={styles.subtitle}>{dialog.row.kind === 'builtIn'
-                ? '此範本會從清單移除，已填寫的草稿會保留。'
-                : '匯入的底稿與欄位設定會一併刪除。已匯出的 PDF 會保留。'}</Text>
+              <Text style={styles.subtitle}>匯入的底稿與欄位設定會一併刪除。已匯出的 PDF 會保留。</Text>
             )}
             {!!dialogError && <Text accessibilityRole="alert" style={styles.error}>{dialogError}</Text>}
             <View style={styles.dialogActions}>

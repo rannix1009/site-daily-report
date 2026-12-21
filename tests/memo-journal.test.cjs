@@ -15,7 +15,6 @@ function load(name) {
 }
 
 const text = load('memoJournalText');
-const handoff = load('dailyReportHandoff');
 const journal = (id, date, extra = {}) => ({ id, title: '', date, body: '', createdAt: 1, updatedAt: 1, ...extra });
 
 test('整篇備忘錄：預設名稱、日期顯示、字數、預覽', () => {
@@ -56,10 +55,14 @@ test('整篇備忘錄：讀懂 AI 整理的回覆', () => {
   assert.deepEqual(text.parseOrganizedJournal('# 標題\n**重點**'), { title: '', text: '標題\n重點' });
 });
 
-test('生成工作日誌：內容只交給表單一次', () => {
-  handoff.handOffToDailyReport({ text: '今天吊裝', date: '2026-12-17' });
-  assert.deepEqual(handoff.takeDailyReportHandoff(), { text: '今天吊裝', date: '2026-12-17' });
-  assert.equal(handoff.takeDailyReportHandoff(), null);
+test('生成施工日報：備忘錄帶著內容和日期去施工日報的 AI 填入', () => {
+  const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const memo = read('app/(tabs)/voice_log.tsx');
+  assert.ok(memo.includes("pathname: '/daily_report', params: { aiAutoFill: JSON.stringify({ reportText, date: journal.date }) }"));
+  assert.ok(memo.includes('.slice(0, JOURNAL_REPORT_LIMIT)'));
+  const report = read('app/(tabs)/daily_report.tsx');
+  assert.ok(report.includes('createReport(recent, reportDate)'), '用備忘錄的日期建立日報');
+  assert.ok(!fs.existsSync(path.join(__dirname, '../lib/dailyReportHandoff.ts')), '舊的「工作日誌」交接已移除');
 });
 
 test('沒網路的錄音：記號不重複、轉好放回原位、記號被刪就加在最後', () => {
