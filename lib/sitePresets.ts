@@ -4,7 +4,7 @@
  * - 支援：改名、排序、隱藏、系統類不可刪、自訂分類
  * - MJ- / PMJ- 埋件編號已移除（舊資料讀取時會自動拿掉）
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import { restoreTagColor, SITE_PRESET_COLORS } from '@/constants/tag-colors';
 import { normalizePresetItemSystem, type PresetItemSystem } from './sitePresetItem';
 

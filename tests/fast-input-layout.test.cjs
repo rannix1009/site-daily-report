@@ -19,7 +19,7 @@ function load(name, dependencies) {
 
 const data = new Map();
 const storage = { getItem: async key => data.get(key) ?? null, setItem: async (key, value) => data.set(key, value) };
-const layout = load('fastInputLayout', { '@react-native-async-storage/async-storage': { default: storage, __esModule: true } });
+const layout = load('fastInputLayout', { '@/lib/projectStorage': { default: storage, __esModule: true } });
 
 /** Types the phrases in order, as the fast-input page does, and returns the text. */
 function compose(steps, pinned, spaced) {

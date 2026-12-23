@@ -3,6 +3,7 @@ import { getLocalDateString } from './dateUtils';
 import {
   ensureAlertPermission, loadNotifications, supportsSystemReminder, TODO_REMINDER_PREFIX,
 } from './localNotifications';
+import { projects, storageFor } from './projectStorage';
 import { TODO_STORAGE_KEY } from './todoStorage';
 
 /**
@@ -49,18 +50,27 @@ export async function readTodoRemindersEnabled() {
   return (await AsyncStorage.getItem(TODO_REMINDER_SETTINGS_KEY).catch(() => null)) === 'on';
 }
 
-async function readStoredTodos(): Promise<unknown[]> {
-  const raw = await AsyncStorage.getItem(TODO_STORAGE_KEY);
-  const parsed: unknown = raw ? JSON.parse(raw) : [];
-  return Array.isArray(parsed) ? parsed : [];
+async function reminderTodos(current?: readonly unknown[]): Promise<unknown[]> {
+  const { sites, active } = projects();
+  const open = sites.filter(site => !site.archived);
+  const lists = await Promise.all(open.map(async site => {
+    const items = site.id === active && current ? current :
+      JSON.parse(await storageFor(site.id).getItem(TODO_STORAGE_KEY) ?? '[]');
+    if (!Array.isArray(items)) return [];
+    if (open.length === 1) return items;
+    return items.map(item => ({ ...item, text: site.name + '｜' + (item?.text || '未命名待辦') }));
+  }));
+  return lists.flat();
 }
 
 async function applyReminders(todos?: readonly unknown[]) {
   if (!supportsSystemReminder) return;
   const notifications = await loadNotifications();
   const enabled = await readTodoRemindersEnabled();
-  const plans = enabled && await ensureAlertPermission(false)
-    ? planTodoReminders(todos ?? await readStoredTodos(), new Date())
+  // 有打開提醒、但手機還沒問過通知權限（例如重新安裝 App 後還原備份）：直接問一次，提醒就會自己恢復。
+  // 已經按過「不允許」的話 iPhone 不會再問，這裡也不會一直跳。
+  const plans = enabled && await ensureAlertPermission(true)
+    ? planTodoReminders(await reminderTodos(todos), new Date())
     : [];
   const wanted = new Map(plans.map(plan => [plan.identifier, plan]));
   const scheduled = (await notifications.getAllScheduledNotificationsAsync())
@@ -101,19 +111,23 @@ export async function setTodoRemindersEnabled(enabled: boolean): Promise<TodoRem
 }
 
 /** Opens the to-do list when a to-do reminder is tapped. Returns an unsubscribe function. */
-export function handleTodoReminderTaps(open: (path: '/todo') => void) {
+export function handleTodoReminderTaps(open: (path: '/todo', due?: string) => void) {
   if (!supportsSystemReminder) return () => {};
   let removed = false;
   let subscription: { remove(): void } | undefined;
   const isTodoReminder = (identifier: string) => identifier.startsWith(TODO_REMINDER_PREFIX);
+  const routeReminder = (identifier: string) => {
+    const date = identifier.slice(TODO_REMINDER_PREFIX.length);
+    open('/todo', projects().sites.filter(site => !site.archived).length > 1 && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined);
+  };
   void loadNotifications().then(async notifications => {
     if (removed) return;
     subscription = notifications.addNotificationResponseReceivedListener(response => {
-      if (isTodoReminder(response.notification.request.identifier)) open('/todo');
+      if (isTodoReminder(response.notification.request.identifier)) routeReminder(response.notification.request.identifier);
     });
     const last = await notifications.getLastNotificationResponseAsync();
     if (!removed && last && isTodoReminder(last.notification.request.identifier)) {
-      open('/todo');
+      routeReminder(last.notification.request.identifier);
       await notifications.clearLastNotificationResponseAsync();
     }
   }).catch(() => {});

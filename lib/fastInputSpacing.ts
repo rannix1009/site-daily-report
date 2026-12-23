@@ -3,7 +3,7 @@
  * - 開（預設）：C棟 3F 灌漿
  * - 關：C棟3F灌漿（連在一起）
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 
 /** 待辦事項（沿用原本的名稱，已存的設定不會不見） */
 export const TODO_FAST_INPUT_SPACE_KEY = 'todoFastInputSpace_v1';

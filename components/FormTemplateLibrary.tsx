@@ -4,6 +4,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, St
 import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Animated, { useAnimatedRef, useScrollViewOffset, useSharedValue } from 'react-native-reanimated';
 import { IosNavBar, IosScreen } from '@/components/ios/IosNavBar';
+import { AppEmptyState } from '@/components/ui/app-empty-state';
 import { DraggableSettingsRow } from '@/components/site/SitePresetsSettingsModal';
 import { AppTheme as c } from '@/constants/app-theme';
 import {
@@ -123,7 +124,7 @@ export function FormTemplateLibrary({ bottomInset, onImport, onOpen, onEdit }: P
           accessibilityLabel="匯入表單，手動框選或 AI 辨識欄位"
           onPress={() => { if (!writing.current && !dragging) onImport(); }}>
           <View style={styles.badge}>
-            <Ionicons name="document-attach-outline" size={22} color={c.accentSoft} />
+            <Ionicons name="document-text-outline" size={22} color={c.accentSoft} />
           </View>
           <View style={styles.details}>
             <Text style={styles.title}>匯入表單</Text>
@@ -138,12 +139,13 @@ export function FormTemplateLibrary({ bottomInset, onImport, onOpen, onEdit }: P
             : '左滑可管理範本，長按左側把手可排序。'}</Text>}
           {loading && <ActivityIndicator accessibilityLabel="正在載入範本" color={c.accentSoft} />}
           {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-          {!loading && error && !rows.length && (
+          {!loading && !!error && !rows.length && (
             <Pressable accessibilityRole="button" onPress={() => { setError(''); setLoading(true); setRetry(n => n + 1); }}>
               <Text style={styles.actionText}>重新載入</Text>
             </Pressable>
           )}
-          {!loading && !error && !rows.length && <Text style={styles.subtitle}>匯入文件即可建立新範本。</Text>}
+          {!loading && !error && !rows.length && <AppEmptyState title="還沒有表單範本" icon="document-text-outline"
+            message="按上方「匯入表單」，把常用的表單變成範本" />}
         </View>
         <View style={styles.list}>
           {rows.map((row, index) => {

@@ -21,6 +21,7 @@ const noListener = (): Subscription => ({ remove: () => {} });
 export const initConnection = async () => false;
 export const fetchProducts = async (): Promise<ProductSubscription[]> => [];
 export const getActiveSubscriptions = async (): Promise<ActiveSubscription[]> => [];
+export const getTransactionJwsIOS = async () => null;
 export const isEligibleForIntroOfferIOS = async () => false;
 export const requestPurchase = unsupported;
 export const finishTransaction = unsupported;

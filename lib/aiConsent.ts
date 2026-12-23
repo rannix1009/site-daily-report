@@ -11,7 +11,7 @@ import { AI_CONSENT_SUMMARY } from '@/constants/privacy-policy';
  * Raise AI_CONSENT_VERSION whenever what is sent, or to whom, changes: every
  * user is then asked again.
  */
-export const AI_CONSENT_VERSION = 1;
+export const AI_CONSENT_VERSION = 4;
 const STORAGE_KEY = 'site-daily-report.ai-consent';
 
 type StoredConsent = { version: number; grantedAt: string };

@@ -1,6 +1,6 @@
 import { EntryEditFields, EntryEditSheet, type EntryEditValues } from '@/components/site/EntryEditSheet';
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import {
   AudioModule,
   RecordingPresets,
@@ -28,7 +28,8 @@ import { type SitePresetCategory, loadSitePresets, saveSitePresets } from '@/lib
 import { useGlobalContext } from '@/context/GlobalContext';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
 import { fetchAiChat } from '@/lib/aiProxy';
-import { transcribeAiAudioFile } from '@/lib/aiTranscription';
+import { memoRequest, parseMemoResponse } from '@/lib/aiShortcuts';
+import { recordingMs, transcribeAiAudioFile } from '@/lib/aiTranscription';
 import { askAiConsent } from '@/lib/aiConsent';
 import {
   keepPendingRecording, loadPendingRecordings, removePendingRecording, type PendingRecording,
@@ -113,8 +114,6 @@ const persistVoiceLogPhoto = async (sourceUri: string) => {
   return persistMediaFile(sourceUri, 'voiceLogPhotos', 'memo');
 };
 
-type AiProcessingMode = 'initial' | 'summary';
-
 type VoiceLog = VoiceLogRecord;
 
 // 標籤清單和顏色和「AI 待辦事項」共用（lib/siteTags.ts）
@@ -166,8 +165,8 @@ const MEMO_HIGHLIGHT_MS = 3000;
 export default function VoiceLogScreen() {
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const router = useRouter();
-  const { memoId, fromCalendar, aiAutoFill, highlightId } = useLocalSearchParams<{
-    memoId?: string; fromCalendar?: string; aiAutoFill?: string; highlightId?: string;
+  const { memoId, fromCalendar, aiAutoFill, highlightId, journalId } = useLocalSearchParams<{
+    memoId?: string; journalId?: string; fromCalendar?: string; aiAutoFill?: string; highlightId?: string;
   }>();
   const focusedMemoId = typeof memoId === 'string' && memoId ? memoId : null;
   const [hasCheckedLogs, setHasCheckedLogs] = useState(false);
@@ -184,6 +183,13 @@ export default function VoiceLogScreen() {
     if (forceSingle) { setMemoView('single'); return; }
     AsyncStorage.getItem(MEMO_VIEW_KEY).then(value => { if (value === 'journal') setMemoView('journal'); }).catch(() => {});
   }, [forceSingle]);
+  useEffect(() => {
+    if (!journalId) return;
+    setMemoView('journal');
+    if (!journalsLoaded) return;
+    router.setParams({ journalId: '' });
+    if (!openJournal) setOpenJournal(journals.find(j => j.id === journalId) ?? null);
+  }, [journalId, journalsLoaded, journals, openJournal, router]);
   const changeMemoView = (next: MemoView) => {
     setMemoView(next);
     void AsyncStorage.setItem(MEMO_VIEW_KEY, next).catch(() => {});
@@ -834,7 +840,7 @@ export default function VoiceLogScreen() {
       if (!(await askAiConsent())) return;
       const permission = await AudioModule.requestRecordingPermissionsAsync();
       if (!permission.granted) {
-        Alert.alert('需要權限', '請允許麥克風權限以使用語音紀錄。');
+        Alert.alert('需要麥克風權限', '請到 iPhone「設定」允許這個 App 使用麥克風，才能用說的記錄。');
         return;
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
@@ -859,6 +865,7 @@ export default function VoiceLogScreen() {
     let uri: string | null = null;
 
     try {
+      const durationMs = recordingMs(audioRecorder);
       await audioRecorder.stop();
       try {
         await setAudioModeAsync({
@@ -872,7 +879,7 @@ export default function VoiceLogScreen() {
 
       abortControllerRef.current = new AbortController();
       setProcessingMsg('語音辨識中...');
-      await processAudio(uri, abortControllerRef.current.signal);
+      await processAudio(uri, abortControllerRef.current.signal, durationMs);
     } catch (err) {
       // processAudio 只在語音轉文字失敗時丟出錯誤：保留錄音，有網路時再轉。
       const aborted = (err as Error).name === 'AbortError';
@@ -933,12 +940,12 @@ export default function VoiceLogScreen() {
     }
   };
 
-  const processAudio = async (uri: string, signal?: AbortSignal) => {
+  const processAudio = async (uri: string, signal?: AbortSignal, durationMs?: number) => {
     const transcript = await transcribeAiAudioFile({
       uri,
-      uploadName: 'voice-memo-input.m4a',
+      feature: 'memoSpeech', durationMs, uploadName: 'voice-memo-input.m4a',
       language: 'zh',
-      prompt: `${WHISPER_PROMPT_VOCABULARY} ${userVocabulary || ''}`,
+      prompt: `${userVocabulary || ''}、${WHISPER_PROMPT_VOCABULARY}`,
       signal,
     });
 
@@ -999,8 +1006,12 @@ export default function VoiceLogScreen() {
   };
 
   const processText = async (originalText: string, signal?: AbortSignal) => {
-    const resultText = await callOpenAI(originalText, 'initial', signal);
-    const summaryText = await createAiSummaryWithFallback(resultText, signal);
+    const response = await fetchAiChat(memoRequest(selectedModel, originalText, userVocabulary || ''), { signal, feature: 'memo' });
+    if (!response.ok) throw new Error('AI 整理失敗，請稍後再試。');
+    const choice = (await response.json())?.choices?.[0];
+    if (choice?.finish_reason === 'length') throw new Error('紀錄較長，請分段整理。');
+    const { text: resultText, summary: summaryText } = parseMemoResponse(choice?.message?.content);
+    if (signal?.aborted) throw Object.assign(new Error('已取消整理'), { name: 'AbortError' });
     const suggestedTag = suggestTagFromText(resultText);
     setManualInput(resultText);
     setDraftOriginalText(originalText);
@@ -1114,61 +1125,6 @@ export default function VoiceLogScreen() {
     }
     void createMemoFromDraft();
   };
-
-  const callOpenAI = async (text: string, mode: AiProcessingMode, signal?: AbortSignal) => {
-    const sourceText = text.trim();
-    if (!sourceText) throw new Error('沒有可供 AI 校正的內容。');
-
-    const prompts: Record<AiProcessingMode, string> = {
-      initial: '請修飾以下這段營造工地的語音紀錄，使其語句通順、錯字修正，並保留原本的語意。只需輸出修正後的文字，不要加入任何額外的標題、標籤或格式。',
-      summary: '請把以下營造工地備忘錄縮減成一行摘要，建議 42 個中文字以內。必須保留關鍵工項、樓層、材料編號、數量與待處理事項；不可增加原文沒有的事實。只輸出一行摘要，不要標題、標籤、換行或解說。',
-    };
-
-    const requestBody: Record<string, unknown> = {
-      model: selectedModel,
-      messages: [
-        {
-          role: 'system',
-          content: `${prompts[mode]}\n\n請優先參照以下使用者專有名詞，避免改錯人名、工項、樓層與材料編號：\n${userVocabulary?.trim() || '（尚未設定專有名詞）'}`,
-        },
-        { role: 'user', content: sourceText },
-      ],
-    };
-    if (!selectedModel.includes('luna') && !selectedModel.includes('o1')) {
-      requestBody.temperature = 0.3;
-    }
-    const res = await fetchAiChat(requestBody, { signal });
-
-    if (!res.ok) {
-      const errorText = await res.text();
-      let errorMessage = errorText;
-      try {
-        errorMessage = JSON.parse(errorText)?.error?.message || errorText;
-      } catch {
-        // 非 JSON 錯誤回應直接顯示原始文字。
-      }
-      throw new Error(`AI 處理失敗（${res.status}）：${errorMessage || '請稍後再試。'}`);
-    }
-
-    const data = await res.json();
-    const resultText = data?.choices?.[0]?.message?.content;
-    if (typeof resultText !== 'string' || !resultText.trim()) {
-      throw new Error('AI 沒有回傳可用的校正內容，請再試一次。');
-    }
-    return resultText.trim();
-  };
-
-  const createAiSummaryWithFallback = async (text: string, signal?: AbortSignal) => {
-    try {
-      const summary = await callOpenAI(text, 'summary', signal);
-      return toOneLine(summary);
-    } catch (error) {
-      if ((error as Error).name === 'AbortError') throw error;
-      // 摘要失敗不阻擋主要紀錄儲存，離線時首頁仍會以本機單行文字顯示。
-      return toOneLine(text);
-    }
-  };
-
 
   const copyToClipboard = async (text: string) => {
     await Clipboard.setStringAsync(text);
@@ -1807,7 +1763,7 @@ export default function VoiceLogScreen() {
       {editDraft && <EntryEditSheet visible title="編輯備忘錄" saving={editBusy}
         blocked={editPhotoBusy || (!editDraft.text.trim() && !editDraft.photoUris.length)}
         onClose={closeEdit} onSave={() => void saveEdit()}>
-        <EntryEditFields values={editDraft}
+        <EntryEditFields source="memo" values={editDraft}
           calendar={{ title: '日期', value: editDraft.date,
             onSelect: date => setEditDraft(current => current && { ...current, date }),
             time: { value: editDraft.eventTime, onChange: eventTime => setEditDraft(current => current && { ...current, eventTime }) } }}

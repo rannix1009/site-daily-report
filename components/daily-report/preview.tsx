@@ -17,13 +17,14 @@ export function previewFromTemplate(template: ReportTemplate, examples?: Set<str
     switch (field.kind) {
       case 'text':
       case 'multiline': {
+        if (field.floorFormat) return field.defaultValue || '3,5-7';
         if (!template.simple) return field.defaultValue || field.label + '範例';
         if (field.defaultValue.trim()) return field.defaultValue;
         if (field.simpleToken && simpleTokenBase(field.simpleToken) === field.label) examples?.add(field.id);
         return field.label;
       }
       case 'date': return field.defaultValue === 'today' ? sample.date : field.defaultValue || sample.date;
-      case 'time': return field.defaultValue || '08:00';
+      case 'time': return field.defaultValue || (field.timeFormat?.range ? '17:00-19:00' : '17:00');
       case 'number': return field.defaultValue || '2';
       case 'percent': return field.defaultValue || '75';
       case 'ratio': return field.defaultValue.done || field.defaultValue.total ? field.defaultValue : { done: '135', total: '144' };

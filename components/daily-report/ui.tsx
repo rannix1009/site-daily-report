@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { ComponentProps, ReactNode } from 'react';
 import { useState } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import { IosNavBackButton, IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { AppKeyboardAwareScrollView } from '@/components/keyboard/app-keyboard-aware-scroll-view';
@@ -16,7 +16,11 @@ import { SortableScrollView } from './sortable-scroll';
 export function ReportPage({ title, subtitle, back, children, footer, notice, rightAction, pinned, sortable,
   stickyFooter = false, scrollable = true }: {
   title: string; subtitle?: string; back?: () => void; children: ReactNode; footer?: ReactNode; notice?: string;
-  rightAction?: { title: string; icon: ComponentProps<typeof Ionicons>['name']; onPress: () => void; disabled?: boolean };
+  /** 右上角的按鈕。primary：黃底的主要按鈕（例如「儲存」），loading 時轉圈圈 */
+  rightAction?: {
+    title: string; icon: ComponentProps<typeof Ionicons>['name']; onPress: () => void; disabled?: boolean;
+    primary?: boolean; loading?: boolean; accessibilityLabel?: string;
+  };
   scrollable?: boolean; pinned?: ReactNode; sortable?: boolean; stickyFooter?: boolean;
 }) {
   const bottom = useIosBottomInset(5);
@@ -26,11 +30,14 @@ export function ReportPage({ title, subtitle, back, children, footer, notice, ri
     <IosScreen>
       <IosNavBar title={title} subtitle={subtitle} showHome={!back}
         leftExtra={back && <IosNavBackButton onPress={back} />}
-        right={rightAction && <Pressable accessibilityRole="button" accessibilityLabel={rightAction.title}
-          accessibilityState={{ disabled: !!rightAction.disabled }} disabled={rightAction.disabled}
-          onPress={rightAction.onPress} style={({ pressed }) => [styles.navAction, (pressed || rightAction.disabled) && styles.dim]}>
-          <Ionicons name={rightAction.icon} size={16} color={c.accent} />
-          <Text style={styles.navActionLabel} numberOfLines={1} maxFontSizeMultiplier={1.2}>{rightAction.title}</Text>
+        right={rightAction && <Pressable accessibilityRole="button" accessibilityLabel={rightAction.accessibilityLabel ?? rightAction.title}
+          accessibilityState={{ disabled: !!rightAction.disabled, busy: !!rightAction.loading }} disabled={rightAction.disabled}
+          onPress={rightAction.onPress}
+          style={({ pressed }) => [rightAction.primary ? styles.navPrimary : styles.navAction, (pressed || rightAction.disabled) && styles.dim]}>
+          {rightAction.loading ? <ActivityIndicator size="small" color={rightAction.primary ? c.textOnPrimary : c.accent} />
+            : <Ionicons name={rightAction.icon} size={16} color={rightAction.primary ? c.textOnPrimary : c.accent} />}
+          <Text style={rightAction.primary ? styles.navPrimaryLabel : styles.navActionLabel} numberOfLines={1}
+            maxFontSizeMultiplier={1.2}>{rightAction.title}</Text>
         </Pressable>}
       />
       {notice ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
@@ -182,7 +189,8 @@ export function MenuRow({ title, detail, press, right, accessibilityLabel, icon,
           <Text style={styles.label}>{title}</Text>
           {!!detail && <Text style={[styles.hint, tone === 'success' && { color: c.success }]}>{detail}</Text>}
         </View>
-        <Ionicons name="chevron-forward" size={16} color={c.textMuted} />
+        {/* 右邊已經有「編輯」等按鈕時不再畫箭頭，名稱才不會被擠成兩行 */}
+        {!right && <Ionicons name="chevron-forward" size={16} color={c.textMuted} />}
       </Pressable>
       {right}
     </View>
@@ -213,6 +221,11 @@ export const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: c.spacing.xxs,
   },
   navActionLabel: { ...c.typography.footnote, fontWeight: '600', color: c.accent, flexShrink: 1 },
+  navPrimary: {
+    minHeight: 34, maxWidth: 92, marginRight: c.spacing.xxs, paddingHorizontal: 14, borderRadius: 999,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, backgroundColor: c.primaryFill,
+  },
+  navPrimaryLabel: { fontSize: 15, fontWeight: '700', color: c.textOnPrimary, flexShrink: 1 },
   scroll: { flex: 1 },
   content: { paddingHorizontal: c.layout.screenPadding, paddingVertical: c.spacing.sm, gap: c.spacing.sm },
   footer: { paddingHorizontal: c.layout.screenPadding, paddingTop: c.spacing.xs, gap: c.spacing.xs,

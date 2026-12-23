@@ -1,3 +1,5 @@
+import { ClockFormatSettings, SettingGroup, type useClockFormat } from '@/components/site/TimeOptions';
+import { formatSample, type TimeFormat } from '@/lib/timeFormat';
 /**
  * 快速輸入的「預設值設定」（右上角齒輪，名稱和相機回報的一樣）：
  * - 選項之間加空格（開：C棟 3F 灌漿／關：C棟3F灌漿）
@@ -32,12 +34,13 @@ type LayoutItem = { id: string; title: string; color: string; sample: string };
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 /** 預覽用的範例文字 */
-function sampleOf(category: SitePresetCategory): string {
+function sampleOf(category: SitePresetCategory, format?: TimeFormat): string {
   if (category.kind === 'floor') return '12F';
   if (category.kind === 'materialCode') return 'M001';
   if (category.kind === 'progress') return '3/10完成30%';
   if (category.kind === 'percent') return '50%';
   if (category.kind === 'time') {
+    if (format) return formatSample(format);
     const now = new Date();
     return `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
   }
@@ -45,19 +48,20 @@ function sampleOf(category: SitePresetCategory): string {
 }
 
 /** 排列設定裡的項目：日期 + 會寫進文字的分類（專案名稱點了也會寫入，可以固定位置；MJ／PMJ 在快速輸入不顯示） */
-export function fastInputLayoutItems(categories: SitePresetCategory[], separator: string): LayoutItem[] {
+export function fastInputLayoutItems(categories: SitePresetCategory[], separator: string, format?: TimeFormat): LayoutItem[] {
   return [
     { id: DATE_SOURCE, title: '日期', color: AppTheme.accentSoft, sample: formatFastInputDate(getLocalDateString(new Date()), separator) },
     ...sortCategories(categories)
       .filter((c) => !isEmbedTypeCategory(c))
-      .map((c) => ({ id: c.id, title: c.title, color: c.color || AppTheme.accentSoft, sample: sampleOf(c) })),
+      .map((c) => ({ id: c.id, title: c.title, color: c.color || AppTheme.accentSoft, sample: sampleOf(c, format) })),
   ];
 }
 
 /** 六碼色加上透明度（卡片底色用淡淡的同色） */
 const tint = (color: string, alpha: string) => /^#[0-9a-f]{6}$/i.test(color) ? color + alpha : AppTheme.card;
 
-export function FastInputSettingsSheet({ visible, onClose, categories, settings, onChange, spacing }: {
+export function FastInputSettingsSheet({ visible, onClose, categories, settings, onChange, spacing, clockPrefs }: {
+  clockPrefs: ReturnType<typeof useClockFormat>;
   visible: boolean;
   onClose: () => void;
   categories: SitePresetCategory[];
@@ -66,8 +70,8 @@ export function FastInputSettingsSheet({ visible, onClose, categories, settings,
   /** 選項之間加空格（改了馬上生效） */
   spacing: { value: boolean; onChange: (spaced: boolean) => void };
 }) {
-  const items = useMemo(() => fastInputLayoutItems(categories, settings.dateSeparator),
-    [categories, settings.dateSeparator]);
+  const items = useMemo(() => fastInputLayoutItems(categories, settings.dateSeparator, clockPrefs.format),
+    [categories, settings.dateSeparator, clockPrefs.format]);
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
   /** 已刪除的項目不顯示 */
   const pinned = settings.pinned.map((id) => byId.get(id)).filter((item): item is LayoutItem => Boolean(item));
@@ -121,7 +125,7 @@ export function FastInputSettingsSheet({ visible, onClose, categories, settings,
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose} statusBarTranslucent>
-      <GestureHandlerRootView style={styles.root}>
+      <GestureHandlerRootView key={String(visible)} style={styles.root}>
         <View style={styles.overlay}>
           <View style={styles.sheet}>
             <View style={styles.grabber} />
@@ -134,76 +138,81 @@ export function FastInputSettingsSheet({ visible, onClose, categories, settings,
             <Animated.ScrollView ref={scrollRef} style={styles.body} contentContainerStyle={styles.bodyContent}
               showsVerticalScrollIndicator={false} scrollEnabled={!dragging} onScroll={onScroll} scrollEventThrottle={16}
               onContentSizeChange={(_, height) => { contentHeight.value = height; }}>
-              <Text style={styles.section}>選項之間的空格</Text>
-              <SpacingSwitchRow value={spacing.value} onChange={spacing.onChange} style={styles.spacingRow} />
+              <SettingGroup title="選項之間的空格" icon="resize-outline" summary={spacing.value ? '加空格' : '不加空格'}>
+                <SpacingSwitchRow value={spacing.value} onChange={spacing.onChange} style={styles.spacingRow} />
+              </SettingGroup>
+              <SettingGroup title="日期的連接符號" icon="calendar-outline" summary={example}>
+                <View style={styles.segmented} accessibilityRole="radiogroup">
+                  {DATE_SEPARATORS.map((option) => {
+                    const active = settings.dateSeparator === option.value;
+                    return (
+                      <TouchableOpacity key={option.label} style={[styles.segment, active && styles.segmentActive]}
+                        onPress={() => onChange({ ...settings, dateSeparator: option.value })}
+                        accessibilityRole="radio" accessibilityState={{ selected: active }}>
+                        <Text style={[styles.segmentText, active && styles.segmentTextActive]}>{option.label}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <Text style={styles.hint}>點上方的日期會寫入「{example}」，連續點同一年的日期只寫月日。</Text>
+              </SettingGroup>
+              <SettingGroup title="時間格式" icon="time-outline" summary={formatSample(clockPrefs.format)}>
+                <ClockFormatSettings value={clockPrefs.format} change={clockPrefs.save} />
+                {!!clockPrefs.error && <Text style={styles.hint}>{clockPrefs.error}</Text>}
+              </SettingGroup>
+              <SettingGroup title="材料編號" icon="cube-outline"><MaterialCodeSettingsSection /></SettingGroup>
 
-              <Text style={styles.section}>日期的連接符號</Text>
-              <View style={styles.segmented} accessibilityRole="radiogroup">
-                {DATE_SEPARATORS.map((option) => {
-                  const active = settings.dateSeparator === option.value;
-                  return (
-                    <TouchableOpacity key={option.label} style={[styles.segment, active && styles.segmentActive]}
-                      onPress={() => onChange({ ...settings, dateSeparator: option.value })}
-                      accessibilityRole="radio" accessibilityState={{ selected: active }}>
-                      <Text style={[styles.segmentText, active && styles.segmentTextActive]}>{option.label}</Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-              <Text style={styles.hint}>點上方的日期會寫入「{example}」，連續點同一年的日期只寫月日。</Text>
-
-              <MaterialCodeSettingsSection />
-
-              <Text style={styles.section}>排列順序</Text>
-              <Text style={styles.hint}>
-                固定的項目，不管什麼時候點，都會排在文字的最前面，依照第 1、第 2、第 3… 的順序。沒固定的項目照點選的順序接在後面。
-              </Text>
-              <View style={styles.preview} accessibilityLabel="排列預覽">
-                <Text style={styles.previewLabel}>預覽</Text>
-                <View style={styles.previewRow}>
-                  {pinned.map((item, index) => (
-                    <View key={item.id} style={[styles.previewChip, { borderColor: item.color, backgroundColor: tint(item.color, '1F') }]}>
-                      <Text style={[styles.previewNumber, { color: item.color }]}>{index + 1}</Text>
-                      <Text style={styles.previewText} numberOfLines={1}>{item.sample}</Text>
+              <SettingGroup title="排列順序" icon="reorder-three-outline" summary={'固定 ' + pinned.length + ' 項'}>
+                <Text style={styles.hint}>
+                  固定的項目，不管什麼時候點，都會排在文字的最前面，依照第 1、第 2、第 3… 的順序。沒固定的項目照點選的順序接在後面。
+                </Text>
+                <View style={styles.preview} accessibilityLabel="排列預覽">
+                  <Text style={styles.previewLabel}>預覽</Text>
+                  <View style={styles.previewRow}>
+                    {pinned.map((item, index) => (
+                      <View key={item.id} style={[styles.previewChip, { borderColor: item.color, backgroundColor: tint(item.color, '1F') }]}>
+                        <Text style={[styles.previewNumber, { color: item.color }]}>{index + 1}</Text>
+                        <Text style={styles.previewText} numberOfLines={1}>{item.sample}</Text>
+                      </View>
+                    ))}
+                    <View style={[styles.previewChip, styles.previewRest]}>
+                      <Text style={styles.previewRestText}>{pinned.length ? '其他內容照點選順序…' : '全部照點選順序…'}</Text>
                     </View>
-                  ))}
-                  <View style={[styles.previewChip, styles.previewRest]}>
-                    <Text style={styles.previewRestText}>{pinned.length ? '其他內容照點選順序…' : '全部照點選順序…'}</Text>
                   </View>
                 </View>
-              </View>
 
-              <Text style={styles.section}>固定在最前面</Text>
-              {pinned.length > 1 && <Text style={styles.hint}>長按左邊 ≡ 上下拖曳，調整第幾個。</Text>}
-              {pinned.length === 0 ? (
-                <View style={styles.empty}>
-                  <Text style={styles.emptyText}>還沒有固定的項目。在下面的卡片按「固定」，就會排到這裡。</Text>
-                </View>
-              ) : (
-                <View>
-                  {pinned.map((item, index) => (
-                    <DraggableSettingsRow key={item.id} index={index} count={pinned.length} estimatedRowHeight={62}
-                      positions={positions} dropIndicator={dropIndicator} scrollRef={scrollRef} scrollOffset={scrollOffset}
-                      scrollContentHeight={contentHeight} onMove={move} onDragActiveChange={setDragging}
-                      moveLabel={`第 ${index + 1} 個 ${item.title}`} accessibleMove
-                      containerStyle={[styles.card, { borderColor: item.color, backgroundColor: tint(item.color, '14') }]}
-                      rowStyle={styles.cardRow} handleStyle={styles.handle}>
-                      {card(item, index + 1)}
-                    </DraggableSettingsRow>
-                  ))}
-                </View>
-              )}
+                <Text style={styles.section}>固定在最前面</Text>
+                {pinned.length > 1 && <Text style={styles.hint}>長按左邊 ≡ 上下拖曳，調整第幾個。</Text>}
+                {pinned.length === 0 ? (
+                  <View style={styles.empty}>
+                    <Text style={styles.emptyText}>還沒有固定的項目。在下面的卡片按「固定」，就會排到這裡。</Text>
+                  </View>
+                ) : (
+                  <View>
+                    {pinned.map((item, index) => (
+                      <DraggableSettingsRow key={item.id} index={index} count={pinned.length} estimatedRowHeight={62}
+                        positions={positions} dropIndicator={dropIndicator} scrollRef={scrollRef} scrollOffset={scrollOffset}
+                        scrollContentHeight={contentHeight} onMove={move} onDragActiveChange={setDragging}
+                        moveLabel={`第 ${index + 1} 個 ${item.title}`} accessibleMove
+                        containerStyle={[styles.card, { borderColor: item.color, backgroundColor: tint(item.color, '14') }]}
+                        rowStyle={styles.cardRow} handleStyle={styles.handle}>
+                        {card(item, index + 1)}
+                      </DraggableSettingsRow>
+                    ))}
+                  </View>
+                )}
 
-              <Text style={styles.section}>其他項目（照點選順序）</Text>
-              {others.map((item) => (
-                <View key={item.id} style={[styles.card, styles.cardRow, styles.cardLoose, { borderColor: item.color }]}>
-                  <View style={[styles.dot, { backgroundColor: item.color }]} />
-                  {card(item)}
-                </View>
-              ))}
-              <Text style={styles.footnote}>
-                按「發送」時只會送出輸入框裡的文字。項目的新增、刪除和上下順序，請在快速輸入頁直接調整。
-              </Text>
+                <Text style={styles.section}>其他項目（照點選順序）</Text>
+                {others.map((item) => (
+                  <View key={item.id} style={[styles.card, styles.cardRow, styles.cardLoose, { borderColor: item.color }]}>
+                    <View style={[styles.dot, { backgroundColor: item.color }]} />
+                    {card(item)}
+                  </View>
+                ))}
+                <Text style={styles.footnote}>
+                  按「發送」時只會送出輸入框裡的文字。項目的新增、刪除和上下順序，請在快速輸入頁直接調整。
+                </Text>
+              </SettingGroup>
             </Animated.ScrollView>
             <TouchableOpacity style={[AppStyles.primaryButton, styles.done]} onPress={onClose} accessibilityRole="button">
               <Text style={AppStyles.primaryButtonText}>完成</Text>

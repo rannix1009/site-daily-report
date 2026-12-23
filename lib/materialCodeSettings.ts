@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {

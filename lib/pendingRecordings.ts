@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { currentMediaUri, persistMediaFile } from './persistentFiles';

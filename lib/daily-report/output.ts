@@ -1,8 +1,10 @@
+import { formatFloors, parseFloors } from '../floorFormat';
+import { formatClock } from '../timeFormat';
 import {
   dateParts, isNumericSource, isTime, numberFromInput, NUMBERING, OTHER_OPTION_PREFIX, SIMPLE_HEADING_FORMATS, SIMPLE_WEEKDAY_FORMATS,
-  simpleFlatText, simpleReportShowsTime,
+  simpleReportShowsTime,
   type CrewLine, type DailyReport, type EntryValue, type InputField, type Numbering,
-  type OutputSettings, type RatioValue, type ReportField, type ReportRow, type ReportTemplate,
+  type OutputSettings, type RatioValue, type ReportField, type ReportRow, type ReportTemplate, type SimpleHeadingFormat,
 } from './model';
 import { placedSimpleSections, simplePatternParts, simpleTemplateIssue, simpleTokenBase, simpleTokens } from './simple-template';
 
@@ -57,8 +59,23 @@ export function formatReportNumber(index: number, style: Numbering) {
   return style === 'none' ? '' : formatOrdinal(index, NUMBERING[style]) + (style === 'decimal' ? ' ' : '');
 }
 
-export function formatSimpleHeading(index: number, settings: OutputSettings) {
-  const style = settings.simpleHeadingFormat ?? settings.sectionNumbering;
+/** 卡片模組裡的標題預設比日報標題低一層，照公文的層次：一、→（一）→ 1. →（1） */
+const SUB_HEADINGS: Record<SimpleHeadingFormat, SimpleHeadingFormat> = {
+  chinese: 'full', hanPlain: 'full', full: 'decimal', half: 'decimal', quotes: 'decimal',
+  decimal: 'digitFull', digitComma: 'digitFull', digitPlain: 'digitFull', digitFull: 'digitQuotes', digitQuotes: 'digitFull',
+  none: 'none',
+};
+
+/** 卡片模組裡的標題用哪一種格式（選「接續日報的編號」時和日報標題一樣） */
+export function simpleBlockHeadingStyle(settings: OutputSettings): SimpleHeadingFormat {
+  const main = settings.simpleHeadingFormat ?? settings.sectionNumbering;
+  const block = settings.simpleBlockHeadingFormat;
+  return block === 'continue' ? main : block ?? SUB_HEADINGS[main];
+}
+
+/** inBlock：卡片模組裡的標題 */
+export function formatSimpleHeading(index: number, settings: OutputSettings, inBlock = false) {
+  const style = inBlock ? simpleBlockHeadingStyle(settings) : settings.simpleHeadingFormat ?? settings.sectionNumbering;
   if (Object.hasOwn(NUMBERING, style)) return formatReportNumber(index, style as Numbering);
   return formatOrdinal(index, SIMPLE_HEADING_FORMATS[style]);
 }
@@ -69,7 +86,7 @@ function record(value: unknown): value is Record<string, unknown> {
 
 export function ratioValue(value: EntryValue | undefined): RatioValue {
   if (!record(value)) return { done: '', total: '' };
-  return { done: typeof value.done === 'string' ? value.done : '', total: typeof value.total === 'string' ? value.total : '' };
+  return { ...(typeof value.location === 'string' && { location: value.location }), done: typeof value.done === 'string' ? value.done : '', total: typeof value.total === 'string' ? value.total : '' };
 }
 
 export function ratioNumbers(value: EntryValue | undefined) {
@@ -147,7 +164,7 @@ function formatValue(field: InputField, fields: ReportField[], row: ReportRow, d
   let zero = false;
   switch (field.kind) {
     case 'text':
-    case 'multiline': text = typeof value === 'string' ? value.trim() : ''; break;
+    case 'multiline': text = field.floorFormat ? formatFloors(value, field.floorFormat) : typeof value === 'string' ? value.trim() : ''; break;
     case 'number':
     case 'sum': {
       const number = field.kind === 'sum' ? sumValue(field, fields, row) : numberFromInput(value);
@@ -162,7 +179,7 @@ function formatValue(field: InputField, fields: ReportField[], row: ReportRow, d
       break;
     }
     case 'date': text = formatReportDate(value, settings, field.format === 'short'); break;
-    case 'time': text = isTime(value) ? String(value) : ''; break;
+    case 'time': text = formatClock(value, field.timeFormat); break;
     case 'choice':
     case 'multiple': text = optionValues(field, value).filter(Boolean).join('、'); break;
     case 'checkbox': text = value === true ? '已勾選' : value === false ? '未勾選' : ''; break;
@@ -252,11 +269,22 @@ export function generateSimpleReportParts(report: DailyReport, examples?: Readon
   }
 
   let heading = 0;
+  // 卡片模組裡的標題自成一套：每個模組從 1 開始（選「接續」才和日報的標題一起編）
+  const ownBlockHeadings = settings.simpleBlockHeadingFormat !== 'continue';
   const numberedRowsByList = new Map<string, number>();
-  return renderPattern(simpleFlatText(template.simple), token => {
+  const blocks = template.simple.blocks ?? [];
+  return renderPattern(template.simple.text, token => {
+    const block = blocks.find(item => item.token === token);
+    if (!block) return card(token);
+    const counter = { heading: 0 };
+    return renderPattern(block.text, inner => card(inner, counter));
+  });
+
+  function card(token: string, block?: { heading: number }): SimpleReportPart[] {
     const dateText = dateCards.get(token);
     if (dateText !== undefined) return [{ text: dateText }];
-    if (token === '標題') return [{ text: formatSimpleHeading(++heading, settings) }];
+    if (token === '標題') return [{ text: block && ownBlockHeadings
+      ? formatSimpleHeading(++block.heading, settings, true) : formatSimpleHeading(++heading, settings) }];
     const list = lists.find(section => section.simpleList?.token === token);
     if (!list?.simpleList) return value(header, entries[header.id]?.rows[0], token);
     const pattern = list.simpleList.pattern;
@@ -272,7 +300,7 @@ export function generateSimpleReportParts(report: DailyReport, examples?: Readon
       });
       return index === 0 ? parts : [{ text: '\n' }, ...parts];
     });
-  });
+  }
 }
 
 export function generateDailyReportBlocks(report: DailyReport) {
@@ -357,7 +385,9 @@ function fieldIssue(field: ReportField, value: EntryValue | undefined, fields: R
   if (field.kind === 'number' && numberFromInput(text) === null) return '請輸入有效的非負數字';
   if (field.kind === 'percent' && (numberFromInput(text) ?? Infinity) > 100) return '請輸入 0 到 100';
   if (field.kind === 'date' && !dateParts(text)) return '請選擇有效的日期';
-  if (field.kind === 'time' && !isTime(text)) return '請使用 24 小時制 HH:mm';
+  if (field.kind === 'time' && !formatClock(text, field.timeFormat))
+    return field.timeFormat?.range ? '請選好每一段的開始和結束時間' : '請使用 24 小時制 HH:mm';
+  if (field.kind === 'text' && field.floorFormat && !parseFloors(text)?.length) return '請選擇有效的樓層';
   return null;
 }
 

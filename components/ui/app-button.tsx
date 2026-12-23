@@ -23,6 +23,11 @@ type AppButtonProps = {
   variant?: AppButtonVariant;
   size?: AppButtonSize;
   fullWidth?: boolean;
+  /**
+   * 給「選一個」的切換按鈕用（例如 今天／本月、全部模板）：有給就不看 variant，
+   * 選中＝黃框淡黃底、沒選中＝深灰底，跟全 App 的選項標籤一樣。
+   */
+  selected?: boolean;
 };
 
 const variantStyles: Record<AppButtonVariant, { button: ViewStyle; text: TextStyle }> = {
@@ -48,6 +53,17 @@ const variantStyles: Record<AppButtonVariant, { button: ViewStyle; text: TextSty
   },
 };
 
+const toggleStyles = {
+  on: {
+    button: { backgroundColor: AppTheme.selectedFill, borderWidth: 1, borderColor: AppTheme.selectedBorder },
+    text: { color: AppTheme.selectedText },
+  },
+  off: {
+    button: { backgroundColor: AppTheme.inset, borderWidth: 1, borderColor: AppTheme.borderSoft },
+    text: { color: AppTheme.textSecondary },
+  },
+} satisfies Record<'on' | 'off', { button: ViewStyle; text: TextStyle }>;
+
 export function AppButton({
   title,
   onPress,
@@ -58,15 +74,16 @@ export function AppButton({
   variant = 'primary',
   size = 'regular',
   fullWidth = false,
+  selected,
 }: AppButtonProps) {
   const blocked = disabled || loading;
-  const colors = variantStyles[variant];
+  const colors = selected === undefined ? variantStyles[variant] : selected ? toggleStyles.on : toggleStyles.off;
 
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel ?? title}
       accessibilityRole="button"
-      accessibilityState={{ disabled: blocked, busy: loading }}
+      accessibilityState={{ disabled: blocked, busy: loading, ...(selected === undefined ? {} : { selected }) }}
       disabled={blocked}
       onPress={onPress}
       style={({ pressed }) => [

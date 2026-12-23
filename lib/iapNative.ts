@@ -8,6 +8,7 @@ export {
   fetchProducts,
   finishTransaction,
   getActiveSubscriptions,
+  getTransactionJwsIOS,
   initConnection,
   isEligibleForIntroOfferIOS,
   purchaseErrorListener,

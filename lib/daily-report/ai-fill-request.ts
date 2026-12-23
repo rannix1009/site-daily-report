@@ -10,7 +10,7 @@ export async function fillReportWithAi(report: DailyReport, spoken: string, sign
     model: AI_CHAT_MODEL,
     response_format: { type: 'json_object' },
     messages: buildAiFillMessages(report, spoken),
-  }, { signal });
+  }, { signal, feature: 'daily' });
   if (response.status === 429) throw new Error('AI 使用量已達上限，請稍後再試。');
   if (response.status === 401 || response.status === 403) throw new Error('AI 服務授權失敗。');
   if (!response.ok) throw new Error('目前無法使用 AI 填寫。');

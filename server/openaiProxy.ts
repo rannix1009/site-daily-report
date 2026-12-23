@@ -25,6 +25,8 @@ type ProxyErrorCode =
   | 'PROXY_NOT_CONFIGURED'
   | 'PROXY_TIMEOUT'
   | 'RATE_LIMITED'
+  | 'SUBSCRIPTION_INVALID'
+  | 'BUDGET_UNAVAILABLE'
   | 'UNAUTHORIZED'
   | 'UPSTREAM_ERROR';
 
@@ -37,6 +39,8 @@ export const ALLOWED_CHAT_MODELS = new Set([
 ]);
 
 export const ALLOWED_TRANSCRIPTION_MODELS = new Set([
+  'gpt-transcribe',
+  // 舊版本傳來的名稱由語音端點轉換，不會再送到已淘汰的模型。
   'whisper-1',
   'gpt-4o-transcribe',
   'gpt-4o-mini-transcribe',

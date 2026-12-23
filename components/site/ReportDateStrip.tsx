@@ -225,7 +225,9 @@ function ReportDateStripInner({
                 {collapsedCaption}
                 {isTodaySelected ? <Text style={{ color: accentColor }}> · 今天</Text> : null}
               </Text>
-              <Text style={[styles.collapsedDateText, { color: AppTheme.text }]} numberOfLines={1}>
+              {/* 戶外大字時日期自動縮小，不會變成「星…」 */}
+              <Text style={[styles.collapsedDateText, { color: AppTheme.text }]} numberOfLines={1}
+                adjustsFontSizeToFit minimumFontScale={0.75}>
                 {selectedFull}
               </Text>
             </View>

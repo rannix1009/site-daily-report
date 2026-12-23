@@ -28,7 +28,7 @@ function fixture() {
     delete() { files.delete(this.name); }
   }
   const storage = { getItem: async key => data.get(key) ?? null, setItem: async (key, value) => data.set(key, value) };
-  const deps = { '@react-native-async-storage/async-storage': { default: storage } };
+  const deps = { '@/lib/projectStorage': { default: storage, siteSuffix: () => '' } };
   const pdf = load('pdfTemplateStorage', { ...deps, 'react-native': { Platform: { OS: 'ios' } },
     'expo-file-system': { Directory: class { create() {} }, File, Paths: { document: 'document' } } });
   const list = load('formTemplateList', { ...deps, '@/lib/pdfTemplateStorage': pdf });

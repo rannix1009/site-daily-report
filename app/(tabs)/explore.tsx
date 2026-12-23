@@ -1,15 +1,14 @@
 import { SitePresetItemChoices } from '@/components/site/SitePresetItemFields';
 import { siteOptionBorder, siteOptionControl } from '@/components/site/siteOptionBorders';
+import { NumberStepper } from '@/components/site/NumberStepper';
 import { PhotoStamp } from '@/components/photo/PhotoStamp';
 import { PhotoStampLayoutSettings } from '@/components/photo/PhotoStampLayoutSettings';
 import {
   buildStampText, defaultStampAppearance, defaultStampLayout, loadStampAppearance, loadStampLayout, pruneStampLayout,
   saveStampLayout, splitStampItemFields,
 } from '@/lib/photoStampPrefs';
-import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import Slider from '@react-native-community/slider';
+import AsyncStorage from '@/lib/projectStorage';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import {
@@ -18,13 +17,12 @@ import {
 } from '@/lib/photoLibrary';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   AppState,
   Image,
-  KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
@@ -34,6 +32,7 @@ import {
 } from 'react-native';
 import ViewShot from 'react-native-view-shot';
 import Reanimated from 'react-native-reanimated';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import {
   IosNavBar,
   IosNavIconButton,
@@ -45,7 +44,8 @@ import { InputDock } from '@/components/site/InputDock';
 import { PresetEditBar } from '@/components/site/PresetEditBar';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
 import { SitePresetsSettingsModal } from '@/components/site/SitePresetsSettingsModal';
-import { TimeSelectField, TimeWheelPickerModal } from '@/components/ui/time-wheel-picker';
+import { ClockFormatSettings, SettingGroup, useClockFormat, useTimeEntry } from '@/components/site/TimeOptions';
+import { formatSample } from '@/lib/timeFormat';
 import { useSitePresetEditing } from '@/components/site/useSitePresetEditing';
 import {
   appendFastInputPiece,
@@ -63,7 +63,7 @@ import {
 } from '@/lib/cameraReportDraft';
 import { getLocalDateString } from '@/lib/dateUtils';
 import { AppStyles } from '@/constants/app-styles';
-import { AppTheme, AppThemeHex, colorWithAlpha } from '@/constants/app-theme';
+import { AppTheme, colorWithAlpha } from '@/constants/app-theme';
 import PhotoEditorModal, {
   type PhotoEditorAnnotation,
   type PhotoEditorResult,
@@ -85,7 +85,7 @@ import {
   type SitePresetCategory,
 } from '@/lib/sitePresets';
 import { PERCENT_DEFAULT, PercentControl, percentText } from '@/components/site/PercentControl';
-import { clampNum, pad2 } from '@/lib/materialTypes';
+import { clampNum } from '@/lib/materialTypes';
 import { CODE_DIR_LABEL, CODE_DIRS, materialCodeStampPattern } from '@/lib/materialCodeFormat';
 import { useMaterialCodePicker } from '@/lib/materialCodeSettings';
 import { MaterialCodeSettingsSection } from '@/components/material/MaterialCodeSettingsSection';
@@ -116,77 +116,6 @@ const FLOOR_RANGE_TOKEN_RE = /\b\d{1,3}F(?:~\d{1,3}F)?\b/g;
 /** 開頭的樓層（不加空格時樓層後面直接接文字，例如 12F裙樓） */
 const LEADING_FLOOR_TOKEN_RE = /^\s*\d{1,3}F(?:~\d{1,3}F)?/;
 const FLOOR_MAX = 50;
-
-/**
- * 編號滑桿：拖曳中只更新本地顯示，放手才回寫父層，避免連續 setState 造成發熱
- */
-const CodeStepper = memo(function CodeStepper({
-  label,
-  value,
-  min,
-  max,
-  formatDisplay,
-  onDelta,
-  onCommit,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  formatDisplay: (n: number) => string;
-  onDelta: (d: number) => void;
-  onCommit: (v: number) => void;
-}) {
-  const [local, setLocal] = useState(value);
-  const [dragging, setDragging] = useState(false);
-
-  useEffect(() => {
-    if (!dragging) setLocal(value);
-  }, [value, dragging]);
-
-  const shown = clampNum(dragging ? local : value, min, max);
-
-  return (
-    <View style={styles.codeStepperBlock}>
-      <View style={styles.codeStepperTop}>
-        <Text numberOfLines={1} style={styles.codeMiniLabel}>{label}</Text>
-        <Text style={styles.codeValueText}>{formatDisplay(shown)}</Text>
-        <TouchableOpacity style={styles.codeStepBtn} onPress={() => onDelta(-10)}>
-          <Text style={styles.codeStepBtnText}>-10</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.codeStepBtn} onPress={() => onDelta(-1)}>
-          <Text style={styles.codeStepBtnText}>-1</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.codeStepBtn} onPress={() => onDelta(1)}>
-          <Text style={styles.codeStepBtnText}>+1</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.codeStepBtn} onPress={() => onDelta(10)}>
-          <Text style={styles.codeStepBtnText}>+10</Text>
-        </TouchableOpacity>
-      </View>
-      <Slider
-        style={styles.codeSlider}
-        minimumValue={min}
-        maximumValue={max}
-        step={1}
-        value={shown}
-        onValueChange={(v) => {
-          setDragging(true);
-          setLocal(Math.round(v));
-        }}
-        onSlidingComplete={(v) => {
-          const n = Math.round(v);
-          setLocal(n);
-          setDragging(false);
-          onCommit(n);
-        }}
-        minimumTrackTintColor={AppTheme.accentSoft}
-        maximumTrackTintColor={AppThemeHex.border}
-        thumbTintColor={AppTheme.accentSoft}
-      />
-    </View>
-  );
-});
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -388,6 +317,11 @@ const HiddenWatermarkProcessor = ({
   );
 };
 
+/** 工項說明最前面放棟別：棟別和後面的文字用空格隔開（不自動加「-」） */
+function withBuilding(building: string, rest: string) {
+  return building ? (rest ? `${building} ${rest}` : building) : rest;
+}
+
 export default function DailyReportScreen() {
   const router = useRouter();
   const {
@@ -404,7 +338,7 @@ export default function DailyReportScreen() {
     fromImageId?: string;
   }>();
   const bottomInset = useIosBottomInset(8);
-  const dockPadding = useInputBottomPadding(Math.max(bottomInset, 12));
+  const dockPadding = Math.max(bottomInset, 12);
   const [today] = useState(new Date());
   const [reportDate, setReportDate] = useState(getLocalDateString(today));
 
@@ -430,11 +364,9 @@ export default function DailyReportScreen() {
   const codeStampPattern = useMemo(() => materialCodeStampPattern(code.materials), [code.materials]);
   const [progressNum, setProgressNum] = useState(1);
   const [progressTotal, setProgressTotal] = useState(152);
-  /** 時間項目的時、分（和快速輸入一樣） */
-  const [timeHour, setTimeHour] = useState(() => new Date().getHours());
-  const [timeMinute, setTimeMinute] = useState(() => new Date().getMinutes());
-  /** 正在用滾輪選哪個時間項目（項目名稱；null = 沒打開） */
-  const [timePickerTitle, setTimePickerTitle] = useState<string | null>(null);
+  const clockPrefs = useClockFormat('camera');
+  const clock = useTimeEntry(clockPrefs.format);
+  const [draftTimeFormat, setDraftTimeFormat] = useState(clockPrefs.format);
   /** 選項之間要不要自動加空格（預設開；關掉時 C1-2F裙樓A區M001） */
   const [workSpaced, setWorkSpaced] = useState(true);
   useEffect(() => {
@@ -689,17 +621,16 @@ export default function DailyReportScreen() {
   /** 照片文字 → 浮水印文字：棟別、加入的項目卡片（樓層、百分比…）各自拿出來，剩下的是工項說明 */
   const stampTextFor = useCallback((text: string, date: string, project: string) => {
     const { found, rest } = extractBuildingPrefix(text);
-    const { rest: caption, values } = splitStampItemFields(rest, activeStampLayout, siteCategories, codeStampPattern);
+    const { rest: caption, values } = splitStampItemFields(rest, activeStampLayout, siteCategories, codeStampPattern, !clockPrefs.format.colon);
     return buildStampText(activeStampLayout, { ...values, date, project, building: found || '', caption });
-  }, [activeStampLayout, extractBuildingPrefix, siteCategories, codeStampPattern]);
+  }, [activeStampLayout, extractBuildingPrefix, siteCategories, codeStampPattern, clockPrefs.format.colon]);
 
   const updateWorkItemContent = (updater: (rest: string) => string, opts?: { undo?: boolean }) => {
     const recordUndo = opts?.undo !== false;
     const prevFull = uiStateRef.current.floorWorkItem;
     const { rest: strippedRest } = extractBuildingPrefix(prevFull);
     const newRest = updater(strippedRest).trim();
-    const prefix = currentBuilding ? `${currentBuilding}-` : '';
-    const next = newRest ? `${prefix}${newRest}` : prefix;
+    const next = withBuilding(currentBuilding, newRest);
     if (next === prevFull) return;
     if (recordUndo && !applyingUndoRef.current) pushUndo();
     setFloorWorkItem(next);
@@ -714,11 +645,11 @@ export default function DailyReportScreen() {
   };
 
   /** 附加一段文字到工項（允許含空白的區間字串，不做單字去重） */
-  const appendPhraseToWorkItem = (phrase: string) => {
+  const appendPhraseToWorkItem = (phrase: string, isTime = false) => {
     const p = phrase.trim();
     if (!p) return;
     updateWorkItemContent((rest) => {
-      if (rest.includes(p)) return rest;
+      if (isTime ? (' ' + rest + ' ').includes(' ' + p + ' ') : rest.includes(p)) return rest;
       return appendFastInputPiece(rest, p, workSpaced);
     });
   };
@@ -745,10 +676,8 @@ export default function DailyReportScreen() {
       const { rest: strippedRest } = extractBuildingPrefix(prevFull);
       let rest = stripFloorToken(strippedRest);
       if (floorText) rest = appendFastInputPiece(floorText, rest, workSpaced);
-      const prefix = building ? `${building}-` : '';
-      const next = rest ? `${prefix}${rest}` : prefix;
       // setFloorAndSync 已 pushUndo，此處不再重複
-      return next;
+      return withBuilding(building, rest);
     });
   };
 
@@ -827,12 +756,11 @@ export default function DailyReportScreen() {
     setCurrentBuilding(next);
     setFloorWorkItem((prevFull) => {
       const { rest } = extractBuildingPrefix(prevFull);
-      if (!next) return rest;
-      return rest ? `${next}-${rest}` : `${next}-`;
+      return withBuilding(next, rest);
     });
   };
 
-  const timeText = `${pad2(timeHour)}:${pad2(timeMinute)}`;
+  const timeText = clock.text;
 
   const titleButton = (label: string, onPress: () => void, disabled = false, accessibilityLabel?: string) => (
     <TouchableOpacity key={label} style={[styles.titleWriteBtn, disabled && styles.titleWriteBtnDisabled]}
@@ -842,16 +770,12 @@ export default function DailyReportScreen() {
     </TouchableOpacity>
   );
 
-  const writeProgress = () => {
-    const percentage = Math.round((progressNum / progressTotal) * 100);
-    appendPhraseToWorkItem(`${progressNum}/${progressTotal}完成${percentage}%`);
-  };
+  const progressText = `${progressNum}/${progressTotal}完成${Math.round((progressNum / progressTotal) * 100)}%`;
+  const writeProgress = () => appendPhraseToWorkItem(progressText);
 
   const writeNowTime = () => {
-    const now = new Date();
-    setTimeHour(now.getHours());
-    setTimeMinute(now.getMinutes());
-    appendPhraseToWorkItem(`${pad2(now.getHours())}:${pad2(now.getMinutes())}`);
+    const now = clock.now();
+    if (!clock.range) appendPhraseToWorkItem(now, true);
   };
 
   /** 寫入百分比（不擋重複：已有 75% 時仍可寫入 5%） */
@@ -872,8 +796,8 @@ export default function DailyReportScreen() {
       return titleButton('寫入', () => writePercent(percentValue), false, `寫入${cat.title} ${percentText(percentValue)}`);
     }
     if (cat.kind === 'time') return <>
-      {titleButton('現在時間', writeNowTime, false, '寫入現在時間')}
-      {titleButton('寫入', () => appendPhraseToWorkItem(timeText), false, `寫入${cat.title} ${timeText}`)}
+      {titleButton(clock.range ? '現在開始' : '現在時間', writeNowTime, false, clock.range ? '開始設為現在' : '寫入現在時間')}
+      {titleButton('寫入', () => appendPhraseToWorkItem(timeText, true), false, `寫入${cat.title} ${timeText}`)}
     </>;
     return null;
   };
@@ -938,8 +862,8 @@ export default function DailyReportScreen() {
                             </Text>
                           </TouchableOpacity>
                         </View>
-                        <CodeStepper
-                          label={floorRangeMode === 'single' ? '樓' : '起'}
+                        <NumberStepper
+                          label={floorRangeMode === 'single' ? '樓層' : '起'}
                           value={floorStartNum}
                           min={1}
                           max={FLOOR_MAX}
@@ -950,7 +874,7 @@ export default function DailyReportScreen() {
                           onCommit={setFloorStartOnly}
                         />
                         {floorRangeMode === 'range' && (
-                          <CodeStepper
+                          <NumberStepper
                             label="迄"
                             value={floorEndNum}
                             min={1}
@@ -1020,7 +944,7 @@ export default function DailyReportScreen() {
                           </View>
                         )}
                         <View style={styles.codeControls}>
-                          <CodeStepper
+                          <NumberStepper
                             label={code.rangeMode === 'single' ? '編號' : '起'}
                             value={code.start}
                             min={1}
@@ -1030,7 +954,7 @@ export default function DailyReportScreen() {
                             onCommit={code.setStart}
                           />
                           {code.rangeMode === 'range' && (
-                            <CodeStepper
+                            <NumberStepper
                               label="迄"
                               value={code.end}
                               min={1}
@@ -1061,20 +985,16 @@ export default function DailyReportScreen() {
                         )}
                       </>
     );
-    if (cat.kind === 'time') return (
-      <>
-        <TimeSelectField value={timeText} label={cat.title} onPress={() => setTimePickerTitle(cat.title)} />
-        <Text style={styles.floorHint}>點上面的時間用滾輪選；「寫入」會寫入 {timeText}；「現在時間」直接寫入此刻的時間</Text>
-      </>
-    );
+    if (cat.kind === 'time') return clock.controls;
     if (cat.kind === 'progress') return (
       <View style={styles.progressControls}>
-        <CodeStepper label="數量" value={progressNum} min={1} max={152} formatDisplay={(value) => value.toString()}
+        <NumberStepper label="數量" value={progressNum} min={1} max={152} formatDisplay={(value) => value.toString()}
           onDelta={(delta) => setProgressNum((value) => clampNum(value + delta, 1, 152))}
           onCommit={(value) => setProgressNum(clampNum(value, 1, 152))} />
-        <CodeStepper label="總數" value={progressTotal} min={1} max={152} formatDisplay={(value) => value.toString()}
+        <NumberStepper label="總數" value={progressTotal} min={1} max={152} formatDisplay={(value) => value.toString()}
           onDelta={(delta) => setProgressTotal((value) => clampNum(value + delta, 1, 152))}
           onCommit={(value) => setProgressTotal(clampNum(value, 1, 152))} />
+        <Text style={styles.progressResult}>會寫入：{progressText}</Text>
       </View>
     );
     if (cat.kind === 'percent') return (
@@ -1160,7 +1080,7 @@ export default function DailyReportScreen() {
               if (prev.trim()) return prev;
               const floorText = floorToUse ? `${parseInt(floorToUse, 10)}F` : '';
               const rest = isNaN(parseInt(floorToUse, 10)) ? '' : floorText;
-              return lastBuilding ? (rest ? `${lastBuilding}-${rest}` : `${lastBuilding}-`) : rest;
+              return withBuilding(lastBuilding || '', rest);
             });
           }
         }
@@ -1782,7 +1702,7 @@ export default function DailyReportScreen() {
 
   const handleJustSavePhotos = async () => {
     if (photoItems.length === 0) {
-      Alert.alert('提示', '還沒有照片可供儲存');
+      Alert.alert('還沒有照片', '先拍照或從相簿加入照片，再儲存。');
       return;
     }
     if (anyProcessing) {
@@ -1794,7 +1714,7 @@ export default function DailyReportScreen() {
     setIsSavingAlbum(true);
     try {
       if (Platform.OS === 'web') {
-        Alert.alert('提示', 'Web 版無法寫入手機相簿');
+        Alert.alert('網頁版不能存相簿', '請在 iPhone App 裡儲存照片。');
         return;
       }
       const photosToSave = photoItems.filter((photo) => !photo.savedToAlbum && photo.status === 'ready');
@@ -1804,7 +1724,7 @@ export default function DailyReportScreen() {
       }
       const writePermissionGranted = await requestPhotoLibraryWritePermissionAsync();
       if (!writePermissionGranted) {
-        Alert.alert('需要權限', '請允許存取相簿');
+        Alert.alert('需要相簿權限', '請到 iPhone「設定」允許這個 App 存取相簿。');
         return;
       }
       let savedCount = 0;
@@ -1818,7 +1738,7 @@ export default function DailyReportScreen() {
       showToast(`已把 ${savedCount} 張照片（含浮水印）存到相簿`);
     } catch (error) {
       console.log(error);
-      Alert.alert('發生錯誤', '儲存失敗，請稍後再試');
+      Alert.alert('儲存失敗', '照片沒有存進相簿，請再試一次。');
     } finally {
       setIsSavingAlbum(false);
       setSubmitProgress('');
@@ -1908,10 +1828,7 @@ export default function DailyReportScreen() {
       setWatermarkJobs([]);
       setFloorWorkItem(() => {
         const floorText = floorNumber ? `${parseInt(floorNumber, 10)}F` : '';
-        if (currentBuilding) {
-          return floorText ? `${currentBuilding}-${floorText}` : `${currentBuilding}-`;
-        }
-        return floorText;
+        return withBuilding(currentBuilding, floorText);
       });
       // 直接打開 AI 語音備忘錄，並標出剛新增的這一筆
       router.navigate({ pathname: '/voice_log', params: { highlightId: memo.id, memoId: '', fromCalendar: '' } });
@@ -2055,7 +1972,7 @@ export default function DailyReportScreen() {
         right={
           <IosNavIconButton
             accessibilityLabel="設定預設詞"
-            onPress={() => { setDraftStampLayout(activeStampLayout); setShowSettingsModal(true); }}
+            onPress={() => { setDraftStampLayout(activeStampLayout); setDraftTimeFormat(clockPrefs.format); setShowSettingsModal(true); }}
           >
             <Ionicons name="settings-outline" size={22} color={AppTheme.accentSoft} />
           </IosNavIconButton>
@@ -2090,7 +2007,7 @@ export default function DailyReportScreen() {
             )}
             <Text
               style={[styles.topActionText, { color: AppTheme.accentSoft }]}
-              numberOfLines={1}
+              numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
             >
               {isImportingPhotos ? (importProgress || '準備照片…') : '相簿匯入'}
             </Text>
@@ -2105,7 +2022,7 @@ export default function DailyReportScreen() {
             accessibilityLabel="僅存相簿"
           >
             <Ionicons name="save-outline" size={16} color={AppTheme.accentSoft} style={{ marginRight: 4 }} />
-            <Text style={[styles.topActionText, { color: AppTheme.accentSoft }]} numberOfLines={1}>
+            <Text style={[styles.topActionText, { color: AppTheme.accentSoft }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
               {isSavingAlbum ? (submitProgress || '儲存中…') : '僅存相簿'}
             </Text>
           </TouchableOpacity>
@@ -2119,7 +2036,9 @@ export default function DailyReportScreen() {
             accessibilityHint="把照片和工項名稱加進 AI 語音備忘錄，然後打開那一頁"
           >
             <Ionicons name="add-circle" size={17} color={AppTheme.textOnPrimary} style={{ marginRight: 4 }} />
-            <Text style={[styles.topActionText, AppStyles.primaryButtonText, { fontWeight: '700' }]} numberOfLines={1}>
+            {/* 戶外大字或窄螢幕時字自動縮小，不會變成「新增備…」 */}
+            <Text style={[styles.topActionText, AppStyles.primaryButtonText, { fontWeight: '700' }]} numberOfLines={1}
+              adjustsFontSizeToFit minimumFontScale={0.75}>
               {isSubmitting ? (submitProgress || '處理中…') : '新增備忘錄'}
             </Text>
           </TouchableOpacity>
@@ -2182,15 +2101,7 @@ export default function DailyReportScreen() {
         />
       </KeyboardAvoidingView>
 
-      {timePickerTitle !== null && (
-        <TimeWheelPickerModal title={`選擇${timePickerTitle}`} initialTime={timeText}
-          onClose={() => setTimePickerTitle(null)}
-          onSelect={(time) => {
-            const [hour, minute] = time.split(':').map(Number);
-            setTimeHour(hour);
-            setTimeMinute(minute);
-          }} />
-      )}
+
 
       {showSettingsModal && (
       <SitePresetsSettingsModal
@@ -2209,7 +2120,11 @@ export default function DailyReportScreen() {
           <>
             <PhotoStampLayoutSettings layout={draftStampLayout} categories={siteCategories}
               appearance={stampAppearance} change={setDraftStampLayout} onDragActiveChange={onDragActiveChange} />
-            <MaterialCodeSettingsSection />
+            <SettingGroup title="時間格式" icon="time-outline" summary={formatSample(draftTimeFormat)}>
+              <ClockFormatSettings value={draftTimeFormat} change={setDraftTimeFormat} />
+              {!!clockPrefs.error && <Text style={styles.floorHint}>{clockPrefs.error}</Text>}
+            </SettingGroup>
+            <SettingGroup title="材料編號" icon="cube-outline"><MaterialCodeSettingsSection /></SettingGroup>
           </>
         )}
         onSave={async ({ categories, prefs, autoSaveCompositedPhotos: nextAutoSave, spaced }) => {
@@ -2219,6 +2134,7 @@ export default function DailyReportScreen() {
             items: [...c.items],
             visible: c.visible === false ? false : true,
           }));
+          if (!(await clockPrefs.save(draftTimeFormat))) throw new Error('時間格式儲存失敗');
           await saveStampLayout(draftStampLayout);
           setStampLayout(draftStampLayout);
           await saveSitePresets(applied);
@@ -2235,9 +2151,7 @@ export default function DailyReportScreen() {
               setCurrentBuilding(prefs.preferredBuilding);
               setFloorWorkItem((prevFull) => {
                 const { rest } = extractBuildingPrefix(prevFull);
-                return rest
-                  ? `${prefs.preferredBuilding}-${rest}`
-                  : `${prefs.preferredBuilding}-`;
+                return withBuilding(prefs.preferredBuilding, rest);
               });
             } else {
               setCurrentBuilding('');
@@ -2377,6 +2291,7 @@ const styles = StyleSheet.create({
   codeModeChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
   codeModeChipTextActive: { color: AppTheme.accentSoft },
   progressControls: { marginBottom: 2 },
+  progressResult: { color: AppTheme.textSecondary, fontSize: 13, fontWeight: '600', marginTop: 2, marginLeft: 2 },
   codeControls: { marginBottom: 4 },
   unitDirRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 },
   unitDirChip: {
@@ -2396,31 +2311,7 @@ const styles = StyleSheet.create({
     gap: 5,
     marginBottom: 4,
   },
-  codeMiniLabel: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '600', width: 24 },
   codeHint: { color: AppTheme.textMuted, fontSize: 12, marginLeft: 2 },
-  codeStepperBlock: { ...siteOptionControl, marginBottom: 5 },
-  codeStepperTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginBottom: 0,
-  },
-  codeValueText: {
-    flex: 1,
-    color: AppTheme.text,
-    fontSize: 12,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  codeStepBtn: {
-    backgroundColor: AppTheme.border,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: AppTheme.radius.sm,
-    ...siteOptionBorder,
-  },
-  codeStepBtnText: { color: AppTheme.text, fontSize: 12, fontWeight: '700' },
-  codeSlider: { width: '100%', height: 28 },
 
   codePreviewRow: {
     flexDirection: 'row',
@@ -2755,6 +2646,7 @@ const styles = StyleSheet.create({
   topActionText: {
     fontSize: 15,
     fontWeight: '700',
+    flexShrink: 1,
   },
   topActionDisabled: {
     opacity: 0.5,

@@ -7,6 +7,7 @@ import * as Sharing from 'expo-sharing';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
 import WebView from 'react-native-webview';
+import { useReportQuickFill } from '@/components/daily-report/quick-fill';
 import { IosNavBackButton, IosNavBar, IosScreen } from '@/components/ios/IosNavBar';
 import { AppTheme } from '@/constants/app-theme';
 import { persistGeneratedPdf } from '@/lib/generatedExports';
@@ -100,6 +101,32 @@ export default function PdfTemplateWorkspace({ onBack, selection }: {
      The page keeps a copy of the open form here; when its page is closed, it is reopened from that copy. */
   const recovery = useRef<{ state: Record<string, unknown>; source?: string } | null>(null);
   const [revived, setRevived] = useState<{ html: string; generation: number } | null>(null);
+  /* 表單裡的 ⚡：打開和施工日報一樣的快速輸入視窗，按「填入」把文字交回表單（關掉視窗交回 null）。 */
+  const { open: openQuickFill, sheet: quickFillSheet } = useReportQuickFill();
+  const quickFillAnswer = useRef<((value: string | null) => void) | null>(null);
+  const askQuickFill = useCallback((data: BridgePayload) => new Promise<string | null>(resolve => {
+    quickFillAnswer.current?.(null);
+    let answered = false;
+    const answer = (value: string | null) => {
+      if (answered) return;
+      answered = true;
+      if (quickFillAnswer.current === answer) quickFillAnswer.current = null;
+      resolve(value);
+    };
+    quickFillAnswer.current = answer;
+    const type = data.type;
+    const suggestions = Array.isArray(data.suggestions)
+      ? [...new Set(data.suggestions.filter((item): item is string => typeof item === 'string' && item.length > 0 && item.length <= 120))].slice(0, 30)
+      : [];
+    openQuickFill({
+      label: typeof data.label === 'string' && data.label.trim() ? data.label.trim().slice(0, 60) : '欄位',
+      value: typeof data.value === 'string' ? data.value.slice(0, 5000) : '',
+      number: type === 'number' || type === 'percent' ? 'decimal' : undefined,
+      suggestions: type === 'text' && suggestions.length ? suggestions : undefined,
+      apply: value => answer(value),
+      closed: () => answer(null),
+    });
+  }), [openQuickFill]);
   useEffect(() => {
     let active = true;
     setError('');
@@ -147,6 +174,7 @@ export default function PdfTemplateWorkspace({ onBack, selection }: {
       return null;
     }
     if (action === 'confirmDiscard') return confirmDiscard();
+    if (action === 'quickFill') return askQuickFill(data);
     if (action === 'load' && data.id) return loadPdfTemplate(data.id);
     if (action === 'recognize' && typeof data.source === 'string') return recognizePdfFields(data.source);
     if (action === 'save') {
@@ -196,7 +224,7 @@ export default function PdfTemplateWorkspace({ onBack, selection }: {
       return null;
     }
     throw new Error('無法執行此表單操作');
-  }, [onBack]);
+  }, [askQuickFill, onBack]);
 
   const onPart = useCallback((raw: string) => {
     let part: BridgePart;
@@ -275,6 +303,7 @@ export default function PdfTemplateWorkspace({ onBack, selection }: {
           request.url === editorBaseUrl || request.url === 'about:blank'}
         onContentProcessDidTerminate={revive} onRenderProcessGone={revive}
         javaScriptEnabled onMessage={event => onPart(event.nativeEvent.data)} />}
+    {quickFillSheet}
   </IosScreen>;
 }
 

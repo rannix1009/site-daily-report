@@ -1,7 +1,7 @@
 /**
  * 待辦事項設定（右上角齒輪）：
  * - 到期提醒：開啟或關閉（原本是標題列上只有鈴鐺圖示的按鈕）
- * - 選項之間加空格：在「新增待辦 → ⚡ 快速輸入」點選項時套用，改了馬上生效
+ * - 選項之間加空格：在「新增待辦 → 快速輸入」點選項時套用，改了馬上生效
  */
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
@@ -42,7 +42,7 @@ export function TodoSettingsSheet({ visible, onClose, spacing, reminder }: {
               </TouchableOpacity>
             </>}
             <Text style={styles.section}>快速輸入</Text>
-            <Text style={styles.hint}>在「新增待辦 → ⚡ 快速輸入」點選項時套用。</Text>
+            <Text style={styles.hint}>在「新增待辦 → <Ionicons name="flash" size={13} color={AppTheme.accent} /> 快速輸入」點選項時套用。</Text>
             <SpacingSwitchRow value={spacing.value} onChange={spacing.onChange} style={styles.spacingRow} />
           </View>
           <TouchableOpacity style={[AppStyles.primaryButton, styles.done]} onPress={onClose} accessibilityRole="button">

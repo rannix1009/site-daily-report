@@ -13,6 +13,9 @@ const stubs = {
     getItem: async key => memory.has(key) ? memory.get(key) : null,
     setItem: async (key, value) => { memory.set(key, value); },
     getAllKeys: async () => [...memory.keys()],
+    removeItem: async key => { memory.delete(key); },
+    multiGet: async keys => keys.map(k => [k, memory.get(k) ?? null]),
+    multiSet: async pairs => { for (const [k,v] of pairs) memory.set(k,v); },
   },
   'react-native': { Platform: { OS: 'ios', Version: '18.2' }, StyleSheet: { create: styles => styles } },
   'expo-file-system': { File: class {}, Directory: class {}, Paths: {} },
@@ -234,6 +237,7 @@ test('共用標籤：備忘錄和待辦讀同一組；壞掉或空的用預設�
 });
 
 test('共用標籤改名：清單、顏色、備忘錄、待辦和待辦預設值一起換成新名稱，App 自動加的標籤也用新名稱', async () => {
+  await lib('projectStorage').initializeProjects();
   const { renameSharedTag, onSharedTagRenamed } = lib('sharedTagRename');
   const { resolveSharedTag, withTagRename, parseTagRenames, renameTagIn, moveTagColor } = lib('tagRenames');
   const memos = lib('voiceLogStorage');
@@ -386,4 +390,154 @@ test('戶外模式：字和行高一起放大，沒有字的樣式不動', () =>
   assert.deepEqual(styles.title, { fontSize: 22.5, lineHeight: 28, color: 'red' });
   assert.deepEqual(styles.box, { padding: 4 });
   assert.equal(styles.small.fontSize, 14.5);
+});
+
+test('時間樣式：單獨、區間、跨日、各符號與外框可往返，無效或缺一端不輸出', () => {
+  const clock = lib('timeFormat');
+  const single = { ...clock.CLOCK_DEFAULT, colon: false };
+  const range = { ...single, range: true };
+  assert.equal(clock.formatSample(single), '1700');
+  assert.equal(clock.formatSample(clock.CLOCK_DEFAULT), '17:00');
+  assert.equal(clock.formatSample({ ...range, join: ' ~ ' }), '1700 ~ 1900');
+  assert.equal(clock.formatSample({ ...range, bracket: 'box' }), '【1700 - 1900】');
+  assert.equal(clock.changeTimeMode('23:15', true), '23:15-01:15');
+  assert.equal(clock.changeTimeMode('23:15-01:15', false), '23:15');
+  for (const colon of [true,false]) for (const bracket of Object.keys(clock.TIME_BRACKETS)) {
+    for (const join of clock.TIME_JOINS) {
+      const raw = '23:15-01:15';
+      assert.equal(clock.parseClockText(clock.formatClock(raw, { ...range, colon, bracket, join }), true), raw);
+    }
+  }
+  for (const invalid of ['12:60-01:30', '24:00-09:00', '-11:00', '09:00-', '09:00']) {
+    assert.equal(clock.formatClock(invalid, range), '');
+    assert.equal(clock.parseClockText(invalid, true), undefined);
+  }
+  assert.equal(clock.parseClockText('【1700 - 1900', true), undefined);
+  assert.equal(clock.formatClock('17:00'), '17:00');
+  const { placeText } = lib('fastInputLayout');
+  assert.equal(placeText('吊裝', [], clock.formatSample({ ...range, bracket: 'box' }), 'time', ['time'], false).text, '【1700 - 1900】吊裝');
+});
+
+test('時間卡片：同張日報與每筆工項可用不同格式，儲存及重新開啟仍相同', async () => {
+  const { createSimpleTemplate, createSimpleList, createSimpleField } = lib('daily-report/simple-template');
+  const { createDailyReportStorage } = lib('daily-report/storage');
+  const { createReport, createRow } = lib('daily-report/model');
+  const { templateIssue, validateDailyReport, generateDailyReport } = lib('daily-report/output');
+  const project = lib('projectStorage').storageFor('clock-test');
+  const store = createDailyReportStorage(project);
+  const template = createSimpleTemplate();
+  template.simple.text = '集合〔時間〕\n〔工項清單〕';
+  const field = { ...createSimpleField('time'), defaultValue: '17:00' };
+  template.sections[0].fields = [field];
+  const list = createSimpleList('work');
+  const period = { ...createSimpleField('time','時段'), required: true,
+    timeFormat: { range: true, colon: false, bracket: 'box', join: ' - ' }, defaultValue: '17:00-' };
+  list.fields.push(period);
+  list.simpleList.pattern += '〔時段〕';
+  template.sections.push(list);
+  assert.match(templateIssue(template), /開始和結束/);
+  period.defaultValue = '17:00-19:00';
+  assert.equal(templateIssue(template), null);
+  const saved = await store.saveTemplate(template);
+  const report = createReport(saved, '2026-12-02');
+  const item = createRow(list.fields, report.date);
+  item.values[list.fields[0].id] = '吊裝';
+  report.entries[list.id].rows.push(item);
+  assert.deepEqual(validateDailyReport(report), []);
+  const body = generateDailyReport(report);
+  assert.match(body, /集合17:00/);
+  assert.match(body, /【1700 - 1900】/);
+  await store.saveDraft(report, 0);
+  await store.publish(report, 0);
+  assert.equal((await createDailyReportStorage(project).loadReports())[0].snapshot.text, body);
+  item.values[period.id] = '17:00-';
+  assert.ok(validateDailyReport(report).length);
+});
+
+test('工地：升級保留舊 key，工地切換前後同名資料互不覆蓋，封存可復原', async () => {
+  const { readProjects, reviseProjects, favoriteIds, PROJECTS_KEY } = lib('projects');
+  const { storageFor, initializeProjects, changeProject, projects } = lib('projectStorage');
+  await initializeProjects();
+  assert.equal(readProjects(null, '原工地').sites[0].name, '原工地');
+  const first = storageFor('original');
+  const next = storageFor('test-north');
+  const key = 'constructionTodos';
+  await first.setItem(key,'舊資料');
+  await changeProject({ type: 'add', id: 'test-north', name: '北區' });
+  assert.equal(await next.getItem('cameraReportProjectName'), '北區');
+  assert.equal(await next.getItem('projectPresets'), '["北區"]');
+  await next.multiSet([[key, '北區資料'], ['site-clock-v1/fast','17:00'], ['site-clock-v1/camera','1700']]);
+  assert.deepEqual(await next.multiGet([key,'site-clock-v1/fast','site-clock-v1/camera']), [[key,'北區資料'], ['site-clock-v1/fast','17:00'], ['site-clock-v1/camera','1700']]);
+  assert.equal(memory.get(key), '舊資料');
+  assert.ok(!(await first.getAllKeys()).some(k => k.startsWith('@sdr/')));
+  assert.throws(() => reviseProjects(projects(), { type:'archive',id:'original' }));
+  assert.throws(() => reviseProjects(projects(), { type:'add',id:'dup',name:'北區' }));
+  await changeProject({ type:'archive',id:'test-north' });
+  assert.throws(() => reviseProjects(projects(), { type:'switch',id:'test-north' }));
+  await changeProject({ type:'restore',id:'test-north' });
+  await changeProject({ type:'switch',id:'test-north' });
+  assert.equal(readProjects(memory.get(PROJECTS_KEY)).active, 'test-north');
+  await lib('projectStorage').default.setItem(key,'舊頁延遲存檔');
+  assert.equal(await next.getItem(key),'北區資料');
+  assert.deepEqual(favoriteIds('["b","b","lost","a"]',['a','b'],[]), ['b','a']);
+  const { templatesForSite } = lib('daily-report/templates');
+  for (const t of templatesForSite('北區')) {
+    assert.equal(lib('daily-report/output').templateIssue(t),null);
+    assert.equal(t.sections[0].fields[0].defaultValue,'北區');
+    assert.doesNotMatch(JSON.stringify(t),/雙星|玄修|漾漾/);
+  }
+});
+
+test('統計：管理 2 + 實到 16，另計工項分配 16，同名工項依樓層拆分，按工計價不併入人日', () => {
+  const { createReport,createRow } = lib('daily-report/model');
+  const { BUILTIN_TEMPLATES } = lib('daily-report/templates');
+  const stats = lib('daily-report/stats');
+  const date = '2026-12-04', sample = createReport(BUILTIN_TEMPLATES[0], date);
+  const [head,work,done] = sample.template.sections;
+  const h = sample.entries[head.id].rows[0].values;
+  h[head.fields[1].id] = [head.fields[1].options[0].id];
+  h[head.fields[2].id] = '2';
+  h[head.fields[3].id] = '16';
+  function add(section,a,b) {
+    const row = createRow(section.fields,date);
+    row.values[section.fields[0].id] = a;
+    row.values[section.fields[1].id] = b;
+    sample.entries[section.id].rows.push(row);
+  }
+  for(const [key,n] of [['C1-33F環梁連接片安裝','2'],['C1-31F單元垂直運輸','10'],['C1-29F單元打膠','2'],['C1-36-37F一次鋁繫件安裝','2']]) add(work,key,n);
+  add(done,'單元吊裝',{done:'6',total:'10',location:'29F'});
+  add(done,'單元吊裝',{done:'4',total:'10',location:'30F'});
+  assert.deepEqual(lib('daily-report/output').validateDailyReport(sample),[]);
+  const a = stats.peopleStats([sample,sample], '2026-12');
+  assert.deepEqual([a.total,a.workers,a.managers,a.assignments,a.overlaps],[18,16,2,16,[date]]);
+  assert.equal(stats.quantityStats([sample], '2026-12').length,2);
+  const allocation = { ...sample, entries: { [work.id]: sample.entries[work.id] } };
+  const attendance = { ...sample, entries: { [head.id]: sample.entries[head.id] } };
+  for (const days of [[allocation, attendance], [attendance, allocation]]) {
+    const combined = stats.peopleStats(days, '2026-12');
+    assert.deepEqual([combined.total, combined.assignments, combined.overlaps], [18, 16, []]);
+  }
+  head.fields[3].unit = '工';
+  const b = stats.peopleStats([sample], '2026-12');
+  assert.deepEqual([b.total,b.labor],[2,16]);
+});
+
+test('全 App 搜尋：跨工地、不同格式的樓層與日期、標籤、相簿名、類型與原始定位', () => {
+  const { indexSite,matchRecords } = lib('siteSearch');
+  const site = {id:'a', name:'西區', archived:false};
+  const hits = indexSite(site,new Map([
+    ['constructionTodos',[{id:'1', text:'檢查', floor:'Ｃ１-２９Ｆ', tags:['查驗'],dueDate:'2026-12-02'}]],
+    ['@voice_logs_history',[{id:'2',originalText:'西側打膠',tags:['查驗']}]],
+    ['@site_image_library_v1',{albums:[{id:'al',name:'帷幕'}],photos:[{id:'3',name:'接頭',albumId:'al'}]}],
+    ['curtainWallMaterials',{'29F':[{id:'4',code:'TC1-E23-01',issueNote:'查驗'}]}],
+    ['@site_daily_report/simple-modules/v1',{data:[{id:'c1',name:'查驗組合',simple:{text:'查驗位置〔樓層〕'}}]}],
+    ['secret',['不可搜尋的內容']],
+  ]),[{id:'5',snapshot:{report:{template:{name:'工具箱'},date:'2026-12-02'},text:'打膠'}}]);
+  assert.equal(matchRecords(hits,'西區 C129F 查驗 2026/12')[0].params.todoId,'1');
+  assert.equal(matchRecords(hits,'查驗','voice_log')[0].params.memoId,'2');
+  assert.equal(matchRecords(hits,'帷幕')[0].params.photoId,'3');
+  assert.deepEqual(matchRecords(hits,'tc1e2301')[0].params,{category:'embed',floor:'29F'});
+  assert.equal(matchRecords(hits,'工具箱 打膠')[0].params.reportId,'5');
+  assert.equal(matchRecords(hits,'查驗位置 樓層')[0].title,'卡片模組 · 查驗組合');
+  assert.equal(matchRecords(hits,'不可搜尋').length,0);
 });

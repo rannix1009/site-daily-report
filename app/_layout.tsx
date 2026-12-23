@@ -3,6 +3,7 @@ import { DarkTheme, ThemeProvider } from '@react-navigation/native';
 import { Stack, usePathname, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Button, Text, View } from 'react-native';
+import { initializeProjects } from '@/lib/projectStorage';
 import { preserveOriginalRecords } from '@/lib/originalDataSnapshot';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -41,7 +42,7 @@ function TodoReminderBridge() {
   const router = useRouter();
   useEffect(() => {
     void syncTodoReminders();
-    return handleTodoReminderTaps(path => router.push(path));
+    return handleTodoReminderTaps((path, due) => router.push(due ? { pathname: '/', params: { due } } : path));
   }, [router]);
   return null;
 }
@@ -58,7 +59,7 @@ export default function RootLayout() {
   useEffect(() => {
     let active = true;
     setFailed(false);
-    preserveOriginalRecords().then(() => {
+    preserveOriginalRecords().then(initializeProjects).then(() => {
       if (active) setReady(true);
     }).catch(() => {
       if (active) setFailed(true);
@@ -68,7 +69,7 @@ export default function RootLayout() {
   if (!ready) {
     return <View style={{ flex: 1, backgroundColor: AppTheme.bg, justifyContent: 'center', alignItems: 'center', gap: 12 }}>
       {failed ? <>
-        <Text style={{ color: AppTheme.text }}>無法保存原有資料，請確認手機儲存空間後重試。</Text>
+        <Text style={{ color: AppTheme.text }}>無法讀取工地或保留原有資料，請確認儲存空間後重試。</Text>
         <Button title="重試" color={AppTheme.accent} onPress={() => setAttempt(value => value + 1)} />
       </> : <ActivityIndicator color={AppTheme.accent} accessibilityLabel="正在保留原有資料" />}
     </View>;

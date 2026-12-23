@@ -22,7 +22,7 @@ const AsyncStorage = {
   getItem: async key => (data.has(key) ? data.get(key) : null),
   setItem: async (key, value) => { data.set(key, value); },
 };
-const lib = load('fastInputSpacing', { '@react-native-async-storage/async-storage': { default: AsyncStorage } });
+const lib = load('fastInputSpacing', { '@/lib/projectStorage': { default: AsyncStorage } });
 
 test('開啟空格：選項之間加一個空格', () => {
   assert.equal(lib.appendFastInputPiece('', 'C棟', true), 'C棟');

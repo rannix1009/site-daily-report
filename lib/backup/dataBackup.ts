@@ -5,6 +5,8 @@ import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 
+import { flushBeforeTransfer } from '../coalescedStorage';
+import { PROJECTS_KEY, readProjects, SITE_PREFIX, ORIGINAL } from '../projects';
 import { reloadApp } from '../appReload';
 
 import {
@@ -85,7 +87,7 @@ async function copyBytes(
  * 只屬於這支手機的紀錄：專業版訂閱狀態（每支手機各自跟 Apple 確認）和免費版用量計數。
  * 不放進備份檔，還原時也保留這支手機原本的值。
  */
-const DEVICE_ONLY_KEYS = new Set(['@site_pro_subscription_v1', '@site_usage_quota_v1']);
+const DEVICE_ONLY_KEYS = new Set(['@site_pro_subscription_v1', '@site_usage_quota_v1', '@site_ai_costs_v1']);
 
 /** 讀出所有紀錄；放進備份檔時不含只屬於這支手機的紀錄 */
 async function readAllStorage(includeDeviceOnly = false): Promise<[string, string][]> {
@@ -101,12 +103,43 @@ async function writeAllStorage(pairs: [string, string][]) {
   }
 }
 
+export function backupCounts(storage: BackupManifest['storage']) {
+  const pairs = new Map(storage);
+  let registry;
+  try { registry = readProjects(pairs.get(PROJECTS_KEY) ?? null); }
+  catch { throw new BackupFormatError('工地清單不完整，請重新匯出。'); }
+  const ids = new Set(registry.sites.map(s => s.id));
+  let reports = 0, drafts = 0, unreadable = 0;
+  for (const [fullKey, value] of storage) {
+    let key = fullKey;
+    if (key.startsWith(SITE_PREFIX)) {
+      const [id, ...rest] = key.slice(SITE_PREFIX.length).split('/');
+      key = rest.join('/');
+      if (!ids.has(id) || id === ORIGINAL || !key || key === PROJECTS_KEY || key.startsWith(SITE_PREFIX))
+        throw new BackupFormatError('有資料找不到所屬工地，請檢查工地清單。');
+    }
+    if (key.startsWith('@site_daily_report/report/v1/')) {
+      let data;
+      try { data = JSON.parse(value)?.data; } catch { /* 保留讀不到的原始記錄以便救援 */ }
+      if ((!data?.snapshot && !data?.draft) || key !== '@site_daily_report/report/v1/' + data.id) {
+        unreadable++;
+        continue;
+      }
+      if (data?.snapshot) reports++;
+      if (data?.draft) drafts++;
+    }
+  }
+  return { sites: ids.size, reports, drafts, unreadable };
+}
+
 export type CreatedBackup = { file: File; fileCount: number; bytes: number };
 
 /** Writes a backup file to the cache folder. */
 export async function createBackup(onProgress: ProgressCallback): Promise<CreatedBackup> {
   onProgress({ message: '正在整理資料…', done: 0, total: 0 });
+  await flushBeforeTransfer();
   const storage = await readAllStorage();
+  backupCounts(storage);
   const localFiles = listDocumentFiles();
   const entries: BackupFileEntry[] = localFiles.map(({ file, path }) => ({ path, size: file.size }));
   const manifest: BackupManifest = {
@@ -203,6 +236,7 @@ function readBackup(file: File): OpenedBackup {
       throw new BackupFormatError('備份檔內容已損毀。');
     }
     const manifest = parseBackupManifest(raw);
+    backupCounts(manifest.storage);
     if (file.size !== expectedBackupLength(manifestLength, manifest.files)) {
       throw new BackupFormatError('備份檔不完整，可能在傳送時被截斷。請重新匯出一次。');
     }
@@ -243,6 +277,8 @@ export async function restoreBackup(backup: OpenedBackup, onProgress: ProgressCa
   const root = Paths.document;
   const staging = new Directory(root, STAGING_FOLDER);
   const previous = new Directory(root, PREVIOUS_FOLDER);
+  if (previous.exists && previous.list().length) throw new Error('上一次還原未完成，已保留舊檔案。請勿移除 App，先聯絡支援。');
+  backupCounts(manifest.storage);
   if (staging.exists) staging.delete();
   if (previous.exists) previous.delete();
   staging.create();
@@ -277,15 +313,26 @@ export async function restoreBackup(backup: OpenedBackup, onProgress: ProgressCa
     throw error;
   }
 
-  // 2. Swap the files.
+  // 2. Prepare records before moving any live files.
+  await flushBeforeTransfer();
+  const currentStorage = await readAllStorage(true);
+  const restoredStorage = [
+    ...manifest.storage
+      .filter(([key]) => !DEVICE_ONLY_KEYS.has(key))
+      .map(([key, value]) => [key, rewriteDocumentRoot(value, manifest.documentRoot, root.uri)] as [string, string]),
+    ...currentStorage.filter(([key]) => DEVICE_ONLY_KEYS.has(key)),
+  ];
+  let evacuated = false;
   onProgress({ message: '正在套用備份…', done: manifest.files.length, total: manifest.files.length });
   const moveBack = () => {
-    for (const entry of topLevelEntries()) entry.delete();
+    // A failed move of the originals can leave some of them in place.
+    if (evacuated) for (const entry of topLevelEntries()) entry.delete();
     if (previous.exists) for (const entry of previous.list()) entry.move(root);
   };
   previous.create();
   try {
     for (const entry of topLevelEntries()) entry.move(previous);
+    evacuated = true;
     for (const entry of staging.list()) entry.move(root);
   } catch (error) {
     moveBack();
@@ -294,22 +341,15 @@ export async function restoreBackup(backup: OpenedBackup, onProgress: ProgressCa
     throw error;
   }
 
-  // 3. Replace the saved records, pointing file paths at this phone's Documents folder.
-  const currentStorage = await readAllStorage(true);
-  const restoredStorage = [
-    ...manifest.storage
-      .filter(([key]) => !DEVICE_ONLY_KEYS.has(key))
-      .map(([key, value]) => [key, rewriteDocumentRoot(value, manifest.documentRoot, root.uri)] as [string, string]),
-    // 專業版狀態和用量計數保留這支手機原本的
-    ...currentStorage.filter(([key]) => DEVICE_ONLY_KEYS.has(key)),
-  ];
+  // 3. Replace records only after the files are in place.
   try {
     await writeAllStorage(restoredStorage);
   } catch (error) {
-    await writeAllStorage(currentStorage).catch(() => {});
+    const recovered = await writeAllStorage(currentStorage).then(() => true, () => false);
     moveBack();
     if (staging.exists) staging.delete();
     if (previous.exists) previous.delete();
+    if (!recovered) throw new Error('還原中斷，原始紀錄可能不完整。請保留備份檔並聯絡支援。');
     throw error;
   }
 

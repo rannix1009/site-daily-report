@@ -5,12 +5,13 @@ import {
   ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type TextInputProps,
 } from 'react-native';
-import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppStyles } from '@/constants/app-styles';
 import { AppTheme, colorWithAlpha } from '@/constants/app-theme';
-import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
+import { useKeyboardDockStyle } from '@/hooks/use-keyboard-dock-style';
+import { useKeyboardShown } from '@/hooks/use-keyboard-shown';
 
 export const ENTRY_COMPOSER_DOCK_HEIGHT = 86;
 // The panel is built from ordinary views, so plain text inputs work in it.
@@ -120,8 +121,8 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
   const { height: windowHeight } = useWindowDimensions();
   const { top: topInset } = useSafeAreaInsets();
   const keyboard = useReanimatedKeyboardAnimation();
-  const keyboardVisible = useKeyboardState(state => state.isVisible);
-  const bottomPadding = useInputBottomPadding(Math.max(props.bottomInset, 12));
+  const keyboardVisible = useKeyboardShown();
+  const footerSpace = useKeyboardDockStyle(Math.max(props.bottomInset, 12));
   const busy = Boolean(props.busyMessage);
   const editingLocked = busy || props.recording;
   const runKeyboardAction = (action: () => void) => {
@@ -207,7 +208,7 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
           textAlignVertical="top"
         />
         <View style={styles.toolRow}>
-          <ToolButton icon="flash-outline" label="快速輸入" disabled={editingLocked} onPress={() => runKeyboardAction(props.onFastInput)} />
+          <ToolButton icon="flash" label="快速輸入" disabled={editingLocked} onPress={() => runKeyboardAction(props.onFastInput)} />
           <ToolButton icon={props.recording ? 'stop' : 'mic-outline'} label={props.recording ? '停止錄音' : '錄音'}
             disabled={busy} recording={props.recording} onPress={() => runKeyboardAction(props.onRecord)} />
           <ToolButton icon="camera-outline" label="加照片"
@@ -262,7 +263,7 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
   const submitDisabled = editingLocked || props.submitBlocked || !props.value.trim();
   // 建立方式放在最下面、緊貼著送出按鈕：先選方式，再按按鈕。
   const footer = (
-    <View style={[styles.footer, { paddingBottom: bottomPadding }]}>
+    <Animated.View style={[styles.footer, footerSpace]}>
       <View style={styles.modeLine}>
         <Text style={styles.modeLabel}>建立方式</Text>
         <View style={styles.modeRow} accessibilityRole="radiogroup" accessibilityLabel="建立方式">
@@ -294,7 +295,7 @@ export const EntryComposerSheet = forwardRef<EntryComposerHandle, ComposerProps>
         <Ionicons name={needsAi ? 'sparkles-outline' : 'checkmark'} size={21} color={AppTheme.textOnPrimary} />
         <Text style={styles.submitText}>{actionLabel}</Text>
       </Pressable>
-    </View>
+    </Animated.View>
   );
 
   return (

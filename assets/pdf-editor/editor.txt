@@ -5,14 +5,16 @@
   const initialSelection = window.pdfEditorSelection;
   const chunkSize = 192 * 1024;
   const requests = new Map();
-  const labels = { text: '文字', number: '數字', percent: '百分比', date: '日期', check: '勾選', signature: '簽名', image: '圖片' };
-  const defaults = { text: '', number: '', percent: '', date: '', check: false, signature: '', image: '' };
+  const labels = { text: '文字', number: '數字', percent: '百分比', date: '日期', time: '時間', floor: '樓層', items: '工項',
+    check: '勾選', signature: '簽名', image: '圖片' };
+  const defaults = { text: '', number: '', percent: '', date: '', time: '', floor: '', items: '', check: false, signature: '',
+    image: '' };
   const zoomLevels = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
   const checkStyles = { tick: '✓ 打勾', square: '□ 方框', circle: '○ 圓圈' };
   const checkStyleOf = field => field.type === 'check' && checkStyles[field.checkStyle] ? field.checkStyle : 'tick';
   const minBox = { w: .008, h: .005 };
   // Field types whose filled-in words are printed as text, always in the middle of the box.
-  const textTypes = ['text', 'number', 'percent', 'date'];
+  const textTypes = ['text', 'number', 'percent', 'date', 'time', 'floor'];
   const maxZoom = zoomLevels[zoomLevels.length - 1];
   const assets = window.pdfEditorAssets;
   const office = window.siteOfficeImport;
@@ -27,9 +29,9 @@
   const touches = new Map();
   let viewGesture, suppressViewerClick = false, tapToFocus = false, tapBrowse = false;
   const undoStack = [];
-  const completed = new Set();
-  const completions = new Map();
   const fieldRefresh = new Map();
+  const fillItems = new Map();   // filling in: each field's card, marked once it is filled in
+  let quickFilling = false;
   const dateOverrides = new Map();
   const suggestions = new Map();
   const uuid = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
@@ -52,6 +54,18 @@
   }
   const button = (text, onClick, cls = '', props = {}) =>
     element('button', { type: 'button', text, class: cls, onclick: onClick, ...props });
+  /* 閃電圖示：和 App 首頁「快速輸入」同一個圖示（Ionicons 的 flash），整個 App 統一用這一個。 */
+  const flashPath = 'M309 18Q318 14 326.5 19Q335 24 335 34Q335 36 322.5 109Q310 182 308 190L307 192L421 192L424 194Q428 196 430 200Q432 204 431.5 209Q431 214 429 217Q427 220 317 355.5Q207 491 204 493Q197 498 189 495Q177 491 177 478Q177 476 189.5 404.5Q202 333 204 322L205 320L149 320Q93 320 89 318Q83 316 81 309.5Q79 303 81 298Q83 295 194 157.5Q305 20 309 18Z';
+  function flashIcon() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 512 512');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', 'flash-icon');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', flashPath);
+    svg.append(path);
+    return svg;
+  }
   const meta = (label, input) => {
     const isControl = input.matches('input, textarea, select');
     if (isControl) input.setAttribute('aria-label', label);
@@ -68,7 +82,7 @@
         requests.delete(id);
         reject(new Error('操作逾時，請重試。'));
       }, action === 'pick' || action === 'pickFormPhoto' || action === 'pickFieldPhoto' || action === 'print' || action === 'share' ||
-        action === 'confirmDiscard' ? 900000 :
+        action === 'confirmDiscard' || action === 'quickFill' ? 900000 :
         action === 'recognize' ? 75000 : 60000);
       requests.set(id, { resolve, reject, timer, parts: [], count: 0 });
       for (let index = 0; index < total; index++) {
@@ -126,11 +140,11 @@
   delete window.pdfEditorRecovery;
   let recoveryTimer, sentSource = '';
   const draftCopy = draft => ({ template: draft.template, pageIndex: draft.pageIndex, values: draft.values,
-    completed: [...draft.completed], dateOverrides: [...draft.dateOverrides] });
+    dateOverrides: [...draft.dateOverrides] });
   function recoveryState() {
     if (mode === 'library' || !template || !pdf) return { mode: 'library' };
     const state = { mode, persisted: Boolean(persisted), dirty: Boolean(dirty), ...draftCopy({ template, pageIndex, values,
-      completed, dateOverrides }), fillDraft: fillDraft ? draftCopy(fillDraft) : null };
+      dateOverrides }), fillDraft: fillDraft ? draftCopy(fillDraft) : null };
     // The PDF itself goes once per form, and only while the form has not been saved (a saved one is reopened by id).
     if (!persisted && sentSource !== source) { state.source = source; sentSource = source; }
     return state;
@@ -146,7 +160,7 @@
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') keepRecovery(true); });
   const draftFrom = copy => copy && { template: copy.template, pageIndex: copy.pageIndex || 0, values: copy.values || {},
-    completed: new Set(copy.completed || []), dateOverrides: new Map(copy.dateOverrides || []) };
+    dateOverrides: new Map(copy.dateOverrides || []) };
   // Reopens the form exactly as it was: same page, same mode, the unsaved changes and the filled-in values.
   async function restore(saved) {
     const data = saved.source ? { source: saved.source } : await ask('load', { id: saved.template.id });
@@ -243,17 +257,18 @@
     persisted = !fresh; pageIndex = draft?.pageIndex ?? 0; zoom = 1; selected = ''; tool = ''; copySource = undefined; setDirty(fresh);
     values = {};
     undoStack.length = 0;
-    completed.clear();
-    completions.clear();
     fieldRefresh.clear();
+    fillItems.clear();
     dateOverrides.clear();
     suggestions.clear();
     $('ai-feedback').textContent = '';
     const previousFields = new Map(draft?.template.fields.map(field => [field.key, field.type]));
     for (const f of template.fields) {
       const reuse = draft && !f.fixed && previousFields.get(f.key) === f.type;
-      values[f.key] ??= reuse ? draft.values[f.key] ?? f.default : f.default;
-      if (reuse && draft.completed.has(f.key)) completed.add(f.key);
+      const kept = reuse ? draft.values[f.key] : undefined;
+      // An empty date set to 「填入目前時間」 gets today's date, also when coming back from editing the template.
+      const today = f.type === 'date' && f.dateToday === true && !kept;
+      values[f.key] ??= today ? startValue(f) : kept ?? startValue(f);
       if (reuse && draft.dateOverrides.has(f.key)) dateOverrides.set(f.key, draft.dateOverrides.get(f.key));
     }
     clearOutput();
@@ -360,7 +375,6 @@
       template: JSON.parse(JSON.stringify(template)),
       pageIndex,
       values,
-      completed: new Set(completed),
       dateOverrides: new Map(dateOverrides),
     };
     void work(() => switchDocument('editor', false, fillDraft));
@@ -750,7 +764,9 @@
   async function recognizePage() {
     const control = $('recognize-fields');
     control.disabled = true;
-    control.textContent = 'AI 辨識中…';
+    control.setAttribute('aria-busy', 'true');
+    $('recognize-title').textContent = 'AI 辨識中…';
+    $('recognize-note').textContent = '正在用 GPT-6.1 Terra 找出可填寫的欄位，約需 10～30 秒';
     aiFeedback('');
     try {
       const index = pageIndex;
@@ -777,7 +793,9 @@
       aiFeedback(describe(error));
     } finally {
       control.disabled = false;
-      control.textContent = 'AI 辨識這一頁';
+      control.removeAttribute('aria-busy');
+      $('recognize-title').textContent = 'AI 辨識這一頁';
+      $('recognize-note').textContent = '自動找出這一頁可填寫的欄位 · GPT-6.1 Terra';
     }
   }
   const aiConsent = $('ai-consent');
@@ -1251,8 +1269,8 @@
         'aria-pressed': String(active), 'data-field-type': field.type, 'data-field-id': field.id });
       if (field.type === 'check') node.dataset.checkStyle = checkStyleOf(field);
       // A default value shown in place sits where it will print: in the middle, like the field name.
-      const showsDefault = field.coverOriginal && field.default && textTypes.includes(field.type);
-      if (showsDefault) attachLabel(node, fieldText(field, field.default, field.dateFormat));
+      const shownDefault = field.coverOriginal && textTypes.includes(field.type) ? startValue(field) : '';
+      if (shownDefault) attachLabel(node, fieldText(field, shownDefault, field.dateFormat));
       else attachLabel(node, field.label, field.type === 'check' ? checkStyles[checkStyleOf(field)].slice(0, 1) : '');
       if (tool) node.style.pointerEvents = 'none';
       if (active && focused) {
@@ -1305,6 +1323,9 @@
   }
   function fieldText(field, value, era) {
     if (field.type === 'date') return formatDateText(value, era, field.dateSeparator, Boolean(field.dateTime));
+    if (field.type === 'time') return formatTimeText(value, timeFormatOf(field));
+    if (field.type === 'floor') return formatFloorText(value);
+    if (field.type === 'items') return formatItemsText(value, itemStyleOf(field));
     const text = String(value ?? '');
     return field.type === 'percent' && text.trim() && !/%\s*$/.test(text) ? text.trim() + '%' : text;
   }
@@ -1362,24 +1383,272 @@
     return picker;
   }
   /* A date box, and beside it a time box (時:分) when the card includes the time. `shown(value)` gives the
-     value as it will print, in the field's calendar and separator. */
-  function dateInput(value, shown, onChangeDate, label, disabled = false, withTime = false) {
+     value as it will print, in the field's calendar and separator. Filling in, `extra` (the 西元／民國 choice)
+     sits on the same row and `today` adds a 「今天」 button (「現在」 when the card has the time), like the time card. */
+  function dateInput(value, shown, onChangeDate, label, disabled = false, withTime = false, { extra, today } = {}) {
     const empty = withTime ? '尚未選擇日期和時間' : '尚未選擇日期';
     const parts = splitDate(value);
-    const display = element('small', { class: 'muted' });
+    const display = element('strong', { class: 'entry-preview' });
     const current = () => joinDate(date.value, time?.value);
-    const refresh = () => { const next = current(); display.textContent = shown(next) || empty; };
+    const refresh = () => {
+      const next = current();
+      display.textContent = shown(next) || empty;
+      clear.hidden = disabled || !next;
+    };
     const changed = () => { onChangeDate(current()); refresh(); };
     const date = inputFor('date', parts.date, changed, disabled);
     date.setAttribute('aria-label', label);
     const time = withTime ? inputFor('time', parts.time, changed, disabled) : undefined;
     time?.setAttribute('aria-label', label + '的時間');
-    const node = element('div', { class: 'stack' }, [
-      time ? element('div', { class: 'date-time' }, [date, time]) : date, display]);
+    const now = button(withTime ? '現在' : '今天', () => {
+      date.value = todayDate();
+      if (time) time.value = clockNow();
+      changed();
+    }, 'quick-command', { 'aria-label': (withTime ? '填入現在的日期和時間 ' : '填入今天的日期 ') + label });
+    const clear = button('清除', () => {
+      date.value = '';
+      if (time) time.value = '';
+      changed();
+    }, 'quick-command', { 'aria-label': '清除 ' + label });
+    const node = element('div', { class: 'stack entry' }, [
+      element('div', { class: 'date-row' }, [date, ...(time ? [time] : []), ...(extra ? [extra] : [])]),
+      element('div', { class: 'row entry-line' }, [display, ...(disabled ? [] : [...(today ? [now] : []), clear])])]);
     refresh();
     return { node, inputs: time ? [date, time] : [date], refresh };
   }
+  /* 日期卡片勾了「填入目前時間」：每次開啟表單，先填好當天的日期（含時間的卡片再加上現在的時間）。 */
+  function todayDate(now = new Date()) {
+    return now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(now.getDate());
+  }
+  function todayValue(field) { return joinDate(todayDate(), field.dateTime ? clockNow() : ''); }
+  // The value a field starts with when the form is opened.
+  function startValue(field) { return field.type === 'date' && field.dateToday === true ? todayValue(field) : field.default; }
   function supportsDefault(type) { return type !== 'signature' && type !== 'image'; }
+
+  // <time-floor-format> (the tests run this block on its own, so it uses nothing from outside it)
+  /* 時間卡片和快速輸入的「時間」一樣：單獨時間或時間區間、17:00 或 1700、區間連接符號、外框。
+     資料只存 08:00 或 08:00-17:00（區間只選了一邊時是 08:00- 或 -17:00），印出時才套用卡片的格式。 */
+  const timeJoins = ['-', ' - ', ' ~ ', '～', ' 至 ', '－'];
+  const timeBrackets = { none: ['', ''], box: ['【', '】'], round: ['（', '）'], square: ['[', ']'] };
+  const timeBracketNames = { none: '無', box: '【 】', round: '（ ）', square: '[ ]' };
+  const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  const pad2 = number => String(number).padStart(2, '0');
+  const clockNow = (now = new Date()) => pad2(now.getHours()) + ':' + pad2(now.getMinutes());
+  // 區間還沒選結束時間時，先填開始後 2 小時（和快速輸入相同）。
+  const laterClock = start => pad2((Number(start.slice(0, 2)) + 2) % 24) + start.slice(2);
+  function timeFormatOf(field) {
+    return {
+      range: field?.timeRange === true,
+      colon: field?.timeColon !== false,
+      join: timeJoins.includes(field?.timeJoin) ? field.timeJoin : ' - ',
+      bracket: Object.hasOwn(timeBrackets, field?.timeBracket ?? '') ? field.timeBracket : 'none',
+    };
+  }
+  function splitTime(value) {
+    const text = String(value ?? '');
+    const [from = '', to = ''] = text.split('-');
+    return { range: text.includes('-'), from: clockPattern.test(from) ? from : '', to: clockPattern.test(to) ? to : '' };
+  }
+  const joinTime = (range, from, to) => !from && !to ? '' : range ? (from || '') + '-' + (to || '') : from || '';
+  // 區間要開始和結束都選好才印出來。
+  function formatTimeText(value, format) {
+    const { range, from, to } = splitTime(value);
+    if (!from || (range && !to)) return '';
+    const [left, right] = timeBrackets[format.bracket] || timeBrackets.none;
+    const shown = (range ? [from, to] : [from]).map(time => format.colon ? time : time.replace(':', ''));
+    return left + shown.join(format.join) + right;
+  }
+  const timeSample = format => formatTimeText(format.range ? '17:00-19:00' : '17:00', format);
+  function changeTimeMode(value, range) {
+    const { from, to } = splitTime(value);
+    if (!range) return from;
+    return joinTime(true, from, to || (from ? laterClock(from) : ''));
+  }
+
+  /* 樓層卡片和快速輸入的「樓層」一樣：單號印 12F，區間印 12F~24F，可選 1F～50F。資料存 12 或 12-24。 */
+  const floorMax = 50;
+  function floorNumber(text) {
+    const number = Number.parseInt(String(text ?? ''), 10);
+    return Number.isFinite(number) && number >= 1 ? Math.min(number, floorMax) : 0;
+  }
+  function splitFloor(value) {
+    const text = String(value ?? '');
+    const [from = '', to = ''] = text.split('-');
+    return { range: text.includes('-'), from: floorNumber(from), to: floorNumber(to) };
+  }
+  const joinFloor = (range, from, to) => !from ? '' : range ? from + '-' + (to || from) : String(from);
+  function formatFloorText(value) {
+    const { range, from, to } = splitFloor(value);
+    if (!from) return '';
+    if (!range || !to || to === from) return from + 'F';
+    return Math.min(from, to) + 'F~' + Math.max(from, to) + 'F';
+  }
+  const changeFloorMode = (value, range) => { const { from, to } = splitFloor(value); return joinFloor(range, from, to); };
+  // </time-floor-format>
+
+  // <item-list-format> (the tests run this block on its own, so it uses nothing from outside it)
+  /* 工項卡片：一行一個工項，資料存成「每行一個工項」的文字；印出時才在前面加上卡片選的編號格式。
+     填寫中留下的空白行不印，編號照實際印出的順序。 */
+  const itemNumberStyles = { dot: '1.', plain: '1', comma: '1、', paren: '(1)', 'cn-comma': '一、', cn: '一',
+    'cn-paren': '（一）', circle: '①', none: '不編號' };
+  const itemMax = 50;
+  const itemSamples = ['C1-23F回補區預埋件安裝', 'C1-6F裙樓B區二次件放樣', 'C1-12F北向單元垂直運輸'];
+  const cnDigits = '〇一二三四五六七八九';
+  function chineseNumber(n) {
+    if (n < 10) return cnDigits[n];
+    if (n < 100) return (n >= 20 ? cnDigits[Math.floor(n / 10)] : '') + '十' + (n % 10 ? cnDigits[n % 10] : '');
+    return String(n);
+  }
+  // ① 到 ㊿；更多項時改用 (51)
+  function circledNumber(n) {
+    if (n <= 20) return String.fromCharCode(0x245F + n);
+    if (n <= 35) return String.fromCharCode(0x3250 + n - 20);
+    if (n <= 50) return String.fromCharCode(0x32B0 + n - 35);
+    return '(' + n + ')';
+  }
+  const itemStyleOf = field => Object.hasOwn(itemNumberStyles, field?.itemNumber ?? '') ? field.itemNumber : 'dot';
+  function itemMarker(n, style) {
+    switch (style) {
+      case 'plain': return n + ' ';
+      case 'comma': return n + '、';
+      case 'paren': return '(' + n + ') ';
+      case 'cn-comma': return chineseNumber(n) + '、';
+      case 'cn': return chineseNumber(n) + ' ';
+      case 'cn-paren': return '（' + chineseNumber(n) + '）';
+      case 'circle': return circledNumber(n) + ' ';
+      case 'none': return '';
+      default: return n + '. ';
+    }
+  }
+  const splitItems = value => String(value ?? '').split('\n').map(item => item.trim()).filter(Boolean).slice(0, itemMax);
+  // 編輯中的每一行（含空白行），至少一行
+  function itemRows(value) {
+    const rows = String(value ?? '').split('\n').slice(0, itemMax);
+    return rows.length ? rows : [''];
+  }
+  const joinItems = rows => rows.some(row => row.trim()) ? rows.join('\n') : '';
+  const formatItemsText = (value, style) => splitItems(value).map((item, index) => itemMarker(index + 1, style) + item).join('\n');
+  // </item-list-format>
+
+  /* A row of choices where one is picked (時間方式、外框…). `update(value)` moves the highlight without redrawing. */
+  function choiceRow(choices, chosen, onPick, label, disabled = false) {
+    const row = element('div', { class: 'segmented', role: 'group', 'aria-label': label, 'data-count': String(choices.length) });
+    const buttons = choices.map(([value, text]) => button(text, () => {
+      if (value !== row.dataset.value) onPick(value);
+    }, '', { 'data-value': value, disabled }));
+    row.append(...buttons);
+    row.update = value => {
+      row.dataset.value = value;
+      for (const item of buttons) {
+        const on = item.dataset.value === value;
+        item.classList.toggle('active', on);
+        item.setAttribute('aria-pressed', String(on));
+      }
+    };
+    row.update(chosen);
+    return row;
+  }
+
+  /* 填時間：單獨時間一格，區間有「開始」「結束」兩格（點了會跳出 iPhone 的時間轉輪），加上「現在」按鈕。
+     withMode 時上面可以切換單獨時間／時間區間，和快速輸入一樣；卡片設定裡的預設時間則照卡片的方式。
+     Typing never redraws the boxes, so the time wheel stays open while it turns. */
+  function timeInput(field, value, onChangeTime, label, disabled = false, withMode = true) {
+    const parts = splitTime(value);
+    let range = value ? parts.range : timeFormatOf(field).range;
+    const display = element('strong', { class: 'entry-preview' });
+    const overnight = element('small', { class: 'muted', text: '結束時間在隔天' });
+    const from = inputFor('time', parts.from, () => changed(true), disabled);
+    const to = inputFor('time', parts.to, () => changed(false), disabled);
+    const fromName = element('span', { class: 'muted' });
+    const toBox = element('label', { class: 'time-box' }, [element('span', { class: 'muted', text: '結束' }), to]);
+    const current = () => joinTime(range, from.value, range ? to.value : '');
+    const now = button('', () => { from.value = clockNow(); changed(true); }, 'quick-command');
+    const clear = button('清除', () => { from.value = ''; to.value = ''; changed(false); }, 'quick-command');
+    const modes = withMode ? choiceRow([['single', '單獨時間'], ['range', '時間區間']], range ? 'range' : 'single', mode => {
+      range = mode === 'range';
+      if (range && from.value && !to.value) to.value = laterClock(from.value);
+      onChangeTime(current());
+      refresh();
+    }, label + '的時間方式', disabled) : null;
+    function refresh() {
+      fromName.textContent = range ? '開始' : '時間';
+      from.setAttribute('aria-label', label + (range ? '的開始時間' : '的時間'));
+      to.setAttribute('aria-label', label + '的結束時間');
+      toBox.hidden = !range;
+      now.textContent = range ? '現在開始' : '現在';
+      now.setAttribute('aria-label', (range ? '開始時間設為現在 ' : '填入現在時間 ') + label);
+      const text = current();
+      display.textContent = formatTimeText(text, timeFormatOf(field)) ||
+        (from.value || (range && to.value) ? '請選好開始和結束時間' : '尚未選擇時間');
+      overnight.hidden = !(range && from.value && to.value && to.value < from.value);
+      clear.hidden = disabled || !text;
+      modes?.update(range ? 'range' : 'single');
+    }
+    function changed(start) {
+      if (start && range && from.value && !to.value) to.value = laterClock(from.value);
+      onChangeTime(current());
+      refresh();
+    }
+    const boxes = element('div', { class: 'time-boxes' }, [element('label', { class: 'time-box' }, [fromName, from]), toBox]);
+    const node = element('div', { class: 'stack entry' }, [
+      ...(modes ? [modes] : []), boxes,
+      element('div', { class: 'row entry-line' }, [display, ...(disabled ? [] : [now, clear])]), overnight]);
+    refresh();
+    return node;
+  }
+
+  /* 填樓層：單號一組、區間有「起」「迄」兩組，每組有 −10 −1 +1 +10 按鈕和滑桿，和快速輸入一樣。 */
+  function floorInput(field, value, onChangeFloor, label, disabled = false, withMode = true) {
+    const parts = splitFloor(value);
+    let range = value ? parts.range : field.floorRange === true;
+    let from = parts.from, to = parts.to || parts.from;
+    const display = element('strong', { class: 'entry-preview' });
+    const current = () => joinFloor(range, from, to);
+    const changed = () => { onChangeFloor(current()); refresh(); };
+    function stepper(name, get, set) {
+      const shown = element('strong', { class: 'floor-value' });
+      const slider = element('input', { type: 'range', min: '1', max: String(floorMax), step: '1', disabled });
+      const stepSizes = [-10, -1, 1, 10];
+      const steps = stepSizes.map(step => button(step > 0 ? '+' + step : '−' + Math.abs(step), () => {
+        set(Math.min(floorMax, Math.max(1, (get() || 0) + step)));
+        changed();
+      }, '', { disabled }));
+      slider.oninput = () => { set(floorNumber(slider.value)); changed(); };
+      const title = element('span', { class: 'muted' });
+      const row = element('div', { class: 'floor-stepper' }, [
+        element('div', { class: 'floor-top' }, [title, shown, element('div', { class: 'floor-steps' }, steps)]), slider]);
+      row.refresh = () => {
+        title.textContent = typeof name === 'function' ? name() : name;
+        shown.textContent = get() ? get() + 'F' : '—';
+        slider.setAttribute('aria-label', label + '（' + title.textContent + '）');
+        steps.forEach((item, index) => item.setAttribute('aria-label',
+          label + '（' + title.textContent + '）' + (stepSizes[index] > 0 ? '加 ' : '減 ') + Math.abs(stepSizes[index])));
+        if (document.activeElement !== slider) slider.value = String(get() || 1);
+      };
+      return row;
+    }
+    const start = stepper(() => range ? '起' : '樓', () => from, next => { from = next; if (!range || !to) to = next; });
+    const end = stepper('迄', () => to, next => { to = next; if (!from) from = next; });
+    const clear = button('清除', () => { from = 0; to = 0; changed(); }, 'quick-command');
+    const modes = withMode ? choiceRow([['single', '單號'], ['range', '區間']], range ? 'range' : 'single', mode => {
+      range = mode === 'range';
+      if (range) to = from;   // like fast input: the range starts as the floor already chosen
+      changed();
+    }, label + '的樓層方式', disabled) : null;
+    function refresh() {
+      start.refresh(); end.refresh();
+      end.hidden = !range;
+      const text = current();
+      display.textContent = formatFloorText(text) || '尚未選擇樓層';
+      clear.hidden = disabled || !text;
+      modes?.update(range ? 'range' : 'single');
+    }
+    const node = element('div', { class: 'stack entry' }, [
+      ...(modes ? [modes] : []), start, end,
+      element('div', { class: 'row entry-line' }, [display, ...(disabled ? [] : [clear])])]);
+    refresh();
+    return node;
+  }
   const selectedField = () => template?.fields.find(field => field.id === selected);
 
   function toggleField(field) {
@@ -1418,7 +1687,7 @@
 
   // ---- Preset options: answers saved with the template; filling in, one tap puts one in the field. ----
   const maxPresets = 30;
-  const presetTypes = ['text', 'number', 'percent'];
+  const presetTypes = ['text', 'number', 'percent', 'items'];
   function savedValues(field) {
     return Array.isArray(field.quickValues)
       ? field.quickValues.filter(value => typeof value === 'string' && value.length > 0 && value.length <= 120).slice(0, maxPresets) : [];
@@ -1452,10 +1721,12 @@
       if (!field) { host.replaceChildren(); return; }
       const list = savedValues(field);
       const chosen = presetText(field, field.default);
+      const listed = field.type === 'items' ? splitItems(field.default) : [];
       const input = element('input', { maxlength: 120, enterkeyhint: 'done',
-        placeholder: field.type === 'text' ? '輸入選項，例如：晴天' : '輸入數字，例如：85' });
+        placeholder: field.type === 'items' ? '輸入常用工項，例如：' + itemSamples[0]
+          : field.type === 'text' ? '輸入選項，例如：晴天' : '輸入數字，例如：85' });
       input.setAttribute('aria-label', '新增預設選項');
-      if (field.type !== 'text') input.inputMode = 'decimal';
+      if (field.type === 'number' || field.type === 'percent') input.inputMode = 'decimal';
       const add = button('＋ 加入', () => {
         const target = current();
         if (!target) return;
@@ -1469,6 +1740,27 @@
         if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); add.click(); }
       });
       const chips = list.map(value => {
+        if (field.type === 'items') {
+          const isDefault = listed.includes(value);
+          return element('span', { class: 'preset-chip' + (isDefault ? ' active' : '') }, [
+            button((isDefault ? '★ ' : '') + value, () => {
+              const target = current();
+              if (!target) return;
+              const before = itemRows(target.default).filter(row => row.trim());
+              const next = isDefault ? before.filter(row => row.trim() !== value) : [...before, value].slice(0, itemMax);
+              updateField(target, { default: joinItems(next) });
+              onDefault?.(target.default);
+              if (target.coverOriginal) renderOverlay();
+              draw(false, isDefault ? '已從預設工項拿掉「' + value + '」。' : '已把「' + value + '」加入預設工項，開啟表單時會先填好。');
+            }, 'preset-text', { 'aria-pressed': String(isDefault), 'aria-label': (isDefault ? '從預設工項拿掉 ' : '加入預設工項 ') + value }),
+            button('×', () => {
+              const target = current();
+              if (!target) return;
+              updateField(target, { quickValues: savedValues(target).filter(item => item !== value) });
+              draw(false, '已刪除「' + value + '」。');
+            }, 'preset-remove', { 'aria-label': '刪除選項 ' + value }),
+          ]);
+        }
         const isDefault = value === chosen;
         return element('span', { class: 'preset-chip' + (isDefault ? ' active' : '') }, [
           button((isDefault ? '★ ' : '') + value, () => {
@@ -1489,7 +1781,9 @@
       });
       const feedback = element('small', { class: 'muted', role: 'status', text: message });
       host.replaceChildren(
-        element('small', { class: 'muted', text: '填寫表單時，點一下選項就會換成那段文字。點選項可設成預設值（★），按 × 刪除。' }),
+        element('small', { class: 'muted', text: field.type === 'items'
+          ? '填寫表單時，點一下選項就會加到工項清單。點選項可加入預設工項（★），按 × 刪除。'
+          : '填寫表單時，點一下選項就會換成那段文字。點選項可設成預設值（★），按 × 刪除。' }),
         chips.length ? element('div', { class: 'preset-chips' }, chips)
           : element('small', { class: 'muted', text: '還沒有選項。在下面輸入文字後按「＋ 加入」，可以加很多個。' }),
         element('div', { class: 'preset-add' }, [input, add]), feedback);
@@ -1552,7 +1846,8 @@
       leaveGroup(field);
       // One shared value: the field takes the group's default, options and (for dates) whether the time is included.
       if (target) Object.assign(field, { key: target.key, default: target.default, fixed: target.fixed,
-        quickValues: target.quickValues ? [...target.quickValues] : undefined, dateTime: target.dateTime });
+        quickValues: target.quickValues ? [...target.quickValues] : undefined, dateTime: target.dateTime,
+        dateToday: target.dateToday, timeRange: target.timeRange, floorRange: target.floorRange });
       setDirty(true); renderFieldPanel();
     };
     const synchronize = (change, remember = true) => {
@@ -1564,7 +1859,8 @@
     type.value = field.type;
     type.onchange = () => {
       synchronize({ type: type.value, default: defaults[type.value], fixed: false, dateFormat: undefined, dateSeparator: undefined,
-        dateTime: undefined, quickValues: undefined, checkStyle: undefined });
+        dateTime: undefined, dateToday: undefined, quickValues: undefined, checkStyle: undefined, timeRange: undefined, timeColon: undefined,
+        timeJoin: undefined, timeBracket: undefined, floorRange: undefined, itemNumber: undefined });
       renderFieldPanel();
       renderOverlay();
     };
@@ -1620,10 +1916,87 @@
           renderFieldPanel();
           renderOverlay();
         });
+        /* 「填入目前時間」：每次開啟表單都先填好當天（不是固定的某一天），整個同步群組一起。
+           打開時不用再選預設日期，原本選的會先保留，取消勾選就回來。 */
+        const automatic = field.dateToday === true;
+        const today = inputFor('check', automatic, value => {
+          synchronize({ dateToday: value || undefined });
+          renderFieldPanel();
+          renderOverlay();
+        });
+        const what = withTime ? '日期和時間' : '日期';
         contents.push(meta('日期格式', eraPicker(field.dateFormat, value => changeFormat({ dateFormat: value }))),
           meta('日期分隔符號', separatorPicker(field, value => changeFormat({ dateSeparator: value || undefined }))),
           element('label', { class: 'fixed' }, [time, element('span', { text: '加入時間（時、分）' })]),
-          meta(withTime ? '預設日期和時間' : '預設日期', date.node));
+          element('label', { class: 'fixed' }, [today, element('span', { text: '填入目前時間（開啟表單時自動填入當天的' + what + '）' })]),
+          automatic ? element('small', { class: 'muted', text: '每次開啟表單填寫，都會先填好' + (withTime ? '當下的日期和時間' : '當天的日期') + '，例如現在開啟會是「' +
+            fieldText(field, todayValue(field), field.dateFormat) + '」。' })
+            : meta(withTime ? '預設日期和時間' : '預設日期', date.node));
+      } else if (field.type === 'time') {
+        /* The same settings as the fast-input time card. Single or range is shared by the sync group (one value);
+           how the time is written (17:00 or 1700, the joining mark, the frame) belongs to this card, like a date's format. */
+        const format = timeFormatOf(field);
+        const redraw = () => { renderFieldPanel(); renderOverlay(); };
+        const changeFormat = change => { rememberFields(); Object.assign(field, change); setDirty(true); redraw(); };
+        const mode = choiceRow([['single', '單獨時間'], ['range', '時間區間']], format.range ? 'range' : 'single', value => {
+          const range = value === 'range';
+          synchronize({ timeRange: range || undefined, default: changeTimeMode(field.default, range) });
+          redraw();
+        }, '時間方式');
+        const colon = choiceRow([['colon', '17:00'], ['plain', '1700']], format.colon ? 'colon' : 'plain',
+          value => changeFormat({ timeColon: value === 'plain' ? false : undefined }), '時間寫法');
+        const join = element('select', null, timeJoins.map(mark =>
+          option(mark, timeSample({ ...format, bracket: 'none', join: mark }))));
+        join.value = format.join;
+        join.onchange = () => changeFormat({ timeJoin: join.value === ' - ' ? undefined : join.value });
+        const frame = choiceRow(Object.entries(timeBracketNames), format.bracket,
+          value => changeFormat({ timeBracket: value === 'none' ? undefined : value }), '外框');
+        // Like the fast-input settings: the preview shows the chosen style on an example time.
+        const sample = element('strong', { text: timeSample(format) });
+        const time = timeInput(field, field.default, changeDefault, '預設時間', false, false);
+        for (const input of time.querySelectorAll('input')) input.addEventListener('focus', () => { defaultEdited = false; });
+        contents.push(meta('時間方式', mode), meta('時間寫法', colon),
+          ...(format.range ? [meta('區間連接符號', join)] : []), meta('外框', frame),
+          element('div', { class: 'entry-sample' }, [element('span', { class: 'muted', text: '預覽　' }), sample]),
+          meta('預設時間（開啟表單時先填好，可不填）', time));
+      } else if (field.type === 'floor') {
+        // The same as the fast-input floor card: one floor (12F) or a range (12F~24F), 1F to 50F.
+        const range = splitFloor(field.default).from ? splitFloor(field.default).range : field.floorRange === true;
+        const mode = choiceRow([['single', '單號'], ['range', '區間']], range ? 'range' : 'single', value => {
+          const next = value === 'range';
+          synchronize({ floorRange: next || undefined, default: changeFloorMode(field.default, next) });
+          renderFieldPanel(); renderOverlay();
+        }, '樓層方式');
+        const floor = floorInput(field, field.default, changeDefault, '預設樓層', false, false);
+        floor.addEventListener('pointerdown', () => { defaultEdited = false; }, true);
+        contents.push(meta('樓層方式', mode), element('small', { class: 'muted',
+          text: '單號印出「12F」，區間印出「12F~24F」，可選 1F～50F。填寫時也能切換單號或區間。' }),
+          meta('預設樓層（開啟表單時先填好，可不填）', floor));
+      } else if (field.type === 'items') {
+        /* 編號格式是這張卡片自己的（和日期格式一樣），預設工項整個同步群組共用。 */
+        const style = itemStyleOf(field);
+        const numbers = choiceRow(Object.entries(itemNumberStyles), style, value => {
+          rememberFields();
+          field.itemNumber = value === 'dot' ? undefined : value;
+          setDirty(true);
+          renderFieldPanel(); renderOverlay();
+        }, '編號格式');
+        numbers.classList.add('number-styles');
+        const sample = element('div', { class: 'items-sample' });
+        const drawSample = () => {
+          const shown = splitItems(field.default);
+          sample.replaceChildren(...formatItemsText((shown.length ? shown : itemSamples).join('\n'), style).split('\n')
+            .map(line => element('div', { text: line })));
+        };
+        let presets;
+        const list = itemsInput(field, field.default, value => { changeDefault(value); drawSample(); presets?.refresh(); }, '預設工項');
+        list.addEventListener('focusin', () => { defaultEdited = false; });
+        drawSample();
+        contents.push(meta('編號格式', numbers),
+          element('div', { class: 'entry-sample items-preview' }, [element('span', { class: 'muted', text: '預覽' }), sample]),
+          meta('預設工項（開啟表單時先填好，可不填）', list));
+        presets = presetPanel(field.id, value => { list.setValue(value); drawSample(); });
+        contents.push(meta('常用工項（填寫時點一下就加入）', presets));
       } else {
         let presets;
         const input = inputFor(field.type, field.default, value => { changeDefault(value); presets?.refresh(); });
@@ -1686,19 +2059,31 @@
   };
 
   function setValue(key, value) {
-    if (values[key] !== value) completed.delete(key);
     values[key] = value;
-    completions.get(key)?.refresh();
     fieldRefresh.get(key)?.();
     updateFillProgress();
     clearOutput();
     clearTimeout(previewTimer);
     previewTimer = setTimeout(() => { if (mode === 'filler') renderOverlay(); }, 90);
   }
+  // Whether a field has something to print yet (a time range needs both ends, a floor needs a number…).
+  function isFilled(field, value) {
+    if (field.type === 'check') return value === true;
+    if (field.type === 'signature' || field.type === 'image') return Boolean(value);
+    return String(fieldText(field, value, dateOverrides.get(field.key) || field.dateFormat) ?? '').trim() !== '';
+  }
+  /* 填好的卡片標題旁會打勾；上面顯示填了幾個欄位。勾選欄不打勾也是一種答案，所以不算在數量裡。 */
   function updateFillProgress() {
-    const total = completions.size;
-    $('fill-progress').textContent = total > 0 ? '已完成 ' + completed.size + ' / ' + total + ' 個可填寫欄位' : '';
-    keepRecovery();   // values typed in and fields marked done are kept too
+    let total = 0, filled = 0;
+    for (const { field, item } of fillItems.values()) {
+      const done = isFilled(field, values[field.key]);
+      item.dataset.filled = String(done);
+      if (field.fixed || field.type === 'check') continue;
+      total++;
+      if (done) filled++;
+    }
+    $('fill-progress').textContent = total > 0 ? '已填 ' + filled + ' / ' + total + ' 個欄位' : '';
+    keepRecovery();   // values typed in are kept too
   }
 
   async function saveQuickValues(field, items) {
@@ -1707,9 +2092,10 @@
     for (const entry of template.fields) if (entry.key === field.key) entry.quickValues = items;
   }
 
-  // Filling in: the field's preset options sit right under its input; one tap swaps the value.
-  function quickValuePanel(field, input) {
-    const chips = element('div', { class: 'row quick-values', role: 'group', 'aria-label': field.label + ' 的預設選項' });
+  /* Filling in: the field's preset options sit right under its input; one tap swaps the value.
+     「加入預設選項」 sits on the card's title row and shows once something is filled in, so an empty card stays short. */
+  function quickValuePanel(field, input, head) {
+    const chips = element('div', { class: 'quick-values', role: 'group', 'aria-label': field.label + ' 的預設選項' });
     const command = button('加入預設選項', () => void work(async () => {
       const current = presetText(field, values[field.key]);
       if (!current) { input.focus(); return; }
@@ -1722,11 +2108,13 @@
       await saveQuickValues(field, exists ? before.filter(value => value !== current) : [...before, current]);
       redraw();
       status(exists ? '已移除這個預設選項。' : '已加入預設選項，下次填寫時點一下就能換。');
-    }), 'quick-command');
+    }), 'quick-command item-command');
     function redrawCommand() {
       const current = presetText(field, values[field.key]);
-      command.disabled = !current;
-      command.textContent = savedValues(field).includes(current) ? '移除這個預設選項' : '加入預設選項';
+      const saved = savedValues(field).includes(current);
+      command.hidden = !current;
+      command.textContent = saved ? '移除預設選項' : '加入預設選項';
+      command.setAttribute('aria-label', (saved ? '從預設選項移除目前的內容 ' : '把目前的內容加入預設選項 ') + field.label);
       for (const chip of chips.querySelectorAll('button')) {
         const chosen = chip.dataset.value === current;
         chip.classList.toggle('active', chosen);
@@ -1744,78 +2132,222 @@
       redrawCommand();
     }
     fieldRefresh.set(field.key, redrawCommand);
+    head.append(command);
     redraw();
-    return element('div', { class: 'stack' }, [chips, element('div', { class: 'row' }, [command])]);
+    return chips;
   }
+
+  /* ⚡ 和施工日報、快速輸入一樣：打開 App 的快速輸入（工地詞庫、常用數字和這一格的預設選項），
+     選好按「填入」就放進這一格。 */
+  /* row：工項卡片的其中一行（{ label(), value(), apply(text) }），填好只換那一行。 */
+  function quickFillButton(field, input, row) {
+    const name = () => row ? row.label() : field.label;
+    const control = button('', () => {
+      if (busy || quickFilling) return;
+      quickFilling = true;
+      document.activeElement?.blur?.();
+      const number = field.type === 'number' || field.type === 'percent';
+      void ask('quickFill', { label: name(), type: number ? field.type : 'text',
+        value: row ? row.value() : presetText(field, values[field.key]), suggestions: savedValues(field) }).then(value => {
+        if (typeof value !== 'string') return;
+        const text = presetText(field, number ? value.trim() : value);
+        if (number && text && !Number.isFinite(Number(text))) throw new Error('這是數字欄位，請填入數字。');
+        if (row) row.apply(text);
+        else {
+          setText(input, text);
+          setValue(field.key, input.value);
+        }
+        status('');
+      }).catch(error => status(describe(error))).finally(() => { quickFilling = false; });
+    }, 'quick-fill', { 'aria-label': '快速填入 ' + name() });
+    control.append(flashIcon());
+    return control;
+  }
+
+  /* 填工項：一行一個工項，左邊是編號。「＋ 新增工項」或按鍵盤的 Enter 往下加一行，× 刪掉那一行，
+     空白的一行按刪除鍵也會刪掉。quick 時每行都有閃電（快速輸入）。貼上好幾行字會拆成好幾項。 */
+  function itemsInput(field, value, onChangeItems, label, disabled = false, quick = false) {
+    let rows = itemRows(value);
+    const list = element('div', { class: 'item-rows', role: 'list', 'aria-label': label });
+    const add = button('＋ 新增工項', () => insert(rows.length, ['']), 'item-add', { 'aria-label': label + '：新增一項' });
+    const node = element('div', { class: 'stack items-entry' }, [list, ...(disabled ? [] : [add])]);
+    const changed = () => { onChangeItems(joinItems(rows)); node.onRowsChange?.(); };
+    function insert(at, texts, focus = true) {
+      const room = itemMax - rows.length;
+      if (room <= 0) { status('每張工項卡片最多 ' + itemMax + ' 項。'); return; }
+      const added = texts.slice(0, room);
+      rows.splice(at, 0, ...added);
+      draw(focus ? at + added.length - 1 : -1);
+      changed();
+    }
+    // 一行換成好幾項（貼上或快速輸入帶了換行時）
+    function replaceRow(index, text, focus) {
+      const parts = String(text).split('\n').map(part => part.trim());
+      const kept = parts.filter(Boolean);
+      const room = itemMax - rows.length + 1;
+      const next = (kept.length ? kept : ['']).slice(0, room);
+      rows.splice(index, 1, ...next);
+      draw(focus ? index + next.length - 1 : -1);
+      changed();
+    }
+    function remove(index) {
+      rows.splice(index, 1);
+      if (!rows.length) rows = [''];
+      draw(Math.min(Math.max(0, index - 1), rows.length - 1));
+      changed();
+    }
+    function draw(focusAt = -1) {
+      const style = itemStyleOf(field);
+      const boxes = [];
+      list.replaceChildren(...rows.map((text, index) => {
+        const number = index + 1;
+        const rowLabel = label + ' 第 ' + number + ' 項';
+        const box = element('textarea', { rows: '1', class: 'grow', disabled, maxlength: 120, enterkeyhint: 'next',
+          placeholder: index === 0 ? '例如：' + itemSamples[0] : '第 ' + number + ' 項' });
+        box.value = text;
+        box.setAttribute('aria-label', rowLabel);
+        box.oninput = () => {
+          if (box.value.includes('\n')) { replaceRow(index, box.value, true); return; }
+          rows[index] = box.value;
+          fitText(box);
+          changed();
+        };
+        box.addEventListener('keydown', event => {
+          if (event.isComposing || event.keyCode === 229) return;
+          if (event.key === 'Enter') { event.preventDefault(); insert(index + 1, ['']); }
+          else if (event.key === 'Backspace' && !box.value && rows.length > 1) { event.preventDefault(); remove(index); }
+        });
+        boxes.push(box);
+        requestAnimationFrame(() => fitText(box));
+        const marker = itemMarker(number, style).trim();
+        const parts = [element('span', { class: 'item-no' + (marker ? '' : ' plain'), text: marker || '•', 'aria-hidden': 'true' }), box];
+        if (quick && !disabled) parts.push(quickFillButton(field, box, {
+          label: () => rowLabel, value: () => rows[index].trim(), apply: next => replaceRow(index, next, false),
+        }));
+        if (!disabled) {
+          const removeButton = button('×', () => remove(index), 'item-remove', { 'aria-label': '刪除' + rowLabel });
+          removeButton.hidden = rows.length === 1 && !rows[0].trim();
+          parts.push(removeButton);
+        }
+        return element('div', { class: 'item-row', role: 'listitem' }, parts);
+      }));
+      add.disabled = rows.length >= itemMax;
+      if (focusAt >= 0) {
+        const box = boxes[focusAt];
+        box?.focus();
+        box?.setSelectionRange?.(box.value.length, box.value.length);
+      }
+    }
+    node.setValue = next => { rows = itemRows(next); draw(); };
+    node.items = () => rows.map(row => row.trim()).filter(Boolean);
+    // 常用工項：點一下加到第一個空白行，沒有空白行就加在最後；再點一下拿掉
+    node.toggle = text => {
+      const at = rows.findIndex(row => row.trim() === text);
+      if (at >= 0) { remove(at); return; }
+      const blank = rows.findIndex(row => !row.trim());
+      if (blank >= 0) { rows[blank] = text; draw(); changed(); }
+      else insert(rows.length, [text], false);
+    };
+    draw();
+    return node;
+  }
+
+  /* 工項卡片填寫時：常用工項排在清單下面，點一下加入、再點一下拿掉；
+     標題列的「加入常用工項」把清單裡還沒存的工項存成常用工項，下次點一下就能加。 */
+  function itemsPanel(field, head) {
+    const list = itemsInput(field, values[field.key], value => setValue(field.key, value), field.label, field.fixed, !field.fixed);
+    if (field.fixed) return [list];
+    const chips = element('div', { class: 'quick-values', role: 'group', 'aria-label': field.label + ' 的常用工項' });
+    const command = button('加入常用工項', () => void work(async () => {
+      const before = savedValues(field);
+      const fresh = list.items().filter(item => !before.includes(item));
+      if (!fresh.length) return;
+      const room = maxPresets - before.length;
+      if (room <= 0) throw new Error('每個欄位最多 ' + maxPresets + ' 個常用工項，請先到卡片設定刪除一些。');
+      await saveQuickValues(field, [...before, ...fresh.slice(0, room)]);
+      redraw();
+      status('已加入 ' + Math.min(fresh.length, room) + ' 個常用工項，下次填寫時點一下就能加入。');
+    }), 'quick-command item-command', { 'aria-label': '把目前的工項加入常用工項 ' + field.label });
+    function redraw() {
+      const saved = savedValues(field);
+      const chosen = list.items();
+      chips.replaceChildren(...(saved.length ? [element('small', { class: 'muted', text: '點一下加入：' })] : []),
+        ...saved.map(value => {
+          const on = chosen.includes(value);
+          return button((on ? '✓ ' : '＋ ') + value, () => list.toggle(value), on ? 'active' : '',
+            { 'aria-pressed': String(on), 'aria-label': (on ? '從清單拿掉 ' : '加入工項 ') + value, 'data-value': value });
+        }));
+      chips.hidden = !saved.length;
+      command.hidden = !chosen.some(item => !saved.includes(item));
+    }
+    list.onRowsChange = redraw;
+    head.append(command);
+    redraw();
+    return [list, chips];
+  }
+
+  /* 每一格是一張卡片，外框用卡片類型的顏色（和表單上的框一樣），標題列放名稱和頁數，填好會打勾。 */
   function renderInputs() {
     const host = $('fill-fields');
     const groups = new Map();
     for (const field of template.fields) {
       if (!groups.has(field.key)) groups.set(field.key, field);
     }
-    completions.clear();
     fieldRefresh.clear();
+    fillItems.clear();
     host.replaceChildren(element('h2', { text: '填寫欄位' }), ...[...groups.values()].map(field => {
       let input;
       if (field.type === 'signature' || field.type === 'image') {
+        const signature = field.type === 'signature';
         const wrapper = element('div', { class: 'mark-picker' });
         function refresh() {
+          const value = values[field.key];
           wrapper.replaceChildren();
-          if (values[field.key]) wrapper.append(element('img', { src: values[field.key], class: 'media-preview', alt: field.label }));
-          wrapper.append(button(field.type === 'signature' ? '手寫簽名' : '選擇圖片', () => {
-            if (field.type === 'signature') openSignature(wrapper, field.key, refresh);
+          if (value) wrapper.append(element('img', { src: value, class: 'media-preview', alt: field.label }));
+          const actions = element('div', { class: 'row' }, [button(signature ? value ? '重新簽名' : '手寫簽名' : value ? '更換圖片' : '選擇圖片', () => {
+            if (signature) openSignature(field, refresh);
             else pickImage(field.key, refresh);
-          }, '', { 'aria-label': (field.type === 'signature' ? '簽名 ' : '選擇圖片 ') + field.label }));
-          if (values[field.key]) wrapper.append(button('清除', () => { setValue(field.key, ''); refresh(); }));
+          }, '', { 'aria-label': (signature ? '簽名 ' : '選擇圖片 ') + field.label })]);
+          if (value) actions.append(button('清除', () => { setValue(field.key, ''); refresh(); }, '', { 'aria-label': '清除 ' + field.label }));
+          wrapper.append(actions);
         }
         refresh(); input = wrapper;
       } else if (field.type === 'date') {
         const era = () => dateOverrides.get(field.key) || field.dateFormat;
-        const date = dateInput(values[field.key], value => fieldText(field, value, era()), value => setValue(field.key, value),
-          field.label, field.fixed, Boolean(field.dateTime));
-        input = date.node;
-        date.node.append(eraPicker(era(), next => {
+        const picker = eraPicker(era(), next => {
           dateOverrides.set(field.key, next);
           date.refresh();
-          completed.delete(field.key);
           setValue(field.key, values[field.key]);
-        }));
+        });
+        const date = dateInput(values[field.key], value => fieldText(field, value, era()), value => setValue(field.key, value),
+          field.label, field.fixed, Boolean(field.dateTime), { extra: picker, today: true });
+        input = date.node;
+      } else if (field.type === 'time') {
+        input = timeInput(field, values[field.key], value => setValue(field.key, value), field.label, field.fixed, !field.fixed);
+      } else if (field.type === 'floor') {
+        input = floorInput(field, values[field.key], value => setValue(field.key, value), field.label, field.fixed, !field.fixed);
+      } else if (field.type === 'items') {
+        input = null;   // 標題列要放「加入常用工項」，所以等標題列做好再放
       } else if (field.type === 'check') {
         const action = { tick: '勾選此項', square: '框起此項', circle: '圈選此項' }[checkStyleOf(field)];
-        input = element('label', { class: 'fixed' }, [
-          inputFor('check', values[field.key], value => setValue(field.key, value), field.fixed),
-          element('span', { text: action }),
-        ]);
+        const box = inputFor('check', values[field.key], value => setValue(field.key, value), field.fixed);
+        box.setAttribute('aria-label', action + ' ' + field.label);
+        input = element('label', { class: 'fixed' }, [box, element('span', { text: action })]);
       } else input = inputFor(field.type, values[field.key], value => setValue(field.key, value), field.fixed);
-      const control = field.type === 'percent' ? percentBox(input, field.label) : input;
-      const item = element('div', { class: 'field-item', 'data-field-type': field.type }, [meta(field.label, control)]);
-      if (!field.fixed && ['text', 'number', 'percent'].includes(field.type)) item.append(quickValuePanel(field, input));
-      const footer = element('div', { class: 'fill-meta' }, [
-        element('small', { class: 'muted', text: (field.fixed ? '固定值 · ' : '') + '第 ' + (field.page + 1) + ' 頁' }),
+      const head = element('div', { class: 'item-head' }, [
+        element('span', { class: 'item-title', text: field.label }),
+        element('small', { class: 'muted item-page', text: (field.fixed ? '固定值 · ' : '') + '第 ' + (field.page + 1) + ' 頁' }),
       ]);
-      if (!field.fixed) {
-        const done = button('完成此欄', () => {
-          if (completed.has(field.key)) completed.delete(field.key);
-          else {
-            if (input.validity && !input.validity.valid) { input.reportValidity(); return; }
-            completed.add(field.key);
-          }
-          refresh();
-          updateFillProgress();
-        });
-        function refresh() {
-          const checked = completed.has(field.key);
-          item.dataset.complete = String(checked);
-          done.textContent = checked ? '✓ 已完成' : '完成此欄';
-          done.setAttribute('aria-label', (checked ? '重新編輯 ' : '完成填寫 ') + field.label);
-          done.setAttribute('aria-pressed', String(checked));
-          done.classList.toggle('field-done', checked);
-        }
-        refresh();
-        completions.set(field.key, { refresh });
-        footer.append(done);
-      }
-      item.append(footer);
+      const item = element('div', { class: 'field-item', 'data-field-type': field.type }, [head]);
+      if (['text', 'number', 'percent'].includes(field.type)) {
+        if (field.type !== 'percent') input.setAttribute('aria-label', field.label);
+        const control = field.type === 'percent' ? percentBox(input, field.label) : input;
+        if (field.fixed) item.append(control);
+        else item.append(element('div', { class: 'quick-row' }, [control, quickFillButton(field, input)]),
+          quickValuePanel(field, input, head));
+      } else if (field.type === 'items') item.append(...itemsPanel(field, head));
+      else item.append(input);
+      fillItems.set(field.key, { field, item });
       return item;
     }));
     updateFillProgress();
@@ -1844,40 +2376,155 @@
     }
   }
 
-  function openSignature(wrapper, key, refresh) {
-    const canvas = element('canvas', { width: 640, height: 240, 'aria-label': '手寫簽名區' });
-    const surface = element('div', { class: 'signature-area' }, [canvas]);
-    for (const action of ['contextmenu', 'selectstart', 'dblclick', 'gesturestart', 'gesturechange', 'gestureend']) {
-      surface.addEventListener(action, event => event.preventDefault(), { passive: false });
+  // <signature-geometry> (the tests run this block on its own, so it uses nothing from outside it)
+  /* Where a finger is on the signature pad, in the pad's own landscape coordinates. A pad turned 90° (phone held
+     upright) has its top-left corner at the screen's top right; turned the other way (flipped), at the bottom left. */
+  function padPoint(rect, clientX, clientY, rotated, flipped) {
+    if (!rotated) return [clientX - rect.left, clientY - rect.top];
+    return flipped ? [rect.bottom - clientY, clientX - rect.left] : [clientY - rect.top, rect.right - clientX];
+  }
+  /* The part of the pad to keep: around the ink with `margin` on each side, and at least minWidth × minHeight
+     (centred on the ink) so a tiny mark is not blown up to fill the form's box. */
+  function inkBox(strokes, margin, minWidth, minHeight) {
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const stroke of strokes) for (const [x, y] of stroke) {
+      left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x); bottom = Math.max(bottom, y);
     }
-    surface.addEventListener('touchstart', event => { if (event.touches.length > 1) event.preventDefault(); }, { passive: false });
-    const context = canvas.getContext('2d');
-    let marked = false;
-    context.strokeStyle = '#17233a'; context.fillStyle = '#17233a'; context.lineWidth = 4; context.lineCap = 'round'; context.lineJoin = 'round';
-    function point(e) {
-      const r = canvas.getBoundingClientRect();
-      return [(e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height];
+    if (!Number.isFinite(left)) return null;
+    const width = Math.max(right - left + margin * 2, minWidth), height = Math.max(bottom - top + margin * 2, minHeight);
+    return { left: (left + right - width) / 2, top: (top + bottom - height) / 2, width, height };
+  }
+  // </signature-geometry>
+
+  /* 手寫簽名：按下「手寫簽名」跳出整個畫面的簽名板，固定橫向。手機直拿時簽名板轉 90 度，把手機橫過來
+     就是一個大框；轉錯邊可以按「轉向」。筆跡記成點，畫面大小改變時重畫；確定時只裁下有筆跡的部分，
+     放進表單的簽名格才夠大。簽名板裡點兩下、長按都不會跳出 iPhone 的選單（拷貝、貼上…）。 */
+  function openSignature(field, refresh) {
+    document.activeElement?.blur?.();
+    window.getSelection?.()?.removeAllRanges();
+    const strokes = [];
+    let rotated = false, flipped = false, scale = 1;
+    const ink = '#17233a', pen = 3.2;
+    const canvas = element('canvas', { 'aria-label': '手寫簽名區' });
+    const hint = element('span', { class: 'signature-hint', text: '請在這裡簽名', 'aria-hidden': 'true' });
+    const pad = element('div', { class: 'signature-pad' }, [
+      element('span', { class: 'signature-line', 'aria-hidden': 'true' }), hint, canvas]);
+    const accept = button('確定簽名', () => {
+      const image = signatureImage();
+      if (!image) return;
+      close();
+      setValue(field.key, image);
+      refresh();
+    }, 'primary', { disabled: true });
+    const clear = button('清除重寫', () => { strokes.length = 0; paint(); update(); }, '', { disabled: true });
+    const turn = button('⟲ 轉向', () => { flipped = !flipped; layout(); }, '', { 'aria-label': '簽名板轉向（上下顛倒）' });
+    const sheet = element('div', { class: 'signature-sheet' }, [
+      element('div', { class: 'signature-bar' }, [
+        element('div', { class: 'signature-title' }, [element('strong', { text: '簽名：' + field.label }),
+          element('small', { class: 'muted', text: '把手機橫過來，用手指在白色框內簽名' })]),
+        element('div', { class: 'signature-actions' }, [turn, clear, button('取消', close), accept]),
+      ]),
+      pad,
+    ]);
+    const overlay = element('div', { class: 'signature-overlay', role: 'dialog', 'aria-modal': 'true',
+      'aria-label': '手寫簽名 ' + field.label }, [sheet]);
+    for (const action of ['contextmenu', 'selectstart', 'dblclick', 'gesturestart', 'gesturechange', 'gestureend']) {
+      overlay.addEventListener(action, event => event.preventDefault(), { passive: false });
+    }
+    // On the pad itself every touch is for the pen: no double-tap zoom, selection or menu.
+    for (const action of ['touchstart', 'touchend']) {
+      pad.addEventListener(action, event => { if (event.cancelable) event.preventDefault(); }, { passive: false });
+    }
+    overlay.addEventListener('touchstart', event => { if (event.touches.length > 1) event.preventDefault(); }, { passive: false });
+
+    const point = e => padPoint(canvas.getBoundingClientRect(), e.clientX, e.clientY, rotated, flipped);
+    function pencil(context, k) {
+      context.strokeStyle = ink; context.fillStyle = ink;
+      context.lineWidth = pen * k; context.lineCap = 'round'; context.lineJoin = 'round';
+    }
+    function line(context, k, dx, dy, stroke) {
+      context.beginPath();
+      if (stroke.length === 1) {
+        context.arc((stroke[0][0] - dx) * k, (stroke[0][1] - dy) * k, pen * k / 2, 0, Math.PI * 2);
+        context.fill();
+        return;
+      }
+      context.moveTo((stroke[0][0] - dx) * k, (stroke[0][1] - dy) * k);
+      for (let i = 1; i < stroke.length; i++) context.lineTo((stroke[i][0] - dx) * k, (stroke[i][1] - dy) * k);
+      context.stroke();
+    }
+    function paint() {
+      const context = canvas.getContext('2d');
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      pencil(context, scale);
+      for (const stroke of strokes) line(context, scale, 0, 0, stroke);
+    }
+    function update() {
+      const marked = strokes.length > 0;
+      accept.disabled = !marked;
+      clear.disabled = !marked;
+      hint.hidden = marked;
+    }
+    function layout() {
+      const width = window.innerWidth, height = window.innerHeight;
+      rotated = height > width;   // a phone held upright: the pad turns so it is always landscape
+      overlay.classList.toggle('rotated', rotated);
+      overlay.classList.toggle('flipped', rotated && flipped);
+      Object.assign(sheet.style, {
+        width: (rotated ? height : width) + 'px', height: (rotated ? width : height) + 'px',
+        transform: 'translate(-50%, -50%)' + (rotated ? ' rotate(' + (flipped ? -90 : 90) + 'deg)' : ''),
+      });
+      turn.hidden = !rotated;
+      scale = Math.min(window.devicePixelRatio || 1, 3);
+      canvas.width = Math.max(1, Math.round(canvas.offsetWidth * scale));
+      canvas.height = Math.max(1, Math.round(canvas.offsetHeight * scale));
+      paint();
     }
     canvas.addEventListener('pointerdown', e => {
       if (!e.isPrimary || activeGesture || e.button !== 0) return;
-      let prev = point(e);
-      acceptSignature.disabled = false;
-      marked = true; context.beginPath(); context.arc(...prev, 2, 0, Math.PI * 2); context.fill();
+      const stroke = [point(e)];
+      strokes.push(stroke);
+      const context = canvas.getContext('2d');
+      pencil(context, scale);
+      line(context, scale, 0, 0, stroke);
+      update();
       gesture(canvas, e, move => {
-        const p = point(move);
-        context.beginPath(); context.moveTo(...prev); context.lineTo(...p); context.stroke(); prev = p;
+        const coalesced = move.getCoalescedEvents?.() || [];
+        for (const each of coalesced.length ? coalesced : [move]) {
+          const next = point(each);
+          const last = stroke[stroke.length - 1];
+          if (Math.hypot(next[0] - last[0], next[1] - last[1]) < .5) continue;
+          stroke.push(next);
+          context.beginPath();
+          context.moveTo(last[0] * scale, last[1] * scale);
+          context.lineTo(next[0] * scale, next[1] * scale);
+          context.stroke();
+        }
       }, () => {});
     });
-    const acceptSignature = button('確定簽名', () => {
-      if (marked) { setValue(key, canvas.toDataURL('image/png')); refresh(); }
-    }, 'primary', { disabled: true });
-    const bar = element('div', { class: 'row' }, [
-      button('清除重寫', () => { context.clearRect(0, 0, canvas.width, canvas.height); marked = false; acceptSignature.disabled = true; }),
-      acceptSignature,
-      button('取消', refresh),
-    ]);
-    wrapper.replaceChildren(surface, bar);
-    requestAnimationFrame(() => canvas.scrollIntoView({ block: 'center' }));
+    /* Only the part with ink is kept (with a little space around it), so the signature fills the form's box.
+       A tiny mark keeps at least a third of the pad around it, so it is not blown up to fill the box. */
+    function signatureImage() {
+      const box = inkBox(strokes, pen * 2 + 4, canvas.offsetWidth / 3, canvas.offsetHeight / 3);
+      if (!box) return '';
+      const k = Math.min(3, 1600 / Math.max(box.width, box.height));
+      const output = element('canvas', { width: Math.max(1, Math.round(box.width * k)), height: Math.max(1, Math.round(box.height * k)) });
+      const context = output.getContext('2d');
+      pencil(context, k);
+      for (const stroke of strokes) line(context, k, box.left, box.top, stroke);
+      return output.toDataURL('image/png');
+    }
+    function close() {
+      activeGesture?.();
+      window.removeEventListener('resize', layout);
+      document.documentElement.classList.remove('signing');
+      overlay.remove();
+    }
+    window.addEventListener('resize', layout);
+    document.documentElement.classList.add('signing');
+    document.body.append(overlay);
+    layout();
+    update();
   }
 
   function linesFor(context, value, maxWidth) {
@@ -1893,6 +2540,40 @@
     });
   }
   const hasFieldValue = value => value != null && value !== '' && value !== false;
+
+  /* 工項像手寫清單一樣從框的左上角開始，一行一個工項；字太長時換行，換行的字對齊在編號後面（不會跑到編號底下）。
+     放不下就整體縮小字（最大和其他卡片一樣 12pt）。 */
+  function paintItems(ctx, field, value, w, h, resolution) {
+    const style = itemStyleOf(field);
+    const items = splitItems(value);
+    if (!items.length) return;
+    const padding = Math.min(w * .04, h * .12, resolution * 3);
+    const width = w - 2 * padding;
+    let size = Math.min(resolution * 12, h * .75), rows = [];
+    for (;;) {
+      ctx.font = size + 'px "PingFang TC", "Microsoft JhengHei", sans-serif';
+      rows = [];
+      items.forEach((item, index) => {
+        const marker = itemMarker(index + 1, style);
+        const indent = Math.min(ctx.measureText(marker).width, width * .4);
+        linesFor(ctx, item, Math.max(size, width - indent)).forEach((line, part) =>
+          rows.push({ marker: part ? '' : marker, text: line, indent }));
+      });
+      if (rows.length * size * 1.18 <= h - 2 * padding || size * .88 < 2) break;
+      size *= .88;
+    }
+    ctx.fillStyle = '#17233a';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    const ink = ctx.measureText(rows.map(row => row.marker + row.text).join(''));
+    const rise = ink.actualBoundingBoxAscent || size * .8, drop = ink.actualBoundingBoxDescent || 0;
+    const step = size * 1.18;
+    rows.forEach((row, index) => {
+      const baseline = padding + index * step + step / 2 + (rise - drop) / 2;
+      if (row.marker) ctx.fillText(row.marker, padding, baseline);
+      ctx.fillText(row.text, padding + row.indent, baseline, Math.max(1, width - row.indent));
+    });
+  }
 
   async function paintValue(field, value, width, height) {
     const canvas = document.createElement('canvas');
@@ -1931,6 +2612,8 @@
       ctx.lineTo(w / 2 - size * .11, h / 2 + size * .26);
       ctx.lineTo(w / 2 + size * .42, h / 2 - size * .33);
       ctx.stroke();
+    } else if (field.type === 'items') {
+      paintItems(ctx, field, value, w, h, resolution);
     } else {
       const text = fieldText(field, value, dateOverrides.get(field.key) || field.dateFormat);
       const padding = Math.min(w * .055, h * .12, resolution * 3);

@@ -3,7 +3,7 @@ import { EntryFastInputModal } from '@/components/site/EntryFastInputModal';
 import { TodoSettingsSheet } from '@/components/site/TodoSettingsSheet';
 import { Ionicons } from '@expo/vector-icons';
 import { ENTRY_COMPOSER_DOCK_HEIGHT, EntryComposerSheet, type EntryComposerHandle, type EntryCreationMode } from '@/components/site/EntryComposerSheet';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import { useFocusEffect } from '@react-navigation/native';
 import { useGlobalContext } from '@/context/GlobalContext';
 import { FastInputPanel } from '@/components/FastInputPanel';
@@ -19,7 +19,7 @@ import { EditablePhotoPreviewModal } from '@/components/photo/editable-photo-pre
 import { AlbumPhotoActions } from '@/components/photo/album-photo-actions';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
 import { fetchAiChat } from '@/lib/aiProxy';
-import { transcribeAiAudioFile } from '@/lib/aiTranscription';
+import { recordingMs, transcribeAiAudioFile } from '@/lib/aiTranscription';
 import { askAiConsent } from '@/lib/aiConsent';
 import { findVoiceMemo, type VoiceLogRecord } from '@/lib/voiceLogStorage';
 import { TODO_DEFAULT_SETTINGS_KEY, TODO_STORAGE_KEY } from '@/lib/todoStorage';
@@ -765,7 +765,7 @@ const EditTodoModal = ({
   };
 
   return <EntryEditSheet visible title="編輯待辦" blocked={!values.text.trim()} onClose={handleClose} onSave={handleSave}>
-    <EntryEditFields values={values} onChange={change => setValues(previous => ({ ...previous, ...change }))} maxLength={500}
+    <EntryEditFields source="todo" values={values} onChange={change => setValues(previous => ({ ...previous, ...change }))} maxLength={500}
       photos={{ uris: photos, limit: MAX_TODO_PHOTOS,
         onAdd: () => pickTodoPhotoUris(photosRef.current.length, uris => {
           if (!open.current) { discardAddedPhotos(uris); return; }
@@ -1380,7 +1380,7 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
     if (!selectedModel.includes('luna') && !selectedModel.includes('o1')) {
       requestBody.temperature = 0.2;
     }
-    const response = await fetchAiChat(requestBody, { signal });
+    const response = await fetchAiChat(requestBody, { signal, feature: 'todo' });
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
       throw new Error(body?.error?.message || `AI 分析失敗（${response.status}）`);
@@ -1389,12 +1389,12 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
     return parseAiTodoDraft(String(data?.choices?.[0]?.message?.content || ''));
   };
 
-  const transcribeAiTodoAudio = async (uri: string, signal: AbortSignal) => {
+  const transcribeAiTodoAudio = async (uri: string, signal: AbortSignal, durationMs?: number) => {
     return transcribeAiAudioFile({
       uri,
-      uploadName: 'todo-input.m4a',
+      feature: 'todoSpeech', durationMs, uploadName: 'todo-input.m4a',
       language: 'zh',
-      prompt: `${WHISPER_PROMPT_VOCABULARY} 首頁專有名詞設定：${userVocabulary || '目前未設定'}`,
+      prompt: `${userVocabulary || ''}、${WHISPER_PROMPT_VOCABULARY}`,
       signal,
     });
   };
@@ -1448,6 +1448,7 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
 
   const stopAiRecording = async () => {
     try {
+      const durationMs = recordingMs(audioRecorder);
       await audioRecorder.stop();
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
       const uri = audioRecorder.uri;
@@ -1457,7 +1458,7 @@ tags 只能從以下標籤選擇，可複選；沒有適合的標籤時回傳空
       aiAbortControllerRef.current = controller;
       setAiProcessingLabel('正在辨識語音…');
       setAiResultMessage('');
-      const transcript = await transcribeAiTodoAudio(uri, controller.signal);
+      const transcript = await transcribeAiTodoAudio(uri, controller.signal, durationMs);
       setNewText(transcript);
       if (creationMode === 'ai') {
         setAiProcessingLabel('AI 正在整理待辦…');

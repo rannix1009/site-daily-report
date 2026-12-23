@@ -1,3 +1,6 @@
+import { TimeFields } from '@/components/site/TimeOptions';
+import { floorSettings } from '@/lib/floorFormat';
+import { timeSettings } from '@/lib/timeFormat';
 import type { Ionicons } from '@expo/vector-icons';
 import { useState, type ComponentProps } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -5,12 +8,13 @@ import { AppButton } from '@/components/ui/app-button';
 import { AppTheme as c } from '@/constants/app-theme';
 import { getLocalDateString } from '@/lib/dateUtils';
 import {
-  createCrewLine, createRow, isTime, localReportTime, moveReportItem, newReportId, numberFromInput, OTHER_OPTION_PREFIX, simpleReportShowsTime,
+  createCrewLine, createRow, localReportTime, moveReportItem, newReportId, numberFromInput, OTHER_OPTION_PREFIX, simpleReportShowsTime,
   type CrewLine, type DailyReport, type EntryValue, type InputField, type OutputSettings, type ReportEntry,
   type ReportField, type ReportRow, type ReportSection,
 } from '@/lib/daily-report/model';
 import { crewCount, crewTotals, formatReportPercent, ratioNumbers, ratioValue, rowsValue, sumValue } from '@/lib/daily-report/output';
-import { isSimplePeopleField, simpleTokenBase, SIMPLE_FIELDS } from '@/lib/daily-report/simple-template';
+import { isSimpleFloorField, isSimplePeopleField, simpleTokenBase, SIMPLE_FIELDS } from '@/lib/daily-report/simple-template';
+import { FloorPicker } from './floor-picker';
 import { useReportQuickFill, type OpenReportQuickFill } from './quick-fill';
 import { Choices, Heading, Hint, IconAction, MenuRow, Panel, Reorder, ReportDateInput, ReportInput, ReportTimeInput, Toggle, styles } from './ui';
 
@@ -48,7 +52,7 @@ function PeopleCountInput({ label, value, change, required, quickFill }: {
 }
 
 /** 填日報時哪些格子有閃電快速輸入：要打名稱、內容的文字格 */
-const quickFillKind = (field: ReportField) => field.kind === 'text' || field.kind === 'multiline';
+const quickFillKind = (field: ReportField) => (field.kind === 'text' || field.kind === 'multiline') && !isSimpleFloorField(field);
 
 export function ValueInput({ field, value, change, settings, label = field.label, quickFill }: {
   field: Exclude<InputField, { kind: 'sum' }>; value: EntryValue | undefined; change: (value: EntryValue) => void;
@@ -60,6 +64,11 @@ export function ValueInput({ field, value, change, settings, label = field.label
       quickFill={quickFill && (() => quickFill({ label, value: text, number: 'numeric', apply: change }))}
       required={field.required} change={change} />;
   }
+  // 時間可以填好幾段（例如上午、下午各一段）
+  if (field.kind === 'time') return <TimeFields label={label + (field.required ? ' ＊' : '')} value={text} multiple
+    format={timeSettings(field.timeFormat)} change={change} />;
+  if (isSimpleFloorField(field)) return <FloorPicker label={label} required={field.required} value={text}
+    format={floorSettings(field.floorFormat)} change={change} />;
   if (field.kind === 'checkbox') return <Toggle label={label} value={value === true} change={change} />;
   if (field.kind === 'date') return <ReportDateInput label={label} required={field.required} value={text} onChange={change} />;
   if (field.kind === 'ratio') {
@@ -77,6 +86,8 @@ export function ValueInput({ field, value, change, settings, label = field.label
             apply: total => change({ ...ratio, total }) }))}
           onChangeText={total => change({ ...ratio, total })} /></View>
       </View>
+      <ReportInput label="統計位置（選填，不列入日報文字）" placeholder="例如 C1 棟 29F，跨日請使用相同名稱"
+        value={ratio.location ?? ''} onChangeText={location => change({ ...ratio, location })} />
       <Hint>{computed && computed.percent !== null ? '完成率 ' + formatReportPercent(computed.percent, settings)
         : computed?.planned === 0 ? '總數量為 0，完成率留空' : '完成率待計算'}</Hint>
     </View>;
@@ -115,10 +126,9 @@ export function ValueInput({ field, value, change, settings, label = field.label
     quickFill={quickFill && (() => quickFill({
       label, value: text, apply: change,
       number: field.kind === 'number' || field.kind === 'percent' ? 'decimal' : undefined,
-      validate: field.kind === 'time' ? isTime
-        : field.kind === 'percent' ? input => (numberFromInput(input) ?? Infinity) <= 100 : undefined,
+      validate: field.kind === 'percent' ? input => (numberFromInput(input) ?? Infinity) <= 100 : undefined,
     }))}
-    placeholder={field.placeholder || (field.kind === 'time' ? '例如 08:30' : undefined)}
+    placeholder={field.placeholder || undefined}
     keyboardType={field.kind === 'number' || field.kind === 'percent' ? 'decimal-pad' : 'default'} />;
 }
 

@@ -16,13 +16,15 @@ type QuickFillRequest = {
   suggestions?: string[];
   separator?: string;
   validate?: (value: string) => boolean;
+  /** 視窗關掉時呼叫（按「填入」之後也會，在 apply 之後） */
+  closed?: () => void;
 };
 
 export type OpenReportQuickFill = (request: QuickFillRequest) => void;
 
 export function useReportQuickFill() {
   const [request, open] = useState<QuickFillRequest | null>(null);
-  return { open, sheet: request && <ReportQuickFill request={request} close={() => open(null)} /> };
+  return { open, sheet: request && <ReportQuickFill request={request} close={() => { request.closed?.(); open(null); }} /> };
 }
 
 const commonNumbers = ['0', '1', '2', '3', '5', '10', '15', '20', '30', '50', '100'];

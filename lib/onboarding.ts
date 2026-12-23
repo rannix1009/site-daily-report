@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { REPORT_PREFIX } from './daily-report/storage';
+import siteStorage, { projects, currentSite, changeProject } from './projectStorage';
 import { PROJECT_NAME_KEY } from './siteInputPrefs';
 import { DEFAULT_ITEMS, loadSitePresets, saveSitePresets, type SitePresetCategory } from './sitePresets';
 import { TODO_STORAGE_KEY } from './todoStorage';
@@ -69,7 +70,11 @@ export function applyOnboardingToPresets(categories: SitePresetCategory[], answe
 export async function applyOnboarding(answers: OnboardingAnswers) {
   const categories = applyOnboardingToPresets(await loadSitePresets(), answers);
   await saveSitePresets(categories);
-  if (answers.projectName.trim()) await AsyncStorage.setItem(PROJECT_NAME_KEY, answers.projectName.trim());
+  if (answers.projectName.trim()) {
+    await siteStorage.setItem(PROJECT_NAME_KEY, answers.projectName.trim());
+    if (projects().sites.length === 1 && currentSite().name === '我的工地')
+      await changeProject({ type: 'rename', id: currentSite().id, name: answers.projectName.trim().slice(0, 60) });
+  }
   await markOnboardingDone('done');
 }
 

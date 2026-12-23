@@ -72,7 +72,6 @@ export function MaterialCodeSettingsSection() {
 
   return (
     <View style={styles.section}>
-      <Text style={styles.sectionTitle}>材料編號</Text>
       <Text style={styles.hint}>「材料編號」項目可以選的材料。相機回報和快速輸入共用，改好馬上生效。</Text>
       {materials.map((material) => {
         const example = materialCodeExamples(material);
@@ -300,7 +299,6 @@ function MaterialCodeEditor({ draft, isNew, materials, onChange, onClose }: {
 
 const styles = StyleSheet.create({
   section: { marginTop: 14, marginBottom: 4 },
-  sectionTitle: { ...AppStyles.sectionTitle, marginBottom: 6 },
   hint: { color: AppTheme.textMuted, fontSize: 12, lineHeight: 18, marginBottom: 8 },
   card: {
     flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, marginBottom: 6, borderRadius: AppTheme.radius.lg,

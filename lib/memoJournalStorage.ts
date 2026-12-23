@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 
 import { MEMO_JOURNAL_MAX_LENGTH, sortJournals, type MemoJournal } from './memoJournalText';
 

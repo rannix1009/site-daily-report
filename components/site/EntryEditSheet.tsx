@@ -66,10 +66,14 @@ function EntryEditDate({ title, value, onSelect, onClear, time }: {
   time?: { value: string | null; onChange: (value: string | null) => void };
 }) {
   return <EditField>
-    {value && onClear && <Pressable accessibilityRole="button" accessibilityLabel={`清除${title}`}
-      style={styles.dateClear} onPress={onClear}>
-      <Text style={styles.link}>清除{title}</Text>
-    </Pressable>}
+    {/* 左邊標題、右邊「清除」，跟其他欄位一樣 */}
+    <View style={styles.dateHeader}>
+      <Text style={styles.label}>{title}</Text>
+      {value && onClear && <Pressable accessibilityRole="button" accessibilityLabel={`清除${title}`}
+        style={styles.dateClear} onPress={onClear} hitSlop={5}>
+        <Text style={styles.link}>清除{title}</Text>
+      </Pressable>}
+    </View>
     <ReportDateStrip collapsible defaultCollapsed collapsedCaption={title} selectedDate={value}
       onSelectDate={onSelect} closeCalendarOnSelect footerText="" />
     {time ? <EntryTimeField value={time.value} onChange={time.onChange} /> : null}
@@ -109,7 +113,8 @@ function EntryEditPhotoField({ uris, limit, adding, onAdd, onRemove }: EntryEdit
 
 export type EntryEditValues = { text: string; note: string; floor: string };
 
-export function EntryEditFields({ values, calendar, onChange, tags, priorities, vendors, photos, maxLength }: {
+export function EntryEditFields({ source, values, calendar, onChange, tags, priorities, vendors, photos, maxLength }: {
+  source: 'todo' | 'memo';
   values: EntryEditValues;
   calendar: ComponentProps<typeof EntryEditDate>;
   onChange: (change: Partial<EntryEditValues>) => void;
@@ -131,11 +136,11 @@ export function EntryEditFields({ values, calendar, onChange, tags, priorities, 
     {priorities && <EditField><EntryChoiceGroup title="優先度" choices={priorities} single /></EditField>}
     <EntryEditText title="樓層" value={values.floor} onChangeText={floor => onChange({ floor })} maxLength={40}
       placeholder="例如 12F、B2F 或機房層" short />
-    <EntryEditAi text={values.text} maxLength={maxLength} onChange={text => onChange({ text })} />
+    <EntryEditAi source={source} text={values.text} maxLength={maxLength} onChange={text => onChange({ text })} />
   </>;
 }
 
-function EntryEditAi({ text, maxLength, onChange }: { text: string; maxLength?: number; onChange: (text: string) => void }) {
+function EntryEditAi({ source: origin, text, maxLength, onChange }: { source: 'todo' | 'memo'; text: string; maxLength?: number; onChange: (text: string) => void }) {
   const { userVocabulary } = useGlobalContext();
   const [showSupplement, setShowSupplement] = useState(false);
   const [supplement, setSupplement] = useState('');
@@ -164,7 +169,9 @@ function EntryEditAi({ text, maxLength, onChange }: { text: string; maxLength?: 
           { role: 'system', content: `${instructions} 保留人名、樓層、日期、編號及數量，不得補造事實。只輸出繁體中文完整內容，不加標題或解說。${maxLength ? `請控制在 ${maxLength} 字以內。` : ''}\n專有名詞：${userVocabulary.trim()}` },
           { role: 'user', content: mode === 'append' ? JSON.stringify({ 內容: source, 補充說明: supplement.trim() }) : source },
         ],
-      }, { signal: controller.signal });
+      }, { signal: controller.signal, feature: origin === 'todo'
+        ? mode === 'append' ? 'todoAppend' : 'todoCorrect'
+        : mode === 'append' ? 'memoAppend' : 'memoCorrect' });
       if (!response.ok) throw new Error('AI 暫時無法處理，請稍後再試。');
       const result = (await response.json())?.choices?.[0]?.message?.content;
       if (typeof result !== 'string' || !result.trim()) throw new Error('AI 沒有回傳可用的內容。');
@@ -228,7 +235,8 @@ const styles = StyleSheet.create({
   photoItem: { paddingTop: 3, paddingRight: 3 },
   photo: { width: 64, height: 64, borderRadius: 8, backgroundColor: c.bg },
   removePhoto: { position: 'absolute', top: 3, right: 3, backgroundColor: c.overlay, borderRadius: 12, padding: 3 },
-  dateClear: { alignSelf: 'flex-end' },
+  dateHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 28 },
+  dateClear: { paddingVertical: 4 },
   aiActions: { flexDirection: 'row', gap: 8 },
   feedback: { color: c.textSecondary, fontSize: 13, lineHeight: 18 },
   footer: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border },

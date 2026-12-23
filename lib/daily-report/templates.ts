@@ -258,3 +258,46 @@ function siteDaily() {
 
 /** 內建模板：三份簡易模板範本（第一次使用時也會放進「我的模板」） */
 export const BUILTIN_TEMPLATES: ReportTemplate[] = [toolboxMeeting(), dailyAssignment(), siteDaily()];
+
+// 新工地使用空白的現場資料，既有工地及其歷史快照保持原狀。
+export function templatesForSite(name: string): ReportTemplate[] {
+  const header = () => [
+    simpleField('project', '工地專案名稱', '工地專案名稱', { defaultValue: name, required: true }),
+    { ...createSimpleField('weather'), required: true },
+  ];
+  const staffing = () => [
+    simpleField('people', '管理人員', '管理人員', { required: true, attendance: 'manager' }),
+    simpleField('people', '實際出工', '實際出工', { required: true, attendance: 'worker' }),
+  ];
+  const work = (progress: boolean) => simpleList('工項', '工項清單', progress
+    ? '〔項次〕〔施作工項〕\n目前完成：〔目前完成〕\n預計完成日期：〔預計完成日期〕'
+    : '〔項次〕〔施作工項〕\n施工人員：〔施工人員〕', progress
+    ? [workName(), simpleField('number', '目前完成', '目前完成', { unit: '%' }),
+      simpleField('text', '預計完成日期', '預計完成日期', { placeholder: '例如 12/19' })]
+    : [workName(), createSimpleField('workers')]);
+  const people = ['管理人員：〔管理人員〕', '實際出工：〔實際出工〕'];
+  const tasks = ['', '〔標題〕待辦事項：', '〔待辦清單〕'];
+  const trades = SITE_TRADES.map(([label, unit]) => simpleField('people', label, label, { unit, defaultValue: '0' }));
+  const totals = ['人', '工'].map(unit => ({
+    ...createField('sum', '合計' + unit), simpleToken: '合計' + unit, unit,
+    sourceIds: trades.filter(f => f.unit === unit).map(f => f.id),
+  }) as InputField);
+  return [
+    simpleTemplate('builtin-simple-toolbox', '工具箱會議日報', [
+      '〔工地專案名稱〕_工具箱會議', '日期：〔日期〕〔星期〕 天氣：〔天氣〕',
+      '', '〔標題〕出工人數', ...people, '', '〔標題〕工項：', '〔工項清單〕',
+      '', '〔標題〕已完成工作：', '〔已完成工作〕', ...tasks,
+    ], [...header(), ...staffing()], [work(false), finished(), todo()]),
+    simpleTemplate('builtin-simple-assignment', '每日工作分配', [
+      '〔日期〕〔星期〕〔天氣〕 〔工地專案名稱〕', '', '〔標題〕人數統計：', ...people,
+      '', '〔標題〕今日工作分配：', '〔工項清單〕', '', '〔標題〕前日已完成工作：', '〔已完成工作〕',
+      '備註：〔備註〕', ...tasks,
+    ], [...header(), ...staffing(), createSimpleField('remarks','備註')], [work(true), finished(), todo()]),
+    simpleTemplate('builtin-simple-site', '綜合施工日報', [
+      '案名：〔工地專案名稱〕', '日期：〔日期〕〔星期〕 天氣：〔天氣〕', '', '本日出工人數',
+      ...trades.map(f => f.label + '：〔' + f.label + '〕'), '合計：〔合計人〕、〔合計工〕',
+      '', '機具：〔機具〕', '〔施工樓層〕施工時程：〔施工時程〕', '〔工項清單〕',
+    ], [...header(), ...trades, ...totals, ...['機具','施工樓層','施工時程'].map(label => simpleField('text',label,label))],
+      [simpleList('施工項目', '工項清單', '〔項次〕〔工種〕：〔施作工項〕', [simpleField('text', '工種', '工種'), workName()])]),
+  ];
+}

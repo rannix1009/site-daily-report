@@ -1,3 +1,7 @@
+import { ClockFormatSettings } from '@/components/site/TimeOptions';
+import { changeTimeMode, timeSettings } from '@/lib/timeFormat';
+import { FLOOR_LIMIT, FLOOR_LIST_JOINS, FLOOR_RANGE_JOINS, FLOOR_SUFFIXES, floorSettings, formatFloors, formatFloorSegment,
+  type FloorFormat } from '@/lib/floorFormat';
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { Animated, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -8,16 +12,18 @@ import { findPatternInsertion, type LayoutPoint, type LayoutRect, type PatternDr
   type PatternInsertion } from '@/lib/daily-report/layout';
 import { isNumericSource, localReportTime, newReportId, NUMBERING, OTHER_OPTION_PREFIX, SIMPLE_HEADING_FORMATS, SIMPLE_WEEKDAY_FORMATS, type InputField, type OutputSettings,
   type ReportField, type ReportSection, type ReportTemplate, type SimpleBlock, type SimpleHeadingFormat, type SimpleWeekdayFormat } from '@/lib/daily-report/model';
-import { formatReportNumber, formatReportPercent, formatSimpleDate, formatSimpleHeading, formatSimpleWeekday } from '@/lib/daily-report/output';
+import { formatReportNumber, formatReportPercent, formatSimpleDate, formatSimpleHeading, formatSimpleWeekday,
+  simpleBlockHeadingStyle } from '@/lib/daily-report/output';
 import {
-  createSimpleField, createSimpleList, createToolboxExample, insertSimpleCard, insertSimpleModule, isSimplePeopleField,
+  createSimpleField, createSimpleList, createToolboxExample, insertSimpleCard, insertSimpleModule, isSimpleFloorField, isSimplePeopleField,
   moveSimpleCard,
-  simpleCardNumbers, simpleFlatPositions, simpleMarker, simplePatternParts, simpleRemarksBlock, simpleTokenBase,
+  simpleCardNumbers, simpleFlatPositions, simpleHeadingOrdinals, simpleMarker, simplePatternParts, simpleRemarksBlock, simpleTokenBase,
   simpleTokens, uniqueSimpleToken, usedSimpleTokens,
   SIMPLE_FIELDS, SIMPLE_ITEM_TOKENS, SIMPLE_LISTS,
   type SimpleCardModule, type SimpleFieldKind, type SimpleListKind, type SimpleSelection,
 } from '@/lib/daily-report/simple-template';
 import { DRAG_HOLD_MS, measureDragView, ReportDragGrip, type DragView, type ReportDrag } from './drag-target';
+import { ATTENDANCE, attendanceRole, type AttendanceRole } from '@/lib/daily-report/stats';
 import { ValueInput } from './fill';
 import { PreviewText, SimpleTemplateOutputPreview } from './preview';
 import { useReportQuickFill } from './quick-fill';
@@ -44,6 +50,8 @@ const listChip = (value: SimpleListKind, appearance: ChipAppearance): Chip =>
   ({ label: SIMPLE_LISTS[value], value, ...appearance, kind: 'list' });
 
 const commonFields = [
+  fieldChip('time', { color: '#72D9D2', icon: 'time-outline' }),
+  fieldChip('floor', { color: '#D9B38C', icon: 'reorder-four-outline' }),
   fieldChip('people', { color: '#81D7AD', icon: 'people-outline' }),
   fieldChip('name', { color: '#E5B8F2', icon: 'id-card-outline' }),
   fieldChip('text', { color: '#C6CFDF', icon: 'text-outline' }),
@@ -324,12 +332,15 @@ type PlacedCard = PatternCard & { group: string; setting?: CardSetting; isList: 
 /** 卡片編號要連模組裡的卡片一起算（和輸出的順序一樣）：flat 是展開後的文字，at 把這段文字的位置換成展開後的位置 */
 type CardNumbering = { flat: string; at: (start: number) => number | undefined };
 
+/** headings：〔標題〕是第幾個（simpleHeadingOrdinals），卡片模組裡的標題自成一套 */
+type HeadingNumbers = { ordinals: ReadonlyMap<number, number>; total: number };
+
 function patternCards(text: string, chips: Chip[], section: ReportSection | undefined, {
-  editField, editList, lists = [], automaticSettings, blocks = [], editBlock, numbering,
+  editField, editList, lists = [], automaticSettings, blocks = [], editBlock, numbering, headings,
 }: {
   editField?: (sectionId: string, fieldId: string) => void; editList?: (sectionId: string) => void;
   lists?: ReportSection[]; automaticSettings?: ReadonlyMap<string, CardSetting>;
-  blocks?: readonly SimpleBlock[]; editBlock?: (token: string) => void; numbering?: CardNumbering;
+  blocks?: readonly SimpleBlock[]; editBlock?: (token: string) => void; numbering?: CardNumbering; headings?: HeadingNumbers;
 }) {
   function cardFor(token: string): PlacedCard {
     const block = blocks.find(item => item.token === token);
@@ -345,7 +356,7 @@ function patternCards(text: string, chips: Chip[], section: ReportSection | unde
       label: field.label || base, color: '#9ED0B5', icon: 'calculator-outline', group: 'sum', isList: false,
       edit: section && editField ? () => editField(section.id, field.id) : undefined,
     };
-    const fallback = field?.kind === 'number' ? (isSimplePeopleField(field) ? 'people' : 'number')
+    const fallback = field?.kind === 'time' ? 'time' : field && isSimpleFloorField(field) ? 'floor' : field?.kind === 'number' ? (isSimplePeopleField(field) ? 'people' : 'number')
       : field?.kind === 'choice' ? 'weather' : field?.kind === 'ratio' ? 'quantity' : 'text';
     const preset = chips.find(item => item.label === base || item.value === base);
     const chip = preset ?? (field && chips.find(item => item.kind === 'field' && item.value === fallback));
@@ -372,7 +383,8 @@ function patternCards(text: string, chips: Chip[], section: ReportSection | unde
     if (part.kind !== 'card') continue;
     const card = cards.get(part.token);
     const at = numbering && !card?.isBlock ? numbering.at(part.start) : part.start;
-    const number = numbering && !card?.isBlock && at !== undefined ? flat.get(at) : own.get(part.start);
+    const number = headings && part.token === '標題' ? (headings.total > 1 ? headings.ordinals.get(part.start) : undefined)
+      : numbering && !card?.isBlock && at !== undefined ? flat.get(at) : own.get(part.start);
     if (number !== undefined) numbers.set(part.start, number);
     if (card && !card.setting) card.number ??= number;
   }
@@ -390,18 +402,18 @@ function addChipCard(template: ReportTemplate, chip: Chip): { template: ReportTe
   return { template: { ...template, sections }, marker: chip.value === 'remarks' ? simpleRemarksBlock(token) : simpleMarker(token) };
 }
 
-/** 日期、星期、標題編號的設定按鈕 */
+/** 日期、星期、標題編號的設定按鈕；inBlock：卡片模組裡的卡片（標題用模組的編號） */
 function automaticCardSettings(template: ReportTemplate, today: string,
-  editAutomatic?: (card: SimpleSettingCard, ordinal?: number) => void): ReadonlyMap<string, CardSetting> | undefined {
+  editAutomatic?: EditAutomatic, inBlock = false): ReadonlyMap<string, CardSetting> | undefined {
   if (!editAutomatic) return undefined;
   const date = today;
   const examples = {
     日期: formatSimpleDate(date, template.output, template.output.simpleDefaultTime ?? localReportTime()),
     星期: formatSimpleWeekday(date, template.output) || '不顯示',
-    標題: headingExample(template.output),
+    標題: headingExample(template.output, inBlock),
   };
   return new Map((Object.keys(examples) as (keyof typeof examples)[]).map(card => [card, {
-    title: SIMPLE_SETTING_TITLES[card], example: examples[card], open: (ordinal?: number) => editAutomatic(card, ordinal),
+    title: SIMPLE_SETTING_TITLES[card], example: examples[card], open: (ordinal?: number) => editAutomatic(card, ordinal, inBlock),
   }]));
 }
 
@@ -417,16 +429,18 @@ export function SimpleTemplateCardPreview({ template, text = template.simple?.te
 }
 
 export type SimpleSettingCard = '日期' | '星期' | '標題' | '項次';
+/** 打開日期、星期、標題編號等設定；inBlock 是從卡片模組裡點的 */
+type EditAutomatic = (card: SimpleSettingCard, ordinal?: number, inBlock?: boolean) => void;
 export const SIMPLE_SETTING_TITLES = { 日期: '日期設定', 星期: '星期設定', 標題: '標題編號設定', 項次: '清單項次設定' };
 
-export function SimpleAutomaticCardPreview({ card, settings, ordinal }: {
-  card: SimpleSettingCard; settings: OutputSettings; ordinal?: number;
+export function SimpleAutomaticCardPreview({ card, settings, ordinal, inBlock = false }: {
+  card: SimpleSettingCard; settings: OutputSettings; ordinal?: number; inBlock?: boolean;
 }) {
   const date = useLocalToday();
   const text = {
     日期: formatSimpleDate(date, settings, settings.simpleDefaultTime ?? localReportTime()),
     星期: formatSimpleWeekday(date, settings),
-    標題: formatSimpleHeading(ordinal ?? 1, settings).trim(),
+    標題: formatSimpleHeading(ordinal ?? 1, settings, inBlock).trim(),
     項次: [1, 2].map(index => formatReportNumber(index, settings.itemNumbering).trim()).filter(Boolean).join('  '),
   }[card];
   const empty = card === '日期' || card === '星期'
@@ -454,13 +468,16 @@ function PlacedSettings({ cards }: { cards: ReadonlyMap<string, PlacedCard> }) {
   return settings.length ? <View style={styles.field}>{settings}</View> : null;
 }
 
-export function SimpleTemplateEditor({ template, change, confirm, importReport, editField, editList, editBlock, editAutomatic, modules, history }: {
+export function SimpleTemplateEditor({ template, change, confirm, importReport, editField, editList, editBlock, editAutomatic, modules, history,
+  outputSettings }: {
   template: ReportTemplate; change: (value: ReportTemplate) => void; confirm: Confirm;
   importReport?: () => void;
+  /** 打開「輸出格式」（日期、編號、間距等） */
+  outputSettings?: () => void;
   editField: (sectionId: string, fieldId: string) => void; editList: (sectionId: string) => void;
   /** 點模組卡片：進「編輯單筆格式」改模組裡的內容 */
   editBlock?: (token: string) => void;
-  editAutomatic?: (card: SimpleSettingCard, ordinal?: number) => void;
+  editAutomatic?: EditAutomatic;
   history: HistoryActions;
   modules?: { items: readonly SimpleCardModule[]; create: () => void; manage: () => void };
 }) {
@@ -494,6 +511,7 @@ export function SimpleTemplateEditor({ template, change, confirm, importReport, 
   const { cards, numbers } = patternCards(text, headerChips, header, {
     lists, editField, editList, automaticSettings, blocks: template.simple?.blocks, editBlock,
     numbering: { flat: positions.flat, at: start => positions.top.get(start) },
+    headings: simpleHeadingOrdinals(template.simple ?? { text }, template.output),
   });
   const moduleChips: ModuleChip[] = modules?.items.map(module => ({
     kind: 'module', module, label: module.name, color: c.accent, icon: 'layers-outline',
@@ -513,8 +531,12 @@ export function SimpleTemplateEditor({ template, change, confirm, importReport, 
       onChange={value => change({ ...template, simple: { ...template.simple, text: value } })} chips={[...headerChips, ...moduleChips]} cards={cards}
       cardNumbers={numbers} onInsert={insert} modules={modules} history={history} />
     <PlacedSettings cards={cards} />
-    {modules && <AppButton title={expanded ? '收起預覽' : '顯示預覽'} variant="plain" size="compact"
-      onPress={() => setExpanded(value => !value)} />}
+    {(modules || outputSettings) && <View style={styles.actions}>
+      {modules && <AppButton title={expanded ? '收起預覽' : '顯示預覽'} variant="plain" size="compact"
+        onPress={() => setExpanded(value => !value)} />}
+      {outputSettings && <AppButton title="輸出格式" variant="plain" size="compact" onPress={outputSettings}
+        icon={<Ionicons name="options-outline" size={16} color={c.accent} />} />}
+    </View>}
     {modules && expanded && <SimpleTemplateOutputPreview title="日報預覽" template={template} />}
     {quickFill.sheet}
   </>;
@@ -524,7 +546,7 @@ export function SimpleTemplateEditor({ template, change, confirm, importReport, 
 export function SimpleBlockEditor({ template, token, change, editField, editList, editAutomatic, history }: {
   template: ReportTemplate; token: string; change: (value: ReportTemplate) => void;
   editField: (sectionId: string, fieldId: string) => void; editList: (sectionId: string) => void;
-  editAutomatic?: (card: SimpleSettingCard, ordinal?: number) => void; history: HistoryActions;
+  editAutomatic?: EditAutomatic; history: HistoryActions;
 }) {
   const quickFill = useReportQuickFill();
   const today = useLocalToday();
@@ -544,15 +566,17 @@ export function SimpleBlockEditor({ template, token, change, editField, editList
   const positions = simpleFlatPositions(current);
   const start = positions.blockStart.get(token);
   const { cards, numbers } = patternCards(block.text, headerChips, header, {
-    lists, editField, editList, automaticSettings: automaticCardSettings(template, today, editAutomatic),
+    lists, editField, editList, automaticSettings: automaticCardSettings(template, today, editAutomatic, true),
     numbering: start === undefined ? undefined : { flat: positions.flat, at: offset => start + offset },
+    headings: simpleHeadingOrdinals(current, template.output, token),
   });
   const changeName = (name: string) => change(withBlock(template, { name }));
   const preview = { ...template, simple: { ...current, text: simpleMarker(token) } };
   return <>
     <ReportInput label="模組名稱" required value={block.name} onChangeText={changeName}
       quickFill={() => quickFill.open({ label: '模組名稱', value: block.name, apply: changeName })} />
-    <Hint>這張模組卡片裡面的內容：可以加入卡片、輸入固定文字。日報輸出時，會放在「{block.name || '卡片模組'}」卡片的位置。</Hint>
+    <Hint>這張模組卡片裡面的內容：可以加入卡片、輸入固定文字。日報輸出時，會放在「{block.name || '卡片模組'}」卡片的位置。
+      {template.output.simpleBlockHeadingFormat === 'continue' ? '' : '這裡的標題編號自成一套，從第 1 個開始。'}</Hint>
     <PatternInput text={block.text} onChange={text => change(withBlock(template, { text }))}
       label="模組內容" placeholder="加入卡片，或輸入要一併帶入的文字" chips={headerChips} cards={cards} cardNumbers={numbers}
       onInsert={insert} history={history} />
@@ -593,8 +617,8 @@ export function SimpleListEditor({ section, change, editField, editAutomatic, hi
   </>;
 }
 
-export function SimpleFieldSettings({ field, settings, change, fields = [] }: {
-  field: InputField; settings: OutputSettings; change: (value: InputField) => void; fields?: readonly ReportField[];
+export function SimpleFieldSettings({ field, settings, change, fields = [], repeated = false }: {
+  field: InputField; settings: OutputSettings; change: (value: InputField) => void; fields?: readonly ReportField[]; repeated?: boolean;
 }) {
   const hasOptions = field.kind === 'choice' || field.kind === 'multiple';
   const [choices, setChoices] = useState(() => hasOptions ? field.options.map(option => option.label).join('\n') : '');
@@ -638,6 +662,19 @@ export function SimpleFieldSettings({ field, settings, change, fields = [] }: {
     {field.kind === 'number' &&
       <ReportInput label="單位" value={field.unit} placeholder="例如 人、組" onChangeText={changeUnit}
         quickFill={() => quickFill.open({ label: '單位', value: field.unit, suggestions: ['人', '組', '台', '件', '工'], apply: changeUnit })} />}
+    {field.kind === 'number' && field.unit.trim() === '人' && <Panel>
+      <Choices label="出工統計方式" items={Object.entries(ATTENDANCE).map(([id, label]) => ({ id, label }))}
+        active={[attendanceRole(field, repeated)]} select={id => change({ ...field, attendance: id as AttendanceRole })} />
+      <Hint>實際出工和管理人員會加總。工項分配只列人次，避免同一人重複計算。</Hint>
+    </Panel>}
+    {field.kind === 'time' && <Panel>
+      <Heading>時間格式</Heading>
+      <ClockFormatSettings multiple value={timeSettings(field.timeFormat)} change={timeFormat => change({ ...field, timeFormat,
+        defaultValue: timeFormat.range === !!field.timeFormat?.range ? field.defaultValue : changeTimeMode(field.defaultValue, timeFormat.range) })} />
+      <Hint>填日報時可以按「新增時段」填好幾段，例如上午、下午各一段。</Hint>
+    </Panel>}
+    {isSimpleFloorField(field) && <FloorFormatSettings value={floorSettings(field.floorFormat)}
+      change={floorFormat => change({ ...field, floorFormat })} />}
     {hasOptions && <ReportInput multiline label={choicesLabel} value={choices}
       placeholder={names ? '王小明\n李大華' : undefined}
       onChangeText={changeChoices}
@@ -654,11 +691,46 @@ export function SimpleFieldSettings({ field, settings, change, fields = [] }: {
   </>;
 }
 
+const FLOOR_LIST_LABELS: Record<FloorFormat['list'], string> = { '、': '、', '，': '，', ' ': '空格', '/': '/' };
+const FLOOR_SAMPLE = '3,5-7,12';
+
+/** 樓層卡片的格式：12F 或 12樓、區間符號、好幾層之間的符號、樓層表到幾樓 */
+function FloorFormatSettings({ value, change }: { value: FloorFormat; change: (value: FloorFormat) => void }) {
+  const step = (amount: number) => change({ ...value, max: Math.min(FLOOR_LIMIT, Math.max(1, value.max + amount)) });
+  return <Panel>
+    <Heading>樓層格式</Heading>
+    <Choices label="樓層寫法" items={FLOOR_SUFFIXES.map(id => ({ id, label: '12' + id }))} active={[value.suffix]}
+      select={suffix => change({ ...value, suffix })} />
+    <Choices label="區間符號" items={FLOOR_RANGE_JOINS.map(id => ({ id, label: formatFloorSegment({ from: 5, to: 7 }, { ...value, join: id }) }))}
+      active={[value.join]} select={join => change({ ...value, join })} />
+    <Choices label="好幾層之間" items={FLOOR_LIST_JOINS.map(id => ({ id, label: FLOOR_LIST_LABELS[id] }))} active={[value.list]}
+      select={list => change({ ...value, list })} />
+    <View style={styles.field}>
+      <Text style={styles.label}>樓層表到幾樓</Text>
+      <View style={styles.actions}>
+        {[-10, -1].map(amount => <AppButton key={amount} title={String(amount)} variant="secondary" size="compact"
+          accessibilityLabel={'最高樓層減少 ' + -amount} disabled={value.max <= 1} onPress={() => step(amount)} />)}
+        <Text style={local.floorMax}>{value.max}{value.suffix}</Text>
+        {[1, 10].map(amount => <AppButton key={amount} title={'+' + amount} variant="secondary" size="compact"
+          accessibilityLabel={'最高樓層增加 ' + amount} disabled={value.max >= FLOOR_LIMIT} onPress={() => step(amount)} />)}
+      </View>
+    </View>
+    <Hint>預覽　{formatFloors(FLOOR_SAMPLE, value)}</Hint>
+    <Hint>填日報時，可以點好幾個樓層（複選），或先點起點、再點終點選一整段（區間），兩種可以混著用。</Hint>
+  </Panel>;
+}
+
 const NUMBER_OPTIONS = (Object.keys(NUMBERING) as (keyof typeof NUMBERING)[]).map(id => ({ id, label: NUMBERING[id] }));
 const HEADING_OPTIONS = (Object.keys(SIMPLE_HEADING_FORMATS) as SimpleHeadingFormat[])
   .map(id => ({ id, label: SIMPLE_HEADING_FORMATS[id] }));
 
-type AutomaticSettingsProps = { value: OutputSettings; change: (settings: OutputSettings) => void; showExample?: boolean };
+type AutomaticSettingsProps = {
+  value: OutputSettings; change: (settings: OutputSettings) => void; showExample?: boolean;
+  /** 從卡片模組裡點進來（先顯示模組標題的設定） */
+  inBlock?: boolean;
+  /** 模板裡有卡片模組：多一組「卡片模組裡的標題」設定 */
+  hasBlocks?: boolean;
+};
 
 export function SimpleDateTimeSettings({ value, change }: AutomaticSettingsProps) {
   const fixedTime = value.simpleDefaultTime !== undefined;
@@ -685,19 +757,42 @@ export function SimpleItemNumberingSettings({ value, change }: AutomaticSettings
   </Panel>;
 }
 
-function headingExample(value: OutputSettings) {
-  const first = formatSimpleHeading(1, value).trim();
-  return first ? `${first}  →  ${formatSimpleHeading(2, value).trim()}` : '不編號';
+function headingExample(value: OutputSettings, inBlock = false) {
+  const first = formatSimpleHeading(1, value, inBlock).trim();
+  if (inBlock && value.simpleBlockHeadingFormat === 'continue') return first ? '接續日報的編號' : '不編號';
+  return first ? `${first}  →  ${formatSimpleHeading(2, value, inBlock).trim()}` : '不編號';
 }
 
-export function SimpleHeadingSettings({ value, change, showExample = true }: AutomaticSettingsProps) {
+const HEADING_LABELS: Record<SimpleHeadingFormat, string> = SIMPLE_HEADING_FORMATS;
+const blockHeadingOptions = (value: OutputSettings) => [
+  { id: 'auto', label: '自動 ' + HEADING_LABELS[simpleBlockHeadingStyle({ ...value, simpleBlockHeadingFormat: undefined })] },
+  ...HEADING_OPTIONS, { id: 'continue', label: '接續日報的編號' },
+] as const;
+
+/** 卡片模組裡的〔標題〕：每個模組自成一套，從 1 開始編號 */
+function BlockHeadingSettings({ value, change, showExample }: AutomaticSettingsProps) {
+  const own = value.simpleBlockHeadingFormat !== 'continue';
   return <Panel>
-    <Heading>標題編號</Heading>
+    <Heading>卡片模組裡的標題</Heading>
+    {showExample && <Hint>{headingExample(value, true)}</Hint>}
+    <Choices label="編號格式" items={blockHeadingOptions(value)} active={[value.simpleBlockHeadingFormat ?? 'auto']}
+      select={id => change({ ...value, simpleBlockHeadingFormat: id === 'auto' ? undefined : id })} />
+    <Hint>{own ? '每張卡片模組裡的標題自成一套，從第 1 個開始編號，不會接著日報的標題往下編。「自動」會比日報的標題低一層（一、→（一）→ 1. →（1））。'
+      : '卡片模組裡的標題會和日報的標題一起，照順序往下編號。'}</Hint>
+  </Panel>;
+}
+
+export function SimpleHeadingSettings({ value, change, showExample = true, inBlock = false, hasBlocks = false }: AutomaticSettingsProps) {
+  const main = <Panel>
+    <Heading>{inBlock || hasBlocks ? '日報的標題' : '標題編號'}</Heading>
     {showExample && <Hint>{headingExample(value)}</Hint>}
     <Choices label="編號格式" items={HEADING_OPTIONS} active={[value.simpleHeadingFormat ?? value.sectionNumbering]}
       select={simpleHeadingFormat => change({ ...value, simpleHeadingFormat })} />
-    <Hint>同一份模板的標題會依文字中的順序接續編號。</Hint>
+    <Hint>同一份模板的標題會依文字中的順序接續編號{inBlock || hasBlocks ? '（卡片模組裡的標題另外編號）' : ''}。</Hint>
   </Panel>;
+  if (!inBlock && !hasBlocks) return main;
+  const block = <BlockHeadingSettings value={value} change={change} showExample={showExample} />;
+  return inBlock ? <>{block}{main}</> : <>{main}{block}</>;
 }
 
 export function SimpleDateSettings({ value, change, showExample = true }: AutomaticSettingsProps) {
@@ -730,13 +825,13 @@ export function SimpleWeekdaySettings({ value, change, showExample = true }: Aut
   </Panel>;
 }
 
-export function SimpleOutputSettings({ value, change }: {
-  value: OutputSettings; change: (settings: OutputSettings) => void;
+export function SimpleOutputSettings({ value, change, hasBlocks = false }: {
+  value: OutputSettings; change: (settings: OutputSettings) => void; hasBlocks?: boolean;
 }) {
   return <>
     <SimpleDateSettings value={value} change={change} />
     <SimpleWeekdaySettings value={value} change={change} />
-    <SimpleHeadingSettings value={value} change={change} />
+    <SimpleHeadingSettings value={value} change={change} hasBlocks={hasBlocks} />
     <SimpleItemNumberingSettings value={value} change={change} />
     <Panel>
       <Heading>完成率</Heading>
@@ -774,6 +869,7 @@ const local = StyleSheet.create({
   insertionBottom: { bottom: -1 },
   settingCard: { minHeight: 46, paddingHorizontal: c.spacing.sm, flexDirection: 'row', alignItems: 'center',
     gap: c.spacing.xs, borderRadius: c.radius.md, borderWidth: 1 },
+  floorMax: { ...c.typography.headline, color: c.text, minWidth: 56, textAlign: 'center', fontVariant: ['tabular-nums'] },
   dateExample: { ...c.typography.footnote, color: c.textSecondary, fontVariant: ['tabular-nums'], flexShrink: 1 },
   status: { ...c.typography.caption, color: c.textMuted, flexShrink: 1 },
   readyStatus: { color: c.accentSoft, fontWeight: '600' },

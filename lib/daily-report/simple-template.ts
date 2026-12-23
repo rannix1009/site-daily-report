@@ -1,3 +1,4 @@
+import { FLOOR_DEFAULT } from '../floorFormat';
 import {
   createField, createSection, createTemplate, duplicateSection, newReportId, simpleFlatText, type InputField, type OutputSettings,
   type ReportField, type ReportSection, type ReportTemplate, type SimplePeopleRange, type SimpleText,
@@ -6,6 +7,9 @@ import {
 export const SIMPLE_FIELDS = {
   project: { label: '工地專案名稱', kind: 'text' },
   weather: { label: '天氣', kind: 'choice' },
+  time: { label: '時間', kind: 'time' },
+  // 樓層：複選樓層（3F、5F）或選區間（5F~7F），存成文字「3,5-7」，輸出時再套用格式
+  floor: { label: '樓層', kind: 'text' },
   people: { label: '人數', kind: 'number' },
   text: { label: '文字', kind: 'text' },
   number: { label: '數字', kind: 'number' },
@@ -182,6 +186,11 @@ export function isSimplePeopleField(field: ReportField) {
     && (field.unit === '人' || field.unit === '工' || ['人數', '施工人員'].includes(simpleTokenBase(field.simpleToken)));
 }
 
+/** 樓層卡片：文字欄位加上樓層格式 */
+export function isSimpleFloorField(field: ReportField): field is InputField & { kind: 'text' } {
+  return field.kind === 'text' && !!field.floorFormat;
+}
+
 export function uniqueSimpleToken(label: string, existing: Iterable<string>) {
   const occupied = new Set(existing);
   let token = label;
@@ -197,6 +206,7 @@ export function createSimpleField<K extends SimpleFieldKind>(kind: K, token: str
     ? { ...base, allowOther: true, options: ['晴', '多雲', '陰', '雨', '雷陣雨'].map(label => ({ id: newReportId(), label })) }
     : kind === 'name' && base.kind === 'multiple' ? { ...base, allowOther: true }
     : kind === 'remarks' && base.kind === 'multiline' ? { ...base, defaultValue: '無' }
+    : kind === 'floor' ? { ...base, floorFormat: { ...FLOOR_DEFAULT } }
     : kind === 'people' || kind === 'workers' ? { ...base, unit: '人' } : base;
   return configured as SimpleField<K>;
 }
@@ -262,6 +272,37 @@ export function simpleFlatPositions(simple: SimpleText) {
     flat += simpleMarker(part.token);
   }
   return { flat, top, blockStart };
+}
+
+/**
+ * 〔標題〕卡片是第幾個（和輸出一樣）：日報文字裡的標題一套，每張卡片模組裡的標題各自從 1 開始。
+ * 選「接續日報的編號」時，模組裡的標題和日報的標題照輸出順序一起往下編。
+ * block 是模組卡片的 token：算這個模組裡的標題；沒給就是日報文字裡的標題。
+ * ordinals：文字裡〔標題〕的位置 → 第幾個；total：這一套共有幾個（兩個以上才在卡片上顯示編號）。
+ */
+export function simpleHeadingOrdinals(simple: SimpleText, settings: OutputSettings, block?: string) {
+  const ordinals = new Map<number, number>();
+  const blocks = simple.blocks ?? [];
+  const headings = (text: string) => simplePatternParts(text)
+    .flatMap(part => part.kind === 'card' && part.token === '標題' ? [part.start] : []);
+  if (settings.simpleBlockHeadingFormat !== 'continue') {
+    const own = headings(block === undefined ? simple.text : blocks.find(item => item.token === block)?.text ?? '');
+    own.forEach((start, index) => ordinals.set(start, index + 1));
+    return { ordinals, total: own.length };
+  }
+  let total = 0;
+  for (const part of simplePatternParts(simple.text)) {
+    if (part.kind !== 'card') continue;
+    const inner = blocks.find(item => item.token === part.token);
+    if (inner) for (const start of headings(inner.text)) {
+      total += 1;
+      if (block === inner.token && !ordinals.has(start)) ordinals.set(start, total);
+    } else if (part.token === '標題') {
+      total += 1;
+      if (block === undefined) ordinals.set(part.start, total);
+    }
+  }
+  return { ordinals, total };
 }
 
 /** 只留下日報文字裡還有用到的模組卡片 */

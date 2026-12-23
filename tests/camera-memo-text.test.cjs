@@ -22,7 +22,7 @@ const AsyncStorage = {
   getItem: async key => (data.has(key) ? data.get(key) : null),
   setItem: async (key, value) => { data.set(key, value); },
 };
-const storage = { '@react-native-async-storage/async-storage': { default: AsyncStorage } };
+const storage = { '@/lib/projectStorage': { default: AsyncStorage } };
 const lib = load('voiceLogStorage', { ...storage, './tagRenames': load('tagRenames', storage) });
 
 test('相機回報備忘錄：好幾行的工項整段保留', () => {

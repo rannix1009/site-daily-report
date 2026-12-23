@@ -1,4 +1,4 @@
-import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
+import { useKeyboardDockStyle } from '@/hooks/use-keyboard-dock-style';
 import { useAppWindowDimensions } from '@/hooks/use-app-window-dimensions';
 /**
  * 相機回報全螢幕照片編輯器
@@ -16,7 +16,6 @@ import {
   Alert,
   Image,
   Keyboard,
-  KeyboardAvoidingView,
   Pressable,
   Modal,
   Platform,
@@ -30,6 +29,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { captureRef } from 'react-native-view-shot';
@@ -567,7 +567,8 @@ export default function PhotoEditorModal({
   mode = 'photo',
 }: Props) {
   const insets = useSafeAreaInsets();
-  const toolbarPadding = useInputBottomPadding(Math.max(10, insets.bottom));
+  const toolbarPadding = Math.max(10, insets.bottom);
+  const sheetSpace = useKeyboardDockStyle(toolbarPadding);
   const { width: screenWidth, height: screenHeight } = useAppWindowDimensions();
   const exportRef = useRef<View>(null);
   const imgLayerSize = useRef({ w: 1, h: 1 });
@@ -1937,7 +1938,7 @@ export default function PhotoEditorModal({
           </View>
 
           {textDraft ? (
-            <View style={[styles.textSheet, { paddingBottom: toolbarPadding }]}>
+            <Animated.View style={[styles.textSheet, sheetSpace]}>
               <TextInput ref={textInput} autoFocus multiline accessibilityLabel="照片文字"
                 value={textDraft.text}
                 onChangeText={text => setTextDraft(previous => previous && { ...previous, text })}
@@ -1957,9 +1958,9 @@ export default function PhotoEditorModal({
                   <Text style={styles.doneText}>完成</Text>
                 </TouchableOpacity>
               </View>
-            </View>
+            </Animated.View>
           ) : dimDraft ? (
-            <View style={[styles.textSheet, { paddingBottom: toolbarPadding }]}>
+            <Animated.View style={[styles.textSheet, sheetSpace]}>
               <Text style={styles.dimTitle}>這條線有多長？</Text>
               <View style={styles.dimRow}>
                 <TextInput autoFocus accessibilityLabel="尺寸數字" value={dimDraft.value} keyboardType="decimal-pad"
@@ -1997,7 +1998,7 @@ export default function PhotoEditorModal({
                   <Text style={styles.doneText}>完成</Text>
                 </TouchableOpacity>
               </View>
-            </View>
+            </Animated.View>
           ) : (
           <View style={[styles.toolbar, { paddingBottom: toolbarPadding, maxHeight: Math.max(165, screenHeight * .47) }]}>
             <ScrollView horizontal style={{ flexShrink: 0, height: 44 }} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolRow}>

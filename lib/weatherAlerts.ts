@@ -134,7 +134,8 @@ export async function syncWeatherNotices(weather: HomeWeather | null) {
   try {
     const notifications = await loadNotifications();
     const settings = await loadWeatherAlertSettings();
-    const plans = weather && settings.notify && await ensureAlertPermission(false) ? planWeatherNotices(weather, settings) : [];
+    // 有打開天氣通知、但重新安裝後還沒問過通知權限：問一次，通知就會恢復
+    const plans = weather && settings.notify && await ensureAlertPermission(true) ? planWeatherNotices(weather, settings) : [];
     const scheduled = (await notifications.getAllScheduledNotificationsAsync())
       .filter(request => request.identifier.startsWith(WEATHER_ALERT_PREFIX));
     for (const request of scheduled) await notifications.cancelScheduledNotificationAsync(request.identifier);

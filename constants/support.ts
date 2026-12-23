@@ -2,6 +2,7 @@
  * Support page content (app/support+api.ts), the "Support URL" for App Store
  * Connect. No React Native imports: the server uses it.
  */
+import { CHAT_ALLOWANCE_TEXT } from './pro-plan';
 import { PRIVACY_APP_NAME, PRIVACY_CONTACT_EMAIL } from './privacy-policy';
 
 export const SUPPORT_EMAIL = PRIVACY_CONTACT_EMAIL;
@@ -15,7 +16,7 @@ export const SUPPORT_FAQ: SupportQuestion[] = [
   {
     question: '我的資料存在哪裡？會不會不見？',
     answer: [
-      'App 不需要帳號，所有資料只存在你的手機。刪除 App 會一併刪除資料，我們無法替你找回。',
+      'App 不需要帳號，工地紀錄儲存在你的手機。刪除 App 會一併刪除本機資料，我們無法替你找回。連線服務與用量紀錄請見隱私權政策。',
       '請定期到「設定 › 資料備份」按「匯出備份檔」，存到「檔案」、iCloud 雲碟或電腦。',
     ],
   },
@@ -37,9 +38,10 @@ export const SUPPORT_FAQ: SupportQuestion[] = [
   {
     question: '免費版和專業版有什麼不同？',
     answer: [
-      '免費版：施工日報 1 個模板、可打開最近 30 天的日報；影像資料庫最多 200 張照片、每月 3 份 PDF；AI 每天 3 次、語音轉文字每月 30 分鐘。',
-      '專業版：模板、日報、照片、PDF 都不限；AI 每天 100 次、語音轉文字每月 300 分鐘；另外可以使用「出工與進度統計」「材料管控」「自訂表單」。',
-      '可以在「設定 › 專業版」查看價格和這個月的用量。',
+      '免費版：施工日報 1 個模板、可查看全部日報並編輯最近 30 天；影像資料庫最多 200 張照片、每月 3 份 PDF；AI 每天 3 次、每週最多 15 次，語音轉文字每月 10 分鐘。',
+      '專業版：模板、日報、照片、PDF 都不限；AI 每天最多 100 次、每週最多 150 次，含 12 次自動加強，語音轉文字每月 120 分鐘；另外可以使用「出工與進度統計」「材料管控」「自訂表單」。',
+      CHAT_ALLOWANCE_TEXT,
+      '可以在「設定 › 專業版」查看 Apple 提供的價格和試用資格。同一訂閱跨裝置共用 AI 額度。手機顯示本機估算，其他裝置使用後可能提早達到上限。',
     ],
   },
   {
@@ -52,7 +54,7 @@ export const SUPPORT_FAQ: SupportQuestion[] = [
   },
   {
     question: 'AI 顯示「使用太頻繁」或「今天的使用次數已達上限」',
-    answer: ['AI 有每天的使用次數（免費版 3 次、專業版 100 次），另外為了防止濫用，每台裝置也有每分鐘的上限。請稍候一分鐘再試，每日次數會在台灣時間午夜重新計算。'],
+    answer: ['如顯示「使用太頻繁」，請等一分鐘再試。日、週、月額度分別在台灣時間每天、週一、每月 1 日凌晨 0 點恢復。可在「設定 › 專業版」查看剩餘額度。'],
   },
   {
     question: '語音輸入沒有反應',

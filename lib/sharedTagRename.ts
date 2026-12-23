@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import { parseSharedTags, SHARED_TAG_COLORS_KEY, SHARED_TAGS_KEY } from './siteTags';
 import { moveTagColor, parseTagRenames, renameTagIn, SHARED_TAG_RENAMES_KEY, withTagRename } from './tagRenames';
 import { TODO_DEFAULT_SETTINGS_KEY, TODO_STORAGE_KEY } from './todoStorage';

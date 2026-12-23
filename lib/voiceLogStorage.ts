@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import type { PhotoEditorStateMap } from './photoEditorTypes';
 import { readTagRenames, renameTagIn, resolveSharedTag } from './tagRenames';
 

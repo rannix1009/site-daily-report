@@ -9,7 +9,8 @@ export default function GuideModal() {
   const { content, question } = useLocalSearchParams<{ content?: string; question?: string }>();
   const bottom = useIosBottomInset(20);
   return <IosScreen>
-    <IosNavBar title="AI 回覆" showHome={false} right={
+    {/* 「完成」放左上角，跟「設定」一樣 */}
+    <IosNavBar title="AI 回覆" showHome={false} leftExtra={
       <IosNavTextButton label="完成" bold accessibilityLabel="完成，返回首頁"
         onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
     }/>

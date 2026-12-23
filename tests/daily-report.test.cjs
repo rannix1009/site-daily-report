@@ -861,7 +861,9 @@ test('模組卡片：輸出時換成裡面的內容；裡面可以再加卡片�
   const header = template.sections[0];
   report.entries[header.id].rows[0].values[header.fields[0].id] = '3';
   report.entries[header.id].rows[0].values[extra.id] = '吊車進場';
-  assert.equal(render(report), '（一）日期：2026/12/02\n（二）C棟管理：3人\n備註：吊車進場', '標題編號連模組裡的一起算');
+  assert.equal(render(report), '（一）日期：2026/12/02\n1. C棟管理：3人\n備註：吊車進場', '模組裡的標題自成一套，比日報標題低一層');
+  const continued = { ...report, template: { ...template, output: { ...template.output, simpleBlockHeadingFormat: 'continue' } } };
+  assert.equal(render(continued), '（一）日期：2026/12/02\n（二）C棟管理：3人\n備註：吊車進場', '選「接續日報的編號」時和以前一樣連著算');
 
   // 卡片編號：模組裡的標題是第 2 個
   const positions = simpleFlatPositions(template.simple);

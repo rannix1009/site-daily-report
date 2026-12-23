@@ -7,6 +7,7 @@ import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
 import {
   type BackupProgress,
+  backupCounts,
   createBackup,
   discardPickedBackup,
   isBackupSupported,
@@ -83,7 +84,8 @@ export function DataBackupSettings({ showTitle = true }: { showTitle?: boolean }
   const [restoreProgress, setRestoreProgress] = useState<BackupProgress | null>(null);
   const exporter = useBackupExport();
   const reminder = useBackupReminder();
-  const busy = exporter.busy ? 'export' : restoring ? 'restore' : null;
+  const [checking, setChecking] = useState(false);
+  const busy = checking ? 'check' : exporter.busy ? 'export' : restoring ? 'restore' : null;
   const progress = exporter.progress ?? restoreProgress;
   // 還原沿用原本的寫法：busy 只記「還原中」，匯出中的狀態由 useBackupExport 管
   const setBusy = (value: 'restore' | null) => setRestoring(value === 'restore');
@@ -103,8 +105,27 @@ export function DataBackupSettings({ showTitle = true }: { showTitle?: boolean }
       discardPickedBackup(backup);
       setProgress(null);
       setBusy(null);
-      Alert.alert('還原失敗', `${errorMessage(error)}\n\n目前手機上的資料沒有被更動。`);
+      Alert.alert('還原失敗', errorMessage(error));
     }
+  };
+
+  const checkBackup = async () => {
+    setChecking(true);
+    try {
+      const picked = await pickBackup();
+      if (!picked) return;
+      try {
+        const { sites, reports, drafts, unreadable } = backupCounts(picked.manifest.storage);
+        Alert.alert(unreadable ? '部分日報無法辨識' : '備份結構檢查通過', [
+          ...(unreadable ? [unreadable + ' 筆日報的識別碼或內容有問題，請先保留原始資料。'] : []),
+          sites + ' 個工地 · ' + reports + ' 份正式日報 · ' + drafts + ' 份草稿',
+          picked.manifest.files.length + ' 個檔案 · ' + formatBytes(picked.fileBytes),
+          '已檢查工地清單、檔案路徑和總長度。未逐一開啟照片或還原，手機資料沒有變動。',
+        ].join('\n'));
+      } finally { discardPickedBackup(picked); }
+    } catch (error) {
+      Alert.alert('無法確認備份', errorMessage(error));
+    } finally { setChecking(false); }
   };
 
   const chooseRestore = async () => {
@@ -119,11 +140,13 @@ export function DataBackupSettings({ showTitle = true }: { showTitle?: boolean }
     if (!backup) return;
     const picked = backup;
     const { manifest } = picked;
+    const { unreadable } = backupCounts(manifest.storage);
     const created = new Date(manifest.createdAt);
     const createdText = Number.isNaN(created.getTime()) ? manifest.createdAt : dateFormat.format(created);
     Alert.alert(
       '確定要還原這個備份？',
-      `備份時間：${createdText}\n內容：${manifest.storage.length} 筆紀錄、${manifest.files.length} 個檔案（${formatBytes(picked.fileBytes)}）\n\n還原會取代這支手機上目前所有的 App 資料，而且無法復原。如果目前的資料還需要，請先按「匯出備份檔」保存。`,
+      (unreadable ? unreadable + ' 筆日報無法辨識，建議先取消並保留原始資料。\n' : '') +
+      `備份時間：${createdText}\n內容：${manifest.storage.length} 筆紀錄、${manifest.files.length} 個檔案（${formatBytes(picked.fileBytes)}）\n\n還原會取代這支手機上所有工地的資料（包含封存工地），而且無法復原。如果目前的資料還需要，請先按「匯出備份檔」保存。`,
       [
         { text: '取消', style: 'cancel', onPress: () => discardPickedBackup(picked) },
         { text: '還原', style: 'destructive', onPress: () => void runRestore(picked) },
@@ -140,7 +163,7 @@ export function DataBackupSettings({ showTitle = true }: { showTitle?: boolean }
           所有資料只存在這支手機。換手機、重新安裝或刪除 App 前，請先匯出備份檔，存到「檔案」、iCloud 雲碟或電腦。
         </Text>
         <Text style={styles.hint}>
-          備份包含日報、待辦、材料、表單、語音紀錄、App 內的照片與設定。只存在 iPhone 相簿裡的照片不會包含在內。
+          備份未加密，請妥善保存。包含所有工地的日報、待辦、材料、表單、語音紀錄、App 內的照片與設定。只存在 iPhone 相簿裡的照片不會包含在內。
         </Text>
         {reminder && (
           <View style={styles.lastBackup}>
@@ -165,6 +188,9 @@ export function DataBackupSettings({ showTitle = true }: { showTitle?: boolean }
                 fullWidth
                 icon={<Ionicons name="share-outline" size={19} color={AppTheme.accent} />}
               />
+              <AppButton title="檢查備份檔" variant="secondary" fullWidth
+                onPress={() => void checkBackup()} loading={busy === 'check'} disabled={busy !== null}
+                icon={<Ionicons name="shield-checkmark-outline" size={19} color={AppTheme.accent} />} />
               <AppButton
                 title="從備份檔還原"
                 variant="secondary"

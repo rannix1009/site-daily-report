@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 
 /**
  * 標籤改名紀錄（舊名稱 → 新名稱）。

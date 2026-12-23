@@ -136,3 +136,52 @@ test('toast messages reach every listener, skip blank text and stay longer for l
   assert.ok(toastDuration('已複製') < toastDuration('已複製錯誤紀錄，可以貼到 LINE 或 Email 傳給開發者'));
   assert.ok(toastDuration('很'.repeat(500)) <= 4500);
 });
+
+test('popup titles say what happened instead of 提示／錯誤／需要權限', () => {
+  const vague = [];
+  for (const file of sourceFiles()) {
+    const text = fs.readFileSync(file, 'utf8');
+    for (const match of text.matchAll(/(?:Alert\.alert|notify)\(\s*'(提示|錯誤|發生錯誤|需要權限)'/g)) {
+      vague.push(`${path.relative(root, file)}:${text.slice(0, match.index).split('\n').length} ${match[1]}`);
+    }
+  }
+  assert.deepEqual(vague, []);
+});
+
+test('pick-one buttons use the shared selected look (yellow outline), not a filled yellow button', () => {
+  const filled = [];
+  for (const file of sourceFiles()) {
+    const text = fs.readFileSync(file, 'utf8');
+    for (const match of text.matchAll(/variant=\{[^}]*===[^}]*\? 'primary' : 'secondary'\}/g)) {
+      filled.push(`${path.relative(root, file)}:${text.slice(0, match.index).split('\n').length}`);
+    }
+  }
+  assert.deepEqual(filled, []);
+  const button = fs.readFileSync(path.join(root, 'components/ui/app-button.tsx'), 'utf8');
+  assert.match(button, /selected\?: boolean/);
+  assert.match(button, /AppTheme\.selectedBorder/);
+});
+
+test('full-screen windows close with the same round gray button, and 完成 sits top-left', () => {
+  const workspace = fs.readFileSync(path.join(root, 'components/home/workspace.tsx'), 'utf8');
+  assert.match(workspace, /style=\{s\.close\}/);
+  assert.doesNotMatch(workspace, /先不要/);
+  const styles = fs.readFileSync(path.join(root, 'components/home/workspace-styles.ts'), 'utf8');
+  assert.match(styles, /close: AppStyles\.sheetCloseButton/);
+  const guide = fs.readFileSync(path.join(root, 'app/guide.tsx'), 'utf8');
+  assert.match(guide, /leftExtra=\{\s*<IosNavTextButton label="完成"/);
+});
+
+test('date fields show their title on the left, like 備註 and 樓層', () => {
+  const create = fs.readFileSync(path.join(root, 'components/site/EntryCreateFields.tsx'), 'utf8');
+  assert.match(create, /<Text style=\{styles\.label\}>\{dateLabel\}<\/Text>/);
+  const edit = fs.readFileSync(path.join(root, 'components/site/EntryEditSheet.tsx'), 'utf8');
+  assert.match(edit, /<View style=\{styles\.dateHeader\}>\s*<Text style=\{styles\.label\}>\{title\}<\/Text>/);
+});
+
+test('crowded button labels shrink to fit instead of ending in …', () => {
+  const journal = fs.readFileSync(path.join(root, 'components/journal/JournalEditor.tsx'), 'utf8');
+  assert.match(journal, /styles\.toolText[^>]*numberOfLines=\{1\}\s*adjustsFontSizeToFit/);
+  const explore = fs.readFileSync(path.join(root, 'app/(tabs)/explore.tsx'), 'utf8');
+  assert.equal((explore.match(/styles\.topActionText[\s\S]{0,140}?adjustsFontSizeToFit/g) || []).length, 3);
+});

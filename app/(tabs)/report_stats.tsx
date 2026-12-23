@@ -1,6 +1,6 @@
 import { ProGate } from '@/components/pro-gate';
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import { useFocusEffect } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
@@ -14,7 +14,7 @@ import { shareCsv } from '@/lib/csvShare';
 import { getLocalDateString } from '@/lib/dateUtils';
 import type { DailyReport } from '@/lib/daily-report/model';
 import {
-  formatNumber, latestFormalReports, money, peopleCsv, peopleStats, quantityCsv, quantityStats, shiftMonth,
+  formatNumber, latestFormalReports, money, peopleCsv, peopleStats, quantityCsv, quantityStats, priceFor, shiftMonth,
 } from '@/lib/daily-report/stats';
 import { dailyReportStorage } from '@/lib/daily-report/storage';
 
@@ -51,6 +51,7 @@ function ReportStatsScreen() {
   const [month, setMonth] = useState(() => getLocalDateString(new Date()).slice(0, 7));
   const [reports, setReports] = useState<DailyReport[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [source, setSource] = useState('');
   const [prices, setPrices] = useState<Record<string, number>>({});
   const [open, setOpen] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -69,17 +70,19 @@ function ReportStatsScreen() {
     return () => { active = false; };
   }, []));
 
-  const people = useMemo(() => reports ? peopleStats(reports, month) : null, [reports, month]);
-  const quantities = useMemo(() => reports ? quantityStats(reports, month) : [], [reports, month]);
+  const sources = useMemo(() => [...new Map(reports?.map(r => [r.template.id, r.template.name]))], [reports]);
+  const selected = useMemo(() => source ? reports?.filter(r => r.template.id === source) : reports, [reports, source]);
+  const people = useMemo(() => selected ? peopleStats(selected, month) : null, [selected, month]);
+  const quantities = useMemo(() => selected ? quantityStats(selected, month) : [], [selected, month]);
   const thisMonth = getLocalDateString(new Date()).slice(0, 7);
 
   const setPrice = (label: string, text: string) => {
     const value = Number.parseFloat(text.replace(/[^\d.]/g, ''));
     const next = { ...prices };
     if (Number.isFinite(value) && value > 0) next[label] = value;
-    else delete next[label];
+    else next[label] = 0;
     setPrices(next);
-    void AsyncStorage.setItem(PRICES_KEY, JSON.stringify(next)).catch(() => {});
+    void AsyncStorage.setItem(PRICES_KEY, JSON.stringify(next)).catch(() => Alert.alert('單價儲存失敗', '請檢查手機剩餘空間。'));
   };
   /** 打完單價（離開輸入框或按完成）才存 */
   const commitPrice = (label: string) => {
@@ -100,12 +103,12 @@ function ReportStatsScreen() {
     }
   };
 
-  const periodMoney = quantities.reduce((sum, row) => sum + (prices[row.label] ? money(row.period * prices[row.label]) : 0), 0);
-  const doneMoney = quantities.reduce((sum, row) => sum + (prices[row.label] ? money(row.done * prices[row.label]) : 0), 0);
-  const hasData = tab === 'people' ? !!people?.rows.length : quantities.length > 0;
+  const periodMoney = quantities.reduce((sum, row) => sum + (money(row.period * (priceFor(row, prices) ?? 0))), 0);
+  const doneMoney = quantities.reduce((sum, row) => sum + (money(row.done * (priceFor(row, prices) ?? 0))), 0);
+  const hasData = tab === 'people' ? !!people && (people.rows.length > 0 || people.labor > 0 || people.assignments > 0) : quantities.length > 0;
 
   const emptyText = tab === 'people'
-    ? '這個月的正式日報裡沒有找到人數。日報裡單位是「人」的欄位（例如出工人數、施工人員、工種人數）都會自動統計。'
+    ? '這個月的正式日報裡沒有找到人數。請在模板的人數卡片指定「實際出工」或「管理人員」。'
     : '這個月的正式日報裡沒有找到「完成數量」（例如 135/144）。在日報的「已完成工作」填完成數量，這裡就會自動統計。';
 
   return (
@@ -134,6 +137,15 @@ function ReportStatsScreen() {
       {failed ? <View style={s.center}><Text style={s.empty}>讀取日報失敗，請回上一頁再試一次。</Text></View>
         : !reports ? <View style={s.center}><ActivityIndicator color={c.accent} /></View>
         : <ScrollView contentContainerStyle={[s.content, { paddingBottom: bottom + 70 }]} keyboardShouldPersistTaps="handled">
+          {sources.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {[['', '全部模板'], ...sources].map(([id, title]) => <AppButton key={id} title={title} size="compact"
+              selected={source === id} onPress={() => { setSource(id); setOpen(null); }} />)}
+          </ScrollView>}
+          {tab === 'people' && people && <View style={s.card}>
+            <Text style={s.rowTitle}>實際出工 {formatNumber(people.workers)} ＋ 管理 {formatNumber(people.managers)} 人日</Text>
+            <Text style={s.hint}>另列工項分配 {formatNumber(people.assignments)} 人次、人工 {formatNumber(people.labor)} 工，均不計入人日。</Text>
+            {!!people.overlaps.length && <Text style={[s.hint, { color: c.warning }]}>有 {people.overlaps.length} 天多份模板填了人數。每日取最後儲存的出工紀錄，可在上方切換模板核對。</Text>}
+          </View>}
           {!hasData && <View style={s.emptyCard}>
             <Ionicons name="bar-chart-outline" size={34} color={c.textMuted} />
             <Text style={s.empty}>{emptyText}</Text>
@@ -183,13 +195,14 @@ function ReportStatsScreen() {
             </View>
             <Text style={s.hint}>日報裡的完成數量是「累計」（例如 135/144）。本期完成＝這個月最後一次的累計－上個月最後一次的累計。輸入單價就會算出估驗金額。</Text>
             {quantities.map(row => {
-              const price = prices[row.label];
-              return <View key={row.label} style={s.card}>
+              const price = priceFor(row, prices);
+              return <View key={row.key} style={s.card}>
+                {row.conflict && <Text style={[s.hint, { color: c.warning }]}>同名工項重複或累計有變動，請核對。相同位置取最後紀錄，分樓層請在日報填「統計位置」。</Text>}
                 <View style={s.rowHead}>
                   <Text style={[s.rowTitle, s.flex]} numberOfLines={2}>{row.label}</Text>
                   <Text style={s.percent}>{Math.floor(row.percent)}%</Text>
                 </View>
-                <View style={s.barTrack}><View style={[s.barFill, { width: `${Math.max(2, row.percent)}%` }, row.percent >= 100 && s.barDone]} /></View>
+                <View style={s.barTrack}><View style={[s.barFill, { width: `${row.percent}%` }, row.percent >= 100 && s.barDone]} /></View>
                 <View style={s.grid}>
                   <Cell label="總數量" value={formatNumber(row.total) + row.unit} />
                   <Cell label="上期累計" value={formatNumber(row.before) + row.unit} />
@@ -198,10 +211,10 @@ function ReportStatsScreen() {
                 </View>
                 <View style={s.priceRow}>
                   <Text style={s.priceLabel}>單價</Text>
-                  <TextInput style={s.priceInput} value={priceDrafts[row.label] ?? (price ? String(price) : '')} keyboardType="decimal-pad"
+                  <TextInput style={s.priceInput} value={priceDrafts[row.key] ?? (price ? String(price) : '')} keyboardType="decimal-pad"
                     placeholder="輸入單價" placeholderTextColor={c.textDim} returnKeyType="done"
-                    onChangeText={text => setPriceDrafts(drafts => ({ ...drafts, [row.label]: text }))}
-                    onBlur={() => commitPrice(row.label)} onSubmitEditing={() => commitPrice(row.label)}
+                    onChangeText={text => setPriceDrafts(drafts => ({ ...drafts, [row.key]: text }))}
+                    onBlur={() => commitPrice(row.key)} onSubmitEditing={() => commitPrice(row.key)}
                     accessibilityLabel={`${row.label} 的單價`} />
                   <Text style={s.priceMoney}>{price ? '本期 $' + formatNumber(money(row.period * price)) : ''}</Text>
                 </View>

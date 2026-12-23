@@ -106,6 +106,9 @@ export function parseBackupManifest(raw: unknown): BackupManifest {
   ) {
     throw new BackupFormatError('備份檔的資料區段已損毀。');
   }
+  if (new Set(manifest.storage.map(([key]) => key)).size !== manifest.storage.length) {
+    throw new BackupFormatError('備份檔的資料有重複項目。');
+  }
   if (!Array.isArray(manifest.files)) throw new BackupFormatError('備份檔的檔案清單已損毀。');
   const seen = new Set<string>();
   for (const entry of manifest.files) {

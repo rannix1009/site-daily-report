@@ -1,11 +1,12 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ORIGINAL } from '../projects';
+import AsyncStorage, { currentSite } from '@/lib/projectStorage';
 import {
   cloneData, NUMBERING, SIMPLE_HEADING_FORMATS, SIMPLE_WEEKDAY_FORMATS, type DailyReport, type ReportSnapshot, type ReportTemplate,
   type SavedReport,
 } from './model';
 import { generateDailyReport, templateIssue, validateDailyReport } from './output';
 import { isSimplePeopleRange, placedSimpleBlocks, placedSimpleSections, simpleTokens, type SimpleCardModule } from './simple-template';
-import { BUILTIN_TEMPLATES } from './templates';
+import { BUILTIN_TEMPLATES, templatesForSite } from './templates';
 
 export const TEMPLATES_KEY = '@site_daily_report/templates/v1';
 export const SIMPLE_MODULES_KEY = '@site_daily_report/simple-modules/v1';
@@ -42,6 +43,8 @@ function formatRecord(data: unknown) {
     && (data.simpleDefaultTime === undefined || isString(data.simpleDefaultTime))
     && (data.simpleWeekdayFormat === undefined || Object.hasOwn(SIMPLE_WEEKDAY_FORMATS, String(data.simpleWeekdayFormat)))
     && (data.simpleHeadingFormat === undefined || Object.hasOwn(SIMPLE_HEADING_FORMATS, String(data.simpleHeadingFormat)))
+    && (data.simpleBlockHeadingFormat === undefined || data.simpleBlockHeadingFormat === 'continue'
+      || Object.hasOwn(SIMPLE_HEADING_FORMATS, String(data.simpleBlockHeadingFormat)))
     && (data.simplePeopleRange === undefined || isSimplePeopleRange(data.simplePeopleRange))
     && ['lines', 'inline'].includes(String(data.fieldLayout)) && ['before', 'after'].includes(String(data.unitPosition))
     && ['truncate', 'round'].includes(String(data.percentRounding))
@@ -120,7 +123,7 @@ function readEnvelope<T>(raw: string, isValid: (value: unknown) => value is T): 
   return value.data;
 }
 
-export function createDailyReportStorage(storage: Storage, clock = Date.now) {
+export function createDailyReportStorage(storage: Storage, clock = Date.now, initial = () => BUILTIN_TEMPLATES) {
   let writes: Promise<unknown> = Promise.resolve();
   function write<T>(operation: () => Promise<T>) {
     const task = writes.then(operation);
@@ -141,7 +144,7 @@ export function createDailyReportStorage(storage: Storage, clock = Date.now) {
       const raw = await storage.getItem(TEMPLATES_KEY);
       const current = raw === null ? [] : readEnvelope(raw, isTemplates);
       const kept = current.filter(item => item.simple);
-      const examples = BUILTIN_TEMPLATES.filter(example => !kept.some(item => item.id === example.id));
+      const examples = initial().filter(example => !kept.some(item => item.id === example.id));
       if (raw === null || kept.length !== current.length || examples.length) await put(TEMPLATES_KEY, [...kept, ...cloneData(examples)]);
       await put(SIMPLE_ONLY_KEY, true);
     })().catch(error => {
@@ -153,7 +156,7 @@ export function createDailyReportStorage(storage: Storage, clock = Date.now) {
   async function readTemplates() {
     await migrateToSimpleOnly();
     const raw = await storage.getItem(TEMPLATES_KEY);
-    if (raw === null) return cloneData(BUILTIN_TEMPLATES);
+    if (raw === null) return cloneData(initial());
     return readEnvelope(raw, isTemplates);
   }
   async function readSimpleModules() {
@@ -207,15 +210,21 @@ export function createDailyReportStorage(storage: Storage, clock = Date.now) {
       await writes;
       return readTemplates();
     },
-    async loadReports() {
+    async loadReports(onInvalid?: (key: string) => void) {
       await writes;
       const keys = (await storage.getAllKeys()).filter(key => key.startsWith(REPORT_PREFIX));
       if (!keys.length) return [];
       return (await storage.multiGet(keys)).flatMap(([key, raw]) => {
         if (raw === null) return [];
-        const item = readEnvelope(raw, savedRecord);
-        if (itemKey(item.id) !== key) throw new Error('日報識別碼不一致。');
-        return [item];
+        try {
+          const item = readEnvelope(raw, savedRecord);
+          if (itemKey(item.id) !== key) throw new Error('日報識別碼不一致。');
+          return [item];
+        } catch (error) {
+          if (!onInvalid) throw error;
+          onInvalid(key);
+          return [];
+        }
       });
     },
     saveTemplate(template: ReportTemplate) {
@@ -295,4 +304,7 @@ export function createDailyReportStorage(storage: Storage, clock = Date.now) {
   };
 }
 
-export const dailyReportStorage = createDailyReportStorage(AsyncStorage);
+export const dailyReportStorage = createDailyReportStorage(AsyncStorage, Date.now, () => {
+  const site = currentSite();
+  return site.id === ORIGINAL ? BUILTIN_TEMPLATES : templatesForSite(site.name);
+});

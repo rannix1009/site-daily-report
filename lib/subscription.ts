@@ -163,6 +163,18 @@ export async function refreshProSubscription(): Promise<boolean> {
   return isPro();
 }
 
+/** 只在已同意的 AI 請求取得當下的 StoreKit 簽章，不快取憑證。 */
+export async function aiPurchaseProof(): Promise<string | null> {
+  if (!canPurchasePro || !isPro()) return null;
+  const sku = state.productId;
+  if (sku && proIds.has(sku) && await connect()) {
+    const proof = await iap.getTransactionJwsIOS(sku).catch(() => null);
+    if (proof) return proof;
+  }
+  if (!(await refreshProSubscription())) return null;
+  throw new Error('無法取得 Apple 訂閱憑證，請到「專業版」恢復購買後再試。');
+}
+
 export type ProOffer = {
   id: ProProductId;
   period: 'month' | 'year';

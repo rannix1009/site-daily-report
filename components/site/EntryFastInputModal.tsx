@@ -1,9 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View, type TextInputProps } from 'react-native';
+import { Keyboard, Modal, Platform, Pressable, StyleSheet, Text, View, type TextInputProps } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import Reanimated from 'react-native-reanimated';
 import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { AppTheme } from '@/constants/app-theme';
-import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
+import { useKeyboardDockStyle } from '@/hooks/use-keyboard-dock-style';
 
 export function EntryFastInputModal({ visible, title, bottomInset, value, canUndo, onChange, onUndo, onClose, children,
   confirm, inputMode }: {
@@ -19,13 +21,13 @@ export function EntryFastInputModal({ visible, title, bottomInset, value, canUnd
   confirm?: { apply: () => void; disabled: boolean };
   inputMode?: TextInputProps['inputMode'];
 }) {
-  const bottomPadding = useInputBottomPadding(Math.max(bottomInset, 12));
+  const dockSpace = useKeyboardDockStyle(Math.max(bottomInset, 12));
   const finish = () => { Keyboard.dismiss(); onClose(); };
   const apply = () => { Keyboard.dismiss(); confirm?.apply(); };
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={finish}>
       <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-        <View style={[styles.sheet, inputMode && styles.compactSheet, { paddingBottom: bottomPadding }]} accessibilityViewIsModal>
+        <Reanimated.View style={[styles.sheet, inputMode && styles.compactSheet, dockSpace]} accessibilityViewIsModal>
           <View style={styles.header}>
             {confirm && <Pressable accessibilityRole="button" accessibilityLabel="取消快速填入"
               style={styles.undo} onPress={finish}>
@@ -52,7 +54,7 @@ export function EntryFastInputModal({ visible, title, bottomInset, value, canUnd
             placeholderTextColor={AppTheme.textMuted}
           />
           <View style={styles.panel}>{children}</View>
-        </View>
+        </Reanimated.View>
       </KeyboardAvoidingView>
     </Modal>
   );

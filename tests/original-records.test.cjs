@@ -24,7 +24,7 @@ test('camera reads text-only drafts and preserves photos when updating their con
   let raw = JSON.stringify(old);
   const storage = { getItem: async () => raw, setItem: async (_, next) => { raw = next; } };
   const drafts = load('cameraReportDraft', {
-    '@react-native-async-storage/async-storage': { default: storage },
+    '@/lib/projectStorage': { default: storage },
     './persistentFiles': { currentMediaUri: uri => uri.replace('/old/', '/new/') },
   });
   assert.deepEqual(await drafts.loadCameraReportDraft(), { ...old, photos: [] });

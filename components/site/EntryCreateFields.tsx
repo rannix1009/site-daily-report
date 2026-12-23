@@ -46,10 +46,14 @@ export function EntryCreateFields({
     ...(priorities ? { priority: <EntryChoiceGroup title="優先度" single choices={priorities} /> } : {}),
     ...(vendors ? { vendor: <EntryVendorField {...vendors} /> } : {}),
     due: <>
-      {due && dateClearable && <Pressable accessibilityRole="button" accessibilityLabel={'清除' + dateLabel}
-        onPress={() => setDue(null)} style={styles.clear} hitSlop={5}>
-        <Text style={styles.link}>清除{dateLabel}</Text>
-      </Pressable>}
+      {/* 跟「備註」一樣：左邊標題、右邊動作，不會只剩右上角一個「清除」 */}
+      <View style={styles.row}>
+        <Text style={styles.label}>{dateLabel}</Text>
+        {due && dateClearable && <Pressable accessibilityRole="button" accessibilityLabel={'清除' + dateLabel}
+          onPress={() => setDue(null)} style={styles.clear} hitSlop={5}>
+          <Text style={styles.link}>清除{dateLabel}</Text>
+        </Pressable>}
+      </View>
       <ReportDateStrip selectedDate={due} collapsible defaultCollapsed collapsedCaption={dateLabel}
         onSelectDate={date => setDue(dateClearable && due === date ? null : date)} footerText="" />
       {time ? <EntryTimeField value={time.value} onChange={time.onChange} /> : null}
@@ -94,9 +98,9 @@ export function EntryCreateFields({
 const styles = StyleSheet.create({
   sections: { gap: 9 },
   section: { borderRadius: 12, padding: 10, borderColor: c.border, borderWidth: 1, backgroundColor: c.card, gap: 7 },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 28 },
   label: { color: c.text, fontSize: 15, fontWeight: '700' },
-  clear: { alignSelf: 'flex-end', paddingVertical: 4 },
+  clear: { paddingVertical: 4 },
   quick: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 },
   link: { color: c.accentSoft, fontSize: 15, fontWeight: '600' },
   input: { backgroundColor: c.inset, fontSize: 16, color: c.text, borderRadius: 10, padding: 10, minHeight: 44 },

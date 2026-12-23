@@ -1,4 +1,4 @@
-import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
+import { useKeyboardDockStyle } from '@/hooks/use-keyboard-dock-style';
 import { IosNavBar, IosScreen, useIosBottomInset } from '@/components/ios/IosNavBar';
 import { forceSpeakerOutputAsync } from '@/modules/site-daily-report-audio-route';
 import { AppStyles } from '@/constants/app-styles';
@@ -12,16 +12,17 @@ import {
 } from 'expo-audio';
 import * as Clipboard from 'expo-clipboard';
 import * as Speech from 'expo-speech';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import { useFocusEffect } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useState, useRef, useEffect } from 'react';
 import { useGlobalContext } from '@/context/GlobalContext';
 import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
+import { materialVocabulary } from '@/lib/aiShortcuts';
 import { fetchAiChat } from '@/lib/aiProxy';
 import { explainAiError } from '@/lib/aiErrorText';
-import { transcribeAiAudioFile } from '@/lib/aiTranscription';
+import { recordingMs, transcribeAiAudioFile } from '@/lib/aiTranscription';
 import { askAiConsent } from '@/lib/aiConsent';
 import { loadSitePresets } from '@/lib/sitePresets';
 import {
@@ -29,7 +30,6 @@ import {
     Alert,
     Animated,
     Keyboard,
-    KeyboardAvoidingView,
     Platform,
     ScrollView,
     StyleSheet,
@@ -38,6 +38,8 @@ import {
     TouchableWithoutFeedback,
     View,
 } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import Reanimated from 'react-native-reanimated';
 import { showToast } from '@/lib/toast';
 import { isProLimitError } from '@/lib/proUpsell';
 
@@ -191,7 +193,7 @@ export default function TranslateScreen() {
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const { selectedModel, userVocabulary } = useGlobalContext();
   const bottomInset = useIosBottomInset(16);
-  const dockPadding = useInputBottomPadding(Math.max(bottomInset, 16));
+  const dockSpace = useKeyboardDockStyle(Math.max(bottomInset, 16));
 
   const router = useRouter();
   const { aiAutoFill } = useLocalSearchParams<{ aiAutoFill?: string }>();
@@ -467,7 +469,7 @@ export default function TranslateScreen() {
       if (!(await askAiConsent())) return;
       const permission = await AudioModule.requestRecordingPermissionsAsync();
       if (!permission.granted) {
-        Alert.alert('需要權限', '請允許麥克風權限以使用語音紀錄。');
+        Alert.alert('需要麥克風權限', '請到 iPhone「設定」允許這個 App 使用麥克風，才能用說的翻譯。');
         return;
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
@@ -495,13 +497,14 @@ export default function TranslateScreen() {
     setVoiceStatus('正在辨識語音…');
 
     try {
+      const durationMs = recordingMs(audioRecorder);
       await audioRecorder.stop();
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
       const uri = audioRecorder.uri;
       setRecording(false);
       if (!uri) throw new Error('沒有產生錄音檔');
 
-      await processTranslation(currentMode as 'engineer' | 'worker', '', uri);
+      await processTranslation(currentMode as 'engineer' | 'worker', '', uri, durationMs);
     } catch (err) {
       // 免費次數用完時，已經顯示「了解專業版」的提示，不再多跳一個錯誤視窗
       if (!isProLimitError(err)) {
@@ -536,7 +539,7 @@ export default function TranslateScreen() {
     }
   };
 
-  const processTranslation = async (mode: 'engineer' | 'worker', text: string, audioUri?: string) => {
+  const processTranslation = async (mode: 'engineer' | 'worker', text: string, audioUri?: string, durationMs?: number) => {
     // 0. 讀取 App 內儲存的動態資料作為語音與翻譯的輔助字典
     let dynamicContext = "";
     try {
@@ -550,7 +553,8 @@ export default function TranslateScreen() {
         .join('；')
         .slice(0, 500);
       if (presetText) contextParts.push(`專案設定詞庫: ${presetText}`);
-      if (materials) contextParts.push(`現有材料單元: ${materials.slice(0, 500)}`);
+      const codes = materialVocabulary(materials);
+      if (codes) contextParts.unshift(codes);
       if (contextParts.length > 0) {
         dynamicContext = contextParts.join('；');
       }
@@ -560,15 +564,15 @@ export default function TranslateScreen() {
 
     let inputText = text;
 
-    // 1. 如果有語音檔，先透過 Whisper API 進行語音轉文字
+    // 1. 如果有語音檔，先透過 GPT-Transcribe 進行語音轉文字
     if (audioUri) {
       try {
-        const whisperPrompt = `${userVocabulary} ${WHISPER_PROMPT_VOCABULARY} ${dynamicContext}`.slice(0, 350);
+        const speechPrompt = `${userVocabulary || ''}、${dynamicContext}、${WHISPER_PROMPT_VOCABULARY}`.slice(0, 350);
         inputText = await transcribeAiAudioFile({
-          uri: audioUri,
+          feature: 'translateSpeech', durationMs, uri: audioUri,
           uploadName: 'site-translation.m4a',
           language: mode === 'engineer' ? 'zh' : LANG_CONFIG[targetLang].whisper,
-          prompt: whisperPrompt,
+          prompt: speechPrompt,
         });
       } catch (error) {
         if (isProLimitError(error)) throw error;
@@ -626,7 +630,7 @@ ${vocabPrompt}
       reqBody.temperature = 0.2;
     }
 
-    const chatRes = await fetchAiChat(reqBody);
+    const chatRes = await fetchAiChat(reqBody, { feature: 'translate', translationLength: Array.from(inputText.trim()).length });
 
     const chatData = await chatRes.json();
     if (!chatRes.ok) {
@@ -880,7 +884,7 @@ ${vocabPrompt}
             </ScrollView>
 
             {/* ================= 底部發話切換與輸入控制 ================= */}
-            <View style={[styles.bottomControlArea, { paddingBottom: dockPadding }]}>
+            <Reanimated.View style={[styles.bottomControlArea, dockSpace]}>
               {/* 發話者切換 */}
               <View style={styles.speakerSwitcher}>
                 <TouchableOpacity 
@@ -960,7 +964,7 @@ ${vocabPrompt}
                   <Ionicons name="send" size={19} color={AppTheme.textOnPrimary} style={{ marginLeft: 2 }} />
                 </TouchableOpacity>
               </View>
-            </View>
+            </Reanimated.View>
 
               </>
             ) : (

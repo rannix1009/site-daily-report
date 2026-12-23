@@ -1,8 +1,9 @@
 import { SitePresetItemChoices } from '@/components/site/SitePresetItemFields';
-import { siteOptionBorder, siteOptionControl } from '@/components/site/siteOptionBorders';
+import { siteOptionBorder } from '@/components/site/siteOptionBorders';
 import { notify, useSitePresetEditing } from '@/components/site/useSitePresetEditing';
 import { PresetEditBar } from '@/components/site/PresetEditBar';
 import { PERCENT_DEFAULT, PercentControl, percentText } from '@/components/site/PercentControl';
+import { NumberStepper } from '@/components/site/NumberStepper';
 /**
  * 快速輸入：與【相機回報】共用月曆、工地詞庫（全站共用的項目與選項）
  * 底部改為拼湊文字 + 複製／傳 LINE（無拍照）
@@ -10,16 +11,16 @@ import { PERCENT_DEFAULT, PercentControl, percentText } from '@/components/site/
  * editable（快速輸入頁）：每個項目左邊的 ≡ 長按可拖曳排序，名稱右邊可直接加入選項，
  * 非必要項目有垃圾桶可刪除，長按選項可刪除該選項。其他頁的快速輸入只用來點選。
  */
-import Slider from '@react-native-community/slider';
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { ReportDateStrip } from '@/components/site/ReportDateStrip';
-import { TimeSelectField, TimeWheelPickerModal } from '@/components/ui/time-wheel-picker';
+import { useTimeEntry } from '@/components/site/TimeOptions';
+import type { TimeFormat } from '@/lib/timeFormat';
 import { getLocalDateString } from '@/lib/dateUtils';
 import { DATE_SOURCE, formatFastInputDate } from '@/lib/fastInputLayout';
 import { AppStyles } from '@/constants/app-styles';
-import { AppTheme, AppThemeHex } from '@/constants/app-theme';
+import { AppTheme } from '@/constants/app-theme';
 import {
   categoryIsShown,
   getBuildingItemsAll,
@@ -35,70 +36,6 @@ import { useMaterialCodePicker } from '@/lib/materialCodeSettings';
 const FLOOR_MAX = 50;
 const PROGRESS_MAX = 152;
 
-const pad2 = (n: number) => n.toString().padStart(2, '0');
-const timeText = (hour: number, minute: number) => `${pad2(hour)}:${pad2(minute)}`;
-
-const CodeStepper = memo(function CodeStepper({
-  label,
-  value,
-  min,
-  max,
-  formatDisplay,
-  onDelta,
-  onCommit,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  formatDisplay: (n: number) => string;
-  onDelta: (d: number) => void;
-  onCommit: (v: number) => void;
-}) {
-  const [local, setLocal] = useState(value);
-  const [dragging, setDragging] = useState(false);
-
-  useEffect(() => {
-    if (!dragging) setLocal(value);
-  }, [value, dragging]);
-
-  const shown = clampNum(dragging ? local : value, min, max);
-
-  return (
-    <View style={styles.codeStepperBlock}>
-      <View style={styles.codeStepperTop}>
-        <Text style={styles.codeMiniLabel}>{label}</Text>
-        <Text style={styles.codeValueText}>{formatDisplay(shown)}</Text>
-        {[-10, -1, 1, 10].map((step) => (
-          <TouchableOpacity key={step} style={styles.codeStepBtn} onPress={() => onDelta(step)}
-            accessibilityRole="button" accessibilityLabel={`${label} ${step > 0 ? '加' : '減'} ${Math.abs(step)}`}>
-            <Text style={styles.codeStepBtnText}>{step > 0 ? `+${step}` : step}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-      <Slider
-        style={styles.codeSlider}
-        minimumValue={min}
-        maximumValue={max}
-        step={1}
-        value={shown}
-        onValueChange={(v) => {
-          setDragging(true);
-          setLocal(Math.round(v));
-        }}
-        onSlidingComplete={(v) => {
-          const n = Math.round(v);
-          setLocal(n);
-          setDragging(false);
-          onCommit(n);
-        }}
-        minimumTrackTintColor={AppTheme.accentSoft}
-        maximumTrackTintColor={AppThemeHex.border}
-        thumbTintColor={AppTheme.accentSoft}
-      />
-    </View>
-  );
-});
 
 /** 單號／區間切換 */
 function RangeModeChips({ mode, onChange }: { mode: 'single' | 'range'; onChange: (mode: 'single' | 'range') => void }) {
@@ -149,12 +86,14 @@ export type FastInputPanelProps = {
   editable?: boolean;
   /** 日期的連接符號，預設「.」（115.12.17） */
   dateSeparator?: string;
+  timeFormat?: TimeFormat;
   /** 上方日期列是否收起（由外部記住） */
   dateCollapsed?: boolean;
   onDateCollapsedChange?: (collapsed: boolean) => void;
 };
 
 export function FastInputPanel({
+  timeFormat,
   siteCategories,
   onAppend,
   reportDate,
@@ -201,10 +140,7 @@ export function FastInputPanel({
   const [progressTotal, setProgressTotal] = useState(PROGRESS_MAX);
   /** 百分比目前的 %數（滑桿、±5、±10） */
   const [percentValue, setPercentValue] = useState(PERCENT_DEFAULT);
-  const [timeHour, setTimeHour] = useState(() => new Date().getHours());
-  const [timeMinute, setTimeMinute] = useState(() => new Date().getMinutes());
-  /** 正在用滾輪選哪個時間項目（項目名稱；null = 沒打開） */
-  const [timePickerTitle, setTimePickerTitle] = useState<string | null>(null);
+  const clock = useTimeEntry(timeFormat);
 
   const projectPresets = useMemo(() => getProjectItemsAll(siteCategories), [siteCategories]);
   const buildingPresets = useMemo(() => getBuildingItemsAll(siteCategories), [siteCategories]);
@@ -272,15 +208,14 @@ export function FastInputPanel({
       notify('進度無效', '總數不可為 0');
       return;
     }
-    const pct = Math.round((progressNum / progressTotal) * 100);
-    write(`${progressNum}/${progressTotal}完成${pct}%`, source);
+    write(progressText, source);
   };
 
+  const progressText = `${progressNum}/${progressTotal}完成${Math.round((progressNum / progressTotal) * 100)}%`;
+
   const writeNow = (source: string) => {
-    const now = new Date();
-    setTimeHour(now.getHours());
-    setTimeMinute(now.getMinutes());
-    write(timeText(now.getHours(), now.getMinutes()), source);
+    const now = clock.now();
+    if (!clock.range) write(now, source);
   };
 
   /** 標題右側：各項目的寫入等按鈕 */
@@ -303,9 +238,9 @@ export function FastInputPanel({
       accessibilityLabel={`寫入${cat.title} ${percentText(percentValue)}`}
       onPress={() => write(percentText(percentValue), cat.id)} />;
     if (cat.kind === 'time') return <>
-      <TitleButton label="現在時間" onPress={() => writeNow(cat.id)} accessibilityLabel="寫入現在時間" />
-      <TitleButton label="寫入" accessibilityLabel={`寫入${cat.title} ${timeText(timeHour, timeMinute)}`}
-        onPress={() => write(timeText(timeHour, timeMinute), cat.id)} />
+      <TitleButton label={clock.range ? '現在開始' : '現在時間'} onPress={() => writeNow(cat.id)} accessibilityLabel={clock.range ? '開始設為現在' : '寫入現在時間'} />
+      <TitleButton label="寫入" accessibilityLabel={`寫入${cat.title} ${clock.text}`}
+        onPress={() => write(clock.text, cat.id)} />
     </>;
     return null;
   };
@@ -343,29 +278,24 @@ export function FastInputPanel({
     if (cat.kind === 'floor') return (
       <>
         <RangeModeChips mode={floorRangeMode} onChange={setFloorRangeModeSafe} />
-        <CodeStepper label={floorRangeMode === 'single' ? '樓' : '起'} value={floorStartNum} min={1} max={FLOOR_MAX}
+        <NumberStepper label={floorRangeMode === 'single' ? '樓層' : '起'} value={floorStartNum} min={1} max={FLOOR_MAX}
           formatDisplay={(n) => `${clampNum(n, 1, FLOOR_MAX)}F`} onDelta={(d) => setFloorStartOnly(floorStartNum + d)}
           onCommit={setFloorStartOnly} />
         {floorRangeMode === 'range' && (
-          <CodeStepper label="迄" value={floorEndNum} min={1} max={FLOOR_MAX}
+          <NumberStepper label="迄" value={floorEndNum} min={1} max={FLOOR_MAX}
             formatDisplay={(n) => `${clampNum(n, 1, FLOOR_MAX)}F`} onDelta={(d) => setFloorEndOnly(floorEndNum + d)}
             onCommit={setFloorEndOnly} />
         )}
       </>
     );
-    if (cat.kind === 'time') return (
-      <>
-        <TimeSelectField value={timeText(timeHour, timeMinute)} label={cat.title}
-          onPress={() => setTimePickerTitle(cat.title)} />
-        <Text style={styles.floorHint}>點上面的時間用滾輪選；「寫入」會寫入 {timeText(timeHour, timeMinute)}；「現在時間」直接寫入此刻的時間</Text>
-      </>
-    );
+    if (cat.kind === 'time') return clock.controls;
     if (cat.kind === 'progress') return (
       <>
-        <CodeStepper label="數量" value={progressNum} min={1} max={PROGRESS_MAX} formatDisplay={(n) => n.toString()}
+        <NumberStepper label="數量" value={progressNum} min={1} max={PROGRESS_MAX} formatDisplay={(n) => n.toString()}
           onDelta={(d) => setProgressNum((v) => clampNum(v + d, 1, PROGRESS_MAX))} onCommit={setProgressNum} />
-        <CodeStepper label="總數" value={progressTotal} min={1} max={PROGRESS_MAX} formatDisplay={(n) => n.toString()}
+        <NumberStepper label="總數" value={progressTotal} min={1} max={PROGRESS_MAX} formatDisplay={(n) => n.toString()}
           onDelta={(d) => setProgressTotal((v) => clampNum(v + d, 1, PROGRESS_MAX))} onCommit={setProgressTotal} />
+        <Text style={styles.resultText}>會寫入：{progressText}</Text>
       </>
     );
     if (cat.kind === 'percent') return (
@@ -405,10 +335,10 @@ export function FastInputPanel({
           </View>
         )}
         <View style={styles.codeControls}>
-          <CodeStepper label={code.rangeMode === 'single' ? '編號' : '起'} value={code.start} min={1} max={code.max}
+          <NumberStepper label={code.rangeMode === 'single' ? '編號' : '起'} value={code.start} min={1} max={code.max}
             formatDisplay={code.display} onDelta={(d) => code.setStart(code.start + d)} onCommit={code.setStart} />
           {code.rangeMode === 'range' && (
-            <CodeStepper label="迄" value={code.end} min={1} max={code.max} formatDisplay={code.display}
+            <NumberStepper label="迄" value={code.end} min={1} max={code.max} formatDisplay={code.display}
               onDelta={(d) => code.setEnd(code.end + d)} onCommit={code.setEnd} />
           )}
         </View>
@@ -459,15 +389,7 @@ export function FastInputPanel({
         {edit.newCategoryRow}
         <View style={{ height: 24 }} />
       </Animated.ScrollView>
-      {timePickerTitle !== null && (
-        <TimeWheelPickerModal title={`選擇${timePickerTitle}`} initialTime={timeText(timeHour, timeMinute)}
-          onClose={() => setTimePickerTitle(null)}
-          onSelect={(time) => {
-            const [hour, minute] = time.split(':').map(Number);
-            setTimeHour(hour);
-            setTimeMinute(minute);
-          }} />
-      )}
+
     </View>
   );
 }
@@ -525,25 +447,7 @@ const styles = StyleSheet.create({
   codeModeChipText: { color: AppTheme.textSecondary, fontSize: 12, fontWeight: '700' },
   codeModeChipTextActive: { color: AppTheme.accentSoft },
   codeControls: { marginBottom: 4 },
-  codeStepperBlock: { ...siteOptionControl, marginBottom: 5 },
-  codeStepperTop: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 0 },
-  codeMiniLabel: { color: AppTheme.textMuted, fontSize: 11, fontWeight: '600', width: 26 },
-  codeValueText: {
-    flex: 1,
-    color: AppTheme.text,
-    fontSize: 13,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  codeStepBtn: {
-    backgroundColor: AppTheme.border,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: AppTheme.radius.sm,
-    ...siteOptionBorder,
-  },
-  codeStepBtnText: { color: AppTheme.text, fontSize: 12, fontWeight: '700' },
-  codeSlider: { width: '100%', height: 28 },
+  resultText: { color: AppTheme.textSecondary, fontSize: 13, fontWeight: '600', marginTop: 2, marginLeft: 2 },
   unitDirRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 },
   unitDirChip: {
     paddingHorizontal: 10,

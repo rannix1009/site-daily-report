@@ -7,11 +7,13 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import Reanimated from 'react-native-reanimated';
 
 import { ClearableTextInput } from '@/components/ClearableTextInput';
 import { siteOptionBorder } from '@/components/site/siteOptionBorders';
 import { AppStyles } from '@/constants/app-styles';
 import { AppTheme } from '@/constants/app-theme';
+import { useKeyboardDockStyle } from '@/hooks/use-keyboard-dock-style';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -41,6 +43,7 @@ type Props = {
   /** 從剪貼簿讀到的文字（已確認不是空白） */
   onPasteText: (text: string) => void;
   primary: InputDockPrimary;
+  /** 沒有鍵盤時，底部要留多少空間（iPhone 底部的安全距離）。鍵盤升起時會跟著鍵盤一起縮小。 */
   paddingBottom: number;
   /** 忙碌中（例如正在新增備忘錄）：按鈕和輸入框都暫時不能用 */
   busy?: boolean;
@@ -92,8 +95,9 @@ export function InputDock({
   }, [onPasteText]);
 
   const primaryDisabled = busy || !!primary.disabled;
+  const dockSpace = useKeyboardDockStyle(paddingBottom);
   return (
-    <View style={[styles.container, { paddingBottom }]}>
+    <Reanimated.View style={[styles.container, dockSpace]}>
       <View style={styles.toolbar}>
         <DockToolButton icon="return-down-back" label="換行" accessibilityLabel="換行" onPress={onNewline} disabled={busy} />
         <DockToolButton icon="arrow-undo" label="復原" accessibilityLabel="復原上一步" onPress={onUndo} disabled={busy || !canUndo} />
@@ -140,7 +144,7 @@ export function InputDock({
           {...(Platform.OS === 'web' ? { rows: Math.min(5, Math.max(1, value.split('\n').length)) } : null)}
         />
       </View>
-    </View>
+    </Reanimated.View>
   );
 }
 

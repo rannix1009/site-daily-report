@@ -27,7 +27,7 @@ export async function requestSimpleImport(source: string, signal: AbortSignal): 
       { role: 'system', content: instructions },
       { role: 'user', content: JSON.stringify(simpleTextLines(source).map((line, index) => [index + 1, line.text])) },
     ],
-  }, { signal });
+  }, { signal, feature: 'template' });
   if (response.status === 429) throw new Error('AI 使用量已達上限。');
   if (response.status === 401 || response.status === 403) throw new Error('AI 服務授權失敗。');
   if (!response.ok) throw new Error('目前無法使用 AI 辨識。');

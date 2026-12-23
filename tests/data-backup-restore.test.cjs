@@ -98,6 +98,7 @@ const fakes = {
   'expo-file-system': { File: FakeFile, Directory: FakeDirectory, Paths },
   'expo-sharing': { isAvailableAsync: async () => true, shareAsync: async () => {} },
   'react-native': { Platform: { OS: 'ios' } },
+  '../coalescedStorage': { flushBeforeTransfer: async () => {} },
   '../appReload': { reloadApp: async () => {} },
 };
 
@@ -112,6 +113,7 @@ function compile(filename, resolve) {
 const libDir = path.resolve(__dirname, '../lib/backup');
 const format = compile(path.join(libDir, 'format.ts'), () => { throw new Error('unexpected import'); });
 const backup = compile(path.join(libDir, 'dataBackup.ts'), (name) => {
+  if (name === '../projects') return compile(path.join(libDir, '../projects.ts'), () => { throw new Error('unexpected import'); });
   if (name === './format') return format;
   if (fakes[name]) return fakes[name];
   throw new Error('unexpected import ' + name);
@@ -197,17 +199,20 @@ test('a backup restores every file and record on another phone', async () => {
 
 test('the Pro status and usage counts stay with each phone', async () => {
   storage.set('@site_pro_subscription_v1', '{"status":"pro"}');
+  storage.set('@site_ai_costs_v1', '{"month":{}}');
   storage.set('@site_usage_quota_v1', '{"ai":3}');
   const created = await backup.createBackup(noProgress);
   usePhone(newPhone);
   pickedUri = pathToFileURL(path.join(newPhone.cache, 'picked.sitebackup')).href;
   fs.copyFileSync(created.file.fsPath, fileURLToPath(pickedUri));
   storage.clear();
+  storage.set('@site_ai_costs_v1', '{"today":{}}');
   storage.set('@site_usage_quota_v1', '{"ai":1}');
   const picked = await backup.pickBackup();
-  assert.ok(picked.manifest.storage.every(([key]) => !key.startsWith('@site_pro_') && !key.startsWith('@site_usage_')),
+  assert.ok(picked.manifest.storage.every(([key]) => !key.startsWith('@site_pro_') && !key.startsWith('@site_usage_') && key !== '@site_ai_costs_v1'),
     'the backup file has no Pro status or usage counts');
   await backup.restoreBackup(picked, noProgress);
+  assert.equal(storage.get('@site_ai_costs_v1'), '{"today":{}}');
   assert.equal(storage.get('@site_usage_quota_v1'), '{"ai":1}', 'the new phone keeps its own usage');
   assert.equal(storage.has('@site_pro_subscription_v1'), false, 'Pro status is not copied from the old phone');
   assert.equal(storage.get('@settings'), '{"vocabulary":"TC1"}');
@@ -232,4 +237,40 @@ test('a truncated backup is refused before anything changes', async () => {
   await assert.rejects(backup.pickBackup(), /不完整/);
   assert.deepEqual(snapshot(newPhone.document), beforeFiles);
   assert.equal(fs.existsSync(pickedPath), false);
+});
+
+test('多工地備份檢查與還原，拒絕孤立的工地資料', async () => {
+  const key = '@sdr/site/north/@site_daily_report/report/v1/r1';
+  storage.set(key, JSON.stringify({schema:1,data:{id:'r1',snapshot:{},draft:{}}}));
+  assert.throws(() => backup.backupCounts([...storage]), /所屬工地/);
+  storage.set('@sdr/projects/v1', JSON.stringify({active:'north',sites:[
+    {id:'original',name:'原工地',archived:true},{id:'north',name:'北區',archived:false},
+  ]}));
+  await exportAndMoveToNewPhone();
+  const picked = await backup.pickBackup();
+  assert.deepEqual(backup.backupCounts(picked.manifest.storage), {sites:2,reports:1,drafts:1,unreadable:0});
+  assert.equal(backup.backupCounts([['@site_daily_report/report/v1/r1','{']]).unreadable,1);
+  assert.throws(() => format.parseBackupManifest({...picked.manifest,storage:[['a','1'],['a','2']]}), /重複/);
+  await backup.restoreBackup(picked, noProgress);
+  assert.equal(JSON.parse(storage.get('@sdr/projects/v1')).active,'north');
+  assert.equal(JSON.parse(storage.get(key)).data.id,'r1');
+});
+
+test('只搬走部分舊檔案時發生錯誤，已搬走及未搬走的舊檔案都留下', async () => {
+  await exportAndMoveToNewPhone();
+  const picked = await backup.pickBackup();
+  write(newPhone.document,'first/save.txt','A');
+  write(newPhone.document,'last/save.txt','B');
+  const files = snapshot(newPhone.document);
+  const saved = new Map(storage);
+  const move = FakeDirectory.prototype.move;
+  let moved = 0;
+  FakeDirectory.prototype.move = function (destination) {
+    if (destination.name === '.restore-previous' && ++moved === 2) throw new Error('interrupted');
+    move.call(this, destination);
+  };
+  try { await assert.rejects(backup.restoreBackup(picked,noProgress),/interrupted/); }
+  finally { FakeDirectory.prototype.move = move; }
+  assert.deepEqual(snapshot(newPhone.document),files);
+  assert.deepEqual(storage,saved);
 });

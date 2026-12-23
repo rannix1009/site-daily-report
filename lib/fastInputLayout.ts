@@ -4,7 +4,7 @@
  * - 固定位置：指定的項目每次輸入都會排在最前面（第 1、第 2、第 3 個…），其他項目照點選的順序接在後面
  * - 上方日期是否收起
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 
 export const FAST_INPUT_SETTINGS_KEY = 'fastInputSettings_v1';
 

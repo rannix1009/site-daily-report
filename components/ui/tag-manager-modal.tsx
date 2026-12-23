@@ -1,7 +1,7 @@
-import { useKeyboardState } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
-import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AppStyles } from '@/constants/app-styles';
 import { AppTheme, contrastingTextOn } from '@/constants/app-theme';
@@ -39,7 +39,6 @@ function Palette({ value, change }: { value: string; change(color: string): void
 
 export function TagManagerModal(p: Props) {
   const noun = p.noun ?? '標籤';
-  const keyboardVisible = useKeyboardState(state => state.isVisible);
   const [renaming, setRenaming] = useState<{ tag: string; name: string; problem: string } | null>(null);
   function close() {
     Keyboard.dismiss();
@@ -62,7 +61,7 @@ export function TagManagerModal(p: Props) {
   }
   return <Modal visible={p.visible} onRequestClose={close} presentationStyle="fullScreen" animationType="slide">
     <SafeAreaProvider style={styles.screen}>
-    <SafeAreaView edges={keyboardVisible ? ['top', 'left', 'right'] : undefined} style={styles.screen} onAccessibilityEscape={close}>
+    <SafeAreaView style={styles.screen} onAccessibilityEscape={close}>
       <View style={styles.header}>
         <Text accessibilityRole="header" style={styles.title}>{noun}管理</Text>
         <Pressable accessibilityRole="button" accessibilityLabel={`關閉${noun}管理`} onPress={close} style={styles.close} hitSlop={8}>

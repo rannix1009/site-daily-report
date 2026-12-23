@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import { removeImageAsset, saveImageAsset } from './siteImageAssets';
 import type { PhotoEditorResult, PhotoEditorState } from './photoEditorTypes';
 

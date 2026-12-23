@@ -31,6 +31,11 @@ export type OutputSettings = {
   simpleDefaultTime?: string;
   simpleWeekdayFormat?: SimpleWeekdayFormat;
   simpleHeadingFormat?: SimpleHeadingFormat;
+  /**
+   * 卡片模組裡的〔標題〕：每個模組自成一套、從 1 開始編號。
+   * 沒設定時自動比日報標題低一層（一、→（一）→ 1. →（1））；'continue' 是舊的做法，和日報的標題一起往下編。
+   */
+  simpleBlockHeadingFormat?: SimpleHeadingFormat | 'continue';
   simplePeopleRange?: SimplePeopleRange;
   sectionTitles: boolean;
   sectionNumbering: Numbering;
@@ -68,9 +73,13 @@ type FieldOptions = {
   placement?: 'line' | 'inline' | 'detail';
   separator?: 'space' | 'none';
   simpleToken?: string;
+  timeFormat?: import('../timeFormat').TimeFormat;
+  /** 樓層卡片（文字欄位）：可複選樓層或選區間，資料存「3,5-7,12」 */
+  floorFormat?: import('../floorFormat').FloorFormat;
+  attendance?: 'worker' | 'manager' | 'assignment' | 'ignore';
 };
 export type ReportOption = { id: string; label: string };
-export type RatioValue = { done: string; total: string };
+export type RatioValue = { done: string; total: string; location?: string };
 export type InputField = FieldOptions & (
   | { kind: 'text' | 'multiline' | 'number' | 'percent' | 'time'; defaultValue: string }
   | { kind: 'date'; defaultValue: string; format?: 'short'; reportDate?: boolean }

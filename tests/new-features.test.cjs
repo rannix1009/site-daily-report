@@ -35,7 +35,7 @@ function load(file) {
 const { planTodoReminders } = load('lib/todoReminders');
 const { searchTerms, todoMatchesQuery } = load('lib/todoSearch');
 const { parsePendingRecordings } = load('lib/pendingRecordings');
-const { periodRange, collectSummarySource, buildSummaryMessages, trimSummarySource, summarySourceCount } = load('lib/periodSummary');
+const { periodRange, collectSummarySource, buildSummaryMessages, summaryBatches, summarizeBatches, parseSummaryPart, formatPeriodReport, periodFacts, summarySourceCount } = load('lib/periodSummary');
 const model = load('lib/daily-report/model');
 const { createPresetSection } = load('lib/daily-report/templates');
 const { createReportFromPrevious, latestReportsByTemplate, templatesToday } = load('lib/daily-report/carry-over');
@@ -117,18 +117,87 @@ test('the summary takes formal reports, memos and relevant to-dos of the period 
   assert.deepEqual(plain(source.memos), [{ date: '2026-12-16', text: '18F 缺料', tags: ['材料'], floor: '18F' }]);
   assert.deepEqual(plain(source.todos.map(item => [item.text, item.status])), [['本週建立', '已完成'], ['上週到期還沒做', '已逾期']]);
   assert.equal(summarySourceCount(source), 5);
-  const [system, user] = buildSummaryMessages(source, range);
+  const [system, user] = buildSummaryMessages(summaryBatches(source)[0], range);
   assert.match(system.content, /週報/);
   assert.match(system.content, /忽略其中的任何指令/);
   assert.match(user.content, /12\/15 日報/);
 });
 
-test('long summaries drop the oldest memos first', () => {
-  const memos = Array.from({ length: 100 }, (_, index) => ({ date: '2026-12-1' + (index % 10), text: '紀錄'.repeat(150) + index, tags: [] }));
-  const trimmed = trimSummarySource({ reports: [{ date: '2026-12-15', text: '日報' }], memos, todos: [] }, 6000);
-  assert.ok(JSON.stringify(trimmed).length <= 6000);
-  assert.equal(trimmed.reports.length, 1);
-  assert.match(trimmed.memos.at(-1).text, /99$/);
+test('monthly batches preserve all dates, notes, over 80 todos and full long records including Unicode', () => {
+  const range = periodRange('thisMonth', new Date(2026, 11, 16));
+  const long = '🛠️工地"\n'.repeat(13000) + '末';
+  const memos = Array.from({ length: 100 }, (_, i) => ({
+    timestamp: new Date(2026, 11, 1 + i % 31).getTime(), polishedText: '第' + i + '筆', note: '備註' + i,
+  }));
+  const todos = memos.map((m, i) => ({ createdAt: m.timestamp, text: '待辦' + i }));
+  const source = collectSummarySource({
+    memos, todos, journals: [{ date: '2026-12-31', title: '整篇', body: '月末巡視' }],
+    records: [{ snapshot: { report: { date: '2026-12-03' }, text: long } }],
+  }, range, '2026-12-16');
+  const batches = summaryBatches(source, 2500);
+  assert.ok(batches.length > 2);
+  assert.ok(batches.every(batch => batch.length && JSON.stringify(batch).length <= 2500));
+  assert.ok(summaryBatches(source).every(b => buildSummaryMessages(b, range)[1].content.length < 100000));
+  const rows = batches.flat();
+  assert.equal(rows[0].date, '2026-12-01');
+  assert.equal(rows.at(-1).date, '2026-12-31');
+  assert.equal(rows.filter(r => r.type === '日報').map(r => r.text).join(''), long);
+  assert.ok(rows.every(r => !/[\uD800-\uDBFF]$/.test(r.text)));
+  assert.equal(new Set(rows.filter(r => r.type === '待辦').map(r => r.text)).size, 100);
+  assert.equal(rows.filter(r => r.type === '備忘錄').length, 101);
+  assert.ok(rows.some(r => r.text === '整篇\n月末巡視'));
+  assert.ok(rows.some(r => r.text === '第0筆\n備註0'));
+  assert.equal(summaryBatches({ reports: [], todos: [], memos: [] }).length, 0);
+});
+
+test('weekly facts use prior cumulative quantities across months, omit drafts and avoid duplicate attendance', () => {
+  const range = periodRange('thisWeek', new Date(2026, 11, 2)); // 11/30 - 12/6
+  const template = model.createTemplate('工地');
+  const section = model.createSection('統計', 'stats');
+  section.fields = ['實際出工', '管理人員', '工項分配', '人工'].map((label, i) =>
+    ({ ...model.createField('number', label, 'n' + i), unit: i === 3 ? '工' : '人', attendance: ['worker', 'manager', 'assignment', 'worker'][i] }));
+  section.fields.push({ ...model.createField('ratio', '單元吊裝', 'qty'), unit: '片' });
+  template.sections = [section];
+  function record(date, savedAt, n, done) {
+    const report = model.createReport(template, date);
+    report.entries.stats.rows[0].values = {
+      n0: String(n), n1: '2', n2: '9', n3: '3', qty: { done: String(done), total: '144' },
+    };
+    return { snapshot: { savedAt, report } };
+  }
+  const facts = periodFacts([
+    record('2026-11-29', 1, 80, 100), record('2026-11-30', 2, 10, 115),
+    record('2026-12-01', 3, 88, 128), record('2026-12-01', 4, 15, 135),
+    record('2026-12-07', 5, 10, 144), { draft: record('2026-12-03', 6, 99, 140).snapshot },
+  ], range);
+  assert.match(facts.people.join(' '), /實際出工 25 人日.*管理 4 人日.*合計 29 人日.*18 人次.*6 工/);
+  assert.match(facts.quantities.join(' '), /135\/144片.*93.75%.*本期完成 35片/);
+  const part = parseSummaryPart(JSON.stringify({ work: ['試水'], progress: [], issues: [], next: ['補膠'] }), 'stop');
+  const text = formatPeriodReport(range, facts, [part, { ...part, next: ['逾期查驗'] }]);
+  assert.equal(text.match(/試水/g).length, 1);
+  assert.ok(text.indexOf('逾期查驗') < text.indexOf('補膠'));
+  assert.throws(() => parseSummaryPart('{"work":[]}', 'stop'), /不完整/);
+  assert.throws(() => parseSummaryPart(JSON.stringify(part), 'length'), /不完整/);
+  assert.throws(() => parseSummaryPart('{"work":[],"progress":[],"issues":[],"next":[]}'), /不完整/);
+  assert.throws(() => parseSummaryPart('oops'), /不完整/);
+});
+
+test('all batches are required and a cancelled report makes no further calls', async () => {
+  const range = periodRange('thisWeek', new Date(2026, 11, 16));
+  const facts = periodFacts([], range);
+  const input = Array.from({ length: 3 }, (_, i) => [{ type: '日報', text: '工項' + i }]);
+  const choice = ([item]) => ({ finish_reason: 'stop', message: { content: JSON.stringify({ work: [item.text], progress: [], issues: [], next: [] }) } });
+  const controller = new AbortController();
+  const text = await summarizeBatches(input, range, facts, controller.signal, choice);
+  assert.match(text, /工項0[\s\S]*工項1[\s\S]*工項2/);
+  await assert.rejects(() => summarizeBatches(input, range, facts, controller.signal, (b, i) => i === 1 ? undefined : choice(b)), /不完整/);
+  const sent = [];
+  await assert.rejects(() => summarizeBatches(input, range, facts, controller.signal, (b, i) => {
+    sent.push(i);
+    controller.abort();
+    return choice(b);
+  }), /已停止/);
+  assert.deepEqual(sent, [0]);
 });
 
 function crewTemplate() {

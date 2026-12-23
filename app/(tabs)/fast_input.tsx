@@ -1,4 +1,4 @@
-import { useInputBottomPadding } from '@/hooks/use-input-bottom-padding';
+import { useClockFormat } from '@/components/site/TimeOptions';
 import { showToast } from '@/lib/toast';
 /**
  * 快速輸入：和【相機回報】共用工地詞庫，項目的排序、新增選項、刪除都直接在畫面上做。
@@ -6,17 +6,17 @@ import { showToast } from '@/lib/toast';
  * 底部：共用的輸入列（components/site/InputDock），最右邊的「發送」只會送出輸入框裡的文字。
  */
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   Alert,
-  KeyboardAvoidingView,
   Linking,
   Platform,
 } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import {
   IosNavBar,
   IosNavIconButton,
@@ -60,10 +60,11 @@ const isPinnedParts = (value: unknown): value is PinnedPart[] => Array.isArray(v
 
 export default function FastInputScreen() {
   const bottomInset = useIosBottomInset(8);
-  const dockPadding = useInputBottomPadding(Math.max(bottomInset, 12));
+  const dockPadding = Math.max(bottomInset, 12);
   const today = useLocalToday();
   const [reportDate, setReportDate] = useState(today);
   useFocusEffect(useCallback(() => { setReportDate(today); }, [today]));
+  const clockPrefs = useClockFormat('fast');
   const [projectName, setProjectName] = useState('未知');
   const [textContent, setTextContent] = useState('');
   
@@ -256,7 +257,7 @@ export default function FastInputScreen() {
   const handleCopyToLine = async () => {
     const body = textContent.trim();
     if (!body) {
-      Alert.alert('提示', '請先點選按鈕或輸入內容');
+      Alert.alert('還沒有內容', '請先點選項目或輸入文字。');
       return;
     }
     // 只送出輸入框裡的文字，不另外加「【日期】專案名稱」那一行
@@ -268,7 +269,7 @@ export default function FastInputScreen() {
       if (canOpen) await Linking.openURL(lineUrl);
       else showToast('已複製。沒有找到 LINE，請自己打開要傳的 App 貼上');
     } catch {
-      Alert.alert('發生錯誤', '複製或跳轉 LINE 失敗，請重試。');
+      Alert.alert('傳送失敗', '複製或開啟 LINE 失敗，請再試一次。');
     }
   };
 
@@ -288,6 +289,7 @@ export default function FastInputScreen() {
 
       <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <FastInputPanel
+        timeFormat={clockPrefs.format}
         siteCategories={siteCategories}
         onAppend={handleAppend}
         onToggleCategory={handleToggleCategory}
@@ -334,6 +336,7 @@ export default function FastInputScreen() {
 
       {showSettings && (
         <FastInputSettingsSheet
+          clockPrefs={clockPrefs}
           visible={showSettings}
           onClose={() => setShowSettings(false)}
           categories={siteCategories}

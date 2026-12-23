@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import { deletePdfTemplate, listPdfTemplates, renamePdfTemplate } from '@/lib/pdfTemplateStorage';
 
 /**

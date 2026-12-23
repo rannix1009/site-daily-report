@@ -37,7 +37,7 @@ function loadPresets(storage) {
   return load('sitePresets', {
     './sitePresetItem': items,
     '@/constants/tag-colors': tagColors,
-    '@react-native-async-storage/async-storage': storage.module,
+    '@/lib/projectStorage': storage.module,
   });
 }
 
@@ -80,7 +80,7 @@ test('old saved presets lose MJ / PMJ and gain a 百分比 item with the common 
 });
 
 function loadStamps() {
-  return load('photoStampPrefs', { '@react-native-async-storage/async-storage': memoryStorage().module });
+  return load('photoStampPrefs', { '@/lib/projectStorage': memoryStorage().module });
 }
 
 const categories = [
@@ -124,7 +124,7 @@ test('item cards pull their own text out of the caption', () => {
 
 test('item cards can be added, printed in their own place, hidden, removed and pruned', async () => {
   const storage = memoryStorage();
-  const stamps = load('photoStampPrefs', { '@react-native-async-storage/async-storage': storage.module });
+  const stamps = load('photoStampPrefs', { '@/lib/projectStorage': storage.module });
   const base = { position: 'bottom-left', order: ['date', 'project', 'building', 'caption'], lineBreaks: [false, true, false] };
   const added = stamps.addStampItemField(stamps.addStampItemField(base, 'item:floor'), 'item:percent');
   assert.deepEqual(plain(stamps.getStampLines(added)), [['date', 'project'], ['building', 'caption'], ['item:floor'], ['item:percent']]);
@@ -160,4 +160,17 @@ test('item cards can be added, printed in their own place, hidden, removed and p
   const repaired = await stamps.loadStampLayout();
   assert.deepEqual(plain(repaired.order), ['caption', 'item:area', 'date', 'project', 'building']);
   assert.equal(repaired.lineBreaks.length, 4);
+});
+
+test('時間浮水印保留整個區間、連接符號與外框，避開材料編號、日期和數量', () => {
+  const stamps = loadStamps();
+  const layout = { order: ['item:time', 'caption'] };
+  const split = (text, compact = true) => plain(stamps.splitStampItemFields(text, layout, categories, undefined, compact));
+  for (const t of ['17:00', '1700', '17:00 - 19:00', '【1700 - 1900】', '1700 ~ 1900', '[1700－1900]', '（23:00 至 01:00）', '1700～1900']) {
+    assert.deepEqual(split('吊裝' + t), { rest: '吊裝', values: { 'item:time': t } });
+  }
+  assert.deepEqual(split('C1【1700 - 1900】', false), { rest: 'C1', values: { 'item:time': '【1700 - 1900】' } });
+  const note = 'M1700 TC1-E23-1700 2026/12/02 2026年 1700件';
+  assert.deepEqual(split(note), { rest: note, values: {} });
+  assert.deepEqual(split('1700', false), { rest: '1700', values: {} });
 });

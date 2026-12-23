@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import type { SitePresetCategory } from './sitePresets';
 
 export const stampPositions = {
@@ -270,9 +270,19 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&
  * 完成進度一定最先找（就算沒加卡片也會先佔住），百分比才不會把「3/10完成30%」裡的 30% 拿走。
  */
 const PROGRESS_PATTERN = '()(\\d+\\s?\\/\\s?\\d+\\s?完成\\s?\\d+(?:\\.\\d+)?%)';
+// 保留時間卡片的外框和整個區間。只在選用四碼格式時辨識單獨的 1700，避開材料編號、日期和數量。
+function stampTimePattern(compact: boolean) {
+  const clock = '(?:[01][0-9]|2[0-3]):?[0-5][0-9]';
+  const interval = clock + ' *[-~～至－] *' + clock;
+  const single = compact ? clock : '(?:[01][0-9]|2[0-3]):[0-5][0-9]';
+  const span = '(?:' + interval + '|' + clock + ')';
+  const wrapped = '【' + span + '】|（' + span + '）|\\[' + span + '\\]';
+  const bare = '(?:' + interval + '|' + single + ')(?![A-Za-z0-9:./%]|-[0-9]|年|元|公斤|件|人|台|組)';
+  return '(^|(?=[【（\\[])|[^A-Za-z0-9:./-])(' + wrapped + '|' + bare + ')';
+}
 const KIND_PATTERNS: [SitePresetCategory['kind'], string][] = [
   ['materialCode', '(^|[^A-Za-z0-9])(TC1-[A-Z]{1,2}\\d{1,3}-\\d{2}(?:~TC1-[A-Z]{1,2}\\d{1,3}-\\d{2})?|[ML]\\d{3}(?:~[ML]\\d{3})?)'],
-  ['time', '(^|[^\\d:])((?:[01]\\d|2[0-3]):[0-5]\\d)'],
+  ['time', stampTimePattern(false)],
   ['floor', '(^|[^A-Za-z0-9-])(\\d{1,3}F(?:~\\d{1,3}F)?)'],
   ['percent', '(^|[^\\d./])(\\d{1,3}(?:\\.\\d{1,2})?%)'],
 ];
@@ -288,6 +298,7 @@ export function splitStampItemFields(
   categories: StampItemSource[],
   /** 材料編號的找法（照「預設值設定」裡的編號格式產生）；沒給就用原本的 M001／L001／TC1-N13-05 */
   materialCodePattern?: string,
+  compactTime = false,
 ): { rest: string; values: Partial<Record<StampField, string>> } {
   const wanted = new Map<string, ItemStampField>();
   for (const field of layout.order) if (isItemStampField(field)) wanted.set(stampItemCategoryId(field), field);
@@ -303,7 +314,8 @@ export function splitStampItemFields(
     { field: fieldOfKind('progress'), pattern: PROGRESS_PATTERN },
     ...KIND_PATTERNS.flatMap(([kind, pattern]) => {
       const field = fieldOfKind(kind);
-      const used = kind === 'materialCode' && materialCodePattern ? materialCodePattern : pattern;
+      const used = kind === 'materialCode' && materialCodePattern ? materialCodePattern
+        : kind === 'time' && compactTime ? stampTimePattern(true) : pattern;
       return field ? [{ field, pattern: used }] : [];
     }),
     ...shown.flatMap((category) => {

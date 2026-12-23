@@ -4,6 +4,7 @@ import { readOriginalRecordsForCleanup } from './originalDataSnapshot';
 
 const folders = [
   'reportPhotos', 'dailyReportPhotos', 'materialPlans', 'materialIssuePhotos', 'todoPhotos', 'voiceLogPhotos', 'pendingRecordings',
+  'materialFiles',
 ] as const;
 type MediaFolder = typeof folders[number];
 

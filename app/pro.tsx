@@ -7,7 +7,7 @@ import { IosNavBackButton, IosNavBar, IosScreen, useIosBottomInset } from '@/com
 import { AppButton } from '@/components/ui/app-button';
 import { AppTheme } from '@/constants/app-theme';
 import {
-  FREE_LIMITS, PRO_BENEFITS, TERMS_OF_USE_URL, aiQuota, minutesText, pdfQuota, transcribeQuota,
+  CHAT_ALLOWANCE_TEXT, FREE_LIMITS, PRO_BENEFITS, TERMS_OF_USE_URL, aiAllowances, minutesText, pdfQuota, transcribeQuota,
   type ProProductId,
 } from '@/constants/pro-plan';
 import {
@@ -90,7 +90,8 @@ export default function ProScreen() {
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
-  const ai = aiQuota(usage, pro);
+  const ai = aiAllowances(usage, pro);
+  const budgetLeft = Math.ceil(100 * ai.budget.left / ai.budget.limit);
   const voice = transcribeQuota(usage, pro);
   const pdf = pdfQuota(usage, pro);
 
@@ -113,7 +114,7 @@ export default function ProScreen() {
           <Text style={s.subtitle}>
             {pro
               ? subscription.expiresAt ? `目前的訂閱期間到 ${dateText(subscription.expiresAt)}，到期會自動續訂（除非你取消）。` : '謝謝你的支持！'
-              : '每天都在用的功能不用再擔心上限，還有月底統計、材料管控和自訂表單。'}
+              : '增加 AI 和語音用量，解鎖月底統計、材料管控和自訂表單。'}
           </Text>
         </View>
 
@@ -129,6 +130,8 @@ export default function ProScreen() {
               </View>
             </View>
           ))}
+          <Text style={s.usage}>{CHAT_ALLOWANCE_TEXT}</Text>
+          <Text style={s.usage}>每次成功請求計 1 次，週月報按批次、表單按頁計算。語音轉文字另計，若再整理或翻譯會使用 AI 次數。</Text>
         </View>
 
         {pro ? (
@@ -196,7 +199,11 @@ export default function ProScreen() {
 
         <View style={s.card}>
           <Text style={s.cardTitle}>你的用量</Text>
-          <Text style={s.usage}>今天的 AI：已用 {ai.used} 次，還剩 {ai.left} 次（每天 {ai.limit} 次）</Text>
+          <Text style={s.usage}>本週 AI 剩 {ai.weekly.left}／{ai.weekly.limit} 次，今天還能用 {ai.available} 次</Text>
+          {pro && <Text style={s.usage}>其中自動加強剩 {ai.enhanced.left}／{ai.enhanced.limit} 次，用完後改用一般處理</Text>}
+          <Text style={s.usage}>本月文字與圖片用量剩 {budgetLeft}%</Text>
+          <Text style={s.usage}>同一台裝置的所有工地共用額度。自動加強會優先用於辨識表單與模板、填寫日報和較長的翻譯。</Text>
+          <Text style={s.usage}>台灣時間凌晨 0 點重算，每週一及每月 1 日分別恢復週、月額度。</Text>
           <Text style={s.usage}>這個月的語音轉文字：還剩 {minutesText(voice.left)}（每月 {minutesText(voice.limit)}）</Text>
           {!pro && <Text style={s.usage}>這個月的 PDF：已建立 {pdf.used} 份，還能建立 {pdf.left} 份（每月 {FREE_LIMITS.pdfPerMonth} 份）</Text>}
         </View>

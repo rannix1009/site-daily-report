@@ -40,6 +40,20 @@ main{max-width:1180px;margin:0 auto;padding:12px 12px max(15px,env(safe-area-ins
 #document-controls .row button{min-width:40px;padding:6px 9px}
 #zoom-fit{font-size:13px}
 .accent-button{color:var(--accent);border:1.5px solid var(--accent);background:var(--selected);white-space:nowrap;padding:8px 11px}
+/* 「AI 辨識這一頁」：整排的大按鈕，金色外框和圖示，下面一行寫用哪個模型，一眼就看得到。 */
+.ai-panel{gap:6px}
+.ai-button{width:100%;justify-content:flex-start;gap:11px;min-height:62px;padding:9px 12px;text-align:left;border:1.5px solid var(--accent);border-radius:12px;background:linear-gradient(120deg,var(--selected),transparent 80%),var(--card)}
+.ai-icon{flex-shrink:0;width:40px;height:40px;border-radius:11px;display:grid;place-items:center;background:var(--accent);color:var(--primary-ink)}
+.ai-icon svg{width:22px;height:22px;fill:currentColor}
+.ai-copy{flex:1;min-width:0;display:grid;gap:2px}
+.ai-copy strong{font-size:16.5px;color:var(--text)}
+.ai-copy small{font-size:12.5px;font-weight:500;color:var(--muted);line-height:1.35}
+.ai-go{flex-shrink:0;font-size:26px;line-height:1;color:var(--accent)}
+.ai-button[aria-busy=true]{opacity:1}
+.ai-button[aria-busy=true] .ai-icon svg{animation:ai-pulse .9s ease-in-out infinite alternate}
+.ai-button[aria-busy=true] .ai-go{visibility:hidden}
+@keyframes ai-pulse{from{transform:scale(1);opacity:1}to{transform:scale(.78);opacity:.5}}
+.ai-result:has(#review-fields[hidden]):has(#ai-feedback:empty){display:none}
 #editor-nav{flex-wrap:nowrap}#editor-nav>.row{flex-wrap:nowrap}
 .edit-hint{font-size:12.5px;line-height:1.35;min-height:2.7em}
 #editor .page{cursor:zoom-in}
@@ -83,6 +97,9 @@ main{max-width:1180px;margin:0 auto;padding:12px 12px max(15px,env(safe-area-ins
 [data-field-type=number]{--field-color:#22A861;--field-ink:#126B3B;--field-fill:#22A86124;--field-strong:#22A86140}
 [data-field-type=percent]{--field-color:#8DBB1E;--field-ink:#4E6A0B;--field-fill:#8DBB1E26;--field-strong:#8DBB1E45}
 [data-field-type=date]{--field-color:#9B6BF2;--field-ink:#5B33A8;--field-fill:#9B6BF224;--field-strong:#9B6BF240}
+[data-field-type=time]{--field-color:#D9A21B;--field-ink:#7A5600;--field-fill:#D9A21B26;--field-strong:#D9A21B45}
+[data-field-type=floor]{--field-color:#E5484D;--field-ink:#9E1F27;--field-fill:#E5484D24;--field-strong:#E5484D40}
+[data-field-type=items]{--field-color:#B07A4A;--field-ink:#6B4520;--field-fill:#B07A4A26;--field-strong:#B07A4A45}
 [data-field-type=check]{--field-color:#14A9BD;--field-ink:#0A6370;--field-fill:#14A9BD24;--field-strong:#14A9BD40}
 [data-field-type=signature]{--field-color:#E0569E;--field-ink:#9A2262;--field-fill:#E0569E24;--field-strong:#E0569E40}
 [data-field-type=image]{--field-color:#F0812F;--field-ink:#A14B10;--field-fill:#F0812F24;--field-strong:#F0812F40}
@@ -103,14 +120,56 @@ main{max-width:1180px;margin:0 auto;padding:12px 12px max(15px,env(safe-area-ins
 .resize{position:absolute;width:16px;height:16px;border-radius:50%;background:var(--field-color);border:2px solid white;right:-6px;bottom:-6px;touch-action:none}
 .overlay.preview{pointer-events:none}.overlay.preview .field-box{border:none;background:none}
 .overlay.preview img{width:100%;height:100%;object-fit:fill;display:block}
-.tools{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.tools{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
 .tools button{padding:4px 0;min-width:0;font-size:clamp(11px,3.4vw,13px);white-space:nowrap;border:1.5px solid var(--field-color);background:var(--field-fill)}
 .tools button.active{background:var(--field-color);border-color:var(--field-color);color:#14161A}
 .percent-input{display:flex;align-items:center;gap:6px}.percent-input span{font-weight:700;color:var(--muted)}
 .segmented{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.segmented button{padding:6px 4px;min-width:0}
+.segmented[data-count="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}.segmented[data-count="4"]{grid-template-columns:repeat(4,minmax(0,1fr))}
+/* 時間、樓層卡片：和快速輸入相同的填法 */
+.entry{gap:8px}.time-boxes{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px}
+.time-box{display:grid;gap:3px;font-weight:600}.time-box[hidden]{display:none}
+.entry-line{justify-content:space-between;gap:6px}.entry-line>.entry-preview{flex:1;min-width:0}.entry-preview,.entry-sample strong{color:var(--accent);font-variant-numeric:tabular-nums}
+.entry-line .quick-command{min-height:36px;padding:5px 11px}.entry-sample{display:flex;align-items:baseline;gap:2px}
+.floor-stepper{display:grid;gap:4px;padding:6px 8px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}.floor-stepper[hidden]{display:none}
+.floor-top{display:flex;align-items:center;gap:6px;min-width:0}.floor-value{min-width:42px;font-size:17px;font-variant-numeric:tabular-nums}
+.floor-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;flex:1;min-width:0}.floor-steps button{min-height:38px;padding:4px 2px;min-width:0}
+input[type=range]{min-height:30px;padding:0;border:0;background:transparent;accent-color:var(--accent)}
 textarea.grow{resize:none;overflow-y:auto;line-height:1.35}
-.date-time{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:6px}
-.meta{display:grid;gap:4px;font-weight:650}.fixed{display:flex;gap:7px;align-items:center}.field-item{padding:8px;border-bottom:1px solid var(--line);display:grid;gap:7px}
+/* 日期一列：日期、時間、西元／民國並排 */
+.date-row{display:flex;gap:6px;min-width:0}.date-row>input{flex:1 1 0;min-width:0}.date-row>input[type=date]{flex-grow:1.45}
+.date-row>select{flex:0 0 auto;width:auto;min-width:78px}
+/* iPhone 的日期、時間格子自帶最小寬度，會撐出外框：拿掉內建外觀，跟著格子的寬度走 */
+input[type=date],input[type=time]{-webkit-appearance:none;appearance:none;min-width:0;max-width:100%;text-align:left}
+input[type=date]::-webkit-date-and-time-value,input[type=time]::-webkit-date-and-time-value{text-align:left;margin:0}
+.meta,.stack>*{min-width:0}
+.meta{display:grid;gap:4px;font-weight:650}.fixed{display:flex;gap:7px;align-items:center}
+/* 填寫欄位：每一格一張卡片，外框是卡片類型的顏色（和表單上的框一樣），填好會打勾 */
+#fill-fields{gap:8px}
+.field-item{display:grid;gap:6px;min-width:0;padding:7px 10px 9px;border:1.5px solid var(--field-color);border-radius:10px;background:var(--surface)}
+.field-item[data-filled=true]{background:var(--field-fill)}
+.field-item .stack{gap:6px}
+.item-head{display:flex;align-items:center;gap:6px;min-height:28px;min-width:0}
+.item-title{flex:1;min-width:0;display:flex;align-items:center;gap:6px;font-weight:650;overflow-wrap:anywhere}
+.item-title::before{content:"";width:8px;height:8px;flex-shrink:0;border-radius:50%;background:var(--field-color)}
+.field-item[data-filled=true] .item-title::after{content:"✓";flex-shrink:0;color:var(--success);font-weight:800}
+.item-page{white-space:nowrap}
+.item-head .item-command{min-height:28px;padding:2px 9px;font-size:12.5px;white-space:nowrap}
+.quick-row{display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:6px;align-items:start}
+.quick-fill{width:44px;min-width:44px;min-height:42px;padding:0;border-color:var(--accent);background:var(--selected)}
+/* 閃電：和 App 首頁「快速輸入」同一個圖示 */
+.quick-fill .flash-icon{width:21px;height:21px;fill:var(--accent)}
+/* 工項卡片：左邊編號、中間工項、右邊閃電和 ×，下面整排「＋ 新增工項」 */
+.items-entry{gap:6px}
+.item-rows{display:grid;gap:6px}
+.item-row{display:flex;align-items:flex-start;gap:6px}
+.item-row textarea{flex:1;min-width:0}
+.item-no{flex-shrink:0;min-width:2.2em;padding-top:11px;text-align:right;font-weight:700;color:var(--field-color);white-space:nowrap;font-variant-numeric:tabular-nums}
+.item-no.plain{color:var(--muted)}
+.item-remove{flex-shrink:0;width:34px;min-width:34px;min-height:42px;padding:0;font-size:19px;color:var(--muted)}
+.item-add{width:100%;border:1.5px dashed var(--field-color);background:var(--field-fill)}
+.items-preview{display:grid;gap:5px;padding:8px 10px;border-radius:9px;background:var(--inset);border:1px solid var(--line)}
+.items-sample{display:grid;gap:2px;color:var(--accent);font-weight:600;overflow-wrap:anywhere}
 #field-list{display:grid;gap:7px}
 .editor-field{min-width:0;border:1.5px solid var(--field-color);border-radius:10px;background:var(--surface)}
 .editor-field[data-expanded=true]{background:var(--inset)}
@@ -121,12 +180,23 @@ textarea.grow{resize:none;overflow-y:auto;line-height:1.35}
 .field-details{padding:8px 12px 12px;border-top:1px solid var(--line)}
 .field-actions button{min-height:38px}
 .fill-content{display:grid;grid-template-columns:1fr;gap:10px;align-items:start}@media(min-width:790px){.fill-content{grid-template-columns:320px minmax(0,1fr)}}
-.signature-area,.signature-area canvas{touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;overscroll-behavior:contain}
-.signature-area canvas{display:block;max-width:100%;width:100%;height:140px;background:#fff;border-radius:6px}
-.mark-picker{display:grid;gap:7px}.mark-picker canvas{margin-top:4px}.media-preview{height:72px;max-width:100%;object-fit:contain;background:white;border-radius:4px}
-.field-done{color:var(--success);border-color:var(--success)}.field-item[data-complete=true]{background:var(--success-bg);border-radius:8px}
-.fill-meta{display:flex;min-width:0;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
-.quick-values button{min-height:35px;padding:5px 11px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;border-radius:999px;border-color:var(--field-color);background:var(--field-fill)}
+.mark-picker{display:grid;gap:6px}.media-preview{height:64px;max-width:100%;object-fit:contain;background:white;border-radius:4px;justify-self:start}
+/* 手寫簽名板：蓋住整個畫面，固定橫向（手機直拿時轉 90 度）。裡面點兩下、長按都不會跳出選單。 */
+html.signing,html.signing body{overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.signature-overlay{position:fixed;inset:0;z-index:50;background:var(--bg);overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.signature-sheet{position:absolute;top:50%;left:50%;display:flex;flex-direction:column;gap:8px;padding:8px 12px max(10px,env(safe-area-inset-bottom))}
+.signature-overlay.rotated .signature-sheet{padding:10px max(12px,env(safe-area-inset-bottom)) 10px 12px}
+.signature-overlay.rotated.flipped .signature-sheet{padding:10px 12px 10px max(12px,env(safe-area-inset-bottom))}
+.signature-bar{display:flex;align-items:center;gap:8px;min-width:0}
+.signature-title{flex:1;min-width:0;display:grid;line-height:1.3}.signature-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.signature-title small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.signature-actions{display:flex;gap:6px;flex-shrink:0}.signature-actions button{min-height:40px;padding:6px 11px;white-space:nowrap}
+.signature-pad{position:relative;flex:1;min-height:0;background:#fff;border-radius:12px;overflow:hidden;touch-action:none}
+.signature-pad canvas{position:absolute;inset:0;display:block;width:100%;height:100%;touch-action:none}
+.signature-line{position:absolute;left:6%;right:6%;top:72%;border-top:2px dashed #C9CED8;pointer-events:none}
+.signature-hint{position:absolute;left:0;right:0;top:72%;transform:translateY(-140%);text-align:center;color:#9AA3B2;font-size:18px;font-weight:600;pointer-events:none}
+.quick-values{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.quick-values button{min-height:32px;padding:4px 11px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;border-radius:999px;border-color:var(--field-color);background:var(--field-fill)}
 .quick-values button.active{background:var(--field-strong);border-width:2px}
 .quick-command{min-height:38px;color:var(--accent)}
 dialog{width:min(420px,calc(100% - 24px));color:var(--text);margin:auto}dialog::backdrop{background:var(--overlay)}
@@ -165,7 +235,14 @@ dialog{width:min(420px,calc(100% - 24px));color:var(--text);margin:auto}dialog::
     </div>
     <small class="muted edit-hint" id="edit-hint" role="status"></small>
     <label class="fixed copy-sync" id="copy-sync-row" hidden><input type="checkbox" id="copy-sync" checked><span>副本和原卡片填一樣的內容（同步填寫）</span></label>
-    <div class="row" id="recognition-controls"><button type="button" id="recognize-fields">AI 辨識這一頁</button><button type="button" id="review-fields" hidden>查看建議欄位</button><small class="muted" id="ai-feedback" role="status"></small></div>
+  </div>
+  <div class="stack ai-panel" id="recognition-controls">
+    <button type="button" id="recognize-fields" class="ai-button" aria-describedby="recognize-note">
+      <span class="ai-icon" aria-hidden="true"><svg viewBox="0 0 512 512"><path d="M82 1Q87 -1 92.5 1Q98 3 100 7Q102 9 110.5 31Q119 53 120 55Q121 57 143 65.5Q165 74 169 76Q175 79 175.5 87Q176 95 170 99Q168 101 145 110Q122 119 120.5 120.5Q119 122 110 145Q101 168 99 170Q95 176 87.5 175.5Q80 175 76 170Q74 167 65.5 144Q57 121 55 120Q53 119 30.5 110Q8 101 6 100Q0 96 0 88Q0 82 5 77Q7 75 30.5 66Q54 57 55.5 55.5Q57 54 66 31Q76 4 82 1ZM392 34Q400 30 407 34Q411 36 414 41.5Q417 47 426 72Q439 104 440.5 105Q442 106 471 117Q505 130 508 134Q512 139 511.5 145.5Q511 152 506 156Q503 159 473.5 170Q444 181 442 182Q439 184 425 219Q416 243 413 248.5Q410 254 405 255Q396 258 389 251Q386 248 374.5 218.5Q363 189 362 186Q360 183 356.5 181.5Q353 180 318 166Q293 157 290 151Q284 141 293 132Q295 130 327 118Q359 106 360.5 104.5Q362 103 374 72Q386 41 387.5 38.5Q389 36 392 34ZM200 130Q214 125 225 136L230 140L251 195Q272 249 274 251.5Q276 254 279 255.5Q282 257 333.5 277Q385 297 388 299Q394 303 398 310Q402 320 398 330Q394 338 387 342Q385 343 333.5 363Q282 383 279 384.5Q276 386 274 388.5Q272 391 251 445L230 500L225 504Q218 512 208 512Q195 512 188 502Q186 499 165 444.5Q144 390 141.5 387Q139 384 86.5 364Q34 344 30 343Q23 339 18 331Q14 322 17 313Q20 304 28 299Q31 297 83.5 277Q136 257 138.5 255Q141 253 142.5 251.5Q144 250 164.5 196Q185 142 187 139Q192 132 200 130Z"/></svg></span>
+      <span class="ai-copy"><strong id="recognize-title">AI 辨識這一頁</strong><small id="recognize-note">自動找出這一頁可填寫的欄位 · GPT-6.1 Terra</small></span>
+      <span class="ai-go" aria-hidden="true">›</span>
+    </button>
+    <div class="row ai-result"><button type="button" id="review-fields" class="accent-button" hidden>查看建議欄位</button><small class="muted" id="ai-feedback" role="status"></small></div>
   </div>
   <div id="editor-hint" class="muted"></div>
   <div class="workspace">

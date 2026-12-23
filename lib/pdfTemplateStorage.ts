@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage, { siteSuffix } from '@/lib/projectStorage';
 import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
@@ -26,7 +26,7 @@ function validateTemplate(value: unknown): asserts value is Template {
 
 function pdfFile(id: string) {
   if (!/^[a-z0-9-]{1,70}$/.test(id)) throw new Error('範本編號不正確');
-  return new File(Paths.document, 'customPdfTemplates', id + '.pdf');
+  return new File(Paths.document, 'customPdfTemplates' + siteSuffix(), id + '.pdf');
 }
 
 async function readList(): Promise<Template[]> {
@@ -37,9 +37,9 @@ async function readList(): Promise<Template[]> {
   return list;
 }
 
-function openDatabase() {
+function openDatabase(siteId?: string) {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('site-custom-pdf-templates', 1);
+    const request = indexedDB.open('site-custom-pdf-templates' + siteSuffix(siteId), 1);
     request.onupgradeneeded = () => request.result.createObjectStore('templates', { keyPath: 'template.id' });
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(new Error('無法開啟瀏覽器的範本儲存空間'));
@@ -47,8 +47,8 @@ function openDatabase() {
   });
 }
 
-async function databaseRequest<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>) {
-  const database = await openDatabase();
+async function databaseRequest<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>, siteId?: string) {
+  const database = await openDatabase(siteId);
   try {
     return await new Promise<T>((resolve, reject) => {
       const tx = database.transaction('templates', mode);
@@ -78,6 +78,12 @@ async function writeWebTemplate(id: string, change: (previous?: SavedTemplate) =
   } catch (error) {
     throw failure ?? error;
   }
+}
+
+/** 讀取指定工地的網頁範本名稱與欄位，搜尋結果不包含 PDF 原始檔。 */
+export async function webTemplateIndex(siteId: string) {
+  const records = await databaseRequest<SavedTemplate[]>('readonly', store => store.getAll(), siteId);
+  return records.map(item => item.template);
 }
 
 export async function listPdfTemplates(): Promise<TemplateSummary[]> {
@@ -117,7 +123,7 @@ export async function savePdfTemplate(value: unknown, source: unknown) {
     const target = pdfFile(template.id);
     if (!list.some(item => item.id === template.id) || !target.exists) {
       if (typeof source !== 'string') throw new Error('找不到範本的原始 PDF');
-      new Directory(Paths.document, 'customPdfTemplates').create({ idempotent: true, intermediates: true });
+      new Directory(Paths.document, 'customPdfTemplates' + siteSuffix()).create({ idempotent: true, intermediates: true });
       target.write(source, { encoding: 'base64' });
     }
     await AsyncStorage.setItem(key, JSON.stringify([template, ...list.filter(item => item.id !== template.id)]));

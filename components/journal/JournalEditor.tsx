@@ -7,17 +7,19 @@ import {
   ActivityIndicator, Alert, AppState, BackHandler, Keyboard, Platform, Pressable, ScrollView, Share, StyleSheet, Text,
   TextInput, View,
 } from 'react-native';
-import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useReportQuickFill } from '@/components/daily-report/quick-fill';
 import { DateStripCalendarModal } from '@/components/site/ReportDateStrip';
 import { AppTheme } from '@/constants/app-theme';
 import { WHISPER_PROMPT_VOCABULARY } from '@/constants/vocabulary';
 import { useGlobalContext } from '@/context/GlobalContext';
+import { useKeyboardDockStyle } from '@/hooks/use-keyboard-dock-style';
 import { askAiConsent } from '@/lib/aiConsent';
 import { fetchAiChat } from '@/lib/aiProxy';
-import { transcribeAiAudioFile } from '@/lib/aiTranscription';
+import { recordingMs, transcribeAiAudioFile } from '@/lib/aiTranscription';
 import {
   keepJournalRecording, loadJournalRecordings, removeJournalRecordings, removeJournalRecordingsOf, type JournalRecording,
 } from '@/lib/journalRecordings';
@@ -84,7 +86,9 @@ function ToolButton({ icon, label, onPress, disabled, active }: {
   return <Pressable accessibilityRole="button" accessibilityLabel={label} aria-disabled={disabled} disabled={disabled}
     onPress={onPress} style={({ pressed }) => [styles.tool, active && styles.toolActive, pressed && styles.pressed, disabled && styles.disabled]}>
     <Ionicons name={icon} size={21} color={active ? AppTheme.white : AppTheme.accentSoft} />
-    <Text style={[styles.toolText, active && styles.toolTextActive]} numberOfLines={1}>{label}</Text>
+    {/* 6 顆按鈕（打字時多一顆「收起鍵盤」）或戶外大字時，字自動縮小一點放進按鈕，不會變成「語音…」 */}
+    <Text style={[styles.toolText, active && styles.toolTextActive]} numberOfLines={1}
+      adjustsFontSizeToFit minimumFontScale={0.7}>{label}</Text>
   </Pressable>;
 }
 
@@ -102,7 +106,6 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
 }) {
   const insets = useSafeAreaInsets();
   const keyboard = useReanimatedKeyboardAnimation();
-  const keyboardVisible = useKeyboardState(state => state.isVisible);
   const { selectedModel, userVocabulary } = useGlobalContext();
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
@@ -121,6 +124,15 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
   const [calendarOpen, setCalendarOpen] = useState(false);
   /** 名稱或內文正在輸入（鍵盤打開）時，工具列多一顆「收起鍵盤」 */
   const [typing, setTyping] = useState(false);
+  /**
+   * 還沒在打字時滑動內文：滑動的這段時間先不能點進去打字。
+   * 不然手指放開時，iPhone 會把這次滑動當成「點一下」，鍵盤就自己跳出來。
+   */
+  const [scrolling, setScrolling] = useState(false);
+  const touching = useRef(false);
+  const scrollStop = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const quickFill = useReportQuickFill();
+  useEffect(() => () => { if (scrollStop.current) clearTimeout(scrollStop.current); }, []);
 
   const bodyInput = useRef<TextInput>(null);
   const cursor = useRef<number | null>(null);
@@ -225,7 +237,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
     setBody(next.body.slice(0, MEMO_JOURNAL_MAX_LENGTH));
     cursor.current = next.cursor;
   };
-  const speechPrompt = () => `${WHISPER_PROMPT_VOCABULARY} ${userVocabulary || ''}`;
+  const speechPrompt = () => `${userVocabulary || ''}、${WHISPER_PROMPT_VOCABULARY}`;
   /** 錄音先存進手機，文字裡放一個記號，有網路時再轉成文字放回記號的位置 */
   const keepForLater = async (uri: string) => {
     const marker = journalRecordingMarker(recordedAt.current, [latest.current.body, ...pendingRef.current.map(item => item.marker)]);
@@ -233,13 +245,13 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
     setPending(list => [...list, kept]);
     putText(marker);
   };
-  const transcribe = async (uri: string) => {
+  const transcribe = async (uri: string, durationMs?: number) => {
     setStatus('transcribing');
     const job = new AbortController();
     controller.current = job;
     try {
       const transcript = await transcribeAiAudioFile({
-        uri, uploadName: 'memo-journal.m4a', language: 'zh', prompt: speechPrompt(), signal: job.signal,
+        feature: 'journalSpeech', durationMs, uri, uploadName: 'memo-journal.m4a', language: 'zh', prompt: speechPrompt(), signal: job.signal,
       });
       if (discarding.current) return;
       if (transcript.trim()) putText(transcript);
@@ -287,7 +299,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
         let text = '';
         try {
           text = await transcribeAiAudioFile({
-            uri: item.uri, uploadName: 'memo-journal.m4a', language: 'zh', prompt: speechPrompt(), signal: job.signal,
+            feature: 'journalSpeech', uri: item.uri, uploadName: 'memo-journal.m4a', language: 'zh', prompt: speechPrompt(), signal: job.signal,
           });
         } catch (error) {
           if (job.signal.aborted || discarding.current || isProLimitError(error)) return false;
@@ -334,11 +346,12 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
   const toggleRecording = async () => {
     if (status === 'recording') {
       try {
+        const durationMs = recordingMs(recorder);
         await recorder.stop();
         await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
         const uri = recorder.uri;
         if (!uri) throw new Error('沒有產生錄音檔');
-        await transcribe(uri);
+        await transcribe(uri, durationMs);
       } catch (error) {
         setStatus('idle');
         notify('錄音失敗', String((error as Error)?.message || error));
@@ -392,7 +405,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
         ],
       };
       if (!selectedModel.includes('luna') && !selectedModel.includes('o1')) request.temperature = 0.3;
-      const response = await fetchAiChat(request, { signal: job.signal });
+      const response = await fetchAiChat(request, { signal: job.signal, feature: 'journal' });
       const raw = await response.text();
       let data: { choices?: { message?: { content?: unknown } }[]; error?: { message?: string } } | null = null;
       try { data = JSON.parse(raw); } catch { /* 下面一起處理 */ }
@@ -474,6 +487,27 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
   };
 
   const keyboardSpace = useAnimatedStyle(() => ({ paddingBottom: Math.max(0, -keyboard.height.value) }));
+  // 工具列底部留白跟著鍵盤一起縮（不會等鍵盤停下來才往下跳）
+  const toolbarSpace = useKeyboardDockStyle(Math.max(insets.bottom, 12), 8);
+  /** 滑動停下來、手指也放開一下子之後，才又可以點進去打字 */
+  const settleScroll = () => {
+    if (scrollStop.current) clearTimeout(scrollStop.current);
+    scrollStop.current = setTimeout(() => { if (!touching.current) setScrolling(false); }, 220);
+  };
+  const scrollGuard = Platform.OS === 'web' ? null : {
+    onScroll: () => {
+      if (typing) return;
+      if (!scrolling) setScrolling(true);
+      settleScroll();
+    },
+    onPressIn: () => { touching.current = true; },
+    onPressOut: () => { touching.current = false; if (scrolling) settleScroll(); },
+  };
+  const openQuickInput = () => {
+    Keyboard.dismiss();
+    // 點選詞組組好一句話，按「填入」就放進內文游標的位置
+    quickFill.open({ label: '內文', value: '', apply: text => { if (text.trim()) putText(text); } });
+  };
   const count = countJournalChars(body);
   const statusLine = status === 'recording' ? { icon: 'radio-button-on' as const, text: '錄音中…說完按「停止」，會自動轉成文字放進內文。' }
     : status === 'transcribing' ? progress
@@ -527,6 +561,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
 
     <TextInput ref={bodyInput} accessibilityLabel="備忘錄內容" style={styles.body} value={body} multiline
       scrollEnabled textAlignVertical="top" maxLength={MEMO_JOURNAL_MAX_LENGTH}
+      editable={typing || !scrolling} {...scrollGuard}
       placeholder={'今天發生了什麼事？\n\n直接在這裡打字，或按下方「語音輸入」用說的。\n想到什麼就寫什麼，寫完可以請 AI 幫你整理。'}
       placeholderTextColor={AppTheme.textDim}
       onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
@@ -553,17 +588,18 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
       </Pressable>
     </View>}
 
-    <View style={[styles.toolbar, { paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 12) }]}>
+    <Animated.View style={[styles.toolbar, toolbarSpace]}>
       <ToolButton icon={status === 'recording' ? 'stop' : 'mic'} label={status === 'recording' ? '停止' : '語音輸入'}
         active={status === 'recording'} disabled={busy} onPress={() => void toggleRecording()} />
+      <ToolButton icon="flash" label="快速輸入" disabled={status !== 'idle'} onPress={openQuickInput} />
       <ToolButton icon="sparkles" label="AI 整理" disabled={status !== 'idle'} onPress={() => void organize()} />
       <ToolButton icon="document-text-outline" label="生成日報" disabled={status !== 'idle'} onPress={() => void makeReport()} />
       <ToolButton icon="ellipsis-horizontal" label="更多" disabled={status !== 'idle'}
         onPress={() => { Keyboard.dismiss(); setMenuOpen(true); }} />
       {/* 鍵盤打開時，緊貼在鍵盤上方的最右邊，按了就收起鍵盤（打的字都會自動儲存） */}
-      {(keyboardVisible || typing) && <ToolButton icon="chevron-down-circle-outline" label="收起鍵盤"
+      {typing && <ToolButton icon="chevron-down-circle-outline" label="收起鍵盤"
         onPress={() => Keyboard.dismiss()} />}
-    </View>
+    </Animated.View>
 
     {aiResult && <View style={styles.layer}>
       <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={() => setAiResult(null)} />
@@ -616,6 +652,7 @@ export function JournalEditor({ journal, onClose, onSaved, onMakeReport }: {
 
     <DateStripCalendarModal visible={calendarOpen} selectedDate={date} accentColor={AppTheme.accent}
       onSelect={value => { setDate(value); setCalendarOpen(false); }} onClose={() => setCalendarOpen(false)} />
+    {quickFill.sheet}
   </Animated.View>;
 }
 
@@ -674,15 +711,15 @@ const styles = StyleSheet.create({
   statusText: { flex: 1, color: AppTheme.text, fontSize: 13, lineHeight: 18 },
   statusLink: { color: AppTheme.accentSoft, fontSize: 15, fontWeight: '700' },
   toolbar: {
-    flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingTop: 8,
+    flexDirection: 'row', gap: 5, paddingHorizontal: 8, paddingTop: 8,
     borderTopWidth: 1, borderColor: AppTheme.hairline, backgroundColor: AppTheme.surface,
   },
   tool: {
-    flex: 1, minHeight: 54, borderRadius: AppTheme.radius.lg, alignItems: 'center', justifyContent: 'center', gap: 3,
+    flex: 1, minWidth: 0, minHeight: 54, paddingHorizontal: 2, borderRadius: AppTheme.radius.lg, alignItems: 'center', justifyContent: 'center', gap: 3,
     backgroundColor: AppTheme.card, borderWidth: 1, borderColor: AppTheme.borderSoft,
   },
   toolActive: { backgroundColor: AppTheme.dangerStrong, borderColor: AppTheme.danger },
-  toolText: { color: AppTheme.text, fontSize: 12, fontWeight: '700' },
+  toolText: { color: AppTheme.text, fontSize: 12, fontWeight: '700', maxWidth: '100%' },
   toolTextActive: { color: AppTheme.white },
   layer: { ...StyleSheet.absoluteFillObject, zIndex: 5, justifyContent: 'flex-end', backgroundColor: AppTheme.overlay },
   sheet: {

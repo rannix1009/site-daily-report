@@ -1,3 +1,4 @@
+import { SettingGroup } from './TimeOptions';
 import { SpacingSwitchRow } from '@/components/site/SpacingSwitchRow';
 import { AppSwitch } from '@/components/ui/app-switch';
 import { findPresetDropPosition, type DragRowPosition, type DropPosition } from '@/lib/sitePresetOrder';
@@ -521,7 +522,7 @@ export function SitePresetsSettingsModal({
       onRequestClose={onClose}
       statusBarTranslucent
     >
-      <GestureHandlerRootView style={styles.settingsKeyboardRoot}>
+      <GestureHandlerRootView key={String(visible)} style={styles.settingsKeyboardRoot}>
         <KeyboardAvoidingView
           style={styles.settingsKeyboardRoot}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -719,7 +720,9 @@ export function SitePresetsSettingsModal({
               )}
 
               {spaced !== undefined && (
-                <SpacingSwitchRow value={spaced} onChange={setSpaced} style={styles.settingsSpacingRow} />
+                <SettingGroup title="選項之間的空格" icon="resize-outline" summary={spaced ? '加空格' : '不加空格'}>
+                  <SpacingSwitchRow value={spaced} onChange={setSpaced} style={styles.settingsSpacingRow} />
+                </SettingGroup>
               )}
 
             </Animated.ScrollView>

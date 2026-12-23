@@ -1,5 +1,7 @@
+import { parseFloorText } from '../floorFormat';
+import { parseClockText } from '../timeFormat';
 import {
-  createCrewLine, createRow, dateParts, isTime, numberFromInput, OTHER_OPTION_PREFIX,
+  createCrewLine, createRow, dateParts, numberFromInput, OTHER_OPTION_PREFIX,
   type DailyReport, type EntryValue, type InputField, type ReportField, type ReportRow, type ReportSection,
 } from './model';
 
@@ -38,7 +40,8 @@ export function describeReportForAi(report: DailyReport): SectionSchema[] {
     const fields = section.fields.flatMap((field, fieldIndex): FieldSchema[] => fillable(field) ? [{
       key: 'f' + fieldIndex,
       label: field.label,
-      type: TYPE_NAMES[field.kind],
+      type: field.kind === 'time' ? (field.timeFormat?.range ? '時間區間 HH:mm-HH:mm' : TYPE_NAMES.time) + '，好幾段用逗號隔開'
+        : field.kind === 'text' && field.floorFormat ? '樓層，例如 3F、5F~7F' : TYPE_NAMES[field.kind],
       ...(field.unit ? { unit: field.unit } : {}),
       ...(field.kind === 'choice' || field.kind === 'multiple' ? { options: field.options.map(option => option.label) } : {}),
     }] : []);
@@ -77,6 +80,7 @@ export function convertAiValue(field: Fillable, value: unknown): EntryValue | un
   switch (field.kind) {
     case 'text':
     case 'multiline': {
+      if (field.floorFormat) return parseFloorText(Array.isArray(value) ? value.map(textOf).join('、') : textOf(value));
       const text = Array.isArray(value) ? value.map(textOf).filter(Boolean).join('\n') : textOf(value);
       return text ? text.slice(0, 2000) : undefined;
     }
@@ -87,11 +91,7 @@ export function convertAiValue(field: Fillable, value: unknown): EntryValue | un
       if (number === null || (field.kind === 'percent' && number > 100)) return undefined;
       return text.normalize('NFKC');
     }
-    case 'time': {
-      const text = textOf(value).normalize('NFKC');
-      const padded = /^\d:\d\d$/.test(text) ? '0' + text : text;
-      return isTime(padded) ? padded : undefined;
-    }
+    case 'time': return parseClockText(textOf(value), !!field.timeFormat?.range);
     case 'date': return dateParts(textOf(value)) ? textOf(value) : undefined;
     case 'checkbox': return value === true || value === 'true' ? true : value === false || value === 'false' ? false : undefined;
     case 'choice':

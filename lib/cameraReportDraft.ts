@@ -1,6 +1,6 @@
 import type { PhotoEditorAnnotation } from '@/components/photo/PhotoEditorModal';
 import type { StampAppearance, StampPosition } from './photoStampPrefs';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import { currentMediaUri } from './persistentFiles';
 
 export const CAMERA_REPORT_DRAFT_KEY = 'cameraReportDraft_v1';

@@ -1,6 +1,8 @@
 import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
 
+import { SPEECH_MODEL } from '@/constants/ai-model';
+import type { SpeechFeature } from './aiMeter';
 import { audioSecondsFromBytes } from '@/constants/pro-plan';
 import { ensureAiConfigured, fetchAiTranscription } from './aiProxy';
 
@@ -14,9 +16,14 @@ function nativeAudioSeconds(uri: string): number {
   }
 }
 
-type AudioInput = { uri: string; uploadName?: string; language?: string; prompt?: string; signal?: AbortSignal };
+/** 立即錄音以錄音器實際時間為準，舊的待轉錄音才用檔案大小估計。 */
+export function recordingMs(recorder: { getStatus(): { durationMillis: number } }) {
+  try { return recorder.getStatus().durationMillis; } catch { return undefined; }
+}
 
-export async function transcribeAiAudioFile({ uri, uploadName = 'recording.m4a', language, prompt, signal }: AudioInput): Promise<string> {
+type AudioInput = { feature: SpeechFeature; durationMs?: number; uri: string; uploadName?: string; language?: string; prompt?: string; signal?: AbortSignal };
+
+export async function transcribeAiAudioFile({ feature, durationMs, uri, uploadName = 'recording.m4a', language, prompt, signal }: AudioInput): Promise<string> {
   ensureAiConfigured();
   const form = new FormData();
   let audioSeconds: number;
@@ -29,10 +36,14 @@ export async function transcribeAiAudioFile({ uri, uploadName = 'recording.m4a',
     audioSeconds = nativeAudioSeconds(uri);
     form.append('file', { uri, name: uploadName, type: 'audio/mp4' } as unknown as Blob);
   }
-  form.append('model', 'whisper-1');
-  if (language) form.append('language', language);
+  if (durationMs && Number.isFinite(durationMs) && durationMs > 0) {
+    form.append('durationMs', String(Math.ceil(durationMs)));
+    audioSeconds = Math.ceil(durationMs / 1000);
+  }
+  form.append('model', SPEECH_MODEL);
+  if (language) form.append('languages[]', language);
   if (prompt) form.append('prompt', prompt);
-  const response = await fetchAiTranscription(form, { signal, audioSeconds });
+  const response = await fetchAiTranscription(form, { signal, audioSeconds, feature });
   const data = await response.json();
   if (!response.ok) throw new Error(data?.error?.message || '語音辨識失敗');
   if (typeof data.text !== 'string' || !data.text.trim()) throw new Error('沒有辨識到文字，請重新錄音。');

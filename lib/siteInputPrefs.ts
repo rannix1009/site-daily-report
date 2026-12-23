@@ -2,7 +2,7 @@
  * 相機回報／快速輸入共用的「開頁偏好」
  * （與全站 sitePresets 詞庫分開存）
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 
 export type SiteInputPrefs = {
   projectName: string;

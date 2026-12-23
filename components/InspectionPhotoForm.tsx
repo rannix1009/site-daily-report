@@ -240,7 +240,7 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
   const pickImages = async () => {
     const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permissionResult.granted) {
-      Alert.alert('需要圖庫權限', '請允許 App 讀取你的照片');
+      Alert.alert('需要相簿權限', '請到 iPhone「設定」允許這個 App 讀取照片。');
       return;
     }
 
@@ -266,7 +266,7 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
       setPhotos((prev) => [...prev, ...processed]);
     } catch (error) {
       console.log('照片處理失敗', error);
-      Alert.alert('錯誤', '照片處理失敗，請重新選取');
+      Alert.alert('照片處理失敗', '請重新選取照片。');
     } finally {
       setPicking(false);
     }
@@ -316,7 +316,7 @@ export default function InspectionPhotoForm({ onBack }: { onBack: () => void }) 
       }
     } catch (error) {
       console.log('PDF 產生失敗', error);
-      Alert.alert('錯誤', 'PDF 產生過程中發生問題');
+      Alert.alert('PDF 產生失敗', '請再試一次。');
     } finally {
       setGenerating(false);
     }

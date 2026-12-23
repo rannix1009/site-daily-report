@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -19,9 +19,12 @@ import { isProLimitError } from '@/lib/proUpsell';
 import { dailyReportStorage } from '@/lib/daily-report/storage';
 import { getLocalDateString } from '@/lib/dateUtils';
 import {
-  buildSummaryMessages, collectSummarySource, isSummaryPeriod, parseSavedSummaries, periodRange,
+  buildSummaryMessages, collectSummarySource, periodFacts, summaryBatches, summarizeBatches,
+  isSummaryPeriod, parseSavedSummaries, periodRange,
   SUMMARY_HISTORY_KEY, SUMMARY_PERIODS, summarySourceCount, type SavedSummary, type SummaryPeriod,
 } from '@/lib/periodSummary';
+import { MEMO_JOURNALS_STORAGE_KEY } from '@/lib/memoJournalStorage';
+import { assertAiAllowed, availableAiRequests } from '@/lib/usageQuota';
 import { TODO_STORAGE_KEY } from '@/lib/todoStorage';
 import { VOICE_LOGS_STORAGE_KEY } from '@/lib/voiceLogStorage';
 
@@ -31,22 +34,26 @@ const PERIODS = Object.keys(SUMMARY_PERIODS) as SummaryPeriod[];
 function parseList(raw: string | null): unknown[] {
   try {
     const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+    if (Array.isArray(parsed)) return parsed;
+  } catch { /* 下方統一提示，避免把讀取錯誤當成零筆 */ }
+  throw new Error('無法完整讀取備忘錄或待辦，請先檢查本機資料。');
 }
 
 /** 讀取這段期間的正式日報、語音備忘錄與待辦。 */
 async function gather(period: SummaryPeriod) {
   const now = new Date();
   const range = periodRange(period, now);
-  const [records, memos, todos] = await Promise.all([
+  const [records, memos, todos, journals] = await Promise.all([
     dailyReportStorage.loadReports(),
     AsyncStorage.getItem(VOICE_LOGS_STORAGE_KEY).then(parseList),
     AsyncStorage.getItem(TODO_STORAGE_KEY).then(parseList),
+    AsyncStorage.getItem(MEMO_JOURNALS_STORAGE_KEY).then(parseList),
   ]);
-  return { range, source: collectSummarySource({ records, memos, todos }, range, getLocalDateString(now)) };
+  const source = collectSummarySource({ records, memos, todos, journals }, range, getLocalDateString(now));
+  const batches = summaryBatches(source);
+  return { range, source, batches, records, counts: {
+    reports: source.reports.length, memos: source.memos.length, todos: source.todos.length, batches: batches.length,
+  } };
 }
 
 function aiErrorMessage(status: number) {
@@ -60,7 +67,7 @@ export default function SummaryReportScreen() {
   const { aiAutoFill } = useLocalSearchParams<{ aiAutoFill?: string }>();
   const bottom = useIosBottomInset(24);
   const [period, setPeriod] = useState<SummaryPeriod>('thisWeek');
-  const [counts, setCounts] = useState<{ reports: number; memos: number; todos: number } | null>(null);
+  const [counts, setCounts] = useState<{ reports: number; memos: number; todos: number; batches: number } | null>(null);
   const [text, setText] = useState('');
   const [title, setTitle] = useState('');
   const [generating, setGenerating] = useState(false);
@@ -72,8 +79,8 @@ export default function SummaryReportScreen() {
   const refreshCounts = useCallback((value: SummaryPeriod) => {
     let active = true;
     setCounts(null);
-    gather(value).then(({ source }) => {
-      if (active) setCounts({ reports: source.reports.length, memos: source.memos.length, todos: source.todos.length });
+    gather(value).then(result => {
+      if (active) setCounts(result.counts);
     }).catch(() => { if (active) setStatus('無法讀取資料，請再試一次。'); });
     return () => { active = false; };
   }, []);
@@ -111,7 +118,7 @@ export default function SummaryReportScreen() {
   };
 
   const generate = async () => {
-    if (generating) return;
+    if (abortRef.current) return;
     setStatus('');
     try {
       ensureAiConfigured();
@@ -119,23 +126,33 @@ export default function SummaryReportScreen() {
       Alert.alert('無法使用 AI', error instanceof Error ? error.message : '請先設定 AI 服務。');
       return;
     }
-    if (!(await askAiConsent())) return;
     const controller = new AbortController();
     abortRef.current = controller;
     setGenerating(true);
     try {
-      const { range: current, source } = await gather(period);
-      setCounts({ reports: source.reports.length, memos: source.memos.length, todos: source.todos.length });
+      const { range: current, source, batches, records, counts: latest } = await gather(period);
+      setCounts(latest);
       if (!summarySourceCount(source)) {
         Alert.alert('這段期間沒有資料', '請先儲存正式日報、語音備忘錄或待辦，再產生報告。');
         return;
       }
-      const response = await fetchAiChat({ model: AI_CHAT_MODEL, messages: buildSummaryMessages(source, current) },
-        { signal: controller.signal });
-      if (!response.ok) throw new Error(aiErrorMessage(response.status));
-      const data = await response.json();
-      const content = data?.choices?.[0]?.message?.content;
-      if (typeof content !== 'string' || !content.trim()) throw new Error('AI 沒有回傳內容，請再試一次。');
+      const remaining = await availableAiRequests();
+      if (!remaining) await assertAiAllowed();
+      if (batches.length > remaining) {
+        setStatus('需要 ' + batches.length + ' 次 AI 整理，目前可用 ' + remaining + ' 次。這次沒有送出資料。');
+        return;
+      }
+      const facts = periodFacts(records, current);
+      if (controller.signal.aborted || !(await askAiConsent())) return;
+      const content = await summarizeBatches(batches, current, facts, controller.signal, async (batch, i) => {
+        setStatus('正在整理第 ' + (i + 1) + ' / ' + batches.length + ' 批資料…');
+        const response = await fetchAiChat({
+          model: AI_CHAT_MODEL, messages: buildSummaryMessages(batch, current), response_format: { type: 'json_object' },
+        }, { signal: controller.signal, feature: current.kind === '週報' ? 'week' : 'month' });
+        if (!response.ok) throw new Error(aiErrorMessage(response.status));
+        return (await response.json())?.choices?.[0];
+      });
+      if (controller.signal.aborted) throw new Error('已停止');
       const label = current.label + current.kind;
       setText(content.trim());
       setTitle(label);
@@ -149,9 +166,10 @@ export default function SummaryReportScreen() {
       }
       // 免費 AI 次數用完時，已經顯示「了解專業版」的提示，不再多跳一個錯誤視窗
       if (isProLimitError(error)) {
-        setStatus('今天的 AI 次數用完了，明天會自動恢復。');
+        setStatus(error instanceof Error ? error.message : 'AI 用量已達上限。');
         return;
       }
+      setStatus('未完成，沒有儲存部分報告。');
       Alert.alert('無法產生報告', explainAiError(error));
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
@@ -195,7 +213,8 @@ export default function SummaryReportScreen() {
           <Count icon="mic-outline" label="備忘錄" value={counts?.memos} />
           <Count icon="checkbox-outline" label="待辦" value={counts?.todos} />
         </View>
-        <Text style={styles.hint}>AI 會讀取這段期間的正式日報、語音備忘錄和待辦，整理成可以直接貼到 LINE 的{range.kind}。草稿不會列入。</Text>
+        <Text style={styles.hint}>AI 會讀取這段期間的正式日報、備忘錄（含整篇）和待辦。出工與完成數量依正式日報計算，草稿不列入。</Text>
+        {!!counts?.batches && <Text style={styles.hint}>預計使用 {counts.batches} 次 AI 整理。{counts.batches > 1 ? '中途停止時，已完成的請求仍計入用量。' : ''}</Text>}
         {!!status && <Text accessibilityLiveRegion="polite" style={styles.status}>{status}</Text>}
       </AppCard>
 
@@ -219,7 +238,7 @@ export default function SummaryReportScreen() {
             <Text style={styles.savedDate}>{new Date(item.createdAt).toLocaleString('zh-TW', { hour12: false })}</Text>
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={'刪除 ' + item.label} hitSlop={6}
-            style={styles.savedDelete} onPress={() => remove(item)}>
+            style={styles.savedDelete} disabled={generating} onPress={() => remove(item)}>
             <Ionicons name="trash-outline" size={18} color={c.danger} />
           </Pressable>
         </View>)}

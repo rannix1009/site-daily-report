@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/lib/projectStorage';
 import { useFocusEffect } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -78,7 +78,7 @@ export function HomeCalendarCard() {
       style={({ pressed }) => [styles.header, pressed && styles.pressed]}>
       <View style={styles.badge}><Ionicons name="calendar-outline" size={19} color={c.accent} /></View>
       <Text style={[styles.title, styles.grow]}>日曆</Text>
-      <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={17} color={c.accentSoft} />
+      <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={17} color={c.textMuted} />
     </Pressable>
     {open ? <View style={styles.expanded}>
       <View style={styles.monthHeader}>

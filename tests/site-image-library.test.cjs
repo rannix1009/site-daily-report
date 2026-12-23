@@ -29,7 +29,7 @@ test('phone search reads only chosen albums, walks each page, and keeps one resu
   const asset = (id) => ({ id, filename: id + '.heic', uri: 'ph://' + id, width: 1600, height: 900 });
   const phone = load('sitePhoneAlbums', {
     'react-native': { Platform: { OS: 'ios' } },
-    '@react-native-async-storage/async-storage': { getItem: async () => '["a","b"]' },
+    '@/lib/projectStorage': { getItem: async () => '["a","b"]' },
     './dateUtils': { getLocalDateString: () => '2026-12-01' },
     'expo-media-library': {
       getPermissionsAsync: async () => ({ granted: true, accessPrivileges: 'all' }),
@@ -52,7 +52,7 @@ test('phone search reads only chosen albums, walks each page, and keeps one resu
 test('limited access never lists or searches albums and never sends an iPhone deletion', async () => {
   const phone = load('sitePhoneAlbums', {
     'react-native': { Platform: { OS: 'ios' } },
-    '@react-native-async-storage/async-storage': { getItem: async () => '["work"]' },
+    '@/lib/projectStorage': { getItem: async () => '["work"]' },
     './dateUtils': {},
     'expo-media-library': {
       getPermissionsAsync: async () => ({ granted: true, accessPrivileges: 'limited', status: 'granted' }),
@@ -75,7 +75,7 @@ test('phone library preview pages by local dates and only restores confirmed pho
   const asset = (id) => ({ id, filename: id + '.jpg', uri: 'ph://' + id, creationTime: new Date(2026, 11, 1, 12).getTime() });
   const phone = load('sitePhoneAlbums', {
     'react-native': { Platform: { OS: 'ios' } },
-    '@react-native-async-storage/async-storage': {
+    '@/lib/projectStorage': {
       getItem: async (key) => storage.get(key),
       setItem: async (key, value) => { storage.set(key, value); },
     },
@@ -171,7 +171,7 @@ test('phone photo indexing aborts between photos and reuses completed results on
 test('legacy stamp defaults stay opaque and full transparency survives saving', async () => {
   const storage = new Map([['photoStampAppearance:report', '{"size":0.033,"style":"light"}']]);
   const stamps = load('photoStampPrefs', {
-    '@react-native-async-storage/async-storage': {
+    '@/lib/projectStorage': {
       getItem: async (key) => storage.get(key),
       setItem: async (key, value) => { storage.set(key, value); },
     },
@@ -187,7 +187,7 @@ test('legacy stamp defaults stay opaque and full transparency survives saving', 
 test('photo stamps retain several presets per kind and format retro dates without changing stored text', async () => {
   const storage = new Map([['photoStampAppearance:time', '{"size":0.041,"style":"dark"}']]);
   const stamps = load('photoStampPrefs', {
-    '@react-native-async-storage/async-storage': {
+    '@/lib/projectStorage': {
       getItem: async (key) => storage.get(key),
       setItem: async (key, value) => { storage.set(key, value); },
     },
@@ -211,7 +211,7 @@ test('photo stamps retain several presets per kind and format retro dates withou
 test('stamp transparency changes the background alone, including saved time borders and custom ink', async () => {
   const storage = new Map();
   const stamps = load('photoStampPrefs', {
-    '@react-native-async-storage/async-storage': {
+    '@/lib/projectStorage': {
       getItem: async key => storage.get(key),
       setItem: async (key, value) => { storage.set(key, value); },
     },
@@ -250,7 +250,7 @@ test('gallery edits keep original, use independent layer files and roll back a f
   let fail = false;
   const files = new Map();
   const library = load('siteImageLibrary', {
-    '@react-native-async-storage/async-storage': {
+    '@/lib/projectStorage': {
       getItem: async () => raw,
       setItem: async (_, next) => { if (fail) throw Error('full'); raw = next; },
     },
@@ -295,7 +295,7 @@ test('photo history restores original pixels and annotations through crop undo a
 test('stamp position snaps into six regions and legacy pairs migrate to independent line breaks', async () => {
   const storage = new Map();
   const stamps = load('photoStampPrefs', {
-    '@react-native-async-storage/async-storage': {
+    '@/lib/projectStorage': {
       getItem: async (key) => storage.get(key),
       setItem: async (key, value) => { storage.set(key, value); },
     },
@@ -324,7 +324,7 @@ test('stamp position snaps into six regions and legacy pairs migrate to independ
 test('stamp cards move between lines, start new lines and hide fields without losing their place', async () => {
   const storage = new Map();
   const stamps = load('photoStampPrefs', {
-    '@react-native-async-storage/async-storage': {
+    '@/lib/projectStorage': {
       getItem: async (key) => storage.get(key),
       setItem: async (key, value) => { storage.set(key, value); },
     },
@@ -374,7 +374,7 @@ test('preset item types retain defaults on reload and format number and quantity
   const presets = load('sitePresets', {
     './sitePresetItem': items,
     '@/constants/tag-colors': tagColors,
-    '@react-native-async-storage/async-storage': {
+    '@/lib/projectStorage': {
       getItem: async (key) => storage.get(key),
       setItem: async (key, value) => { storage.set(key, value); },
     },
@@ -414,8 +414,8 @@ test('editing a saved memo leaves other records and an unsuccessful draft write 
     setItem: async (_, value) => { if (rejectWrite) throw new Error('busy'); raw = value; },
   };
   const memos = load('voiceLogStorage', {
-    '@react-native-async-storage/async-storage': storage,
-    './tagRenames': load('tagRenames', { '@react-native-async-storage/async-storage': storage }),
+    '@/lib/projectStorage': storage,
+    './tagRenames': load('tagRenames', { '@/lib/projectStorage': storage }),
   });
   await assert.rejects(memos.editVoiceMemo('one', (record) => ({ ...record, tags: ['查驗'] })), /busy/);
   assert.equal(JSON.parse(raw)[0].tags, undefined);
@@ -431,7 +431,7 @@ test('retaining a linked photo is idempotent and batch deletion only cleans matc
   let imports = 0;
   const removed = [];
   const library = load('siteImageLibrary', {
-    '@react-native-async-storage/async-storage': {
+    '@/lib/projectStorage': {
       getItem: async () => raw,
       setItem: async (_, updated) => { raw = updated; },
     },

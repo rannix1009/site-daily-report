@@ -17,6 +17,12 @@ import { getBuildingItemsAll, loadSitePresets } from '@/lib/sitePresets';
 import { loadSiteInputPrefs } from '@/lib/siteInputPrefs';
 
 const modes = { examples: '首尾範例', segments: '自訂組合', paste: '貼上清單' } as const;
+/** 三種方式各自的圖示和一句話說明（上下排列，選一種） */
+const modeInfo = {
+  examples: { icon: 'swap-vertical-outline', hint: '輸入第一筆和最後一筆編號，中間的自動補齊。例如 TC1-E23-01 到 TC1-E23-30。' },
+  segments: { icon: 'construct-outline', hint: '用卡片拼出編號規則（固定文字、流水號、樓層等），編號比較複雜時用。' },
+  paste: { icon: 'clipboard-outline', hint: '已經有編號清單（從 Excel 或 LINE 複製），直接貼上，一行一筆。' },
+} as const;
 const segmentTypes = [
   { kind: 'text', label: '固定文字', detail: 'GJ、TC1、23', icon: 'text-outline', color: c.tagPalette[7] },
   { kind: 'sequence', label: '流水編號', detail: '001、002、003', icon: 'keypad-outline', color: c.tagPalette[5] },
@@ -255,7 +261,7 @@ export function MaterialCodeGenerator({ category, floor, existingCodes, onAdd }:
   }
 
   return <>
-    <AppButton title="批次生成編號" icon={<Ionicons name="flash-outline" size={18} color={c.textOnPrimary} />}
+    <AppButton title="批次生成編號" icon={<Ionicons name="flash" size={18} color={c.textOnPrimary} />}
       onPress={() => { setFeedback(''); setVisible(true); }} />
     <Modal visible={visible} animationType="slide" onRequestClose={close}>
       <GestureHandlerRootView style={styles.flex}>
@@ -269,12 +275,21 @@ export function MaterialCodeGenerator({ category, floor, existingCodes, onAdd }:
             <Animated.ScrollView ref={scrollRef} style={styles.flex} contentContainerStyle={styles.content}
               keyboardShouldPersistTaps="handled" scrollEnabled={!dragging} onScroll={onScroll} scrollEventThrottle={16}
               onContentSizeChange={(_, height) => { scrollContentHeight.value = height; }}>
-              <View style={styles.modeRow}>{(Object.keys(modes) as Mode[]).map(key => (
-                <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: mode === key }} disabled={saving}
-                  style={[styles.mode, mode === key && styles.selected]} onPress={() => { setMode(key); setFeedback(''); }}>
-                  <Text style={[styles.modeText, mode === key && styles.accent]}>{modes[key]}</Text>
-                </Pressable>
-              ))}</View>
+              <Text style={styles.secondary}>選一種方式產生編號，下面會先預覽，確認後按最下面的「新增」。</Text>
+              <View style={styles.modeList} accessibilityRole="radiogroup">{(Object.keys(modes) as Mode[]).map(key => {
+                const selected = mode === key;
+                return <Pressable key={key} accessibilityRole="radio" accessibilityLabel={modes[key]} accessibilityHint={modeInfo[key].hint}
+                  accessibilityState={{ selected, disabled: saving }} disabled={saving}
+                  style={({ pressed }) => [styles.mode, selected && styles.selected, pressed && styles.pressedCard]}
+                  onPress={() => { setMode(key); setFeedback(''); }}>
+                  <Ionicons name={modeInfo[key].icon} size={22} color={selected ? c.accentSoft : c.textSecondary} />
+                  <View style={styles.flex}>
+                    <Text style={[styles.modeText, selected && styles.accent]}>{modes[key]}</Text>
+                    <Text style={styles.modeHint}>{modeInfo[key].hint}</Text>
+                  </View>
+                  <Ionicons name={selected ? 'radio-button-on' : 'radio-button-off'} size={20} color={selected ? c.accentSoft : c.textMuted} />
+                </Pressable>;
+              })}</View>
 
               {mode === 'examples' && <View style={styles.card}>
                 <NumberingInput label="第一筆編號" value={first} change={text => { setFirst(text); setFeedback(''); }}
@@ -346,6 +361,20 @@ export function MaterialCodeGenerator({ category, floor, existingCodes, onAdd }:
                       }}><Ionicons name="close-outline" size={20} color={c.textMuted} /></Pressable>
                   </DraggableSettingsRow></Fragment>;
                 })}{insertSlot(null, !rows.length)}</View>
+                {/* 組合後的樣子：改了卡片馬上看得到結果 */}
+                <View style={styles.comboResult} accessibilityLiveRegion="polite">
+                  <Text style={styles.comboLabel}>組合後的編號</Text>
+                  {!rows.length ? <Text style={styles.secondary}>加入卡片後，這裡會顯示組出來的編號。</Text>
+                    : result.error ? <Text style={styles.error}>{result.error}</Text>
+                    : result.codes.length ? <>
+                      <Text selectable style={styles.comboCode}>
+                        {result.codes.length > 1 ? `${result.codes[0]}  →  ${result.codes.at(-1)}` : result.codes[0]}
+                      </Text>
+                      <Text style={styles.secondary}>
+                        {result.codes.length > 1 ? `第一筆 → 最後一筆，共 ${result.codes.length} 筆` : '共 1 筆'}
+                      </Text>
+                    </> : <Text style={styles.secondary}>還組不出編號，請檢查卡片的內容。</Text>}
+                </View>
                 </View>
                 {editingRow && editingCard && <View key={editingRow.id} style={[styles.card, { borderColor: editingCard.color }]}
                   onLayout={event => {
@@ -424,19 +453,19 @@ function SegmentFields({ segment, change, buildings, currentBuilding, setBuildin
   </>;
   if (segment.kind === 'context') return <>
     <View style={styles.chips}>{(Object.keys(contextLabels) as CodeContextField[]).map(source => (
-      <AppButton key={source} title={contextLabels[source]} size="compact" variant={segment.source === source ? 'primary' : 'secondary'}
+      <AppButton key={source} title={contextLabels[source]} size="compact" selected={segment.source === source}
         onPress={() => change({ kind: 'context', source })} />
     ))}</View>
     {segment.source === 'building' && <>
       {buildings.length > 0 && <View style={styles.chips}>{buildings.map(name => <AppButton key={name} title={name} size="compact"
-        variant={currentBuilding === name ? 'primary' : 'secondary'} onPress={() => setBuilding(name)} />)}</View>}
+        selected={currentBuilding === name} onPress={() => setBuilding(name)} />)}</View>}
       <NumberingInput label="帶入的棟別" value={currentBuilding} change={setBuilding} placeholder="選擇或輸入棟別" limit={30} />
     </>}
   </>;
   return <>
     {segment.kind === 'separator' && <View style={styles.chips}>{['-', '_', '/', '.', ' ', ''].map(value => (
       <AppButton key={value} title={value === ' ' ? '空格' : value || '無'} size="compact"
-        variant={segment.value === value ? 'primary' : 'secondary'} onPress={() => change({ ...segment, value })} />
+        selected={segment.value === value} onPress={() => change({ ...segment, value })} />
     ))}</View>}
     <NumberingInput label={segment.kind === 'separator' ? '自訂符號' : segment.kind === 'text' ? '文字' : '以逗號或換行分隔'}
       value={segment.value} change={value => change({ ...segment, value })}
@@ -449,10 +478,14 @@ function SegmentFields({ segment, change, buildings, currentBuilding, setBuildin
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   content: { padding: 14, paddingBottom: 20, gap: 12 },
-  modeRow: { flexDirection: 'row', gap: 6 },
-  mode: { flex: 1, borderRadius: 10, minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface,
-    borderWidth: 1, borderColor: c.border },
-  modeText: { color: c.textSecondary, fontSize: 15, fontWeight: '700' },
+  modeList: { gap: 8 },
+  mode: { borderRadius: 12, minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12,
+    paddingVertical: 10, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
+  modeText: { color: c.text, fontSize: 16, fontWeight: '700' },
+  modeHint: { color: c.textMuted, fontSize: 13, lineHeight: 18, marginTop: 2 },
+  comboResult: { marginTop: 6, padding: 10, gap: 4, borderRadius: 8, backgroundColor: c.card, borderWidth: 1, borderColor: c.border },
+  comboLabel: { color: c.textSecondary, fontSize: 13, fontWeight: '700' },
+  comboCode: { color: c.accentSoft, fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums'] },
   selected: { backgroundColor: c.accentMuted, borderColor: c.accentSoft },
   card: { backgroundColor: c.card, borderWidth: 1, borderColor: c.border, borderRadius: 12, padding: 11, gap: 9 },
   field: { minWidth: 0, gap: 4 },
